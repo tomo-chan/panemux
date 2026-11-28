@@ -455,10 +455,16 @@ func TestIsBroadRemoteRoot(t *testing.T) {
 		require.NoError(t, checkErr, dir)
 		assert.True(t, broad, dir)
 	}
-	if resolvedTmp, evalErr := filepath.EvalSymlinks(tmpRootDir); evalErr == nil {
-		broad, checkErr := isBroadRemoteRoot(files, resolvedTmp, cache)
-		require.NoError(t, checkErr)
-		assert.True(t, broad, "resolved /tmp")
+	// Symlinked temp directory (such as macOS /tmp -> /private/tmp) is covered on every OS.
+	realTmp := filepath.Join(base, "real-tmp")
+	require.NoError(t, os.MkdirAll(realTmp, 0o755))
+	tmpAlias := filepath.Join(base, "tmp-link")
+	require.NoError(t, os.Symlink(realTmp, tmpAlias))
+	symlinkTmpCache := &remoteBroadRoots{tmpDir: tmpAlias}
+	for _, dir := range []string{realTmp, strings.ToUpper(realTmp)} {
+		broad, checkErr := isBroadRemoteRoot(files, dir, symlinkTmpCache)
+		require.NoError(t, checkErr, dir)
+		assert.True(t, broad, dir)
 	}
 	for _, dir := range []string{filepath.Join(home, "notes"), base} {
 		broad, checkErr := isBroadRemoteRoot(files, dir, cache)

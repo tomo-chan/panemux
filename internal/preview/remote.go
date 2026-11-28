@@ -378,6 +378,7 @@ var errRemoteHomeNotAbs = errors.New("remote home directory is not an absolute p
 type remoteBroadRoots struct {
 	home               string
 	resolvedHome       string
+	tmpDir             string // defaults to tmpRootDir when empty
 	resolvedTmp        string
 	homeLoaded         bool
 	resolvedHomeLoaded bool
@@ -505,11 +506,15 @@ func resolveRemoteCandidate(
 
 func isBroadRemoteRoot(files *sftp.Client, dir string, cache *remoteBroadRoots) (bool, error) {
 	dir = path.Clean(dir)
-	if dir == "/" || strings.EqualFold(dir, tmpRootDir) {
+	tmp := cache.tmpDir
+	if tmp == "" {
+		tmp = tmpRootDir
+	}
+	if dir == "/" || strings.EqualFold(dir, tmp) {
 		return true, nil
 	}
 	if !cache.tmpLoaded {
-		resolved, err := realPath(files, tmpRootDir)
+		resolved, err := realPath(files, tmp)
 		if err != nil && !isFileError(err) {
 			return false, err
 		}
