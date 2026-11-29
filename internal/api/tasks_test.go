@@ -218,6 +218,19 @@ func TestTaskGitInfo_LocalRepositoryWithPR(t *testing.T) {
 	}, *info)
 }
 
+func TestTaskGitInfo_WorktreeReportsRepositoryName(t *testing.T) {
+	repoDir := initTempGitRepo(t)
+	worktreeDir := addTempGitWorktree(t, repoDir, "feature/worktree-repo")
+
+	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h.ghBinaryPath = writeFakeGHBinary(t, ghNoPRScript)
+
+	info := h.lookupTaskGit(context.Background(), "", worktreeDir, true)
+	require.NotNil(t, info)
+	assert.Equal(t, filepath.Base(repoDir), info.Repo)
+	assert.Equal(t, "feature/worktree-repo", info.Branch)
+}
+
 // withPAYAndOPSAutolinks is a config whose autolinks link PAY- and OPS-
 // references into a Jira site, as a GitHub repository's autolink references
 // would.

@@ -150,6 +150,8 @@ Frontend persistence rules live in
 - When an interactive `claude` or `codex` process (matched by Task rules among `workdir`-declared
   agents; see [Detection rules](../agent-registry.md#detection-rules)) works in a sibling Git
   worktree of the same repository, panemux prefers that worktree over the pane base directory.
+  The reported repository name is the shared repository's, not the worktree directory's
+  ([Metadata and records](../tasks/lifecycle.md#repository-branch-pull-request-issues-and-references)).
   Non-interactive runs (`claude -p`/`--print`, `codex exec`/`e`/`review`/`login`/`mcp-server`/
   `app-server`/`apply`, respecting value-taking options and `-i`/`--image`) never override metadata.
 - Resolution runs per session (`internal/session`'s `Workdir` capability: `locate` then `workdirs`,

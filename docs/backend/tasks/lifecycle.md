@@ -79,6 +79,9 @@ Git metadata runs `git` on the task's host and `gh pr view` on the panemux host,
 `(host, directory)` (abandoned requests stop `gh` without caching). Only running-task directories
 query PRs (a stopped-only cache entry refreshes if a running task appears there). Stopped tasks
 report only `repo` and `repo_url`, never a later checkout's branch/PR/issues/references.
+`repo` is the repository's name, taken from the shared Git directory (`--git-common-dir`): its
+parent for `<dir>/.git`, `<name>` for a bare `<name>.git`, otherwise the working tree's directory
+name. A linked worktree therefore reports its repository, not its own directory name.
 
 - **Issues**: read from `closingIssuesReferences` in the same `gh pr view` call (`gh >= 2.72.0`;
   older `gh` returning `Unknown JSON field` retries with URL/number only, keeping the PR link).
