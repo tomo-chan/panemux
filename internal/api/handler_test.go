@@ -1734,7 +1734,33 @@ func TestPostOpenVSCode_ActiveAgentWorkdir_PrefersWorktree(t *testing.T) {
 		cwd:            repoDir,
 	})
 
-	assert.Equal(t, worktreeDir, resp.Cwd)
+	assertSamePath(t, worktreeDir, resp.Cwd)
+}
+
+func TestPostOpenVSCode_AgentInWorktreeSubdirOpensWorktreeRoot(t *testing.T) {
+	repoDir := initTempGitRepo(t)
+	worktreeDir := addTempGitWorktree(t, repoDir, "feature/open-in-worktree")
+	subDir := filepath.Join(worktreeDir, "internal", "api")
+	require.NoError(t, os.MkdirAll(subDir, 0o755))
+
+	resp := postOpenVSCodeOK(t, "local-worktree-subdir", &mockCWDSession{
+		mockSession:    mockSession{id: "local-worktree-subdir", typ: session.TypeLocal},
+		activeWorkdirs: []string{subDir},
+		cwd:            repoDir,
+	})
+
+	assertSamePath(t, worktreeDir, resp.Cwd)
+}
+
+// assertSamePath compares paths after resolving symlinks: git reports a
+// worktree root resolved (macOS /var is /private/var), t.TempDir() does not.
+func assertSamePath(t *testing.T, want, got string) {
+	t.Helper()
+	wantReal, err := filepath.EvalSymlinks(want)
+	require.NoError(t, err)
+	gotReal, err := filepath.EvalSymlinks(got)
+	require.NoError(t, err)
+	assert.Equal(t, wantReal, gotReal)
 }
 
 func TestPostOpenVSCode_EndedAgentFallsBackToPaneCWD(t *testing.T) {
@@ -1767,12 +1793,12 @@ func TestPostOpenVSCode_EndedAgentKeepsLastWorktree(t *testing.T) {
 	r := setupRouterWithHandler(h)
 
 	resp := postOpenVSCodeOKWithRouter(t, r, "local-sticky")
-	assert.Equal(t, worktreeDir, resp.Cwd)
+	assertSamePath(t, worktreeDir, resp.Cwd)
 
 	sess.activeWorkdirs = nil
 
 	resp = postOpenVSCodeOKWithRouter(t, r, "local-sticky")
-	assert.Equal(t, worktreeDir, resp.Cwd)
+	assertSamePath(t, worktreeDir, resp.Cwd)
 }
 
 func TestPostOpenVSCode_StaleStickyWorktreeFallsBackToPaneCWD(t *testing.T) {
@@ -1792,7 +1818,7 @@ func TestPostOpenVSCode_StaleStickyWorktreeFallsBackToPaneCWD(t *testing.T) {
 	r := setupRouterWithHandler(h)
 
 	resp := postOpenVSCodeOKWithRouter(t, r, "local-open-stale")
-	assert.Equal(t, worktreeDir, resp.Cwd)
+	assertSamePath(t, worktreeDir, resp.Cwd)
 
 	sess.activeWorkdirs = nil
 	out, err := exec.Command( //nolint:gosec // trusted test args

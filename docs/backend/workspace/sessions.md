@@ -184,7 +184,8 @@ Frontend persistence rules live in
   replaces the remembered set (if none is a distinct sibling worktree, it clears immediately without
   reusing old entries). Multiple distinct sibling worktrees are deduplicated by repo root and each
   gets an independent GitHub PR lookup ([Pane header](../../ui/workspace.md#multiple-worktrees));
-  VS Code open uses the first.
+  VS Code open uses the first, opening that worktree's root rather than the subdirectory the agent
+  last worked in; with no diverging worktree it opens the pane's directory.
 - SCP-style SSH origins (`git@alias:owner/repo.git`) consult `~/.ssh/config` `Host` aliases for both
   browser link hostname and GitHub PR repo host before falling back to the raw host token.
 

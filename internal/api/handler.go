@@ -1206,14 +1206,18 @@ func (h *Handler) resolveActiveGitContexts(sess session.Session, cwd string) ([]
 
 // resolveSinglePreferredCWD returns the one working directory most relevant
 // for an action that can only target a single location (e.g. opening an
-// editor): the first sibling worktree path signaled by the active agent, or
-// the pane's own cwd when none diverges.
+// editor): the root of the first sibling worktree signaled by the active
+// agent, or the pane's own cwd when none diverges.
 func (h *Handler) resolveSinglePreferredCWD(sess session.Session, cwd string) string {
 	results, err := h.resolveActiveGitContexts(sess, cwd)
 	if err != nil || len(results) == 0 {
 		return cwd
 	}
-	return results[0].CWD
+	// A diverged candidate never equals cwd: same root as the pane is skipped.
+	if results[0].CWD == cwd {
+		return cwd
+	}
+	return results[0].Ctx.Root
 }
 
 func (h *Handler) rememberPreferredCWDs(sessionID string, states []preferredCWDState) {
