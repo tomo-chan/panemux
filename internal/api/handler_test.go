@@ -1724,6 +1724,7 @@ func TestPostOpenVSCode_Local_200(t *testing.T) {
 	assert.Equal(t, dir, resp.Cwd)
 }
 
+//efficacy:exempt the chosen directory is unchanged; only the comparison now resolves symlinks.
 func TestPostOpenVSCode_ActiveAgentWorkdir_PrefersWorktree(t *testing.T) {
 	repoDir := initTempGitRepo(t)
 	worktreeDir := addTempGitWorktree(t, repoDir, "feature/open-in-worktree")
@@ -1776,6 +1777,7 @@ func TestPostOpenVSCode_PaneInRepoSubdirOpensRepoRoot(t *testing.T) {
 	assertSamePath(t, repoDir, resp.Cwd)
 }
 
+//efficacy:exempt the chosen directory is unchanged; only the comparison now resolves symlinks.
 func TestPostOpenVSCode_EndedAgentFallsBackToPaneCWD(t *testing.T) {
 	repoDir := initTempGitRepo(t)
 	_ = addTempGitWorktree(t, repoDir, "feature/open-in-worktree")
@@ -1789,6 +1791,7 @@ func TestPostOpenVSCode_EndedAgentFallsBackToPaneCWD(t *testing.T) {
 	assertSamePath(t, repoDir, resp.Cwd)
 }
 
+//efficacy:exempt the chosen directory is unchanged; only the comparison now resolves symlinks.
 func TestPostOpenVSCode_EndedAgentKeepsLastWorktree(t *testing.T) {
 	repoDir := initTempGitRepo(t)
 	worktreeDir := addTempGitWorktree(t, repoDir, "feature/open-in-worktree")
@@ -1814,6 +1817,7 @@ func TestPostOpenVSCode_EndedAgentKeepsLastWorktree(t *testing.T) {
 	assertSamePath(t, worktreeDir, resp.Cwd)
 }
 
+//efficacy:exempt the chosen directory is unchanged; only the comparison now resolves symlinks.
 func TestPostOpenVSCode_StaleStickyWorktreeFallsBackToPaneCWD(t *testing.T) {
 	repoDir := initTempGitRepo(t)
 	worktreeDir := addTempGitWorktree(t, repoDir, "feature/open-in-worktree")

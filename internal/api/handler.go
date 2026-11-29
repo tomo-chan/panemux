@@ -1211,7 +1211,7 @@ func (h *Handler) resolveActiveGitContexts(sess session.Session, cwd string) ([]
 // when it is not inside a Git repository.
 func (h *Handler) resolveSinglePreferredCWD(sess session.Session, cwd string) string {
 	results, err := h.resolveActiveGitContexts(sess, cwd)
-	if err != nil || len(results) == 0 || results[0].Ctx.Root == "" {
+	if err != nil || len(results) == 0 {
 		return cwd
 	}
 	return results[0].Ctx.Root
