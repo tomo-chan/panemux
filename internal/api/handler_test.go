@@ -1763,6 +1763,19 @@ func assertSamePath(t *testing.T, want, got string) {
 	assert.Equal(t, wantReal, gotReal)
 }
 
+func TestPostOpenVSCode_PaneInRepoSubdirOpensRepoRoot(t *testing.T) {
+	repoDir := initTempGitRepo(t)
+	subDir := filepath.Join(repoDir, "internal", "api")
+	require.NoError(t, os.MkdirAll(subDir, 0o755))
+
+	resp := postOpenVSCodeOK(t, "local-subdir", &mockCWDSession{
+		mockSession: mockSession{id: "local-subdir", typ: session.TypeLocal},
+		cwd:         subDir,
+	})
+
+	assertSamePath(t, repoDir, resp.Cwd)
+}
+
 func TestPostOpenVSCode_EndedAgentFallsBackToPaneCWD(t *testing.T) {
 	repoDir := initTempGitRepo(t)
 	_ = addTempGitWorktree(t, repoDir, "feature/open-in-worktree")
@@ -1773,7 +1786,7 @@ func TestPostOpenVSCode_EndedAgentFallsBackToPaneCWD(t *testing.T) {
 		cwd:            repoDir,
 	})
 
-	assert.Equal(t, repoDir, resp.Cwd)
+	assertSamePath(t, repoDir, resp.Cwd)
 }
 
 func TestPostOpenVSCode_EndedAgentKeepsLastWorktree(t *testing.T) {
@@ -1833,7 +1846,7 @@ func TestPostOpenVSCode_StaleStickyWorktreeFallsBackToPaneCWD(t *testing.T) {
 	require.NoError(t, err, "git worktree remove failed: %s", string(out))
 
 	resp = postOpenVSCodeOKWithRouter(t, r, "local-open-stale")
-	assert.Equal(t, repoDir, resp.Cwd)
+	assertSamePath(t, repoDir, resp.Cwd)
 	_, ok := h.preferredCWDBySession["local-open-stale"]
 	assert.False(t, ok)
 }
