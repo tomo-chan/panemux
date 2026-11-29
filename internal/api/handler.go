@@ -815,12 +815,13 @@ type openVSCodeResponse struct {
 	Cwd string `json:"cwd"`
 }
 
-// PostOpenVSCode opens VSCode pointed at the session's current working directory.
+// PostOpenVSCode opens VSCode at the Git working-tree root of the session's
+// current working directory (the directory itself outside a repository).
 // When an interactive Codex or Claude agent is actively working in a sibling git
-// worktree for the same repository, panemux prefers that worktree instead and
+// worktree for the same repository, panemux opens that worktree's root instead and
 // keeps the last valid sibling worktree pinned until the pane changes repo context.
-// For local sessions it runs: code <cwd>
-// For SSH sessions it runs: code --remote ssh-remote+<connection> <cwd>
+// For local sessions it runs: code <dir>
+// For SSH sessions it runs: code --remote ssh-remote+<connection> <dir>
 func (h *Handler) PostOpenVSCode(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	sess, ok := h.manager.Get(id)

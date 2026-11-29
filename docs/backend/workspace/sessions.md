@@ -186,7 +186,8 @@ Frontend persistence rules live in
   gets an independent GitHub PR lookup ([Pane header](../../ui/workspace.md#multiple-worktrees));
   VS Code open uses the first, opening that worktree's root rather than the subdirectory the agent
   last worked in; with no diverging worktree it opens the root of the pane's own working tree, and
-  the pane's directory only when it is not inside a Git repository.
+  the pane's directory only when it is not inside a Git repository. The root is the path Git reports,
+  with symlinks resolved.
 - SCP-style SSH origins (`git@alias:owner/repo.git`) consult `~/.ssh/config` `Host` aliases for both
   browser link hostname and GitHub PR repo host before falling back to the raw host token.
 
