@@ -179,8 +179,9 @@ Frontend persistence rules live in
     `<sessionId>/subagents/*.jsonl` is evaluated with the same rule and no recency cutoff; no Claude
     `hooks` or `statusLine` setup is required.
 - **Sticky preference & divergence**: if lookup fails or returns nothing (including after agent
-  exit), previously preferred distinct sibling worktrees that remain valid for the pane's current
-  repo stay preferred; otherwise panemux falls back to the pane's directory. A successful lookup
+  exit), previously preferred distinct sibling worktrees (remembered by their roots, so a removed
+  subdirectory does not drop them) that remain valid for the pane's current repo stay preferred;
+  otherwise panemux falls back to the pane's directory. A successful lookup
   replaces the remembered set (if none is a distinct sibling worktree, it clears immediately without
   reusing old entries). Multiple distinct sibling worktrees are deduplicated by repo root and each
   gets an independent GitHub PR lookup ([Pane header](../../ui/workspace.md#multiple-worktrees));

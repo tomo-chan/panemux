@@ -100,7 +100,6 @@ type Handler struct {
 }
 
 type preferredCWDState struct {
-	CWD       string
 	CommonDir string
 	Root      string
 }
@@ -1188,7 +1187,7 @@ func (h *Handler) resolveActiveGitContexts(sess session.Session, cwd string) ([]
 		}
 		seenRoots[ctx.Root] = true
 		diverged = append(diverged, activeGitContext{CWD: candidate, Ctx: ctx})
-		accepted = append(accepted, preferredCWDState{CWD: candidate, CommonDir: ctx.CommonDir, Root: ctx.Root})
+		accepted = append(accepted, preferredCWDState{CommonDir: ctx.CommonDir, Root: ctx.Root})
 		log.Printf(
 			"%s selected active workdir branch transition %q -> %q",
 			logScope,
@@ -1236,10 +1235,11 @@ func (h *Handler) recallPreferredCWDs(sessionID string, baseCtx session.GitConte
 
 	var cwds []string
 	for _, state := range states {
-		if state.CommonDir != baseCtx.CommonDir || state.Root == baseCtx.Root || state.CWD == "" {
+		if state.CommonDir != baseCtx.CommonDir || state.Root == baseCtx.Root || state.Root == "" {
 			continue
 		}
-		cwds = append(cwds, state.CWD)
+		// The root, not the agent's last directory: that subdirectory may be gone.
+		cwds = append(cwds, state.Root)
 	}
 	if len(cwds) == 0 {
 		delete(h.preferredCWDBySession, sessionID)

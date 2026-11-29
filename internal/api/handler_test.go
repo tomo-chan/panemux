@@ -507,7 +507,6 @@ func TestDeleteWorkspace_ClearsPreferredCWDForRemovedPanes(t *testing.T) {
 	h := NewHandler(cfg, mgr, nil, nil)
 	h.sshConfigPath = filepath.Join(os.TempDir(), "panemux-test-ssh-config-nonexistent")
 	h.preferredCWDBySession["two-main"] = []preferredCWDState{{
-		CWD:       "/tmp/worktree",
 		CommonDir: "/repo/.git",
 		Root:      "/tmp/worktree",
 	}}
@@ -893,7 +892,6 @@ func TestRestartSession_ClearsPreferredCWD(t *testing.T) {
 	h := NewHandler(cfg, mgr, nil, nil)
 	h.sshConfigPath = filepath.Join(os.TempDir(), "panemux-test-ssh-config-nonexistent")
 	h.preferredCWDBySession["main"] = []preferredCWDState{{
-		CWD:       "/tmp/worktree",
 		CommonDir: "/repo/.git",
 		Root:      "/tmp/worktree",
 	}}
@@ -998,7 +996,6 @@ func TestRestartSession_CreateFails_PreservesPreferredCWD(t *testing.T) {
 	h := NewHandler(cfg, mgr, nil, nil)
 	h.sshConfigPath = filepath.Join(os.TempDir(), "panemux-test-ssh-config-nonexistent")
 	h.preferredCWDBySession["main"] = []preferredCWDState{{
-		CWD:       "/remote/home/demo",
 		CommonDir: "/remote/home/demo/.git",
 		Root:      "/remote/home/demo",
 	}}
@@ -1194,7 +1191,6 @@ func TestDeleteSession_ClearsPreferredCWD(t *testing.T) {
 	cfg := defaultTestConfig()
 	h := NewHandler(cfg, mgr, nil, nil)
 	h.preferredCWDBySession["s1"] = []preferredCWDState{{
-		CWD:       "/tmp/worktree",
 		CommonDir: "/repo/.git",
 		Root:      "/tmp/worktree",
 	}}
@@ -1815,6 +1811,32 @@ func TestPostOpenVSCode_EndedAgentKeepsLastWorktree(t *testing.T) {
 
 	resp = postOpenVSCodeOKWithRouter(t, r, "local-sticky")
 	assertSamePath(t, worktreeDir, resp.Cwd)
+}
+
+func TestPostOpenVSCode_EndedAgentKeepsWorktreeAfterItsSubdirIsRemoved(t *testing.T) {
+	repoDir := initTempGitRepo(t)
+	worktreeDir := addTempGitWorktree(t, repoDir, "feature/open-in-worktree")
+	subDir := filepath.Join(worktreeDir, "internal", "api")
+	require.NoError(t, os.MkdirAll(subDir, 0o755))
+
+	sess := &mockCWDSession{
+		mockSession:    mockSession{id: "local-sticky-subdir", typ: session.TypeLocal},
+		activeWorkdirs: []string{subDir},
+		cwd:            repoDir,
+	}
+
+	mgr := session.NewManager()
+	mgr.Add(sess)
+	h := NewHandler(defaultTestConfig(), mgr, nil, nil)
+	h.codeBinaryPath = "/bin/echo"
+	r := setupRouterWithHandler(h)
+
+	assertSamePath(t, worktreeDir, postOpenVSCodeOKWithRouter(t, r, "local-sticky-subdir").Cwd)
+
+	sess.activeWorkdirs = nil
+	require.NoError(t, os.RemoveAll(filepath.Join(worktreeDir, "internal")))
+
+	assertSamePath(t, worktreeDir, postOpenVSCodeOKWithRouter(t, r, "local-sticky-subdir").Cwd)
 }
 
 //efficacy:exempt the chosen directory is unchanged; only the comparison now resolves symlinks.

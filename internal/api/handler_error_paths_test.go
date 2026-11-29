@@ -399,7 +399,7 @@ func TestDeleteSession_ConfigWriteFails_KeepsTheSessionUsable(t *testing.T) {
 	h := newUnwritableWorkspaceHandler(t)
 	sess := newMockSession("one-main")
 	h.manager.Add(sess)
-	h.preferredCWDBySession["one-main"] = []preferredCWDState{{CWD: "/workspace/user/project"}}
+	h.preferredCWDBySession["one-main"] = []preferredCWDState{{Root: "/workspace/user/project"}}
 
 	rec := doRequest(t, h, http.MethodDelete, "/api/sessions/one-main", "")
 
