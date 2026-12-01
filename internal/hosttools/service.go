@@ -133,6 +133,7 @@ func (s *Service) Install(ctx context.Context, id ID, h host.Host) (State, error
 	}
 	got, err := s.install(ctx, id, h, tool)
 	if err != nil {
+		s.opts.Logf("%s: install on %s failed: %v", id, hostName(string(h)), err)
 		return State{}, err //nolint:wrapcheck // preserve adapter errors
 	}
 	if id == CodexHookTool {

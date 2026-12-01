@@ -22,6 +22,23 @@ const execArguments = `exec "$@"`
 const agmsgEnvironment = `unset BASH_ENV ENV TMUX TMUX_PANE HERDR_ENV HERDR_SOCKET_PATH HERDR_PANE_ID
 unset ORCA_TERMINAL_HANDLE CLAUDE_CODE_ENTRYPOINT CODEX_THREAD_ID
 export AGMSG_SELF_NAME=off
+` + loginShellPath
+
+// loginShellPath appends the login shell's PATH when a command agmsg needs is
+// not on the current one. An SSH exec channel runs a non-login shell whose
+// PATH rarely holds a Homebrew, nvm or ~/.local/bin install (issue #537); the
+// task launcher looks agents up the same way. The login shell runs the user's
+// profile with no input; only the value after the marker line is taken, as
+// data, so whatever the profile prints is ignored and nothing is evaluated.
+// Appending keeps every command the current PATH already resolves unchanged.
+const loginShellPath = `for panemux_cmd in bash sqlite3 tar mktemp node; do
+  command -v "$panemux_cmd" >/dev/null 2>&1 && continue
+  panemux_path=$("${SHELL:-/bin/sh}" -lc 'printf "\n::panemux-login-path %s\n" "$PATH"' </dev/null 2>/dev/null |
+    sed -n 's/^::panemux-login-path //p' | tail -n 1)
+  case $panemux_path in ?*) PATH="$PATH:$panemux_path"; export PATH ;; esac
+  break
+done
+unset panemux_cmd panemux_path
 `
 
 const agmsgExecArguments = agmsgEnvironment + execArguments

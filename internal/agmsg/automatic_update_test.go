@@ -17,9 +17,9 @@ type changingToolExecution struct {
 func (e *changingToolExecution) Run(context.Context, host.Host, string, ...string) ([]byte, error) {
 	e.probes++
 	if e.probes < 3 {
-		return []byte("installed\n1.1.9\n"), nil
+		return []byte(probeMarker + "\ninstalled\n1.1.9\n"), nil
 	}
-	return []byte("missing\n"), nil
+	return []byte(probeMarker + "\nmissing\n"), nil
 }
 
 func TestAutomaticUpdateNeverBecomesInstallAfterFinalProbe(t *testing.T) {

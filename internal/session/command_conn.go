@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -33,7 +34,8 @@ func newCommandConn(client, jumpClient *ssh.Client) *CommandConn {
 
 // Run runs cmd in a new exec channel with stdin as its input and returns its
 // standard output. A command that exits non-zero returns *ssh.ExitError,
-// whose ExitStatus method tells it apart from a failed connection. Canceling
+// whose ExitStatus method tells it apart from a failed connection; the tail
+// of its stderr is appended to that error and never to the output. Canceling
 // ctx closes the channel, preserving any stdout captured before cancellation.
 func (c *CommandConn) Run(ctx context.Context, cmd string, stdin io.Reader) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
@@ -56,14 +58,34 @@ func (c *CommandConn) Run(ctx context.Context, cmd string, stdin io.Reader) ([]b
 		}
 	}()
 
+	var stderr tailWriter
+	sess.Stderr = &stderr
 	out, err := sess.Output(cmd)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return out, ctxErr
 		}
+		if tail := strings.TrimSpace(string(stderr.buf)); tail != "" {
+			return out, fmt.Errorf("%w: %s", err, tail)
+		}
 		return out, err
 	}
 	return out, nil
+}
+
+// commandStderrTail bounds the stderr a failed command reports: enough for a
+// shell's last diagnostics, never a chatty command's whole log.
+const commandStderrTail = 2048
+
+// tailWriter keeps the last commandStderrTail bytes written to it.
+type tailWriter struct{ buf []byte }
+
+func (w *tailWriter) Write(p []byte) (int, error) {
+	w.buf = append(w.buf, p...)
+	if extra := len(w.buf) - commandStderrTail; extra > 0 {
+		w.buf = append(w.buf[:0], w.buf[extra:]...)
+	}
+	return len(p), nil
 }
 
 // Ping reports whether the connection still answers: it sends an OpenSSH

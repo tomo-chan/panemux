@@ -44,6 +44,31 @@ func TestCommandConnRunReportsACommandFailureAsAnExitStatus(t *testing.T) {
 	assert.Equal(t, "partial", string(out))
 }
 
+// A login shell's rc or a bootstrap failure reports only on stderr; a failed
+// command carries its tail so the caller can show why (issue #537).
+func TestCommandConnRunAttachesStderrTailToAFailure(t *testing.T) {
+	long := strings.Repeat("x", commandStderrTail) + "\nbash: node: command not found\n"
+	client, _ := startSessionTestSSHServer(t, func(command string) testSSHResponse {
+		if command == "ok" {
+			return testSSHResponse{stdout: "fine", stderr: "warning only"}
+		}
+		return testSSHResponse{stdout: "partial", stderr: long, status: 127}
+	})
+	conn := newCommandConn(client, nil)
+
+	out, err := conn.Run(context.Background(), "fail", nil)
+	var exit *ssh.ExitError
+	require.ErrorAs(t, err, &exit)
+	assert.Equal(t, 127, exit.ExitStatus())
+	assert.Equal(t, "partial", string(out), "stdout stays the only output")
+	assert.Contains(t, err.Error(), "bash: node: command not found")
+	assert.Less(t, len(err.Error()), commandStderrTail+len(exit.Error())+16, "only the tail is kept")
+
+	out, err = conn.Run(context.Background(), "ok", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "fine", string(out), "stderr never joins a successful result")
+}
+
 func TestCommandConnRunStopsOnAnAlreadyCancelledContext(t *testing.T) {
 	client, transport := startSessionTestSSHServer(t, nil)
 	conn := newCommandConn(client, nil)
