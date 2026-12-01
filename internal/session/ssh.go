@@ -1669,7 +1669,7 @@ func remoteGitContext(runner sshSessionRunner, cwd string) (GitContext, error) {
 		Branch:    strings.TrimSpace(lines[2]),
 		CommonDir: strings.TrimSpace(lines[1]),
 		OriginURL: strings.TrimSpace(lines[3]),
-		Repo:      filepath.Base(root),
+		Repo:      RepoName(strings.TrimSpace(lines[1]), root),
 		Root:      root,
 	}, nil
 }

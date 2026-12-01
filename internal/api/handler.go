@@ -1334,7 +1334,7 @@ func (h *Handler) inspectLocalGitContext(cwd string) (session.GitContext, error)
 		Branch:    string(branchOut),
 		CommonDir: string(commonDirOut),
 		OriginURL: string(originOut),
-		Repo:      filepath.Base(root),
+		Repo:      session.RepoName(string(commonDirOut), root),
 		Root:      root,
 	}, nil
 }

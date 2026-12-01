@@ -1103,6 +1103,26 @@ func TestRemoteGitContext_ReturnsBranchAndRepo(t *testing.T) {
 	assert.Equal(t, cwd, ctx.Root)
 }
 
+func TestRemoteGitContext_WorktreeReportsRepositoryName(t *testing.T) {
+	const cwd = "/tmp/panemux-feature"
+
+	runner := &fakeSSHRunner{
+		outputs: map[string][]byte{
+			fmt.Sprintf(sshGitContextCmdTemplate, shellQuotePath(cwd)): []byte(
+				"/tmp/panemux-feature\n" +
+					"/home/user/panemux/.git\n" +
+					"feature/x\n" +
+					"git@github.com:example/panemux.git\n",
+			),
+		},
+	}
+
+	ctx, err := remoteGitContext(runner, cwd)
+	require.NoError(t, err)
+	assert.Equal(t, "panemux", ctx.Repo)
+	assert.Equal(t, cwd, ctx.Root)
+}
+
 func TestRemoteGitContext_RejectsRelativePath(t *testing.T) {
 	_, err := remoteGitContext(&fakeSSHRunner{}, "panemux")
 	require.Error(t, err)
