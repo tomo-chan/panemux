@@ -179,12 +179,16 @@ Frontend persistence rules live in
     `<sessionId>/subagents/*.jsonl` is evaluated with the same rule and no recency cutoff; no Claude
     `hooks` or `statusLine` setup is required.
 - **Sticky preference & divergence**: if lookup fails or returns nothing (including after agent
-  exit), previously preferred distinct sibling worktrees that remain valid for the pane's current
-  repo stay preferred; otherwise panemux falls back to the pane's directory. A successful lookup
+  exit), previously preferred distinct sibling worktrees (remembered by their roots, so a removed
+  subdirectory does not drop them) that remain valid for the pane's current repo stay preferred;
+  otherwise panemux falls back to the pane's directory. A successful lookup
   replaces the remembered set (if none is a distinct sibling worktree, it clears immediately without
   reusing old entries). Multiple distinct sibling worktrees are deduplicated by repo root and each
   gets an independent GitHub PR lookup ([Pane header](../../ui/workspace.md#multiple-worktrees));
-  VS Code open uses the first.
+  VS Code open uses the first, opening that worktree's root rather than the subdirectory the agent
+  last worked in; with no diverging worktree it opens the root of the pane's own working tree, and
+  the pane's directory only when it is not inside a Git repository. The root is the path Git reports,
+  with symlinks resolved.
 - SCP-style SSH origins (`git@alias:owner/repo.git`) consult `~/.ssh/config` `Host` aliases for both
   browser link hostname and GitHub PR repo host before falling back to the raw host token.
 

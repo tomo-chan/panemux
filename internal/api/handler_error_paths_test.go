@@ -395,11 +395,13 @@ func TestPostWorkspace_ConfigWriteFails_ClosesTheSessionsItHadCreated(t *testing
 // DeleteSession used to unregister and close the session before it saved, so a
 // failed write returned 500 for a pane that was already gone for good. It now
 // saves first: a 500 means nothing happened, and the operator can retry.
+//
+//efficacy:exempt only the fixture literal follows preferredCWDState losing its CWD field.
 func TestDeleteSession_ConfigWriteFails_KeepsTheSessionUsable(t *testing.T) {
 	h := newUnwritableWorkspaceHandler(t)
 	sess := newMockSession("one-main")
 	h.manager.Add(sess)
-	h.preferredCWDBySession["one-main"] = []preferredCWDState{{CWD: "/workspace/user/project"}}
+	h.preferredCWDBySession["one-main"] = []preferredCWDState{{Root: "/workspace/user/project"}}
 
 	rec := doRequest(t, h, http.MethodDelete, "/api/sessions/one-main", "")
 

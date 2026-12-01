@@ -100,7 +100,6 @@ type Handler struct {
 }
 
 type preferredCWDState struct {
-	CWD       string
 	CommonDir string
 	Root      string
 }
@@ -815,12 +814,13 @@ type openVSCodeResponse struct {
 	Cwd string `json:"cwd"`
 }
 
-// PostOpenVSCode opens VSCode pointed at the session's current working directory.
+// PostOpenVSCode opens VSCode at the Git working-tree root of the session's
+// current working directory (the directory itself outside a repository).
 // When an interactive Codex or Claude agent is actively working in a sibling git
-// worktree for the same repository, panemux prefers that worktree instead and
+// worktree for the same repository, panemux opens that worktree's root instead and
 // keeps the last valid sibling worktree pinned until the pane changes repo context.
-// For local sessions it runs: code <cwd>
-// For SSH sessions it runs: code --remote ssh-remote+<connection> <cwd>
+// For local sessions it runs: code <dir>
+// For SSH sessions it runs: code --remote ssh-remote+<connection> <dir>
 func (h *Handler) PostOpenVSCode(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	sess, ok := h.manager.Get(id)
@@ -1187,7 +1187,7 @@ func (h *Handler) resolveActiveGitContexts(sess session.Session, cwd string) ([]
 		}
 		seenRoots[ctx.Root] = true
 		diverged = append(diverged, activeGitContext{CWD: candidate, Ctx: ctx})
-		accepted = append(accepted, preferredCWDState{CWD: candidate, CommonDir: ctx.CommonDir, Root: ctx.Root})
+		accepted = append(accepted, preferredCWDState{CommonDir: ctx.CommonDir, Root: ctx.Root})
 		log.Printf(
 			"%s selected active workdir branch transition %q -> %q",
 			logScope,
@@ -1206,14 +1206,15 @@ func (h *Handler) resolveActiveGitContexts(sess session.Session, cwd string) ([]
 
 // resolveSinglePreferredCWD returns the one working directory most relevant
 // for an action that can only target a single location (e.g. opening an
-// editor): the first sibling worktree path signaled by the active agent, or
-// the pane's own cwd when none diverges.
+// editor): the root of the first sibling worktree signaled by the active
+// agent, else the root of the pane's own working tree, else the pane's cwd
+// when it is not inside a Git repository.
 func (h *Handler) resolveSinglePreferredCWD(sess session.Session, cwd string) string {
 	results, err := h.resolveActiveGitContexts(sess, cwd)
 	if err != nil || len(results) == 0 {
 		return cwd
 	}
-	return results[0].CWD
+	return results[0].Ctx.Root
 }
 
 func (h *Handler) rememberPreferredCWDs(sessionID string, states []preferredCWDState) {
@@ -1234,10 +1235,11 @@ func (h *Handler) recallPreferredCWDs(sessionID string, baseCtx session.GitConte
 
 	var cwds []string
 	for _, state := range states {
-		if state.CommonDir != baseCtx.CommonDir || state.Root == baseCtx.Root || state.CWD == "" {
+		if state.CommonDir != baseCtx.CommonDir || state.Root == baseCtx.Root || state.Root == "" {
 			continue
 		}
-		cwds = append(cwds, state.CWD)
+		// The root, not the agent's last directory: that subdirectory may be gone.
+		cwds = append(cwds, state.Root)
 	}
 	if len(cwds) == 0 {
 		delete(h.preferredCWDBySession, sessionID)
