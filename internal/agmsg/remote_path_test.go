@@ -1,6 +1,7 @@
 package agmsg
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -147,4 +148,6 @@ func TestRemoteInstallerFailureKeepsExitAndOutputTail(t *testing.T) {
 	require.ErrorContains(t, err, "install.sh: cannot write ~/.agents")
 	require.NotContains(t, err.Error(), "progress line 0\n", "only the output tail is kept")
 	require.Less(t, len(err.Error()), installerOutputTail+200)
+	exact := bytes.Repeat([]byte("a"), installerOutputTail)
+	require.Equal(t, string(exact), outputTail(exact), "output at the exact tail limit is not truncated")
 }
