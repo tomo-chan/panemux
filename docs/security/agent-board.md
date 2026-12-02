@@ -56,7 +56,11 @@ Remote agmsg calls must satisfy all of:
 - Export compile-time literal `AGMSG_SELF_NAME=off` (never from `os.Getenv`), unset `BASH_ENV` and
   `ENV`, and clear pinned built-in driver pane markers and Codex's thread identity
   ([agmsg contract](../backend/agent-board/agmsg.md#agmsg-compatibility-contract)) before running agmsg scripts or installers,
-  preserving `HOME`/`PATH`/storage and never modifying agent-owned marks.
+  preserving `HOME`/`PATH`/storage and never modifying agent-owned marks. When a required command
+  (`bash`, `sqlite3`, `tar`, `mktemp`, `node`) is absent from the non-login exec `PATH`, scripts
+  invoke `"${SHELL:-/bin/sh}" -lc` with `/dev/null` on stdin to read the user's login profile `PATH`
+  (matching task launch's login-shell lookup); only the marked value is appended as data and never
+  evaluated. Status probes ignore stdout preceding their fixed marker line.
 - Leave SQL escaping solely to agmsg; expand `~/` in `~/.agents/skills/agmsg` before shell quoting.
 
 **Dashboard UI**: Every agent-reported status field is untrusted text and must render as React text

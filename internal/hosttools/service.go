@@ -207,9 +207,12 @@ func (s *Service) installWhen(
 	defer s.invalidate(id, h)
 	return install(ctx, h) //nolint:wrapcheck // preserve adapter errors
 }
+
+const localHostLabel = "the panemux host"
+
 func hostName(name string) string {
 	if name == "" {
-		return "the panemux host"
+		return localHostLabel
 	}
 	return name
 }

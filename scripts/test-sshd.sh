@@ -7,12 +7,12 @@ set -euo pipefail
 image=panemux-test-sshd
 context=internal/agmsg/testdata/sshd
 container=
-tmp=$(mktemp -d)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/panemux-test-sshd.XXXXXX") || exit 1
 cleanup() {
   if [ -n "$container" ]; then
     docker rm -f "$container" >/dev/null 2>&1 || true
   fi
-  rm -rf "$tmp"
+  rm -r -- "$tmp"
 }
 trap cleanup EXIT
 

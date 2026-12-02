@@ -21,8 +21,8 @@ import (
 // login profile adds to PATH, as with Homebrew, nvm or ~/.local/bin (issue #537).
 type sshdExecConn struct {
 	hostexec.Conn
-	env    []string
 	banner string // what an rc file prints on stdout before the command runs
+	env    []string
 }
 
 type exitStatusError struct{ err *exec.ExitError }
@@ -31,7 +31,7 @@ func (e exitStatusError) Error() string   { return e.err.Error() }
 func (e exitStatusError) ExitStatus() int { return e.err.ExitCode() }
 
 func (c sshdExecConn) Run(ctx context.Context, command string, stdin io.Reader) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", c.banner+command)
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", c.banner+command) //nolint:gosec // test SSH exec boundary
 	cmd.Env = c.env
 	cmd.Stdin = stdin
 	out, err := cmd.Output()
@@ -59,7 +59,8 @@ func loginOnlyHost(t *testing.T) (home string, env []string) {
 		require.NoError(t, os.Symlink(path, filepath.Join(base, tool)))
 	}
 	for _, tool := range []string{"node", "sqlite3"} {
-		require.NoError(t, os.WriteFile(filepath.Join(login, tool), []byte("#!/bin/sh\nexit 0\n"), 0o700)) //nolint:gosec // test executable
+		//nolint:gosec // test executable
+		require.NoError(t, os.WriteFile(filepath.Join(login, tool), []byte("#!/bin/sh\nexit 0\n"), 0o700))
 	}
 	profile := "PATH=\"$PATH:" + login + "\"; export PATH\n"
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o600))

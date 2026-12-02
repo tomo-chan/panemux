@@ -2,7 +2,7 @@
 override SHELL := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/scripts/runtime-shell.sh
 
 .PHONY: all build build-frontend build-backend dev clean run install-deps install-deps-ci install-hooks test-install-hooks test-pre-push test-tmpdir-guard test-golangci-lint-cache test-require-pty \
-        test-node-toolchain test-go-toolchain test test-go test-go-fixture-agent test-frontend test-e2e test-agmsg-contract test-hooks test-efficacy efficacy \
+        test-node-toolchain test-go-toolchain test test-go test-go-fixture-agent test-frontend test-e2e test-agmsg-contract test-sshd test-hooks test-efficacy efficacy \
         test-scenarios-check check-scenarios check-docs-links test-docs-links check-docs-okf test-docs-okf screenshots test-screenshots-check \
         coverage-blocks test-coverage-blocks \
         mutation test-mutation bench \
@@ -358,6 +358,9 @@ test-hooks:
 #
 #   make test-agmsg-contract AGMSG_PATH=~/.agents/skills/agmsg
 AGMSG_PATH ?=
+test-sshd:
+	bash scripts/test-sshd.sh
+
 test-agmsg-contract:
 	PANEMUX_AGMSG_PATH="$(AGMSG_PATH)" go test ./internal/agmsg/ -run 'TestAgmsgContract' -v -count=1
 

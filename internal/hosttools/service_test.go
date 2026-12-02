@@ -44,9 +44,9 @@ func TestServiceLogsAManualInstallFailure(t *testing.T) {
 		})
 		_, err := s.Install(context.Background(), AgmsgTool, name)
 		require.ErrorContains(t, err, "exit status 7")
-		label := string(name)
-		if name == host.Local {
-			label = "the panemux host"
+		label := localHostLabel
+		if name != host.Local {
+			label = "build-box"
 		}
 		require.Equal(t, []string{"agmsg: install on " + label +
 			" failed: agmsg installer: exit status 7\ninstall.sh: denied"}, logs)
@@ -222,7 +222,7 @@ func TestServiceCodexAutomaticUpdateAndManualReset(t *testing.T) {
 					}
 					label := string(name)
 					if name == host.Local {
-						label = "the panemux host"
+						label = localHostLabel
 					}
 					require.Contains(t, logs.String(), "on "+label)
 					require.Equal(t, []host.Host{name}, tool.installed)

@@ -138,3 +138,6 @@ Tests must protect these observable contracts rather than internal structure:
 
 Real external scripts are verified separately by the
 [agmsg compatibility contract](../backend/agent-board/agmsg.md#agmsg-compatibility-contract).
+Remote OpenSSH exec-channel behavior (non-login `PATH`, rc banners, and stderr propagation) is
+verified against a real `sshd` container via `make test-sshd` (`scripts/test-sshd.sh` and
+`internal/agmsg/testdata/sshd/`); the Go tests skip when `PANEMUX_SSHD_ADDR` is unset.
