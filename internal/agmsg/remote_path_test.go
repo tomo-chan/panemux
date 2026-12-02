@@ -64,7 +64,7 @@ func loginOnlyHost(t *testing.T) (home string, env []string) {
 		//nolint:gosec // test executable
 		require.NoError(t, os.WriteFile(filepath.Join(login, tool), []byte("#!/bin/sh\nexit 0\n"), 0o700))
 	}
-	profile := "PATH=\"$PATH:" + login + "\"; export PATH\n"
+	profile := "PATH=\"${PATH:+$PATH:}" + login + "\"; export PATH\n"
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".profile"), []byte(profile), 0o600))
 	return home, []string{"HOME=" + home, "PATH=" + base, "SHELL=/bin/sh"}
 }

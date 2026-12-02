@@ -50,6 +50,7 @@ const loginShellPath = `for panemux_cmd in bash sqlite3 tar mktemp node; do
     done
     printf '%s' "$panemux_last"
   }) || true
+  case $panemux_path in :*) panemux_path=${panemux_path#:} ;; esac
   case $panemux_path in ?*) PATH="${PATH:+$PATH:}$panemux_path"; export PATH ;; esac
   break
 done
