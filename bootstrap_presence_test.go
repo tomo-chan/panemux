@@ -140,7 +140,7 @@ func TestBoardPresencePauseIsSilentAndRetryable(t *testing.T) {
 		BeginCall: func() (func(), error) { return gate.Begin(hosttools.AgmsgTool, host.Local) },
 		Runner: hostRunnerFunc(func(context.Context, string, ...string) ([]byte, error) {
 			calls++
-			return []byte("yes"), nil
+			return []byte(testAgmsgProbePrefix + "yes"), nil
 		}),
 	})
 	manager := session.NewManager()

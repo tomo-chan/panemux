@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"panemux/internal/host"
 	"panemux/internal/hosttools"
@@ -15,8 +16,11 @@ const updateFlag = "--update"
 
 const TestedAgmsgCommit = "7d5bee1e5e7c17935f58aa2712e845d880d7158b"
 
-// The marker matches v1.2.0 install.sh's own alternate-install discovery.
-const toolProbe = `for d in "$HOME"/.agents/skills/*/; do
+// The .agmsg marker matches v1.2.0 install.sh's own alternate-install
+// discovery. The answer follows probeMarker, so what a remote rc file prints
+// on stdout before the probe runs cannot be read as the answer.
+const toolProbe = `printf '\n` + probeMarker + `\n'
+for d in "$HOME"/.agents/skills/*/; do
   if [ -f "${d}.agmsg" ] && [ "${d%/}" != "$HOME/.agents/skills/agmsg" ]; then
     printf 'alternate\n'; exit 0
   fi
@@ -28,7 +32,9 @@ else
   cat "$HOME/.agents/skills/agmsg/VERSION" 2>/dev/null || true
 fi`
 
-const targetPrerequisites = `missing=0
+const probeMarker = "::panemux-agmsg-probe"
+
+const targetPrerequisites = loginShellPath + `missing=0
 for cmd in bash sqlite3 tar mktemp node; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     printf 'Missing %s; install it on this host.\n' "$cmd"
@@ -80,7 +86,11 @@ func (t *Tool) Check(ctx context.Context, h host.Host) hosttools.State {
 	if err != nil {
 		return hosttools.State{Status: hosttools.Unknown, Error: err.Error()}
 	}
-	lines := strings.SplitN(strings.TrimSpace(string(out)), "\n", 2)
+	answer, found := extractProbePayload(out, probeMarker)
+	if !found {
+		return hosttools.State{Status: hosttools.Unknown, Error: "Unrecognized agmsg probe response."}
+	}
+	lines := strings.SplitN(strings.TrimSpace(answer), "\n", 2)
 	switch lines[0] {
 	case "alternate":
 		return hosttools.State{Status: hosttools.Invalid,
@@ -109,7 +119,10 @@ func (t *Tool) Prerequisites(h host.Host) []hosttools.Prerequisite {
 		{Name: "target host", Check: func(ctx context.Context) error {
 			out, err := t.opts.Input.RunInput(ctx, h, targetPrerequisites, nil)
 			if err != nil {
-				return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+				if tail := outputTail(out); tail != "" {
+					return fmt.Errorf("%w: %s", err, tail)
+				}
+				return err //nolint:wrapcheck // preserve hostexec error when output is empty
 			}
 			return nil
 		}},
@@ -150,9 +163,42 @@ func (t *Tool) install(ctx context.Context, h host.Host, updateOnly bool) (hostt
 	}
 	out, err := t.opts.Input.RunInput(ctx, h, installerScript, bytes.NewReader(archive), mode)
 	if err != nil {
-		return state, fmt.Errorf("agmsg installer: %w\n%s", err, strings.TrimSpace(string(out)))
+		if tail := outputTail(out); tail != "" {
+			return state, fmt.Errorf("agmsg installer: %w\n%s", err, tail)
+		}
+		return state, fmt.Errorf("agmsg installer: %w", err)
 	}
 	return t.Check(ctx, h), nil
+}
+
+// extractProbePayload returns the text after the last marker line, ignoring any
+// stdout an rc file printed before the probe ran. CRLF is normalized first.
+func extractProbePayload(out []byte, marker string) (string, bool) {
+	normalized := strings.ReplaceAll(string(out), "\r\n", "\n")
+	delim := "\n" + marker + "\n"
+	if idx := strings.LastIndex(normalized, delim); idx >= 0 {
+		return normalized[idx+len(delim):], true
+	}
+	if strings.HasPrefix(normalized, marker+"\n") {
+		return normalized[len(marker)+1:], true
+	}
+	return "", false
+}
+
+// installerOutputTail bounds the installer output a failure reports: the last
+// lines name the failing step, and the whole log would flood the host menu.
+const installerOutputTail = 2048
+
+func outputTail(out []byte) string {
+	out = bytes.TrimSpace(out)
+	if len(out) > installerOutputTail {
+		tail := out[len(out)-installerOutputTail:]
+		for len(tail) > 0 && !utf8.RuneStart(tail[0]) {
+			tail = tail[1:]
+		}
+		out = append([]byte("..."), tail...)
+	}
+	return string(out)
 }
 
 func toolReleaseStatus(got, want agmsgRelease) hosttools.Status {

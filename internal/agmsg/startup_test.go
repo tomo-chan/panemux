@@ -16,8 +16,9 @@ import (
 	"panemux/internal/hostexec"
 )
 
-// The connection runs the real SSH command construction through a login shell,
-// without a network, a real terminal, or an upstream store.
+// The connection runs the real SSH command construction the way sshd runs an
+// exec request: the account's shell with -c, not as a login shell, returning
+// only stdout. No network, real terminal, or upstream store is involved.
 type agmsgLoginConn struct {
 	hostexec.Conn
 	shell string
@@ -26,10 +27,10 @@ type agmsgLoginConn struct {
 
 func (c agmsgLoginConn) Run(ctx context.Context, command string, stdin io.Reader) ([]byte, error) {
 	//nolint:gosec // shell resolved with LookPath, production command under test
-	cmd := exec.CommandContext(ctx, c.shell, "-l", "-c", observeLoginEnvironment+command)
+	cmd := exec.CommandContext(ctx, c.shell, "-c", observeLoginEnvironment+command)
 	cmd.Env = append(os.Environ(), "HOME="+c.home, "ZDOTDIR="+c.home)
 	cmd.Stdin = stdin
-	return cmd.CombinedOutput()
+	return cmd.Output()
 }
 
 func (agmsgLoginConn) Close() error { return nil }

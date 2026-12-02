@@ -37,8 +37,12 @@ files:
   own-send ledger remain mandatory ([Sender validation](relay.md#addresses-forwarding-and-sender-validation)).
 - **Discovery and fixed path**: detected at `~/.agents/skills/agmsg/scripts/api.sh` (expanded
   against local or remote user home; public path override removed; `npx`/`npm` bootstrap never
-  used). Remote commands run in non-login, non-interactive shells, so `bash`, `node`, and `sqlite3`
-  must be on that shell's `PATH`. Relay caches confirmed absence until a managed installer attempt;
+  used). Remote SSH exec channels start a non-login, non-interactive shell whose `PATH` often omits
+  per-user toolchains (`node`, `sqlite3`, etc.), so prerequisite checks, installer runs, and remote
+  relay calls append the user's login-shell `PATH` (`"${SHELL:-/bin/sh}" -lc` with a marker line,
+  only when one of `bash`, `sqlite3`, `tar`, `mktemp`, or `node` is missing from the current `PATH`).
+  Status probes emit a fixed marker line before the answer so remote rc output on stdout cannot be
+  misread as the probe result. Relay caches confirmed absence until a managed installer attempt;
   bootstrap retries presence on eligible ticks until confirmed for the pane session.
 - **Version coverage**: `agmsg.TestedAgmsgVersion` and `agmsg.TestedAgmsgCommit` pin the tested
   pair. Startup normalizes only whitespace and a leading `v` and warns on any mismatch (including a
@@ -107,7 +111,9 @@ guarded by the shared browser request guard; no request selects source or argume
   while failures keep stderr; verified cache works offline), streams `git archive --format=tar` over
   the shared stdin execution port, extracts in a new `mktemp` dir, runs `bash ./install.sh` or
   `bash ./install.sh --update` with stdin closed, and removes only that temp dir (target needs no
-  Git/GitHub access; `--recover` is never auto-invoked; overlapping/failing writes return `502`).
+  Git/GitHub access; `--recover` is never auto-invoked; overlapping/failing writes return `502`,
+  retaining exit status, bounded stderr/output tails, and a server-side failure log entry with the
+  host name).
 - Installer runs as the target user and can write outside `~/.agents/skills` (Claude commands,
   other agents' skills, Codex sandbox settings); panemux cannot stop running agent scripts during
   replacement, so UI displays consent and asks agents to restart afterward.

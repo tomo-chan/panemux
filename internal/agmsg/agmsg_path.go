@@ -17,7 +17,7 @@ import (
 // implementations print it literally instead of suppressing the trailing
 // newline, which would otherwise corrupt the probed path in a way that's
 // confusing to diagnose (a path literally starting with "-n ").
-const remoteHomeProbeCmd = `printf '%s' "$HOME"`
+const remoteHomeProbeCmd = `printf '\n` + probeMarker + `\n%s' "$HOME"`
 
 // ResolveRemoteAgmsgPath expands a leading ~/ in path against the remote
 // host's own $HOME, reached through executor. A path that doesn't start
@@ -35,7 +35,11 @@ func ResolveRemoteAgmsgPath(ctx context.Context, executor host.Runner, path stri
 	if err != nil {
 		return "", fmt.Errorf("agmsg: resolving remote $HOME: %w", err)
 	}
-	home := strings.TrimSpace(string(out))
+	payload, ok := extractProbePayload(out, probeMarker)
+	if !ok {
+		return "", errors.New("agmsg: unrecognized remote $HOME probe response")
+	}
+	home := strings.TrimSpace(payload)
 	if home == "" {
 		return "", errors.New("agmsg: remote $HOME is empty")
 	}

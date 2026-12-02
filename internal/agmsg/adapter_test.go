@@ -37,13 +37,13 @@ func (r *participationRunner) Run(_ context.Context, _ string, args ...string) (
 		if r.failHome {
 			return nil, errors.New("offline")
 		}
-		return []byte("/remote/home/demo"), nil
+		return []byte(probeMarker + "\n/remote/home/demo"), nil
 	}
 	r.probes++
 	if r.present {
-		return []byte("yes"), nil
+		return []byte(probeMarker + "\nyes"), nil
 	}
-	return []byte("no"), nil
+	return []byte(probeMarker + "\nno"), nil
 }
 func TestParticipationRetriesDiscoveryAndPresenceIndependentlyOfRelay(t *testing.T) {
 	ctx := context.Background()

@@ -9,10 +9,11 @@ import (
 	"time"
 )
 
+//efficacy:exempt pause fixture updated to emit probeMarker after missing-marker errors were enforced
 func TestClientPauseRefusesEveryOperationAndInvalidatesAbsence(t *testing.T) {
 	gate := &hosttools.CallGate{}
 	revision := uint64(0)
-	runner := &fakeVersionExecutor{out: []byte("no")}
+	runner := &fakeVersionExecutor{out: []byte(probeMarker + "\nno")}
 	c := NewClient(ClientConfig{HostID: "local", Path: "/tmp/sample-agmsg", Runner: runner,
 		BeginCall: func() (func(), error) { return gate.Begin(hosttools.AgmsgTool, host.Local) },
 		Revision:  func() uint64 { return revision },

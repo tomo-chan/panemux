@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const testProbePrefix = "::panemux-agmsg-probe\n"
+
 type hostRunnerFunc func(context.Context, string, ...string) ([]byte, error)
 
 func (f hostRunnerFunc) Run(ctx context.Context, script string, args ...string) ([]byte, error) {
@@ -70,14 +72,14 @@ func TestHostAgmsgClientRetriesProbesAndSends(t *testing.T) {
 				}
 				switch stage {
 				case "home":
-					return []byte("/remote/home/demo"), nil
+					return []byte(testProbePrefix + "/remote/home/demo"), nil
 				case "presence":
 					if failure == "absent" {
-						return []byte("no"), nil
+						return []byte(testProbePrefix + "no"), nil
 					}
-					return []byte("yes"), nil
+					return []byte(testProbePrefix + "yes"), nil
 				default:
-					return []byte(agmsg.TestedAgmsgVersion), nil
+					return []byte(testProbePrefix + agmsg.TestedAgmsgVersion), nil
 				}
 			})
 			c := agmsg.NewClient(agmsg.ClientConfig{HostID: "ssh:dev", Path: "~/agmsg", Runner: runner})
@@ -116,10 +118,10 @@ func TestHostAgmsgOperationErrors(t *testing.T) {
 					return nil, sentinel
 				}
 				if strings.Contains(joined, "board-agmsg-presence") {
-					return []byte("yes"), nil
+					return []byte(testProbePrefix + "yes"), nil
 				}
 				if strings.Contains(joined, "board-agmsg-version") {
-					return []byte(agmsg.TestedAgmsgVersion), nil
+					return []byte(testProbePrefix + agmsg.TestedAgmsgVersion), nil
 				}
 				return nil, sentinel
 			})
@@ -148,10 +150,10 @@ func TestHostAgmsgVersionWarningOnce(t *testing.T) {
 				joined := strings.Join(args, " ")
 				switch {
 				case strings.Contains(joined, "board-agmsg-presence"):
-					return []byte("yes"), nil
+					return []byte(testProbePrefix + "yes"), nil
 				case strings.Contains(joined, "board-agmsg-version"):
 					probes++
-					return []byte(version), nil
+					return []byte(testProbePrefix + version), nil
 				default:
 					return nil, nil
 				}
@@ -187,7 +189,7 @@ func TestPollDoesNotWaitForSendInitialization(t *testing.T) {
 		if strings.Contains(strings.Join(args, " "), "board-agmsg-presence") {
 			close(started)
 			<-release
-			return []byte("yes"), nil
+			return []byte(testProbePrefix + "yes"), nil
 		}
 		return nil, nil
 	})
@@ -226,9 +228,9 @@ func TestConcurrentHostDiscoveryPublishesOneVersionWarning(t *testing.T) {
 		if strings.Contains(strings.Join(args, " "), "board-agmsg-presence") {
 			entered <- struct{}{}
 			<-release
-			return []byte("yes"), nil
+			return []byte(testProbePrefix + "yes"), nil
 		}
-		return []byte("0.0.1"), nil
+		return []byte(testProbePrefix + "0.0.1"), nil
 	})
 	c := agmsg.NewClient(agmsg.ClientConfig{HostID: "ssh:dev", Path: "/opt/agmsg", Runner: runner})
 	done := make(chan error, 2)

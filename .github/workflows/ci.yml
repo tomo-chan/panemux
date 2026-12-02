@@ -7,6 +7,7 @@ on:
     paths:
       - '.claude/**'
       - '**/*.go'
+      - 'internal/agmsg/testdata/sshd/**'
       - 'go.mod'
       - 'go.sum'
       - 'frontend/**'
@@ -28,6 +29,7 @@ on:
     paths:
       - '.claude/**'
       - '**/*.go'
+      - 'internal/agmsg/testdata/sshd/**'
       - 'go.mod'
       - 'go.sum'
       - 'frontend/**'
@@ -57,6 +59,21 @@ permissions:
   contents: read
 
 jobs:
+  sshd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+
+      - name: Test against OpenSSH
+        run: make test-sshd
+
   ci:
     runs-on: ubuntu-24.04
     steps:

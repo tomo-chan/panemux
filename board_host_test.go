@@ -25,6 +25,8 @@ type boardCommandConn struct {
 	calls int
 }
 
+const testAgmsgProbePrefix = "::panemux-agmsg-probe\n"
+
 func (c *boardCommandConn) Run(_ context.Context, cmd string, in io.Reader) ([]byte, error) {
 	script, _ := io.ReadAll(in)
 	c.mu.Lock()
@@ -34,11 +36,11 @@ func (c *boardCommandConn) Run(_ context.Context, cmd string, in io.Reader) ([]b
 	case strings.Contains(cmd, "board-send"):
 		return nil, nil
 	case strings.Contains(cmd, "board-agmsg-presence"):
-		return []byte("yes"), nil
+		return []byte(testAgmsgProbePrefix + "yes"), nil
 	case strings.Contains(cmd, "board-agmsg-version"):
-		return []byte("1.2.0"), nil
+		return []byte(testAgmsgProbePrefix + "1.2.0"), nil
 	case strings.Contains(cmd, "$HOME"):
-		return []byte("/remote/home/demo"), nil
+		return []byte(testAgmsgProbePrefix + "/remote/home/demo"), nil
 	case strings.Contains(cmd, "--limit"):
 		c.reads++
 		return []byte("[]"), nil
@@ -148,6 +150,7 @@ func (f hostRunnerFunc) Run(ctx context.Context, script string, args ...string) 
 }
 
 func TestBootstrapRecoversAfterPathResolutionFailure(t *testing.T) {
+	logs := captureBootstrapLog(t)
 	sess := &fakeAgentSession{id: "pane-a", detectType: "codex", detectOK: true}
 	manager := session.NewManager()
 	manager.Add(sess)
@@ -162,7 +165,9 @@ func TestBootstrapRecoversAfterPathResolutionFailure(t *testing.T) {
 			return "/remote/home/demo/agmsg", nil
 		},
 		RunnerForHost: func(string) host.Runner {
-			return hostRunnerFunc(func(context.Context, string, ...string) ([]byte, error) { return []byte("yes"), nil })
+			return hostRunnerFunc(func(context.Context, string, ...string) ([]byte, error) {
+				return []byte(testAgmsgProbePrefix + "yes"), nil
+			})
 		},
 	})
 	watcher.pollOnce(context.Background())
@@ -171,6 +176,7 @@ func TestBootstrapRecoversAfterPathResolutionFailure(t *testing.T) {
 	watcher.pollOnce(context.Background())
 	require.Empty(t, sess.writes)
 	require.Equal(t, 2, attempts)
+	require.NotContains(t, logs.String(), "agmsg not found")
 }
 
 func TestHostPathResolutionUsesLocalRunner(t *testing.T) {

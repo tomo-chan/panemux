@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -32,9 +34,11 @@ func newCommandConn(client, jumpClient *ssh.Client) *CommandConn {
 }
 
 // Run runs cmd in a new exec channel with stdin as its input and returns its
-// standard output. A command that exits non-zero returns *ssh.ExitError,
-// whose ExitStatus method tells it apart from a failed connection. Canceling
-// ctx closes the channel, preserving any stdout captured before cancellation.
+// standard output. A command that exits non-zero returns an error wrapping
+// *ssh.ExitError, whose ExitStatus method tells it apart from a failed
+// connection; the tail of its stderr is appended to that error and never to
+// the output. Canceling ctx closes the channel, preserving any stdout captured
+// before cancellation.
 func (c *CommandConn) Run(ctx context.Context, cmd string, stdin io.Reader) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -56,14 +60,48 @@ func (c *CommandConn) Run(ctx context.Context, cmd string, stdin io.Reader) ([]b
 		}
 	}()
 
+	var stderr tailWriter
+	sess.Stderr = &stderr
 	out, err := sess.Output(cmd)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return out, ctxErr
 		}
+		if tail := stderr.String(); tail != "" {
+			return out, fmt.Errorf("%w: %s", err, tail)
+		}
 		return out, err
 	}
 	return out, nil
+}
+
+// commandStderrTail bounds the stderr a failed command reports: enough for a
+// shell's last diagnostics, never a chatty command's whole log.
+const commandStderrTail = 2048
+
+// tailWriter keeps the last commandStderrTail bytes written to it.
+type tailWriter struct{ buf []byte }
+
+func (w *tailWriter) Write(p []byte) (int, error) {
+	//mutation:exempt[CONDITIONALS_BOUNDARY] EQUIVALENT: exact-tail writes produce the same buffer via either branch
+	if len(p) >= commandStderrTail {
+		w.buf = append(w.buf[:0], p[len(p)-commandStderrTail:]...)
+		return len(p), nil
+	}
+	w.buf = append(w.buf, p...)
+	//mutation:exempt[CONDITIONALS_BOUNDARY] EQUIVALENT: extra == 0 copies buf[0:] onto buf[:0], a no-op
+	if extra := len(w.buf) - commandStderrTail; extra > 0 {
+		w.buf = append(w.buf[:0], w.buf[extra:]...)
+	}
+	return len(p), nil
+}
+
+func (w *tailWriter) String() string {
+	b := w.buf
+	for len(b) > 0 && !utf8.RuneStart(b[0]) {
+		b = b[1:]
+	}
+	return strings.TrimSpace(string(b))
 }
 
 // Ping reports whether the connection still answers: it sends an OpenSSH

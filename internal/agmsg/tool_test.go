@@ -15,6 +15,7 @@ import (
 )
 
 type toolExecution struct {
+	raw    *string // the whole probe output, marker included, when set
 	probe  string
 	err    error
 	script string
@@ -23,7 +24,10 @@ type toolExecution struct {
 }
 
 func (e *toolExecution) Run(context.Context, host.Host, string, ...string) ([]byte, error) {
-	return []byte(e.probe), e.err
+	if e.raw != nil {
+		return []byte(*e.raw), e.err
+	}
+	return []byte(probeMarker + "\n" + e.probe), e.err
 }
 func (e *toolExecution) RunInput(
 	_ context.Context, _ host.Host, script string, in io.Reader, args ...string,
@@ -83,6 +87,21 @@ func TestAgmsgToolPreservesFailureOutputAndSourceFailure(t *testing.T) {
 	_, err := tool.Install(context.Background(), host.Local)
 	require.ErrorContains(t, err, "source unavailable")
 	require.Zero(t, e.inputs)
+}
+
+func TestAgmsgCheckRequiresTheProbeMarker(t *testing.T) {
+	e := &toolExecution{}
+	tool := NewTool(ToolOptions{Execution: e, Input: e})
+	for out, want := range map[string]hosttools.Status{
+		"missing\n": hosttools.Unknown,
+		"Welcome\n" + probeMarker + "\nmissing\n":                                        hosttools.Missing,
+		"installed\n9.9.9\n" + probeMarker + "\nmissing":                                 hosttools.Missing,
+		"Welcome\r\n" + probeMarker + "\r\ninstalled\r\nv" + TestedAgmsgVersion + "\r\n": hosttools.Installed,
+		probeMarker + "\ninstalled\n1.0.0\n" + probeMarker + "\nmissing\n":               hosttools.Missing,
+	} {
+		e.raw = &out
+		require.Equal(t, want, tool.Check(context.Background(), host.Local).Status, out)
+	}
 }
 
 func TestPinnedWarningIncludesNewerPatch(t *testing.T) {

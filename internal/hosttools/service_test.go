@@ -16,6 +16,7 @@ import (
 type fakeTool struct {
 	fail               error
 	state              *State
+	installState       *State
 	checked, installed []host.Host
 }
 
@@ -28,7 +29,50 @@ func (f *fakeTool) Check(_ context.Context, h host.Host) State {
 }
 func (f *fakeTool) Install(_ context.Context, h host.Host) (State, error) {
 	f.installed = append(f.installed, h)
+	if f.installState != nil {
+		return *f.installState, f.fail
+	}
 	return State{Status: Installed}, f.fail
+}
+
+// A manual Install or Update that fails leaves its reason in the server log,
+// not only in the host menu that asked (issue #537).
+func TestServiceLogsAManualInstallFailure(t *testing.T) {
+	for _, name := range []host.Host{host.Local, "build-box"} {
+		var logs []string
+		tool := &fakeTool{fail: errors.New("agmsg installer: exit status 7\ninstall.sh: denied")}
+		s := New(Options{
+			Hosts: func() []string { return []string{"build-box"} },
+			Tools: map[ID]Tool{AgmsgTool: tool},
+			Logf:  func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) },
+		})
+		_, err := s.Install(context.Background(), AgmsgTool, name)
+		require.ErrorContains(t, err, "exit status 7")
+		label := localHostLabel
+		if name != host.Local {
+			label = "build-box"
+		}
+		require.Equal(t, []string{"agmsg: install on " + label +
+			` failed: "agmsg installer: exit status 7\ninstall.sh: denied"`}, logs)
+		tool.fail = nil
+		for _, status := range []Status{Unknown, Invalid} {
+			tool.installState = &State{Status: status, Error: "probe failed\nforged line"}
+			logs = nil
+			_, err = s.Install(context.Background(), AgmsgTool, name)
+			require.NoError(t, err)
+			require.Equal(t, []string{"agmsg: post-install check on " + label +
+				` returned ` + string(status) + `: "probe failed\nforged line"`}, logs)
+		}
+		tool.installState = nil
+		logs = nil
+		_, err = s.Install(context.Background(), AgmsgTool, name)
+		require.NoError(t, err)
+		require.Empty(t, logs, "a success logs nothing")
+		_, err = s.Install(context.Background(), AgmsgTool, "unknown")
+		require.ErrorIs(t, err, ErrUnknownHost)
+		require.Empty(t, logs, "a request for an unknown host is the caller's error")
+		s.Close()
+	}
 }
 
 func TestServiceRoutesToolsAndValidatesHosts(t *testing.T) {
@@ -191,7 +235,7 @@ func TestServiceCodexAutomaticUpdateAndManualReset(t *testing.T) {
 					}
 					label := string(name)
 					if name == host.Local {
-						label = "the panemux host"
+						label = localHostLabel
 					}
 					require.Contains(t, logs.String(), "on "+label)
 					require.Equal(t, []host.Host{name}, tool.installed)

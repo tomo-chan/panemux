@@ -2,6 +2,7 @@ package agmsg
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"panemux/internal/host"
 	"strings"
@@ -15,7 +16,7 @@ import (
 // same convention remoteHomeProbeCmd's caller uses, so a real
 // transport/exec failure (a non-nil error from Runner.Run) is never
 // confused with "the file doesn't exist".
-const remoteAgmsgPresenceProbeScript = `test -f "$1" && printf 'yes' || printf 'no'`
+const remoteAgmsgPresenceProbeScript = `printf '\n` + probeMarker + `\n'; test -f "$1" && printf 'yes' || printf 'no'`
 const remoteAgmsgPresenceProbeScriptName = "board-agmsg-presence"
 
 // RemoteAgmsgPresent reports whether scripts/api.sh exists under agmsgPath
@@ -30,5 +31,9 @@ func RemoteAgmsgPresent(ctx context.Context, executor host.Runner, agmsgPath str
 	if err != nil {
 		return false, fmt.Errorf("agmsg: checking remote scripts/api.sh presence: %w", err)
 	}
-	return strings.TrimSpace(string(out)) == "yes", nil
+	payload, ok := extractProbePayload(out, probeMarker)
+	if !ok {
+		return false, errors.New("agmsg: unrecognized remote presence probe response")
+	}
+	return strings.TrimSpace(payload) == "yes", nil
 }
