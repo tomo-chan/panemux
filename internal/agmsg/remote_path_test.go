@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -150,4 +151,98 @@ func TestRemoteInstallerFailureKeepsExitAndOutputTail(t *testing.T) {
 	require.Less(t, len(err.Error()), installerOutputTail+200)
 	exact := bytes.Repeat([]byte("a"), installerOutputTail)
 	require.Equal(t, string(exact), outputTail(exact), "output at the exact tail limit is not truncated")
+
+	multi := bytes.Repeat([]byte("あ"), installerOutputTail)
+	trimmed := outputTail(multi)
+	require.True(t, strings.HasPrefix(trimmed, "..."))
+	require.Equal(t, strings.ToValidUTF8(trimmed, ""), trimmed, "trimmed output stays valid UTF-8")
+}
+
+func TestRemoteUpdateAndRelayProbesUnderRcBannerAndLoginPath(t *testing.T) {
+	home, env := loginOnlyHost(t)
+	pool := sshdPool(t, sshdExecConn{env: env, banner: "printf 'rc banner\\n'; "})
+	archive := installerFixture(t, loginNodeInstaller)
+	tool := NewTool(ToolOptions{Execution: pool, Input: pool,
+		Archive: func(context.Context) ([]byte, error) { return archive, nil }})
+
+	state, err := tool.Install(context.Background(), "remote")
+	require.NoError(t, err)
+	require.Equal(t, hosttools.Installed, state.Status)
+
+	versionFile := filepath.Join(home, ".agents", "skills", "agmsg", "VERSION")
+	require.NoError(t, os.WriteFile(versionFile, []byte("1.0.0\n"), 0o600))
+	require.Equal(t, hosttools.Outdated, tool.Check(context.Background(), "remote").Status)
+
+	state, err = tool.Update(context.Background(), "remote")
+	require.NoError(t, err)
+	require.Equal(t, hosttools.Installed, state.Status)
+	require.Equal(t, TestedAgmsgVersion, state.Version)
+
+	bound := host.Bind(pool, "remote")
+	resolved, err := ResolveRemoteAgmsgPath(context.Background(), bound, "~/.agents/skills/agmsg")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(home, ".agents", "skills", "agmsg"), resolved)
+	present, err := RemoteAgmsgPresent(context.Background(), bound, resolved)
+	require.NoError(t, err)
+	require.True(t, present)
+	ver, err := RemoteAgmsgVersion(context.Background(), bound, resolved)
+	require.NoError(t, err)
+	require.Equal(t, TestedAgmsgVersion, ver)
+}
+
+func TestLoginShellPathHandlesEmptyUnsetPathAndCshFallback(t *testing.T) {
+	home, env := loginOnlyHost(t)
+	loginBin := filepath.Join(home, "login-bin")
+
+	// Empty and unset PATH must never produce a leading ":" (which puts "." on PATH)
+	// or fail under set -eu.
+	for _, tc := range []struct {
+		name string
+		env  []string
+	}{
+		{"empty-path", []string{"HOME=" + home, "PATH=", "SHELL=/bin/sh"}},
+		{"unset-path", []string{"HOME=" + home, "SHELL=/bin/sh"}},
+		{"csh-fallback", []string{"HOME=" + home, env[1], "SHELL=/bin/csh"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command("/bin/sh", "-c", "set -eu\n"+loginShellPath+`printf '%s' "$PATH"`)
+			cmd.Env = tc.env
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, string(out))
+			got := string(out)
+			require.False(t, strings.HasPrefix(got, ":"), "must not add empty leading PATH entry: %q", got)
+			require.Contains(t, got, loginBin)
+		})
+	}
+}
+
+func TestPrerequisitesAndInstallerOmitTrailingSeparatorWhenOutputIsEmpty(t *testing.T) {
+	e := &toolExecution{probe: "", err: errors.New("exit status 9")}
+	tool := NewTool(ToolOptions{Execution: e, Input: e, Archive: func(context.Context) ([]byte, error) {
+		return []byte("archive"), nil
+	}})
+	err := hosttools.CheckPrerequisites(context.Background(), tool.Prerequisites("remote"))
+	require.Error(t, err)
+	require.False(t, strings.HasSuffix(err.Error(), ": "), err.Error())
+
+	emptyOut := &emptyInputExecution{probe: probeMarker + "\nmissing\n", err: errors.New("exit status 9")}
+	tool2 := NewTool(ToolOptions{Execution: emptyOut, Input: emptyOut, Archive: func(context.Context) ([]byte, error) {
+		return []byte("archive"), nil
+	}})
+	_, err = tool2.Install(context.Background(), "remote")
+	require.Error(t, err)
+	require.False(t, strings.HasSuffix(err.Error(), "\n"), err.Error())
+}
+
+type emptyInputExecution struct {
+	err   error
+	probe string
+}
+
+func (e *emptyInputExecution) Run(context.Context, host.Host, string, ...string) ([]byte, error) {
+	return []byte(e.probe), nil
+}
+
+func (e *emptyInputExecution) RunInput(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
+	return nil, e.err
 }

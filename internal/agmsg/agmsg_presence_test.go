@@ -22,7 +22,7 @@ func remoteAgmsgPresenceProbeKey(apiScriptPath string) string {
 
 func TestRemoteAgmsgPresent_ScriptsExist_True(t *testing.T) {
 	exec := &fakeBoardExecutor{outputs: map[string][]byte{
-		remoteAgmsgPresenceProbeKey("/home/remote-user/agmsg/scripts/api.sh"): []byte("yes"),
+		remoteAgmsgPresenceProbeKey("/home/remote-user/agmsg/scripts/api.sh"): []byte("\n" + probeMarker + "\nyes"),
 	}}
 
 	present, err := RemoteAgmsgPresent(context.Background(), exec, "/home/remote-user/agmsg")
@@ -32,7 +32,17 @@ func TestRemoteAgmsgPresent_ScriptsExist_True(t *testing.T) {
 
 func TestRemoteAgmsgPresent_ScriptsMissing_False(t *testing.T) {
 	exec := &fakeBoardExecutor{outputs: map[string][]byte{
-		remoteAgmsgPresenceProbeKey("/home/remote-user/agmsg/scripts/api.sh"): []byte("no"),
+		remoteAgmsgPresenceProbeKey("/home/remote-user/agmsg/scripts/api.sh"): []byte("\n" + probeMarker + "\nno"),
+	}}
+
+	present, err := RemoteAgmsgPresent(context.Background(), exec, "/home/remote-user/agmsg")
+	require.NoError(t, err)
+	assert.False(t, present)
+}
+
+func TestRemoteAgmsgPresent_MissingMarker_False(t *testing.T) {
+	exec := &fakeBoardExecutor{outputs: map[string][]byte{
+		remoteAgmsgPresenceProbeKey("/home/remote-user/agmsg/scripts/api.sh"): []byte("yes"),
 	}}
 
 	present, err := RemoteAgmsgPresent(context.Background(), exec, "/home/remote-user/agmsg")
@@ -42,7 +52,9 @@ func TestRemoteAgmsgPresent_ScriptsMissing_False(t *testing.T) {
 
 func TestRemoteAgmsgPresent_TrimsWhitespaceFromProbeResponse(t *testing.T) {
 	exec := &fakeBoardExecutor{outputs: map[string][]byte{
-		remoteAgmsgPresenceProbeKey("/home/remote-user/agmsg/scripts/api.sh"): []byte("yes\n"),
+		remoteAgmsgPresenceProbeKey("/home/remote-user/agmsg/scripts/api.sh"): []byte(
+			"rc banner\n" + probeMarker + "\nyes\n",
+		),
 	}}
 
 	present, err := RemoteAgmsgPresent(context.Background(), exec, "/home/remote-user/agmsg")

@@ -66,7 +66,18 @@ func TestSSHDInstallsAndUpdatesAgmsgOverARealExecChannel(t *testing.T) {
 	require.Equal(t, hosttools.Installed, state.Status)
 	require.Equal(t, TestedAgmsgVersion, state.Version)
 
-	client := NewRemoteAgmsgClient("remote", "/home/agent/.agents/skills/agmsg", host.Bind(pool, "remote"))
+	bound := host.Bind(pool, "remote")
+	resolvedPath, err := ResolveRemoteAgmsgPath(ctx, bound, "~/.agents/skills/agmsg")
+	require.NoError(t, err, "remote $HOME probe must ignore ~/.bashrc banners")
+	require.Equal(t, "/home/agent/.agents/skills/agmsg", resolvedPath)
+	present, err := RemoteAgmsgPresent(ctx, bound, resolvedPath)
+	require.NoError(t, err)
+	require.True(t, present, "presence probe must ignore ~/.bashrc banners")
+	ver, err := RemoteAgmsgVersion(ctx, bound, resolvedPath)
+	require.NoError(t, err)
+	require.Equal(t, TestedAgmsgVersion, ver, "version probe must ignore ~/.bashrc banners")
+
+	client := NewRemoteAgmsgClient("remote", resolvedPath, bound)
 	_, err = client.Since(ctx, "team", "", 10)
 	require.NoError(t, err, "the relay finds node through the login PATH")
 }

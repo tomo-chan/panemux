@@ -12,7 +12,7 @@ import (
 
 func TestResolveRemoteAgmsgPath_TildePrefixed_ExpandsAgainstRemoteHome(t *testing.T) {
 	exec := &fakeBoardExecutor{outputs: map[string][]byte{
-		strings.Join([]string{"sh", "-c", remoteHomeProbeCmd}, "\x00"): []byte("/home/remote-user"),
+		strings.Join([]string{"sh", "-c", remoteHomeProbeCmd}, "\x00"): []byte("\n" + probeMarker + "\n/home/remote-user"),
 	}}
 
 	got, err := ResolveRemoteAgmsgPath(context.Background(), exec, "~/.agents/skills/agmsg")
@@ -40,16 +40,27 @@ func TestResolveRemoteAgmsgPath_ExecutorError_Wrapped(t *testing.T) {
 
 func TestResolveRemoteAgmsgPath_EmptyHomeResponse_Error(t *testing.T) {
 	exec := &fakeBoardExecutor{outputs: map[string][]byte{
-		strings.Join([]string{"sh", "-c", remoteHomeProbeCmd}, "\x00"): []byte(""),
+		strings.Join([]string{"sh", "-c", remoteHomeProbeCmd}, "\x00"): []byte("\n" + probeMarker + "\n"),
 	}}
 
 	_, err := ResolveRemoteAgmsgPath(context.Background(), exec, "~/agmsg")
 	assert.Error(t, err)
 }
 
+func TestResolveRemoteAgmsgPath_MissingMarker_Error(t *testing.T) {
+	exec := &fakeBoardExecutor{outputs: map[string][]byte{
+		strings.Join([]string{"sh", "-c", remoteHomeProbeCmd}, "\x00"): []byte("/home/remote-user"),
+	}}
+
+	_, err := ResolveRemoteAgmsgPath(context.Background(), exec, "~/agmsg")
+	require.ErrorContains(t, err, "unrecognized")
+}
+
 func TestResolveRemoteAgmsgPath_TrimsWhitespaceFromProbeResponse(t *testing.T) {
 	exec := &fakeBoardExecutor{outputs: map[string][]byte{
-		strings.Join([]string{"sh", "-c", remoteHomeProbeCmd}, "\x00"): []byte("/home/remote-user\n"),
+		strings.Join([]string{"sh", "-c", remoteHomeProbeCmd}, "\x00"): []byte(
+			"banner\n" + probeMarker + "\n/home/remote-user\n",
+		),
 	}}
 
 	got, err := ResolveRemoteAgmsgPath(context.Background(), exec, "~/agmsg")
@@ -63,7 +74,7 @@ func TestResolveRemoteAgmsgPath_NonAbsoluteProbeResponse_Error(t *testing.T) {
 	// probe response, must fail loudly rather than silently building a
 	// broken, relative agmsg path.
 	exec := &fakeBoardExecutor{outputs: map[string][]byte{
-		strings.Join([]string{"sh", "-c", remoteHomeProbeCmd}, "\x00"): []byte("-n /home/remote-user"),
+		strings.Join([]string{"sh", "-c", remoteHomeProbeCmd}, "\x00"): []byte("\n" + probeMarker + "\n-n /home/remote-user"),
 	}}
 
 	_, err := ResolveRemoteAgmsgPath(context.Background(), exec, "~/agmsg")

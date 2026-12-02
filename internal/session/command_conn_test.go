@@ -69,6 +69,19 @@ func TestCommandConnRunAttachesStderrTailToAFailure(t *testing.T) {
 	assert.Equal(t, "fine", string(out), "stderr never joins a successful result")
 }
 
+func TestTailWriterBoundsLargeWritesAndSkipsSplitUTF8(t *testing.T) {
+	var w tailWriter
+	// A single write larger than commandStderrTail keeps only the tail and
+	// drops leading UTF-8 continuation bytes left after slicing.
+	prefix := strings.Repeat("あ", commandStderrTail)
+	_, err := w.Write([]byte(prefix + "tail"))
+	require.NoError(t, err)
+	got := w.String()
+	assert.True(t, strings.HasSuffix(got, "tail"))
+	assert.LessOrEqual(t, len(got), commandStderrTail)
+	assert.Equal(t, strings.ToValidUTF8(got, ""), got, "trimmed tail must stay valid UTF-8")
+}
+
 func TestCommandConnRunStopsOnAnAlreadyCancelledContext(t *testing.T) {
 	client, transport := startSessionTestSSHServer(t, nil)
 	conn := newCommandConn(client, nil)

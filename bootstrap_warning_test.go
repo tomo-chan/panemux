@@ -21,12 +21,12 @@ func TestBootstrapPreservesSeparatePathAndPresenceWarnings(t *testing.T) {
 			if homeFails {
 				return nil, errors.New("home offline")
 			}
-			return []byte("/remote/home/demo"), nil
+			return []byte(testAgmsgProbePrefix + "/remote/home/demo"), nil
 		}
 		if presenceFails {
 			return nil, errors.New("presence offline")
 		}
-		return []byte("yes"), nil
+		return []byte(testAgmsgProbePrefix + "yes"), nil
 	})
 	client := agmsg.NewClient(agmsg.ClientConfig{HostID: "ssh:dev", Path: "~/agmsg", Runner: runner})
 	watcher := newBootstrapWatcher(bootstrapWatcherConfig{

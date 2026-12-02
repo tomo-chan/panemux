@@ -94,8 +94,10 @@ func TestAgmsgCheckRequiresTheProbeMarker(t *testing.T) {
 	tool := NewTool(ToolOptions{Execution: e, Input: e})
 	for out, want := range map[string]hosttools.Status{
 		"missing\n": hosttools.Unknown,
-		"Welcome\n" + probeMarker + "\nmissing\n":        hosttools.Missing,
-		"installed\n9.9.9\n" + probeMarker + "\nmissing": hosttools.Missing,
+		"Welcome\n" + probeMarker + "\nmissing\n":                                        hosttools.Missing,
+		"installed\n9.9.9\n" + probeMarker + "\nmissing":                                 hosttools.Missing,
+		"Welcome\r\n" + probeMarker + "\r\ninstalled\r\nv" + TestedAgmsgVersion + "\r\n": hosttools.Installed,
+		probeMarker + "\ninstalled\n1.0.0\n" + probeMarker + "\nmissing\n":               hosttools.Missing,
 	} {
 		e.raw = &out
 		require.Equal(t, want, tool.Check(context.Background(), host.Local).Status, out)

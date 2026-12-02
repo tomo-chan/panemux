@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"sync"
 
 	"panemux/internal/host"
@@ -133,8 +134,12 @@ func (s *Service) Install(ctx context.Context, id ID, h host.Host) (State, error
 	}
 	got, err := s.install(ctx, id, h, tool)
 	if err != nil {
-		s.opts.Logf("%s: install on %s failed: %v", id, hostName(string(h)), err)
+		s.opts.Logf("%s: install on %s failed: %s", id, hostName(string(h)), sanitizeLogText(err.Error()))
 		return State{}, err //nolint:wrapcheck // preserve adapter errors
+	}
+	if got.Status == Unknown || got.Status == Invalid {
+		s.opts.Logf("%s: post-install check on %s returned %s: %s",
+			id, hostName(string(h)), got.Status, sanitizeLogText(got.Error))
 	}
 	if id == CodexHookTool {
 		s.forgetCodexHookAuto(string(h))
@@ -209,6 +214,12 @@ func (s *Service) installWhen(
 }
 
 const localHostLabel = "the panemux host"
+
+// sanitizeLogText keeps untrusted remote diagnostics on one log line so
+// embedded newlines or control bytes cannot forge separate log entries.
+func sanitizeLogText(s string) string {
+	return strconv.Quote(s)
+}
 
 func hostName(name string) string {
 	if name == "" {

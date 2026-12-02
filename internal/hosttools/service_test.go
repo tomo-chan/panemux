@@ -16,6 +16,7 @@ import (
 type fakeTool struct {
 	fail               error
 	state              *State
+	installState       *State
 	checked, installed []host.Host
 }
 
@@ -28,6 +29,9 @@ func (f *fakeTool) Check(_ context.Context, h host.Host) State {
 }
 func (f *fakeTool) Install(_ context.Context, h host.Host) (State, error) {
 	f.installed = append(f.installed, h)
+	if f.installState != nil {
+		return *f.installState, f.fail
+	}
 	return State{Status: Installed}, f.fail
 }
 
@@ -49,8 +53,17 @@ func TestServiceLogsAManualInstallFailure(t *testing.T) {
 			label = "build-box"
 		}
 		require.Equal(t, []string{"agmsg: install on " + label +
-			" failed: agmsg installer: exit status 7\ninstall.sh: denied"}, logs)
+			` failed: "agmsg installer: exit status 7\ninstall.sh: denied"`}, logs)
 		tool.fail = nil
+		for _, status := range []Status{Unknown, Invalid} {
+			tool.installState = &State{Status: status, Error: "probe failed\nforged line"}
+			logs = nil
+			_, err = s.Install(context.Background(), AgmsgTool, name)
+			require.NoError(t, err)
+			require.Equal(t, []string{"agmsg: post-install check on " + label +
+				` returned ` + string(status) + `: "probe failed\nforged line"`}, logs)
+		}
+		tool.installState = nil
 		logs = nil
 		_, err = s.Install(context.Background(), AgmsgTool, name)
 		require.NoError(t, err)

@@ -30,15 +30,30 @@ export AGMSG_SELF_NAME=off
 // task launcher looks agents up the same way. The login shell runs the user's
 // profile with no input; only the value after the marker line is taken, as
 // data, so whatever the profile prints is ignored and nothing is evaluated.
-// Appending keeps every command the current PATH already resolves unchanged.
+// Appending keeps every command the current PATH already resolves unchanged,
+// and ${PATH:+$PATH:} avoids adding a leading empty entry (".") when PATH is
+// empty or tripping set -u when PATH is unset.
 const loginShellPath = `for panemux_cmd in bash sqlite3 tar mktemp node; do
   command -v "$panemux_cmd" >/dev/null 2>&1 && continue
-  panemux_path=$("${SHELL:-/bin/sh}" -lc 'printf "\n::panemux-login-path %s\n" "$PATH"' </dev/null 2>/dev/null |
-    sed -n 's/^::panemux-login-path //p' | tail -n 1)
-  case $panemux_path in ?*) PATH="$PATH:$panemux_path"; export PATH ;; esac
+  panemux_sh=${SHELL:-/bin/sh}
+  case ${panemux_sh##*/} in
+    csh|tcsh) panemux_sh=/bin/sh ;;
+  esac
+  case ${panemux_sh##*/} in
+    fish) panemux_probe='printf "\n::panemux-login-path "; string join : -- $PATH; printf "\n"' ;;
+    *) panemux_probe='printf "\n::panemux-login-path %s\n" "$PATH"' ;;
+  esac
+  panemux_path=$("$panemux_sh" -lc "$panemux_probe" </dev/null 2>/dev/null | {
+    panemux_last=
+    while IFS= read -r panemux_line; do
+      case $panemux_line in ('::panemux-login-path '*) panemux_last=${panemux_line#'::panemux-login-path '} ;; esac
+    done
+    printf '%s' "$panemux_last"
+  }) || true
+  case $panemux_path in ?*) PATH="${PATH:+$PATH:}$panemux_path"; export PATH ;; esac
   break
 done
-unset panemux_cmd panemux_path
+unset panemux_cmd panemux_sh panemux_probe panemux_path panemux_last panemux_line
 `
 
 const agmsgExecArguments = agmsgEnvironment + execArguments

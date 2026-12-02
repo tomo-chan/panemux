@@ -66,6 +66,7 @@ func isolatedCommandPath(t *testing.T) string {
 	require.NoError(t, os.Symlink(sh, filepath.Join(dir, "sh")))
 	homedir.SetForTest(t, t.TempDir())
 	t.Setenv("PATH", dir)
+	t.Setenv("SHELL", "/nonexistent/shell")
 	return dir
 }
 

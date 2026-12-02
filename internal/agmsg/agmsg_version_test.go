@@ -22,7 +22,7 @@ func (f *fakeVersionExecutor) Run(_ context.Context, _ string, args ...string) (
 }
 
 func TestRemoteAgmsgVersion(t *testing.T) {
-	exec := &fakeVersionExecutor{out: []byte("1.2.0\n")}
+	exec := &fakeVersionExecutor{out: []byte("rc banner\n" + probeMarker + "\n1.2.0\n")}
 
 	got, err := RemoteAgmsgVersion(context.Background(), exec, "/remote/home/demo/agmsg")
 
@@ -36,12 +36,14 @@ func TestRemoteAgmsgVersion(t *testing.T) {
 }
 
 func TestRemoteAgmsgVersionMissingFileIsUnknownNotAnError(t *testing.T) {
-	exec := &fakeVersionExecutor{out: []byte("")}
+	for _, raw := range []string{"", "\n" + probeMarker + "\n"} {
+		exec := &fakeVersionExecutor{out: []byte(raw)}
 
-	got, err := RemoteAgmsgVersion(context.Background(), exec, "/remote/home/demo/agmsg")
+		got, err := RemoteAgmsgVersion(context.Background(), exec, "/remote/home/demo/agmsg")
 
-	require.NoError(t, err)
-	assert.Empty(t, got)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	}
 }
 
 func TestRemoteAgmsgVersionTransportFailureIsAnError(t *testing.T) {

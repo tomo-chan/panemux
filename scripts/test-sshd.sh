@@ -12,9 +12,11 @@ cleanup() {
   if [ -n "$container" ]; then
     docker rm -f "$container" >/dev/null 2>&1 || true
   fi
-  rm -r -- "$tmp"
+  rm -rf -- "$tmp"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 command -v docker >/dev/null 2>&1 || { echo 'test-sshd: docker is required' >&2; exit 1; }
 docker build -q -t "$image" "$context" >/dev/null
@@ -23,10 +25,13 @@ container=$(docker run -d -p 127.0.0.1::2222 -e AUTHORIZED_KEY="$(cat "$tmp/id_e
 
 ready=
 for _ in $(seq 100); do
-  if docker logs "$container" 2>&1 | grep -q 'Server listening'; then
-    ready=1
-    break
-  fi
+  logs=$(docker logs "$container" 2>&1 || true)
+  case "$logs" in
+    *'Server listening'*)
+      ready=1
+      break
+      ;;
+  esac
   sleep 0.1
 done
 if [ -z "$ready" ]; then
@@ -35,7 +40,7 @@ if [ -z "$ready" ]; then
   exit 1
 fi
 
-port=$(docker port "$container" 2222/tcp | head -n 1 | sed 's/.*://')
+port=$(docker port "$container" 2222/tcp | awk -F: 'NR == 1 { print $NF }')
 hostkey=$(docker exec "$container" cat /etc/ssh/ssh_host_ed25519_key.pub | cut -d ' ' -f 1,2)
 printf '[127.0.0.1]:%s %s\n' "$port" "$hostkey" > "$tmp/known_hosts"
 
@@ -43,4 +48,4 @@ PANEMUX_SSHD_ADDR="127.0.0.1:$port" \
 PANEMUX_SSHD_USER=agent \
 PANEMUX_SSHD_KEY="$tmp/id_ed25519" \
 PANEMUX_SSHD_KNOWN_HOSTS="$tmp/known_hosts" \
-  go test -count=1 -v -run '^TestSSHD' ./internal/agmsg/
+  go test -count=1 -timeout 2m -race -v -run '^TestSSHD' ./internal/agmsg/

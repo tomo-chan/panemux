@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -33,10 +34,11 @@ func newCommandConn(client, jumpClient *ssh.Client) *CommandConn {
 }
 
 // Run runs cmd in a new exec channel with stdin as its input and returns its
-// standard output. A command that exits non-zero returns *ssh.ExitError,
-// whose ExitStatus method tells it apart from a failed connection; the tail
-// of its stderr is appended to that error and never to the output. Canceling
-// ctx closes the channel, preserving any stdout captured before cancellation.
+// standard output. A command that exits non-zero returns an error wrapping
+// *ssh.ExitError, whose ExitStatus method tells it apart from a failed
+// connection; the tail of its stderr is appended to that error and never to
+// the output. Canceling ctx closes the channel, preserving any stdout captured
+// before cancellation.
 func (c *CommandConn) Run(ctx context.Context, cmd string, stdin io.Reader) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -65,7 +67,7 @@ func (c *CommandConn) Run(ctx context.Context, cmd string, stdin io.Reader) ([]b
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return out, ctxErr
 		}
-		if tail := strings.TrimSpace(string(stderr.buf)); tail != "" {
+		if tail := stderr.String(); tail != "" {
 			return out, fmt.Errorf("%w: %s", err, tail)
 		}
 		return out, err
@@ -81,11 +83,23 @@ const commandStderrTail = 2048
 type tailWriter struct{ buf []byte }
 
 func (w *tailWriter) Write(p []byte) (int, error) {
+	if len(p) >= commandStderrTail {
+		w.buf = append(w.buf[:0], p[len(p)-commandStderrTail:]...)
+		return len(p), nil
+	}
 	w.buf = append(w.buf, p...)
 	if extra := len(w.buf) - commandStderrTail; extra > 0 {
 		w.buf = append(w.buf[:0], w.buf[extra:]...)
 	}
 	return len(p), nil
+}
+
+func (w *tailWriter) String() string {
+	b := w.buf
+	for len(b) > 0 && !utf8.RuneStart(b[0]) {
+		b = b[1:]
+	}
+	return strings.TrimSpace(string(b))
 }
 
 // Ping reports whether the connection still answers: it sends an OpenSSH

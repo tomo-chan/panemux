@@ -38,7 +38,7 @@ func readVersion(raw []byte) string {
 // exits 0 and prints nothing when the file is absent, so a missing VERSION
 // is distinguishable from a transport failure (which surfaces as a non-nil
 // error from Runner.Run) rather than being conflated with it.
-const remoteAgmsgVersionProbeScript = `cat "$1" 2>/dev/null || true`
+const remoteAgmsgVersionProbeScript = `printf '\n` + probeMarker + `\n'; cat "$1" 2>/dev/null || true`
 const remoteAgmsgVersionProbeScriptName = "board-agmsg-version"
 
 // RemoteAgmsgVersion reads agmsg's VERSION from an install root on the host
@@ -53,7 +53,11 @@ func RemoteAgmsgVersion(ctx context.Context, executor host.Runner, agmsgPath str
 	if err != nil {
 		return "", fmt.Errorf("agmsg: reading remote %s: %w", versionPath, err)
 	}
-	return readVersion(out), nil
+	payload, ok := extractProbePayload(out, probeMarker)
+	if !ok {
+		return "", nil
+	}
+	return readVersion([]byte(payload)), nil
 }
 
 // agmsgRelease is a parsed major.minor.patch, the only part of an agmsg
