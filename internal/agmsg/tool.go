@@ -13,7 +13,7 @@ import (
 
 const updateFlag = "--update"
 
-const TestedAgmsgCommit = "0fed950187c99e2d131a5d3ec1973d77d0278e28"
+const TestedAgmsgCommit = "87ca1631d504899c5da07167338955586644af15"
 
 // The marker matches v1.2.0 install.sh's own alternate-install discovery.
 const toolProbe = `for d in "$HOME"/.agents/skills/*/; do
