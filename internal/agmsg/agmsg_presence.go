@@ -2,6 +2,7 @@ package agmsg
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"panemux/internal/host"
 	"strings"
@@ -32,7 +33,7 @@ func RemoteAgmsgPresent(ctx context.Context, executor host.Runner, agmsgPath str
 	}
 	payload, ok := extractProbePayload(out, probeMarker)
 	if !ok {
-		return false, nil
+		return false, errors.New("agmsg: unrecognized remote presence probe response")
 	}
 	return strings.TrimSpace(payload) == "yes", nil
 }

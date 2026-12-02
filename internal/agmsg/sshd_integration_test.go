@@ -51,6 +51,7 @@ func TestSSHDInstallsAndUpdatesAgmsgOverARealExecChannel(t *testing.T) {
 
 	out, err := pool.Run(ctx, "remote", `rm -rf "$HOME/.agents"; command -v node || echo no-node`)
 	require.NoError(t, err)
+	require.Contains(t, string(out), "rc banner", "Debian's ~/.bashrc must emit its banner before the command")
 	require.Contains(t, string(out), "no-node", "the exec channel's PATH must lack node")
 
 	require.NoError(t, hosttools.CheckPrerequisites(ctx, tool.Prerequisites("remote")))

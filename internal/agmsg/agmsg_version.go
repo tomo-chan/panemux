@@ -2,6 +2,7 @@ package agmsg
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"panemux/internal/host"
 	"strconv"
@@ -55,7 +56,7 @@ func RemoteAgmsgVersion(ctx context.Context, executor host.Runner, agmsgPath str
 	}
 	payload, ok := extractProbePayload(out, probeMarker)
 	if !ok {
-		return "", nil
+		return "", errors.New("agmsg: unrecognized remote VERSION probe response")
 	}
 	return readVersion([]byte(payload)), nil
 }

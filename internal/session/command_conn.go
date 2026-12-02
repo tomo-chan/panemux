@@ -83,11 +83,13 @@ const commandStderrTail = 2048
 type tailWriter struct{ buf []byte }
 
 func (w *tailWriter) Write(p []byte) (int, error) {
+	//mutation:exempt[CONDITIONALS_BOUNDARY] EQUIVALENT: exact-tail writes produce the same buffer via either branch
 	if len(p) >= commandStderrTail {
 		w.buf = append(w.buf[:0], p[len(p)-commandStderrTail:]...)
 		return len(p), nil
 	}
 	w.buf = append(w.buf, p...)
+	//mutation:exempt[CONDITIONALS_BOUNDARY] EQUIVALENT: extra == 0 copies buf[0:] onto buf[:0], a no-op
 	if extra := len(w.buf) - commandStderrTail; extra > 0 {
 		w.buf = append(w.buf[:0], w.buf[extra:]...)
 	}

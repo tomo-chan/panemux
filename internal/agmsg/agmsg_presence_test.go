@@ -40,13 +40,13 @@ func TestRemoteAgmsgPresent_ScriptsMissing_False(t *testing.T) {
 	assert.False(t, present)
 }
 
-func TestRemoteAgmsgPresent_MissingMarker_False(t *testing.T) {
+func TestRemoteAgmsgPresent_MissingMarker_Error(t *testing.T) {
 	exec := &fakeBoardExecutor{outputs: map[string][]byte{
 		remoteAgmsgPresenceProbeKey("/home/remote-user/agmsg/scripts/api.sh"): []byte("yes"),
 	}}
 
 	present, err := RemoteAgmsgPresent(context.Background(), exec, "/home/remote-user/agmsg")
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "unrecognized")
 	assert.False(t, present)
 }
 

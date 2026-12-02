@@ -99,7 +99,7 @@ func localPresenceRunner() host.Runner {
 		if _, err := os.Stat(args[len(args)-1]); err == nil {
 			result = "yes"
 		}
-		return []byte(result), nil
+		return []byte(testAgmsgProbePrefix + result), nil
 	})
 }
 

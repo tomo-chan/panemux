@@ -156,6 +156,8 @@ func TestRemoteInstallerFailureKeepsExitAndOutputTail(t *testing.T) {
 	trimmed := outputTail(multi)
 	require.True(t, strings.HasPrefix(trimmed, "..."))
 	require.Equal(t, strings.ToValidUTF8(trimmed, ""), trimmed, "trimmed output stays valid UTF-8")
+	require.Equal(t, "...", outputTail(bytes.Repeat([]byte{0x80}, installerOutputTail+1)),
+		"all-continuation tail empties cleanly without panicking")
 }
 
 func TestRemoteUpdateAndRelayProbesUnderRcBannerAndLoginPath(t *testing.T) {
@@ -197,15 +199,17 @@ func TestLoginShellPathHandlesEmptyUnsetPathAndCshFallback(t *testing.T) {
 	// Empty and unset PATH must never produce a leading ":" (which puts "." on PATH)
 	// or fail under set -eu.
 	for _, tc := range []struct {
-		name string
-		env  []string
+		name   string
+		prefix string
+		env    []string
 	}{
-		{"empty-path", []string{"HOME=" + home, "PATH=", "SHELL=/bin/sh"}},
-		{"unset-path", []string{"HOME=" + home, "SHELL=/bin/sh"}},
-		{"csh-fallback", []string{"HOME=" + home, env[1], "SHELL=/bin/csh"}},
+		{"empty-path", "", []string{"HOME=" + home, "PATH=", "SHELL=/bin/sh"}},
+		{"unset-path", "unset PATH\n", []string{"HOME=" + home, "SHELL=/bin/sh"}},
+		{"csh-fallback", "", []string{"HOME=" + home, env[1], "SHELL=/bin/csh"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := exec.Command("/bin/sh", "-c", "set -eu\n"+loginShellPath+`printf '%s' "$PATH"`)
+			//nolint:gosec // test shell
+			cmd := exec.Command("/bin/sh", "-c", tc.prefix+"set -eu\n"+loginShellPath+`printf '%s' "$PATH"`)
 			cmd.Env = tc.env
 			out, err := cmd.CombinedOutput()
 			require.NoError(t, err, string(out))
