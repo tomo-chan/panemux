@@ -39,6 +39,7 @@ type swrCall[V any] struct {
 	done        chan struct{}
 	val         V
 	ok          bool
+	canceled    bool
 	invalidated bool
 }
 
@@ -84,10 +85,15 @@ func (c *swrCache[K, V]) GetOrLoad(
 			if call.ok && (accept == nil || accept(call.val)) {
 				return call.val, true
 			}
-			// Do not spin when the load we started ourselves failed (e.g. a
-			// transient SSH error). When we rode along on another caller's
-			// weaker or canceled load, loop once to run our own load.
-			if started && !call.ok {
+			// Never spin when the load we started ourselves failed or did not
+			// satisfy accept. Followers only retry when the leader's result was
+			// weaker than accept, canceled by the leader's context, or
+			// invalidated by Delete/Set — not on a shared transient error.
+			if started {
+				return call.val, false
+			}
+			shouldRetry := (call.ok && accept != nil && !accept(call.val)) || call.canceled || call.invalidated
+			if !shouldRetry {
 				return call.val, false
 			}
 		case <-ctx.Done():
@@ -146,16 +152,16 @@ func (c *swrCache[K, V]) startLoadLocked(
 			ok  bool
 		)
 		defer func() {
-			c.finishCall(key, call, val, ok)
+			c.finishCall(key, call, val, ok, loadCtx.Err() != nil)
 		}()
 		val, ok = load(loadCtx, prev, hasPrev)
 	}()
 	return call
 }
 
-func (c *swrCache[K, V]) finishCall(key K, call *swrCall[V], val V, ok bool) {
+func (c *swrCache[K, V]) finishCall(key K, call *swrCall[V], val V, ok, canceled bool) {
 	c.mu.Lock()
-	call.val, call.ok = val, ok
+	call.val, call.ok, call.canceled = val, ok, canceled
 	if ok && !call.invalidated && !c.closed {
 		c.entries[key] = swrEntry[V]{val: val, expiresAt: c.nowFn().Add(c.ttl)}
 	}

@@ -51,7 +51,7 @@ duplication is removed *before* adding the agent:
 
 1. **Phase 1 (this change — fallback safety net & cache unification)**:
    - Unify `gitInfoCache` and `taskGitCache` onto a single generic `swrCache` (stale-while-revalidate
-     + singleflight + delete-generation guard), eliminating blocking refreshes and duplicate cache
+     + singleflight + in-flight invalidation guard), eliminating blocking refreshes and duplicate cache
      plumbing in `internal/api`.
    - Bound all auxiliary `SSHSession` / `TmuxSSHSession` / shell / directory exec calls via shared
      `runSSHClientOutput` + `sshExecTimeout` (5 s).

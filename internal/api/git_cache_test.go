@@ -32,7 +32,7 @@ func TestSWRCacheCoalescesColdMisses(t *testing.T) {
 					<-release
 					return "v1", true
 				})
-			require.True(t, ok)
+			assert.True(t, ok)
 			results[i] = v
 		}(i)
 	}
@@ -145,21 +145,25 @@ func TestSWRCacheAcceptRetriesAfterWeakerInFlightLoad(t *testing.T) {
 	}()
 	<-weakStarted
 
-	richDone := make(chan taskGitCacheEntry, 1)
+	type richResult struct {
+		val taskGitCacheEntry
+		ok  bool
+	}
+	richDone := make(chan richResult, 1)
 	go func() {
 		v, ok := cache.GetOrLoad(context.Background(), "repo", func(e taskGitCacheEntry) bool { return e.withPR },
 			func(context.Context, taskGitCacheEntry, bool) (taskGitCacheEntry, bool) {
 				return taskGitCacheEntry{info: &taskGitInfo{Branch: "main", PRNumber: 42}, withPR: true}, true
 			})
-		require.True(t, ok)
-		richDone <- v
+		richDone <- richResult{val: v, ok: ok}
 	}()
 
 	close(weakRelease)
 	<-weakDone
-	got := <-richDone
-	assert.True(t, got.withPR, "caller requiring PR metadata must not accept weaker in-flight result")
-	assert.Equal(t, 42, got.info.PRNumber)
+	res := <-richDone
+	require.True(t, res.ok)
+	assert.True(t, res.val.withPR, "caller requiring PR metadata must not accept weaker in-flight result")
+	assert.Equal(t, 42, res.val.info.PRNumber)
 }
 
 func TestSWRCacheWaiterHonorsCancellationAndLeaderCancelDoesNotBreakWaiter(t *testing.T) {
@@ -190,17 +194,22 @@ func TestSWRCacheWaiterHonorsCancellationAndLeaderCancelDoesNotBreakWaiter(t *te
 	assert.False(t, ok)
 
 	// Canceling the leader lets a healthy waiter retry with its own context.
-	waiterDone := make(chan string, 1)
+	type waiterResult struct {
+		val string
+		ok  bool
+	}
+	waiterDone := make(chan waiterResult, 1)
 	go func() {
 		v, ok := cache.GetOrLoad(context.Background(), "k", nil, func(context.Context, string, bool) (string, bool) {
 			return "v1", true
 		})
-		require.True(t, ok)
-		waiterDone <- v
+		waiterDone <- waiterResult{val: v, ok: ok}
 	}()
 	cancelLeader()
 	assert.False(t, <-leaderDone)
-	assert.Equal(t, "v1", <-waiterDone)
+	waiterRes := <-waiterDone
+	require.True(t, waiterRes.ok)
+	assert.Equal(t, "v1", waiterRes.val)
 }
 
 func TestSWRCacheTransientFailureDoesNotPoisonCache(t *testing.T) {
@@ -208,9 +217,29 @@ func TestSWRCacheTransientFailureDoesNotPoisonCache(t *testing.T) {
 	cache := newSWRCache[string, string](30*time.Second, func() time.Time { return now })
 	t.Cleanup(cache.Close)
 
-	_, ok := cache.GetOrLoad(context.Background(), "k", nil, func(context.Context, string, bool) (string, bool) {
-		return "transient-error", false
-	})
-	assert.False(t, ok)
+	started, release := make(chan struct{}), make(chan struct{})
+	var loads atomic.Int32
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, ok := cache.GetOrLoad(context.Background(), "k", nil,
+				func(context.Context, string, bool) (string, bool) {
+					if loads.Add(1) == 1 {
+						close(started)
+					}
+					<-release
+					return "transient-error", false
+				})
+			assert.False(t, ok)
+		}()
+	}
+	<-started
+	// Give followers a brief window to join the in-flight call before failing.
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	assert.Equal(t, int32(1), loads.Load(), "followers must not cascade-retry on a shared transient error")
 	assert.False(t, cache.Has("k"), "uncacheable failure must not populate the cache")
 }

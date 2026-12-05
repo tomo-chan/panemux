@@ -22,6 +22,7 @@ func TestCommandConnRunReturnsStdoutOverARealExecChannel(t *testing.T) {
 		return testSSHResponse{stderr: "unexpected command", status: 1}
 	})
 	conn := newCommandConn(client, nil)
+	t.Cleanup(func() { _ = conn.Close() })
 
 	out, err := conn.Run(context.Background(), "sh -s", strings.NewReader("echo collected\n"))
 	require.NoError(t, err)
@@ -38,6 +39,7 @@ func TestCommandConnRunReportsACommandFailureAsAnExitStatus(t *testing.T) {
 		return testSSHResponse{stdout: "partial", status: 3}
 	})
 	conn := newCommandConn(client, nil)
+	t.Cleanup(func() { _ = conn.Close() })
 
 	out, err := conn.Run(context.Background(), "false", nil)
 	var exit interface{ ExitStatus() int }
@@ -57,6 +59,7 @@ func TestCommandConnRunAttachesStderrTailToAFailure(t *testing.T) {
 		return testSSHResponse{stdout: "partial", stderr: long, status: 127}
 	})
 	conn := newCommandConn(client, nil)
+	t.Cleanup(func() { _ = conn.Close() })
 
 	out, err := conn.Run(context.Background(), "fail", nil)
 	var exit *ssh.ExitError
@@ -87,6 +90,7 @@ func TestTailWriterBoundsLargeWritesAndSkipsSplitUTF8(t *testing.T) {
 func TestCommandConnRunStopsOnAnAlreadyCancelledContext(t *testing.T) {
 	client, transport := startSessionTestSSHServer(t, nil)
 	conn := newCommandConn(client, nil)
+	t.Cleanup(func() { _ = conn.Close() })
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -102,6 +106,7 @@ func TestCommandConnRunReturnsTheContextErrorWhenCancelledMidCommand(t *testing.
 	// looks like from here.
 	client, _ := startSessionTestSSHServer(t, nil)
 	conn := newCommandConn(client, nil)
+	t.Cleanup(func() { _ = conn.Close() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
@@ -112,6 +117,7 @@ func TestCommandConnRunReturnsTheContextErrorWhenCancelledMidCommand(t *testing.
 func TestCommandConnRunPreservesOutputOnTimeout(t *testing.T) {
 	client, _ := startSessionTestSSHServer(t, nil)
 	conn := newCommandConn(client, nil)
+	t.Cleanup(func() { _ = conn.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
 	out, err := conn.Run(ctx, "tmux new-session -A -s hang", strings.NewReader("installer diagnostic\n"))
@@ -133,6 +139,7 @@ func TestCommandConnRunFailsOnAClosedConnection(t *testing.T) {
 func TestCommandConnPing(t *testing.T) {
 	client, _ := startSessionTestSSHServer(t, nil)
 	conn := newCommandConn(client, nil)
+	t.Cleanup(func() { _ = conn.Close() })
 	require.NoError(t, conn.Ping(context.Background()), "any reply to the keepalive means the connection is up")
 
 	// A closed connection either fails the request outright or never
@@ -144,7 +151,9 @@ func TestCommandConnPing(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	assert.ErrorIs(t, newCommandConn(client, nil).Ping(ctx), context.Canceled)
+	canceledConn := newCommandConn(client, nil)
+	t.Cleanup(func() { _ = canceledConn.Close() })
+	assert.ErrorIs(t, canceledConn.Ping(ctx), context.Canceled)
 }
 
 func TestCommandConnInspectGitContext(t *testing.T) {
@@ -159,6 +168,7 @@ func TestCommandConnInspectGitContext(t *testing.T) {
 		}
 	})
 	conn := newCommandConn(client, nil)
+	t.Cleanup(func() { _ = conn.Close() })
 
 	gitCtx, err := conn.InspectGitContext(context.Background(), "/remote/home/demo/app")
 	require.NoError(t, err)
@@ -197,6 +207,7 @@ func TestCommandConnConcurrentExecCancellationIsIsolated(t *testing.T) {
 	})
 	defer close(release)
 	conn := newCommandConn(client, nil)
+	t.Cleanup(func() { _ = conn.Close() })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)

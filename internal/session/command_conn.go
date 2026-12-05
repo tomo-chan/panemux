@@ -113,6 +113,9 @@ func (c *CommandConn) Run(ctx context.Context, cmd string, stdin io.Reader) ([]b
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if c.keepaliveCtx.Err() != nil {
+		return nil, errors.New("ssh command connection closed")
+	}
 	select {
 	case <-c.keepaliveCtx.Done():
 		return nil, errors.New("ssh command connection closed")
@@ -138,13 +141,7 @@ func openSSHSessionWithContext(ctx context.Context, client *ssh.Client) (*ssh.Se
 	ch := make(chan result, 1)
 	go func() {
 		sess, err := client.NewSession()
-		select {
-		case ch <- result{sess: sess, err: err}:
-		default:
-			if sess != nil {
-				_ = sess.Close()
-			}
-		}
+		ch <- result{sess: sess, err: err}
 	}()
 	select {
 	case res := <-ch:
