@@ -278,7 +278,7 @@ func TestCommandConnLimitsConcurrentExecSessionsAndRespectsContext(t *testing.T)
 
 func TestCommandConnKeepaliveClosesDeadConnection(t *testing.T) {
 	client, transport := startSessionTestSSHServer(t, nil)
-	conn := newCommandConnWithLimits(client, nil, 0, 20*time.Millisecond, 20*time.Millisecond)
+	conn := newCommandConnWithLimits(client, nil, commandMaxSessions, 20*time.Millisecond, 20*time.Millisecond)
 	t.Cleanup(func() { _ = conn.Close() })
 
 	// Drop the underlying transport so the periodic keepalive fails and closes

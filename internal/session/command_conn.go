@@ -64,12 +64,6 @@ func newCommandConnWithLimits(
 	maxSessions int,
 	keepaliveInterval, keepaliveTimeout time.Duration,
 ) *CommandConn {
-	if maxSessions <= 0 {
-		maxSessions = commandMaxSessions
-	}
-	if keepaliveInterval > 0 && keepaliveTimeout <= 0 {
-		keepaliveTimeout = commandKeepaliveTimeout
-	}
 	keepaliveCtx, stopKeepalive := context.WithCancel(context.Background())
 	c := &CommandConn{
 		client:        client,

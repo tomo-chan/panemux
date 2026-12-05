@@ -1149,3 +1149,39 @@ func TestReplacingTaskServicePreservesHandlerHostExecution(t *testing.T) {
 	h.SetTaskService(tasks.New(tasks.Options{}))
 	require.Same(t, shared, h.HostExecution(), "the handler owns execution independently of its task consumer")
 }
+
+func TestLookupTaskGitWithStatus_DistinguishesRemoteNotGitFromTransientError(t *testing.T) {
+	cfg := defaultTestConfig()
+	cfg.SSHConnections = map[string]config.SSHConnection{
+		"build-box": {Host: "build-box.invalid"},
+	}
+	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	defer h.Close()
+
+	// Local non-git directory error is cacheable.
+	info, cacheable := h.lookupTaskGitWithStatus(context.Background(), "", t.TempDir(), false)
+	assert.Nil(t, info)
+	assert.True(t, cacheable, "local non-git directory should be cached")
+
+	// Remote NotGitRepo is a definitive answer and cacheable.
+	notGitConn := &stubTaskConn{
+		output: []byte("::panemux-tasks v2\n::now 1000\n::end\n"),
+		gitErr: &session.GitContextError{Cause: session.GitContextCauseNotGitRepo},
+	}
+	useTaskService(h, nil, map[string]tasks.Conn{"build-box": notGitConn})
+	_ = h.tasks.Collect(context.Background())
+	info, cacheable = h.lookupTaskGitWithStatus(context.Background(), "build-box", "/remote/plain", false)
+	assert.Nil(t, info)
+	assert.True(t, cacheable, "definitive remote NotGitRepo should be cached")
+
+	// Remote transient SSH/timeout error must not poison the cache.
+	transientConn := &stubTaskConn{
+		output: []byte("::panemux-tasks v2\n::now 1000\n::end\n"),
+		gitErr: context.DeadlineExceeded,
+	}
+	useTaskService(h, nil, map[string]tasks.Conn{"build-box": transientConn})
+	_ = h.tasks.Collect(context.Background())
+	info, cacheable = h.lookupTaskGitWithStatus(context.Background(), "build-box", "/remote/app", false)
+	assert.Nil(t, info)
+	assert.False(t, cacheable, "transient remote SSH error must not be cached")
+}

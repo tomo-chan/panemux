@@ -92,8 +92,8 @@ func (c *swrCache[K, V]) GetOrLoad(
 			if started {
 				return call.val, false
 			}
-			shouldRetry := (call.ok && accept != nil && !accept(call.val)) || call.canceled || call.invalidated
-			if !shouldRetry {
+			// Reaching here with call.ok == true means accept != nil && !accept(call.val).
+			if !call.ok && !call.canceled && !call.invalidated {
 				return call.val, false
 			}
 		case <-ctx.Done():

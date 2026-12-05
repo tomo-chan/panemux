@@ -11,6 +11,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func waitSignal(t *testing.T, ch <-chan struct{}, msg string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(time.Second):
+		t.Fatal(msg)
+	}
+}
+
 func TestSWRCacheCoalescesColdMisses(t *testing.T) {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	cache := newSWRCache[string, string](30*time.Second, func() time.Time { return now })
@@ -36,7 +45,7 @@ func TestSWRCacheCoalescesColdMisses(t *testing.T) {
 			results[i] = v
 		}(i)
 	}
-	<-started
+	waitSignal(t, started, "cold-miss load did not start")
 	close(release)
 	wg.Wait()
 	assert.Equal(t, int32(1), loads.Load(), "concurrent cold misses must coalesce")
@@ -74,7 +83,7 @@ func TestSWRCacheServesStaleImmediatelyAndCoalescesRefreshes(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, "v1", v, "stale entry must be served immediately")
 	}
-	<-bgStarted
+	waitSignal(t, bgStarted, "background SWR refresh did not start")
 	close(bgRelease)
 	cache.Wait()
 	assert.Equal(t, int32(1), bgLoads.Load(), "concurrent stale hits must trigger only one background refresh")
@@ -102,7 +111,7 @@ func TestSWRCacheDeleteInvalidatesInFlightAndPreventsLeakAcrossRecreate(t *testi
 			return "old-session", true
 		})
 	}()
-	<-oldStarted
+	waitSignal(t, oldStarted, "initial in-flight load did not start")
 
 	cache.Delete("pane-1")
 
@@ -143,7 +152,7 @@ func TestSWRCacheAcceptRetriesAfterWeakerInFlightLoad(t *testing.T) {
 				return taskGitCacheEntry{info: &taskGitInfo{Branch: "main"}, withPR: false}, true
 			})
 	}()
-	<-weakStarted
+	waitSignal(t, weakStarted, "weaker in-flight load did not start")
 
 	type richResult struct {
 		val taskGitCacheEntry
@@ -151,7 +160,9 @@ func TestSWRCacheAcceptRetriesAfterWeakerInFlightLoad(t *testing.T) {
 	}
 	richDone := make(chan richResult, 1)
 	go func() {
-		v, ok := cache.GetOrLoad(context.Background(), "repo", func(e taskGitCacheEntry) bool { return e.withPR },
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		v, ok := cache.GetOrLoad(ctx, "repo", func(e taskGitCacheEntry) bool { return e.withPR },
 			func(context.Context, taskGitCacheEntry, bool) (taskGitCacheEntry, bool) {
 				return taskGitCacheEntry{info: &taskGitInfo{Branch: "main", PRNumber: 42}, withPR: true}, true
 			})
@@ -182,7 +193,7 @@ func TestSWRCacheWaiterHonorsCancellationAndLeaderCancelDoesNotBreakWaiter(t *te
 		})
 		leaderDone <- ok
 	}()
-	<-started
+	waitSignal(t, started, "leader load did not start")
 
 	// A waiter with a short timeout aborts without starting a second load.
 	shortCtx, cancelShort := context.WithTimeout(context.Background(), 20*time.Millisecond)
@@ -200,7 +211,9 @@ func TestSWRCacheWaiterHonorsCancellationAndLeaderCancelDoesNotBreakWaiter(t *te
 	}
 	waiterDone := make(chan waiterResult, 1)
 	go func() {
-		v, ok := cache.GetOrLoad(context.Background(), "k", nil, func(context.Context, string, bool) (string, bool) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		v, ok := cache.GetOrLoad(ctx, "k", nil, func(context.Context, string, bool) (string, bool) {
 			return "v1", true
 		})
 		waiterDone <- waiterResult{val: v, ok: ok}
@@ -235,7 +248,7 @@ func TestSWRCacheTransientFailureDoesNotPoisonCache(t *testing.T) {
 			assert.False(t, ok)
 		}()
 	}
-	<-started
+	waitSignal(t, started, "transient-error load did not start")
 	// Give followers a brief window to join the in-flight call before failing.
 	time.Sleep(15 * time.Millisecond)
 	close(release)
@@ -269,7 +282,7 @@ func TestSWRCacheClosedCanceledAndSetInvalidatesInFlight(t *testing.T) {
 			return "stale-flight", true
 		})
 	}()
-	<-started
+	waitSignal(t, started, "Set-invalidation load did not start")
 	cache.Set("set-key", "authoritative")
 	close(release)
 	<-done
