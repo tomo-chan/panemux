@@ -24,6 +24,19 @@ type revisionSource struct {
 
 func (s *revisionSource) ObservationRevision(string) uint64 { return s.revision.Load() }
 
+func requestSnapshot(ctx context.Context, t *testing.T, p *Publisher) tasks.Snapshot {
+	t.Helper()
+	done := make(chan tasks.Snapshot, 1)
+	go func() { done <- p.Collect(ctx) }()
+	select {
+	case snapshot := <-done:
+		return snapshot
+	case <-time.After(time.Second):
+		t.Fatal("snapshot request did not finish")
+		return tasks.Snapshot{}
+	}
+}
+
 func TestSnapshotRejectsInvalidatedInFlightObservationAndRefreshesWithoutOverlap(t *testing.T) {
 	src := &revisionSource{fakeSource: newFakeSource()}
 	p := New(src, Options{Interval: time.Hour})
@@ -57,11 +70,11 @@ func TestSnapshotCoalescesInvalidationsBeforeTheFirstObservationFinishes(t *test
 	cancel()
 	for _, revision := range []uint64{2, 3} {
 		src.revision.Store(revision)
-		p.Collect(ctx)
+		requestSnapshot(ctx, t, p)
 	}
 	src.answerChan("") <- hostAnswer{result: okHost(""), tasks: []tasks.Task{{ID: "stale"}}}
 	src.answer(t, "", okHost(""), tasks.Task{ID: "fresh"})
-	snapshot := p.Collect(context.Background())
+	snapshot := requestSnapshot(context.Background(), t, p)
 	require.Len(t, snapshot.Tasks, 1)
 	assert.Equal(t, "fresh", snapshot.Tasks[0].ID)
 	assert.Equal(t, 2, src.callCount(""))
@@ -92,7 +105,7 @@ func TestSnapshotStopsObservationAfterItsLastReaderLeaves(t *testing.T) {
 	t.Cleanup(func() { p.Close(); p.Wait() })
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	require.Len(t, p.Collect(ctx).Hosts, 1)
+	require.Len(t, requestSnapshot(ctx, t, p).Hosts, 1)
 	snapshot, _, unsubscribe := p.Subscribe()
 	defer unsubscribe()
 	require.Len(t, snapshot.Hosts, 1)
@@ -107,7 +120,7 @@ func TestBoardKeepsObservationActiveAfterRestAndStreamReadersLeave(t *testing.T)
 	p.Observe() // process startup may request the same lifetime observation twice
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	require.Len(t, p.Collect(ctx).Hosts, 1)
+	require.Len(t, requestSnapshot(ctx, t, p).Hosts, 1)
 	_, _, unsubscribe := p.Subscribe()
 	unsubscribe()
 	snapshot, _, next := p.Subscribe()
@@ -121,13 +134,13 @@ func TestSnapshotSynchronizesAddedAndRemovedHostsBeforeReturning(t *testing.T) {
 	p := New(src, Options{Interval: time.Hour})
 	t.Cleanup(func() { p.Close(); p.Wait() })
 	p.Observe()
-	require.Len(t, p.Collect(context.Background()).Hosts, 1)
+	require.Len(t, requestSnapshot(context.Background(), t, p).Hosts, 1)
 	src.setHosts("new")
-	snapshot := p.Collect(context.Background())
+	snapshot := requestSnapshot(context.Background(), t, p)
 	require.Len(t, snapshot.Hosts, 2)
 	assert.Equal(t, "new", snapshot.Hosts[1].Name)
 	src.setHosts()
-	require.Len(t, p.Collect(context.Background()).Hosts, 1)
+	require.Len(t, requestSnapshot(context.Background(), t, p).Hosts, 1)
 }
 
 func TestSnapshotSharesTheStreamsHostObservation(t *testing.T) {
@@ -148,7 +161,7 @@ func TestSnapshotSharesTheStreamsHostObservation(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("REST did not receive the shared observation")
 	}
-	assert.Len(t, p.Collect(context.Background()).Tasks, 1)
+	assert.Len(t, requestSnapshot(context.Background(), t, p).Tasks, 1)
 	assert.Equal(t, 1, src.callCount(""))
 }
 
@@ -179,6 +192,6 @@ func TestSnapshotRequestStartsObservationAndCancellationReleasesIt(t *testing.T)
 	src.answerChan("slow") <- hostAnswer{result: okHost("slow")}
 	p.Close()
 	p.Wait()
-	assert.Empty(t, p.Collect(context.Background()).Tasks)
+	assert.Empty(t, requestSnapshot(context.Background(), t, p).Tasks)
 	p.Observe() // shutdown cannot start new observation
 }
