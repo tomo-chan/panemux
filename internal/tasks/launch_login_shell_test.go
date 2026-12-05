@@ -149,7 +149,9 @@ func TestLaunchScript_AReusedSessionsWindowRunsTheAgentThroughTheLoginShell(t *t
 
 	require.NoError(t, parseLaunchOutput(h.run(t, script, shell)))
 
-	assert.Equal(t, []string{"new-window", "-t", "=task-0f0e0d0c:", "-P", "-F", "#{pane_id}", "--"}, h.args(t, "tmux.args")[:7])
+	assert.Equal(t,
+		[]string{"new-window", "-t", "=task-0f0e0d0c:", "-P", "-F", "#{pane_id}", "--"},
+		h.args(t, "tmux.args")[:7])
 	assert.Equal(t, []string{"bashrc"}, h.lines(t, "claude.rc"))
 	assert.Equal(t, []string{"--resume=" + testSessionID}, h.args(t, "claude.args"))
 	assert.Equal(t, []string{cwd}, h.lines(t, "claude.pwd"))
@@ -216,7 +218,10 @@ func TestLaunchScript_StartsTheAgentDirectlyWhenTheShellIsNotOneItRunsThrough(t 
 			assert.Equal(t, []string{""}, h.lines(t, "claude.rc"))
 			assert.Empty(t, h.launchEnv(t))
 			assert.Empty(t, h.promptFilesLeft(t))
-			assert.Equal(t, []string{"new-session", "-d", "-s", "task-0f0e0d0c", "-P", "-F", "#{pane_id}", "--", "sh", "-c"}, h.args(t, "tmux.args")[:10])
+			assert.Empty(t, h.handoverFilesLeft(t))
+			assert.Equal(t,
+				[]string{"new-session", "-d", "-s", "task-0f0e0d0c", "-P", "-F", "#{pane_id}", "--", "sh", "-c"},
+				h.args(t, "tmux.args")[:10])
 			assert.NoFileExists(t, filepath.Join(h.log, "shell.args"), "the shell is not run to start the agent")
 		})
 	}
@@ -438,13 +443,28 @@ func TestLaunchScript_RCBranchingOnPanemuxTaskLaunchAllowsHandover(t *testing.T)
 
 				assert.Equal(t, []string{"branched"}, h.lines(t, "claude.rc"))
 				assert.Equal(t, []string{cwd}, h.lines(t, "claude.pwd"))
-				envLeft, readErr := os.ReadFile(filepath.Join(h.log, "claude.launchenv"))
-				require.NoError(t, readErr)
-				assert.Empty(t, strings.TrimSpace(string(envLeft)), "PANEMUX_TASK_LAUNCH must be unset before agent start")
+				assert.Empty(t, h.launchEnv(t), "PANEMUX_TASK_LAUNCH must be unset before agent start")
 				assert.Empty(t, h.handoverFilesLeft(t))
 			})
 		}
 	}
+}
+
+func TestLaunchScript_TmuxFailureRemovesHandoverMarker(t *testing.T) {
+	shell := lookUpShell(t, "bash")
+	h := newStubHost(t, true, true)
+	require.NoError(t, os.WriteFile(filepath.Join(h.log, "fail-new"), nil, 0o600))
+	script, err := buildLaunchScript(newParams(t, t.TempDir(), "hello"))
+	require.NoError(t, err)
+
+	err = parseLaunchOutput(h.run(t, script, shell))
+	var launchErr *LaunchError
+	require.ErrorAs(t, err, &launchErr)
+	assert.Equal(t, RefusedTmuxFailed, launchErr.Code)
+	assert.Contains(t, strings.Join(h.args(t, "tmux.args"), "\n"), "panemux-handover.",
+		"a handover marker was created for the login-shell launch")
+	assert.Empty(t, h.promptFilesLeft(t))
+	assert.Empty(t, h.handoverFilesLeft(t))
 }
 
 func (h stubHost) handoverFilesLeft(t *testing.T) []string {
@@ -484,8 +504,9 @@ func TestLaunchScript_RealTmuxCleansUpAndRefusesWhenRCExecsOrExits(t *testing.T)
 			require.ErrorAs(t, err, &launchErr)
 			assert.Equal(t, RefusedShellNoHandover, launchErr.Code)
 
-			check := exec.Command("tmux", "has-session", "-t", "="+p.tmuxSession)
-			check.Env = append(os.Environ(), "TMUX_TMPDIR="+h.tmuxDir)
+			//nolint:gosec // test tmux binary in temporary stub directory
+			check := exec.Command(filepath.Join(h.bin, "tmux"), "has-session", "-t", "="+p.tmuxSession)
+			check.Env = []string{"TMUX_TMPDIR=" + h.tmuxDir}
 			assert.Error(t, check.Run(), "the leftover tmux session must be cleaned up")
 			assert.Empty(t, h.promptFilesLeft(t))
 			assert.Empty(t, h.handoverFilesLeft(t))
@@ -494,7 +515,7 @@ func TestLaunchScript_RealTmuxCleansUpAndRefusesWhenRCExecsOrExits(t *testing.T)
 
 	t.Run("reuse-window-keeps-existing-session", func(t *testing.T) {
 		h := newRealTmuxHost(t)
-		require.NoError(t, os.WriteFile(filepath.Join(h.tmp, ".bash_profile"), []byte("exit 0\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(h.tmp, ".bash_profile"), []byte("exec /bin/sh\n"), 0o600))
 		sleep, err := exec.LookPath("sleep")
 		require.NoError(t, err)
 		p := newParams(t, t.TempDir(), "")
@@ -509,8 +530,9 @@ func TestLaunchScript_RealTmuxCleansUpAndRefusesWhenRCExecsOrExits(t *testing.T)
 		require.ErrorAs(t, err, &launchErr)
 		assert.Equal(t, RefusedShellNoHandover, launchErr.Code)
 
-		out := h.tmux(t, "list-windows", "-t", "="+p.tmuxSession, "-F", "#{window_index}")
-		assert.Len(t, strings.Split(strings.TrimSpace(out), "\n"), 1, "only the original window remains")
+		commands := strings.Fields(h.tmux(t, "list-panes", "-s", "-t", "="+p.tmuxSession, "-F", "#{pane_current_command}"))
+		assert.Equal(t, []string{"sleep"}, commands, "only the original window remains")
+		assert.NoFileExists(t, filepath.Join(h.log, "claude.args"))
 		assert.Empty(t, h.handoverFilesLeft(t))
 	})
 }

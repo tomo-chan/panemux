@@ -79,7 +79,7 @@ new-session|new-window)
     esac
   done
   cd "$HOME" || exit 4
-  "$@" || true
+  "$@" >/dev/null 2>&1 || true
   [ "$print_pane" = yes ] && printf '%%1\n'
   exit 0 ;;
 esac
@@ -181,8 +181,10 @@ func TestLaunchScript_NewTaskHandsThePromptToClaudeAsOneArgumentAfterTheEndOfOpt
 	assert.Equal(t, []string{"--session-id=" + testSessionID, "--", hostilePrompt}, h.args(t, "claude.args"))
 	assert.Equal(t, []string{cwd}, h.lines(t, "claude.pwd"))
 	tmuxArgs := h.args(t, "tmux.args")
-	require.GreaterOrEqual(t, len(tmuxArgs), 8)
-	assert.Equal(t, []string{"new-session", "-d", "-s", "task-0f0e0d0c", "-P", "-F", "#{pane_id}", "--", "sh"}, tmuxArgs[:9])
+	require.GreaterOrEqual(t, len(tmuxArgs), 9)
+	assert.Equal(t,
+		[]string{"new-session", "-d", "-s", "task-0f0e0d0c", "-P", "-F", "#{pane_id}", "--", "sh"},
+		tmuxArgs[:9])
 	assert.NotContains(t, strings.Join(tmuxArgs, "\n"), "touch pwned", "the prompt must not reach tmux's arguments")
 	assert.Empty(t, h.leftoverFiles(t), "the prompt file is removed once claude has read it")
 	assert.NoFileExists(t, filepath.Join(cwd, "pwned"))
@@ -391,17 +393,16 @@ func TestParseLaunchOutput(t *testing.T) {
 
 func TestLaunchError_MessagesAreFixedPerCode(t *testing.T) {
 	for code, want := range map[string]string{
-		RefusedNoTmux:      "tmux is not installed on the host",
-		RefusedNoCWD:       "the working directory does not exist on the host",
-		RefusedNoClaude:    "claude was not found on the host",
-		RefusedNoCodex:     "codex was not found on the host",
-		RefusedCodexTooOld: "codex on the host is too old: it has no --no-daemon option",
-		RefusedTmuxExists:  "a tmux session with the task's name already exists on the host",
-		RefusedTmuxFailed:  "tmux could not start the session on the host",
-		RefusedPromptFile:  "the prompt could not be written to a temporary file on the host",
-		RefusedShellNoHandover: "the host shell's startup files did not hand over to the agent " +
-			"(if your rc runs exec or exit, skip it when PANEMUX_TASK_LAUNCH is set)",
-		"other": `the host refused the launch ("other")`,
+		RefusedNoTmux:          "tmux is not installed on the host",
+		RefusedNoCWD:           "the working directory does not exist on the host",
+		RefusedNoClaude:        "claude was not found on the host",
+		RefusedNoCodex:         "codex was not found on the host",
+		RefusedCodexTooOld:     "codex on the host is too old: it has no --no-daemon option",
+		RefusedTmuxExists:      "a tmux session with the task's name already exists on the host",
+		RefusedTmuxFailed:      "tmux could not start the session on the host",
+		RefusedPromptFile:      "the prompt could not be written to a temporary file on the host",
+		RefusedShellNoHandover: "shell rc did not hand over to the agent (skip exec/exit if PANEMUX_TASK_LAUNCH is set)",
+		"other":                `the host refused the launch ("other")`,
 	} {
 		assert.Equal(t, want, (&LaunchError{Code: code}).Error(), code)
 	}
@@ -821,7 +822,9 @@ func TestLaunchScript_ASessionOfTheSameNameIsReusedOnlyForAPermittedResume(t *te
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, []string{"new-window", "-t", "=task-0f0e0d0c:", "-P", "-F", "#{pane_id}", "--", "sh"}, h.args(t, "tmux.args")[:8])
+			assert.Equal(t,
+				[]string{"new-window", "-t", "=task-0f0e0d0c:", "-P", "-F", "#{pane_id}", "--", "sh"},
+				h.args(t, "tmux.args")[:8])
 			assert.Equal(t, []string{"--resume=" + testSessionID}, h.args(t, "claude.args"))
 			assert.Equal(t, []string{cwd}, h.lines(t, "claude.pwd"))
 		})

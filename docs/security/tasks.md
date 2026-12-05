@@ -98,7 +98,7 @@ and double-quoted variables; session IDs and tmux names are single-quoted.
 - Codex verifies `--no-daemon` in `"$bin" --help` before launch (`codex-too-old`). Resumes recollect
   the host, allow only stopped tasks using their own log's guarded CWD, serialize per `(host,
   session)` (`Service.lockResume`), and use `tmux new-window -t "=<name>:" --` only when no running
-  task exists there. Only `::panemux-launch` with 8 fixed refusal codes is read; `NormalizeLabels`
+  task exists there. Only `::panemux-launch` with 9 fixed refusal codes is read; `NormalizeLabels`
   runs before launch.
 
 ## Task summaries
