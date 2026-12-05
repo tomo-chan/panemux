@@ -79,14 +79,17 @@ and double-quoted variables; session IDs and tmux names are single-quoted.
   (kept out of `tmux` arguments because the tmux server retains a new session's initial client
   arguments for its lifetime), then either runs the agent directly or invokes an absolute executable
   `bash`/`zsh`/`sh` via `-lic` with one constant command expanding `PANEMUX_LAUNCH_*` variables
-  (immune to rc `set --`/`shift`) and unsetting them before exec. `sh` is resolved before rc; CWD
-  changes via `cd -- "$4"` / `cd -- "$1"` (never `tmux -c`, which expands `#` formats). Panemux
+  (immune to rc `set --`/`shift`), removing the mode-`0600` handover marker, and unsetting all
+  `PANEMUX_LAUNCH_*` and `PANEMUX_TASK_LAUNCH` variables before exec. `sh` is resolved before rc;
+  CWD changes via `cd -- "$4"` / `cd -- "$1"` (never `tmux -c`, which expands `#` formats). Panemux
   never passes auth keys in argv, files, or `tmux -e`.
   - **Accepted residual exposure**: The prompt still enters the agent's own process arguments (and
     briefly the starter `sh`'s argv and shell environment during handover), so same-user `ps` can
     read it as with a manual CLI invocation. The user's own rc files execute inside that shell and
-    can read or modify `PANEMUX_LAUNCH_*` (including the prompt) or exit/exec another shell before
-    the agent starts, which leaves `tmux new-session` reporting success with no collected task.
+    can read or modify `PANEMUX_LAUNCH_*` (including the prompt). If rc exits or `exec`s another
+    shell without handing over, the launch script detects the missing handover within 5 s, kills
+    the created pane (preventing an orphaned shell from keeping `PANEMUX_LAUNCH_*` in its
+    environment), removes the marker, and refuses with the fixed `shell-no-handover` error.
 - **Fixed agent commands**:
   - New Claude: `exec "$2" "--session-id=$3" -- "$1"`
   - New Codex: `PATH=$PATH:${2%/*}; export PATH; exec "$2" --no-daemon -c check_for_update_on_startup=false -- "$1"`
@@ -95,7 +98,7 @@ and double-quoted variables; session IDs and tmux names are single-quoted.
 - Codex verifies `--no-daemon` in `"$bin" --help` before launch (`codex-too-old`). Resumes recollect
   the host, allow only stopped tasks using their own log's guarded CWD, serialize per `(host,
   session)` (`Service.lockResume`), and use `tmux new-window -t "=<name>:" --` only when no running
-  task exists there. Only `::panemux-launch` with 8 fixed refusal codes is read; `NormalizeLabels`
+  task exists there. Only `::panemux-launch` with 9 fixed refusal codes is read; `NormalizeLabels`
   runs before launch.
 
 ## Task summaries

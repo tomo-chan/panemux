@@ -70,7 +70,7 @@ are required, and conservative URL validation with a shared Go/TS corpus keeps m
 breaking the task list.
 See [Repository and issue metadata](../backend/tasks/lifecycle.md#repository-branch-pull-request-issues-and-references).
 
-## Starting and resuming tasks through login/interactive shells (2026-09-26–2026-10-29, issues #257, #445)
+## Starting and resuming tasks through login/interactive shells (2026-09-26–2026-12-05, issues #257, #445, #449)
 
 Launches use fixed stdin scripts, prompt files (avoiding tmux argv retention), UUID operands, and
 `--` / `--resume=<id>` so names and prompts cannot become CLI options. An inner fixed shell changes
@@ -81,7 +81,12 @@ within one process.
 To pick up variables exported in `~/.bashrc` and similar files, bash/zsh/sh launches run through
 `-lic` (other shells retain direct start). Because rc files can mutate positional parameters with
 `set --` or `shift`, the launcher reads/removes the prompt file first, exports `PANEMUX_LAUNCH_*`
-variables, expands them after rc execution, and unsets them before invoking the agent.
+and `PANEMUX_TASK_LAUNCH=1`, expands them after rc execution, and unsets them before invoking the
+agent. To prevent silent failures when rc runs `exec zsh` or `exit` (#449), the launch script waits
+in-band (inside the single `sh -s` call, with zero extra SSH round-trips) up to 5 s for the
+pre-exec handover marker to disappear; on timeout or early pane exit it kills the created pane via
+`tmux kill-pane` (removing a new session or only the added window on reuse) and returns
+`shell-no-handover` rather than silently falling back to a rc-free environment without API keys.
 See [Launch security](../security/tasks.md#task-launch-and-resume) and [Task launch and resume](../backend/tasks/lifecycle.md#starting-and-resuming-tasks).
 
 ## Working directory suggestions derive from collected tasks (2026-10-09, issue #311)
