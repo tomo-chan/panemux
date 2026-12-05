@@ -2,12 +2,32 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
+)
+
+const (
+	// commandMaxSessions bounds concurrent exec channels per CommandConn below
+	// OpenSSH's default MaxSessions (10) so concurrent collection, Git lookups,
+	// relay polls, and tool checks cannot trigger channel-open rejections or
+	// cascade connection drops (issue #538).
+	commandMaxSessions = 6
+
+	commandKeepaliveInterval = 15 * time.Second
+	commandKeepaliveTimeout  = 5 * time.Second
+
+	// sshExecTimeout bounds auxiliary SSH exec commands on pane and utility
+	// connections (CWD, workdir inspection, Git context, agent detection, shell
+	// and directory listing) so a half-open SSH link cannot hang an HTTP handler
+	// or exhaust browser connection slots (issue #538).
+	sshExecTimeout = 5 * time.Second
 )
 
 // CommandConn is an SSH connection kept open to run short, non-interactive
@@ -15,8 +35,12 @@ import (
 // ssh_connections entry and reuses it across both boards;
 // it is never shared with a pane, which keeps its own connection.
 type CommandConn struct {
-	client     *ssh.Client
-	jumpClient *ssh.Client // non-nil when connected via ProxyJump; closed after client
+	client        *ssh.Client
+	jumpClient    *ssh.Client // non-nil when connected via ProxyJump; closed after client
+	sem           chan struct{}
+	keepaliveCtx  context.Context
+	stopKeepalive context.CancelFunc
+	closeOnce     sync.Once
 }
 
 // DialCommandConn connects with the same dialer panes use, so ProxyJump,
@@ -30,7 +54,47 @@ func DialCommandConn(cfg SSHConfig) (*CommandConn, error) {
 }
 
 func newCommandConn(client, jumpClient *ssh.Client) *CommandConn {
-	return &CommandConn{client: client, jumpClient: jumpClient}
+	return newCommandConnWithLimits(
+		client, jumpClient, commandMaxSessions, commandKeepaliveInterval, commandKeepaliveTimeout,
+	)
+}
+
+func newCommandConnWithLimits(
+	client, jumpClient *ssh.Client,
+	maxSessions int,
+	keepaliveInterval, keepaliveTimeout time.Duration,
+) *CommandConn {
+	keepaliveCtx, stopKeepalive := context.WithCancel(context.Background())
+	c := &CommandConn{
+		client:        client,
+		jumpClient:    jumpClient,
+		sem:           make(chan struct{}, maxSessions),
+		keepaliveCtx:  keepaliveCtx,
+		stopKeepalive: stopKeepalive,
+	}
+	if keepaliveInterval > 0 {
+		go c.keepaliveLoop(keepaliveInterval, keepaliveTimeout)
+	}
+	return c
+}
+
+func (c *CommandConn) keepaliveLoop(interval, timeout time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-c.keepaliveCtx.Done():
+			return
+		case <-ticker.C:
+			ctx, cancel := context.WithTimeout(c.keepaliveCtx, timeout)
+			err := c.Ping(ctx)
+			cancel()
+			if err != nil {
+				_ = c.Close()
+				return
+			}
+		}
+	}
 }
 
 // Run runs cmd in a new exec channel with stdin as its input and returns its
@@ -43,9 +107,59 @@ func (c *CommandConn) Run(ctx context.Context, cmd string, stdin io.Reader) ([]b
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	sess, err := c.client.NewSession()
+	if c.keepaliveCtx.Err() != nil {
+		return nil, errors.New("ssh command connection closed")
+	}
+	select {
+	case <-c.keepaliveCtx.Done():
+		return nil, errors.New("ssh command connection closed")
+	case c.sem <- struct{}{}:
+		defer func() { <-c.sem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return runSSHClientOutput(ctx, c.client, cmd, stdin)
+}
+
+// openSSHSessionWithContext opens a new SSH session while respecting ctx so a
+// half-open TCP link (blocking SSH_MSG_CHANNEL_OPEN_CONFIRMATION) cannot hang
+// callers indefinitely.
+func openSSHSessionWithContext(ctx context.Context, client *ssh.Client) (*ssh.Session, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	type result struct {
+		sess *ssh.Session
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		sess, err := client.NewSession()
+		ch <- result{sess: sess, err: err}
+	}()
+	select {
+	case res := <-ch:
+		if res.err != nil {
+			return nil, fmt.Errorf("new ssh session: %w", res.err)
+		}
+		return res.sess, nil
+	case <-ctx.Done():
+		go func() {
+			if res := <-ch; res.sess != nil {
+				_ = res.sess.Close()
+			}
+		}()
+		return nil, ctx.Err()
+	}
+}
+
+// runSSHClientOutput runs cmd on client in a new exec channel bounded by ctx.
+// Canceling ctx aborts session open or closes the channel so a half-open SSH
+// link cannot hang callers.
+func runSSHClientOutput(ctx context.Context, client *ssh.Client, cmd string, stdin io.Reader) ([]byte, error) {
+	sess, err := openSSHSessionWithContext(ctx, client)
 	if err != nil {
-		return nil, fmt.Errorf("new ssh session: %w", err)
+		return nil, err
 	}
 	defer sess.Close()
 	sess.Stdin = stdin
@@ -55,7 +169,7 @@ func (c *CommandConn) Run(ctx context.Context, cmd string, stdin io.Reader) ([]b
 	go func() {
 		select {
 		case <-ctx.Done():
-			sess.Close()
+			_ = sess.Close()
 		case <-done:
 		}
 	}()
@@ -74,6 +188,26 @@ func (c *CommandConn) Run(ctx context.Context, cmd string, stdin io.Reader) ([]b
 	}
 	return out, nil
 }
+
+// boundedSSHRunner runs each auxiliary exec on a pane or utility ssh.Client
+// with sshExecTimeout so stalled SSH connections fail fast instead of hanging
+// HTTP handlers indefinitely.
+type boundedSSHRunner struct {
+	client  *ssh.Client
+	timeout time.Duration
+}
+
+func newBoundedSSHRunner(client *ssh.Client) sshSessionRunner {
+	return boundedSSHRunner{client: client, timeout: sshExecTimeout}
+}
+
+func (r boundedSSHRunner) Output(cmd string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
+	defer cancel()
+	return runSSHClientOutput(ctx, r.client, cmd, nil)
+}
+
+func (r boundedSSHRunner) Close() error { return nil }
 
 // commandStderrTail bounds the stderr a failed command reports: enough for a
 // shell's last diagnostics, never a chatty command's whole log.
@@ -140,12 +274,17 @@ func (c *CommandConn) InspectGitContext(ctx context.Context, cwd string) (GitCon
 	return remoteGitContext(commandConnRunner{ctx: ctx, conn: c}, cwd)
 }
 
-// Close closes the connection and, after it, any ProxyJump connection.
+// Close stops background keepalives and closes the connection and, after it,
+// any ProxyJump connection.
 func (c *CommandConn) Close() error {
-	err := c.client.Close()
-	if c.jumpClient != nil {
-		_ = c.jumpClient.Close()
-	}
+	var err error
+	c.closeOnce.Do(func() {
+		c.stopKeepalive()
+		err = c.client.Close()
+		if c.jumpClient != nil {
+			_ = c.jumpClient.Close()
+		}
+	})
 	return err
 }
 

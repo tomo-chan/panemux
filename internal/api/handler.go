@@ -52,7 +52,7 @@ type Handler struct {
 	boardTasks             map[string]boardTaskObservation
 	boardTasksMu           sync.RWMutex
 	boardTaskGeneration    uint64
-	gitInfoCacheBySession  map[string]gitInfoCacheEntry
+	gitInfoCache           *swrCache[string, gitInfoResponse]
 	tasks                  *tasks.Service
 	execution              *hostexec.Pool
 	hostTools              *hosttools.Service
@@ -61,7 +61,9 @@ type Handler struct {
 	// their session IDs are known (issue #264).
 	pendingTaskLabels       *tasks.PendingLabels
 	taskGitLookup           func(ctx context.Context, host, cwd string, withPR bool) *taskGitInfo
-	taskGitCache            map[string]taskGitCacheEntry
+	taskGitCache            *swrCache[string, taskGitCacheEntry]
+	taskGitSem              chan struct{}
+	taskGitSemOnce          sync.Once
 	createSession           func(*config.PaneConfig, map[string]config.SSHConnection) (session.Session, error)
 	createTmuxAttach        TmuxAttachFactory
 	boardAttaches           *boardAttaches
@@ -87,8 +89,6 @@ type Handler struct {
 	sshConfigPath   string
 	restartMu       sync.Mutex
 	preferredCWDMu  sync.Mutex
-	gitInfoCacheMu  sync.Mutex
-	taskGitCacheMu  sync.Mutex
 	// cfgMu guards the parts of cfg the routes change — the workspaces and
 	// layout, and ssh_connections — and every write of config.yaml, which
 	// serializes all of cfg. A route that changes cfg or saves it holds it
@@ -104,20 +104,9 @@ type preferredCWDState struct {
 	Root      string
 }
 
-// gitInfoCacheEntry holds a previously computed git-info response for a
-// session, valid until expiresAt. Caching the whole response — not just the
-// remote git/PR lookups — keeps this simple and uniform across local, tmux,
-// ssh, and ssh_tmux sessions alike: local sessions also pay for process and
-// transcript scanning on every request, so they benefit from the same cap.
-type gitInfoCacheEntry struct {
-	expiresAt time.Time
-	response  gitInfoResponse
-}
-
 // gitInfoCacheTTL bounds how long a pane header may show git/PR metadata
-// that is no longer perfectly current, in exchange for not re-running
-// process/transcript scans, remote git inspection, and `gh pr view` lookups
-// on every poll. See docs/backend/workspace/sessions.md ("Pane Git and PR metadata").
+// before a background SWR refresh runs. See docs/backend/workspace/sessions.md
+// and docs/decisions/ssh-performance.md.
 const gitInfoCacheTTL = 30 * time.Second
 
 // activeGitContext pairs a resolved git context with the working directory
@@ -204,13 +193,15 @@ func NewHandler(
 		preferredCWDBySession: make(map[string][]preferredCWDState),
 		restartInFlight:       make(map[string]struct{}),
 		nowFn:                 time.Now,
-		gitInfoCacheBySession: make(map[string]gitInfoCacheEntry),
-		taskGitCache:          make(map[string]taskGitCacheEntry),
 		boardCache:            boardCache,
 		previews:              preview.NewRegistry(),
 		previewRelays:         preview.NewRelays(),
 		previewHosts:          newPreviewHosts(),
 	}
+	now := func() time.Time { return h.nowFn() }
+	h.gitInfoCache = newSWRCache[string, gitInfoResponse](gitInfoCacheTTL, now)
+	h.taskGitCache = newSWRCache[string, taskGitCacheEntry](gitInfoCacheTTL, now)
+	h.taskGitSemaphore()
 	options := taskServiceOptions(h)
 	h.execution = hostexec.New(hostexec.Options{Hosts: options.Hosts, Dial: options.Dial})
 	h.hostTools = hosttools.New(hosttools.Options{
@@ -225,7 +216,6 @@ func NewHandler(
 	h.tasks = newTaskService(h)
 	h.taskRecords = tasks.NewRecordStore("")
 	h.pendingTaskLabels = tasks.NewPendingLabels(func() time.Time { return h.nowFn() }, log.Printf)
-	h.taskGitLookup = h.lookupTaskGit
 	h.createSession = session.CreateFromConfig
 	h.createTmuxAttach = session.CreateTmuxAttach
 	h.boardAttaches = newBoardAttaches()
@@ -1030,43 +1020,43 @@ func (h *Handler) GetGitInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if resp, ok := h.cachedGitInfo(id); ok {
-		writeJSON(w, resp)
-		return
-	}
-
-	resp := h.computeGitInfo(sess)
-	h.storeGitInfoCache(id, resp)
+	resp, _ := h.gitInfoCache.GetOrLoad(
+		r.Context(), id, nil,
+		func(ctx context.Context, _ gitInfoResponse, _ bool) (gitInfoResponse, bool) {
+			return h.computeGitInfo(ctx, sess)
+		},
+	)
 	writeJSON(w, resp)
 }
 
-// computeGitInfo resolves a session's current git/PR metadata. This is the
-// expensive path: process and transcript scanning, remote git inspection
-// over SSH, and `gh pr view` lookups. Callers should go through the
-// gitInfoCacheBySession TTL cache in GetGitInfo rather than calling this
-// directly on every request.
-func (h *Handler) computeGitInfo(sess session.Session) gitInfoResponse {
+// computeGitInfo resolves a session's current git/PR metadata and reports
+// whether the result is stable enough to cache. Transient SSH/timeout errors
+// return cacheable=false so a brief link stall does not overwrite a good
+// cached entry or poison the cache for 30 s.
+func (h *Handler) computeGitInfo(ctx context.Context, sess session.Session) (gitInfoResponse, bool) {
 	cwdGetter, ok := sess.(session.CWDGetter)
 	if !ok {
-		return gitInfoResponse{IsGit: false}
+		return gitInfoResponse{IsGit: false}, true
 	}
 
 	cwd, err := cwdGetter.GetCWD()
 	if err != nil {
-		return gitInfoResponse{IsGit: false}
+		return gitInfoResponse{IsGit: false}, false
 	}
 
 	err = gitExistsFn()
 	if err != nil {
-		return gitInfoResponse{IsGit: false}
+		return gitInfoResponse{IsGit: false}, true
 	}
 
 	activeContexts, err := h.resolveActiveGitContexts(sess, cwd)
 	if err != nil {
-		return gitInfoResponse{IsGit: false}
+		var gitErr *session.GitContextError
+		notGit := errors.As(err, &gitErr) && gitErr.Cause == session.GitContextCauseNotGitRepo
+		return gitInfoResponse{IsGit: false}, notGit
 	}
 
-	worktrees := h.lookupPRInfoForContexts(sess, activeContexts)
+	worktrees := h.lookupPRInfoForContexts(ctx, sess, activeContexts)
 	primary := worktrees[0]
 
 	return gitInfoResponse{
@@ -1077,55 +1067,29 @@ func (h *Handler) computeGitInfo(sess session.Session) gitInfoResponse {
 		PRURL:     primary.PRURL,
 		PRNumber:  primary.PRNumber,
 		Worktrees: worktrees,
-	}
-}
-
-// cachedGitInfo returns a still-valid cached git-info response for a
-// session, if one exists.
-func (h *Handler) cachedGitInfo(sessionID string) (gitInfoResponse, bool) {
-	h.gitInfoCacheMu.Lock()
-	defer h.gitInfoCacheMu.Unlock()
-
-	entry, ok := h.gitInfoCacheBySession[sessionID]
-	if !ok || h.nowFn().After(entry.expiresAt) {
-		return gitInfoResponse{}, false
-	}
-	return entry.response, true
-}
-
-// storeGitInfoCache records a freshly computed git-info response, valid for
-// gitInfoCacheTTL.
-func (h *Handler) storeGitInfoCache(sessionID string, resp gitInfoResponse) {
-	h.gitInfoCacheMu.Lock()
-	defer h.gitInfoCacheMu.Unlock()
-
-	h.gitInfoCacheBySession[sessionID] = gitInfoCacheEntry{
-		response:  resp,
-		expiresAt: h.nowFn().Add(gitInfoCacheTTL),
-	}
+	}, ctx.Err() == nil
 }
 
 // clearGitInfoCache discards any cached git-info response for a session, so
 // a removed or recreated session doesn't serve another session's stale data
 // under the same ID.
 func (h *Handler) clearGitInfoCache(sessionID string) {
-	h.gitInfoCacheMu.Lock()
-	defer h.gitInfoCacheMu.Unlock()
-
-	delete(h.gitInfoCacheBySession, sessionID)
+	h.gitInfoCache.Delete(sessionID)
 }
 
 // lookupPRInfoForContexts runs an independent PR lookup for each active git
 // context concurrently, since each worktree's `gh pr view` call is
 // independent network I/O with its own timeout.
-func (h *Handler) lookupPRInfoForContexts(sess session.Session, contexts []activeGitContext) []worktreeInfo {
+func (h *Handler) lookupPRInfoForContexts(
+	ctx context.Context, sess session.Session, contexts []activeGitContext,
+) []worktreeInfo {
 	results := make([]worktreeInfo, len(contexts))
 	var wg sync.WaitGroup
 	for i, active := range contexts {
 		wg.Add(1)
 		go func(i int, active activeGitContext) {
 			defer wg.Done()
-			prURL, prNumber := h.lookupPRInfo(sess, active.CWD, active.Ctx)
+			prURL, prNumber := h.lookupPRInfo(ctx, sess, active.CWD, active.Ctx)
 			results[i] = worktreeInfo{
 				Branch:   active.Ctx.Branch,
 				Repo:     active.Ctx.Repo,
@@ -1443,9 +1407,11 @@ func (h *Handler) findGH() (string, error) {
 	return path, nil
 }
 
-func (h *Handler) lookupPRInfo(sess session.Session, cwd string, gitCtx session.GitContext) (string, int) {
+func (h *Handler) lookupPRInfo(
+	ctx context.Context, sess session.Session, cwd string, gitCtx session.GitContext,
+) (string, int) {
 	_, remote := sess.(session.GitContextGetter)
-	return h.lookupPR(context.Background(), remote, cwd, gitCtx)
+	return h.lookupPR(ctx, remote, cwd, gitCtx)
 }
 
 // lookupPR runs `gh pr view` for gitCtx's branch on the panemux host and

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -529,10 +530,7 @@ func TestDeleteWorkspace_ClearsGitInfoCacheForRemovedPanes(t *testing.T) {
 	mgr.Add(newMockSession("two-main"))
 	h := NewHandler(cfg, mgr, nil, nil)
 	h.sshConfigPath = filepath.Join(os.TempDir(), "panemux-test-ssh-config-nonexistent")
-	h.gitInfoCacheBySession["two-main"] = gitInfoCacheEntry{
-		expiresAt: h.nowFn().Add(gitInfoCacheTTL),
-		response:  gitInfoResponse{IsGit: true, Branch: "stale-branch"},
-	}
+	h.gitInfoCache.Set("two-main", gitInfoResponse{IsGit: true, Branch: "stale-branch"})
 	r := setupRouterWithHandler(h)
 
 	rec := httptest.NewRecorder()
@@ -540,8 +538,7 @@ func TestDeleteWorkspace_ClearsGitInfoCacheForRemovedPanes(t *testing.T) {
 	r.ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusOK, rec.Code)
-	_, ok := h.gitInfoCacheBySession["two-main"]
-	assert.False(t, ok, "expected the removed pane's stale cached git-info to be cleared")
+	assert.False(t, h.gitInfoCache.Has("two-main"), "expected the removed pane's stale cached git-info to be cleared")
 }
 
 func TestPutWorkspace_RenamesWorkspaceAndPersists(t *testing.T) {
@@ -923,10 +920,7 @@ func TestRestartSession_ClearsGitInfoCache(t *testing.T) {
 	mgr.Add(newMockSession("main"))
 	h := NewHandler(cfg, mgr, nil, nil)
 	h.sshConfigPath = filepath.Join(os.TempDir(), "panemux-test-ssh-config-nonexistent")
-	h.gitInfoCacheBySession["main"] = gitInfoCacheEntry{
-		expiresAt: h.nowFn().Add(gitInfoCacheTTL),
-		response:  gitInfoResponse{IsGit: true, Branch: "stale-branch"},
-	}
+	h.gitInfoCache.Set("main", gitInfoResponse{IsGit: true, Branch: "stale-branch"})
 	h.createSession = func(pane *config.PaneConfig, _ map[string]config.SSHConnection) (session.Session, error) {
 		return newMockSession(pane.ID), nil
 	}
@@ -937,8 +931,7 @@ func TestRestartSession_ClearsGitInfoCache(t *testing.T) {
 	r.ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusOK, rec.Code)
-	_, ok := h.gitInfoCacheBySession["main"]
-	assert.False(t, ok, "expected the restarted session's stale cached git-info to be cleared")
+	assert.False(t, h.gitInfoCache.Has("main"), "expected the restarted session's stale cached git-info to be cleared")
 }
 
 func TestRestartSession_NotFound_404(t *testing.T) {
@@ -1210,10 +1203,7 @@ func TestDeleteSession_ClearsGitInfoCache(t *testing.T) {
 	mgr.Add(newMockSession("s1"))
 	cfg := defaultTestConfig()
 	h := NewHandler(cfg, mgr, nil, nil)
-	h.gitInfoCacheBySession["s1"] = gitInfoCacheEntry{
-		expiresAt: h.nowFn().Add(gitInfoCacheTTL),
-		response:  gitInfoResponse{IsGit: true, Branch: "stale-branch"},
-	}
+	h.gitInfoCache.Set("s1", gitInfoResponse{IsGit: true, Branch: "stale-branch"})
 	r := setupRouterWithHandler(h)
 
 	rec := httptest.NewRecorder()
@@ -1221,8 +1211,7 @@ func TestDeleteSession_ClearsGitInfoCache(t *testing.T) {
 	r.ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusNoContent, rec.Code)
-	_, ok := h.gitInfoCacheBySession["s1"]
-	assert.False(t, ok, "expected the deleted session's stale cached git-info to be cleared")
+	assert.False(t, h.gitInfoCache.Has("s1"), "expected the deleted session's stale cached git-info to be cleared")
 }
 
 func TestGetDisplay_ReturnsJSON(t *testing.T) {
@@ -2357,7 +2346,9 @@ func TestLookupPRInfo_TimesOutAndFallsBack(t *testing.T) {
 	prLookupTimeout = 10 * time.Millisecond
 	t.Cleanup(func() { prLookupTimeout = prev })
 
-	url, number := h.lookupPRInfo(newMockSession("s1"), t.TempDir(), session.GitContext{Branch: "feature/slow"})
+	url, number := h.lookupPRInfo(
+		context.Background(), newMockSession("s1"), t.TempDir(), session.GitContext{Branch: "feature/slow"},
+	)
 	assert.Empty(t, url)
 	assert.Zero(t, number)
 }
@@ -2386,6 +2377,7 @@ func TestLookupPRInfo_NonPositiveTimeout_FallsBackToAWorkableBudget(t *testing.T
 			t.Cleanup(func() { prLookupTimeout = prev })
 
 			url, number := h.lookupPRInfo(
+				context.Background(),
 				newMockSession("s1"), t.TempDir(), session.GitContext{Branch: "feature/x"},
 			)
 			assert.Equal(t, "https://github.com/example/panemux/pull/7", url)
@@ -2655,6 +2647,13 @@ func TestGetGitInfo_StaleStickyWorktreeFallsBackToPaneCWD(t *testing.T) {
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodGet, "/api/sessions/local-stale/git-info", nil)
 	r.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	// SWR serves the stale entry immediately and refreshes in the background.
+	h.gitInfoCache.Wait()
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/sessions/local-stale/git-info", nil)
+	r.ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusOK, rec.Code)
 	var resp gitInfoResponse
@@ -2877,7 +2876,8 @@ func TestGetGitInfo_RequestAfterTTLExpires_Recomputes(t *testing.T) {
 	r.ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, 2, sess.getCWDCalls, "expected the cache to expire and the response to be recomputed")
+	h.gitInfoCache.Wait()
+	assert.Equal(t, 2, sess.getCWDCalls, "expected the cache to expire and trigger a background refresh")
 }
 
 func TestGetGitInfo_AfterSessionRecreatedWithSameID_DoesNotServeOldSessionsCache(t *testing.T) {
@@ -3114,7 +3114,7 @@ func TestLookupPRInfo_RemoteSessionWithoutOriginSkipsLookup(t *testing.T) {
 	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
 	h.ghBinaryPath = writeFakeGHBinary(t, "#!/bin/sh\nexit 99\n")
 
-	url, number := h.lookupPRInfo(&mockRemoteGitSession{}, "/home/demo/panemux", session.GitContext{
+	url, number := h.lookupPRInfo(context.Background(), &mockRemoteGitSession{}, "/home/demo/panemux", session.GitContext{
 		Branch: "feature/no-origin",
 	})
 	assert.Empty(t, url)
@@ -3134,7 +3134,7 @@ func TestLookupPRInfo_RemoteSessionWithSSHConfigAliasOrigin_UsesResolvedRepoSpec
 			"echo '{\"url\":\"https://github.com/example/panemux/pull/999\",\"number\":999}'\n",
 	)
 
-	url, number := h.lookupPRInfo(&mockRemoteGitSession{}, "/home/demo/panemux", session.GitContext{
+	url, number := h.lookupPRInfo(context.Background(), &mockRemoteGitSession{}, "/home/demo/panemux", session.GitContext{
 		Branch:    "feature/alias-pr",
 		OriginURL: "git@github-work:example/panemux.git",
 	})

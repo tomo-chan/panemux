@@ -575,7 +575,10 @@ func TestGetTasks_GitLookupsAreSharedPerDirectoryAndCached(t *testing.T) {
 
 	now = now.Add(gitInfoCacheTTL + time.Second)
 	getTasks(t, h)
-	assert.Len(t, lookups, 2, "looked up again once the cache entry expires")
+	h.taskGitCache.Wait()
+	mu.Lock()
+	assert.Len(t, lookups, 2, "looked up again in the background once the cache entry expires")
+	mu.Unlock()
 }
 
 func TestGetTasks_NoGitLookupOnAHostThatFailed(t *testing.T) {
@@ -1003,6 +1006,106 @@ func TestTaskGitInfos_ALookupTheRequestAbandonedIsNotCached(t *testing.T) {
 	assert.Equal(t, 2, lookups, "a completed lookup is cached")
 }
 
+func TestTaskGitInfos_StaleRefreshesShareLookupLimit(t *testing.T) {
+	for _, constructed := range []bool{false, true} {
+		t.Run(strconv.FormatBool(constructed), func(t *testing.T) {
+			h := &Handler{}
+			if constructed {
+				h = NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+			}
+			h.taskGitCache = newSWRCache[string, taskGitCacheEntry](-time.Second, time.Now)
+			t.Cleanup(h.taskGitCache.Close)
+			release := make(chan struct{})
+			defer func() { close(release); h.taskGitCache.Wait() }()
+			entered := make(chan struct{}, 2*taskGitLookupConcurrency)
+			var active, maxSeen atomic.Int32
+			h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo {
+				n := active.Add(1)
+				for prev := maxSeen.Load(); n > prev; prev = maxSeen.Load() {
+					if maxSeen.CompareAndSwap(prev, n) {
+						break
+					}
+				}
+				entered <- struct{}{}
+				<-release
+				active.Add(-1)
+				return &taskGitInfo{Repo: "refreshed"}
+			}
+			// Separate requests must share the limit, including stale background work.
+			for batch := range 2 {
+				var list []tasks.Task
+				for i := range taskGitLookupConcurrency {
+					cwd := "/workspace/project-" + strconv.Itoa(batch*taskGitLookupConcurrency+i)
+					list = append(list, tasks.Task{CWD: cwd, State: tasks.StateBusy})
+					h.taskGitCache.Set(taskGitKey("", cwd), taskGitCacheEntry{info: &taskGitInfo{Repo: "stale"}, withPR: true})
+				}
+				got := h.taskGitInfos(context.Background(), list, map[string]bool{"": true})
+				require.Len(t, got, taskGitLookupConcurrency)
+				for _, info := range got {
+					require.Equal(t, "stale", info.Repo)
+				}
+			}
+			for range taskGitLookupConcurrency {
+				select {
+				case <-entered:
+				case <-time.After(5 * time.Second):
+					t.Fatal("refresh did not start")
+				}
+			}
+			select {
+			case <-entered:
+				t.Fatal("stale refresh exceeded shared lookup limit")
+			case <-time.After(100 * time.Millisecond):
+			}
+			assert.Equal(t, int32(taskGitLookupConcurrency), maxSeen.Load())
+		})
+	}
+}
+
+func TestTaskGitInfos_CanceledLoaderStopsWaitingForLookupSlot(t *testing.T) {
+	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	t.Cleanup(h.taskGitCache.Close)
+	release := make(chan struct{})
+	defer func() { close(release); h.taskGitCache.Wait() }()
+	entered := make(chan struct{}, taskGitLookupConcurrency+1)
+	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo {
+		entered <- struct{}{}
+		<-release
+		return &taskGitInfo{Repo: "r"}
+	}
+	for i := range taskGitLookupConcurrency {
+		cwd := "/workspace/project-" + strconv.Itoa(i)
+		go h.taskGitInfos(context.Background(), []tasks.Task{{CWD: cwd}}, map[string]bool{"": true})
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("lookup did not start")
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cwd := "/workspace/queued-project"
+	go h.taskGitInfos(ctx, []tasks.Task{{CWD: cwd}}, map[string]bool{"": true})
+	var call *swrCall[taskGitCacheEntry]
+	require.Eventually(t, func() bool {
+		h.taskGitCache.mu.Lock()
+		defer h.taskGitCache.mu.Unlock()
+		call = h.taskGitCache.inFlight[taskGitKey("", cwd)]
+		return call != nil
+	}, 5*time.Second, time.Millisecond)
+	cancel()
+	select {
+	case <-call.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled loader stayed blocked behind occupied lookup slots")
+	}
+	select {
+	case <-entered:
+		t.Fatal("canceled queued lookup reached resolver")
+	default:
+	}
+}
+
 // The task event publisher observes the handler's collector as it is at each
 // observation: the ssh_connections hosts, and one host's running tasks.
 //
@@ -1145,4 +1248,40 @@ func TestReplacingTaskServicePreservesHandlerHostExecution(t *testing.T) {
 	shared := h.HostExecution()
 	h.SetTaskService(tasks.New(tasks.Options{}))
 	require.Same(t, shared, h.HostExecution(), "the handler owns execution independently of its task consumer")
+}
+
+func TestLookupTaskGitWithStatus_DistinguishesRemoteNotGitFromTransientError(t *testing.T) {
+	cfg := defaultTestConfig()
+	cfg.SSHConnections = map[string]config.SSHConnection{
+		"build-box": {Host: "build-box.invalid"},
+	}
+	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	defer h.Close()
+
+	// Local non-git directory error is cacheable.
+	info, cacheable := h.lookupTaskGitWithStatus(context.Background(), "", t.TempDir(), false)
+	assert.Nil(t, info)
+	assert.True(t, cacheable, "local non-git directory should be cached")
+
+	// Remote NotGitRepo is a definitive answer and cacheable.
+	notGitConn := &stubTaskConn{
+		output: []byte("::panemux-tasks v2\n::now 1000\n::end\n"),
+		gitErr: &session.GitContextError{Cause: session.GitContextCauseNotGitRepo},
+	}
+	useTaskService(h, nil, map[string]tasks.Conn{"build-box": notGitConn})
+	_ = h.tasks.Collect(context.Background())
+	info, cacheable = h.lookupTaskGitWithStatus(context.Background(), "build-box", "/remote/plain", false)
+	assert.Nil(t, info)
+	assert.True(t, cacheable, "definitive remote NotGitRepo should be cached")
+
+	// Remote transient SSH/timeout error must not poison the cache.
+	transientConn := &stubTaskConn{
+		output: []byte("::panemux-tasks v2\n::now 1000\n::end\n"),
+		gitErr: context.DeadlineExceeded,
+	}
+	useTaskService(h, nil, map[string]tasks.Conn{"build-box": transientConn})
+	_ = h.tasks.Collect(context.Background())
+	info, cacheable = h.lookupTaskGitWithStatus(context.Background(), "build-box", "/remote/app", false)
+	assert.Nil(t, info)
+	assert.False(t, cacheable, "transient remote SSH error must not be cached")
 }

@@ -13,3 +13,4 @@ repeating them.
 * [Agent Registry decisions](agent-registry.md) - Static declarations, capability adapters, process rules, and tagged-build extensibility verification.
 * [Quality gateway decisions](quality-gateway.md) - Decisions D1–D14, verification ownership, mutation verdicts, and worktree-aware hooks.
 * [Engineering and maintenance decisions](engineering.md) - Documentation structure, screenshot capture tradeoffs, Codex hook management, agmsg pin proposals, and release recovery.
+* [SSH throughput, stalls, and host-side agent decisions](ssh-performance.md) - Root-cause inventory, architecture comparison (current SSH hardening vs host-side resident agent), and phased rollout for issue #538.
