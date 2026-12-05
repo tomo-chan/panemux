@@ -62,6 +62,8 @@ type Handler struct {
 	pendingTaskLabels       *tasks.PendingLabels
 	taskGitLookup           func(ctx context.Context, host, cwd string, withPR bool) *taskGitInfo
 	taskGitCache            *swrCache[string, taskGitCacheEntry]
+	taskGitSem              chan struct{}
+	taskGitSemOnce          sync.Once
 	createSession           func(*config.PaneConfig, map[string]config.SSHConnection) (session.Session, error)
 	createTmuxAttach        TmuxAttachFactory
 	boardAttaches           *boardAttaches
@@ -199,6 +201,7 @@ func NewHandler(
 	now := func() time.Time { return h.nowFn() }
 	h.gitInfoCache = newSWRCache[string, gitInfoResponse](gitInfoCacheTTL, now)
 	h.taskGitCache = newSWRCache[string, taskGitCacheEntry](gitInfoCacheTTL, now)
+	h.taskGitSemaphore()
 	options := taskServiceOptions(h)
 	h.execution = hostexec.New(hostexec.Options{Hosts: options.Hosts, Dial: options.Dial})
 	h.hostTools = hosttools.New(hosttools.Options{

@@ -118,7 +118,8 @@ func TestCommandConnRunPreservesOutputOnTimeout(t *testing.T) {
 	client, _ := startSessionTestSSHServer(t, nil)
 	conn := newCommandConn(client, nil)
 	t.Cleanup(func() { _ = conn.Close() })
-	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	// Allow SSH setup and echoed stdout to complete on slow coverage/race runners.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	out, err := conn.Run(ctx, "tmux new-session -A -s hang", strings.NewReader("installer diagnostic\n"))
 	require.ErrorIs(t, err, context.DeadlineExceeded)

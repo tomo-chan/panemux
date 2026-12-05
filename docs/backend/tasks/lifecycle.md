@@ -84,8 +84,10 @@ Offered on stopped tasks of `resume`-declared agents with valid UUIDs (disabled 
 Git metadata runs `git` on the task's host and `gh pr view` on the panemux host, cached `30 s` per
 `(host, directory)` with stale-while-revalidate and singleflight coalescing (abandoned requests and
 transient SSH/timeout failures are not cached; background refreshes preserve PR metadata on
-previously PR-enriched entries). Only running-task directories query PRs (a stopped-only cache entry
-refreshes if a running task appears there). Stopped tasks report only `repo` and `repo_url`, never a
+previously PR-enriched entries). Cold lookups and background refreshes share a limit of four
+in-flight Git/PR lookups across requests; canceled loads stop waiting for a slot. Only running-task
+directories query PRs (a stopped-only cache entry refreshes if a running task appears there).
+Stopped tasks report only `repo` and `repo_url`, never a
 later checkout's branch/PR/issues/references.
 
 - **Issues**: read from `closingIssuesReferences` in the same `gh pr view` call (`gh >= 2.72.0`;

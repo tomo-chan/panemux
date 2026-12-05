@@ -209,8 +209,8 @@ type taskGitCacheEntry struct {
 	withPR bool
 }
 
-// taskGitLookupConcurrency bounds how many git/PR lookups one GET /api/tasks
-// runs at once. Each is a local `git`/`gh` process or one exec channel on a
+// taskGitLookupConcurrency bounds git/PR lookups across task requests and
+// background refreshes. Each is a local `git`/`gh` process or one exec channel on a
 // host's collection connection.
 const taskGitLookupConcurrency = 4
 
@@ -472,6 +472,11 @@ func taskGitTargets(list []tasks.Task, collected map[string]bool) []taskGitTarge
 	return targets
 }
 
+func (h *Handler) taskGitSemaphore() chan struct{} {
+	h.taskGitSemOnce.Do(func() { h.taskGitSem = make(chan struct{}, taskGitLookupConcurrency) })
+	return h.taskGitSem
+}
+
 // taskGitInfos looks up git metadata once per (host, directory), serving
 // repeats and stale entries without blocking callers via the shared swrCache.
 // The pull request is looked up only for a directory a running task uses:
@@ -482,21 +487,25 @@ func (h *Handler) taskGitInfos(
 	targets := taskGitTargets(list, collected)
 	results := make(map[string]*taskGitInfo, len(targets))
 	var (
-		wg  sync.WaitGroup
-		mu  sync.Mutex
-		sem = make(chan struct{}, taskGitLookupConcurrency)
+		wg sync.WaitGroup
+		mu sync.Mutex
 	)
+	sem := h.taskGitSemaphore()
 	for _, t := range targets {
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(t taskGitTarget) {
 			defer wg.Done()
-			defer func() { <-sem }()
 			key := taskGitKey(t.host, t.cwd)
 			accept := func(entry taskGitCacheEntry) bool { return entry.withPR || !t.withPR }
 			entry, _ := h.taskGitCache.GetOrLoad(
 				ctx, key, accept,
 				func(loadCtx context.Context, prev taskGitCacheEntry, hasPrev bool) (taskGitCacheEntry, bool) {
+					select {
+					case sem <- struct{}{}:
+						defer func() { <-sem }()
+					case <-loadCtx.Done():
+						return taskGitCacheEntry{}, false
+					}
 					needPR := t.withPR || (hasPrev && prev.withPR)
 					info, cacheable := h.resolveTaskGit(loadCtx, t.host, t.cwd, needPR)
 					return taskGitCacheEntry{info: info, withPR: needPR}, cacheable && loadCtx.Err() == nil
