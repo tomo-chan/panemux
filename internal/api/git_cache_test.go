@@ -243,3 +243,49 @@ func TestSWRCacheTransientFailureDoesNotPoisonCache(t *testing.T) {
 	assert.Equal(t, int32(1), loads.Load(), "followers must not cascade-retry on a shared transient error")
 	assert.False(t, cache.Has("k"), "uncacheable failure must not populate the cache")
 }
+
+func TestSWRCacheClosedCanceledAndSetInvalidatesInFlight(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	cache := newSWRCache[string, string](30*time.Second, func() time.Time { return now })
+	t.Cleanup(cache.Close)
+
+	// Already-canceled context returns immediately without invoking load.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, ok := cache.GetOrLoad(canceledCtx, "k", nil, func(context.Context, string, bool) (string, bool) {
+		t.Fatal("pre-canceled context must not invoke load")
+		return "", false
+	})
+	assert.False(t, ok)
+
+	// Set invalidates an in-flight load so its late completion does not overwrite Set.
+	started, release := make(chan struct{}), make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cache.GetOrLoad(context.Background(), "set-key", nil, func(context.Context, string, bool) (string, bool) {
+			close(started)
+			<-release
+			return "stale-flight", true
+		})
+	}()
+	<-started
+	cache.Set("set-key", "authoritative")
+	close(release)
+	<-done
+	cache.Wait()
+	got, ok := cache.GetOrLoad(context.Background(), "set-key", nil, func(context.Context, string, bool) (string, bool) {
+		t.Fatal("Set value must remain fresh")
+		return "", false
+	})
+	require.True(t, ok)
+	assert.Equal(t, "authoritative", got)
+
+	// After Close, cold misses return false without starting a load.
+	cache.Close()
+	_, ok = cache.GetOrLoad(context.Background(), "after-close", nil, func(context.Context, string, bool) (string, bool) {
+		t.Fatal("closed cache must not start a new load")
+		return "", false
+	})
+	assert.False(t, ok)
+}
