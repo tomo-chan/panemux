@@ -68,6 +68,7 @@ it('keeps the individual endpoint for explicit refresh and shares its result', a
   await act(async () => { await first.result.current.refreshIfStale() })
   expect(window.fetch).toHaveBeenCalledTimes(1)
 })
+//efficacy:exempt preserves existing manual-refresh failure and session-switch behavior
 it('retains previous metadata on a failed explicit refresh and switches session subscriptions', async () => {
   window.fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ is_git: true, branch: 'saved' }) })
     .mockRejectedValueOnce(new Error('offline'))

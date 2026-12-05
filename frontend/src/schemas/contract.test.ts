@@ -421,6 +421,7 @@ function unexercisedOptionalPaths(): string[] {
   return [...out.seen].filter((path) => !out.populated.has(path)).sort()
 }
 
+//efficacy:exempt unchanged agmsg round-trip; the adjacent optional-field ledger changes for session Git metadata
 it('round-trips the agmsg host-tool response without losing fields', () => {
   const captured = readFixture('host-agmsg')
   expect(schemas.AgmsgToolSchema.parse(captured)).toEqual(captured)
