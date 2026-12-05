@@ -58,8 +58,16 @@ duplication is removed *before* adding the agent:
    - Add `CommandConn` per-connection concurrency limiting (`commandMaxSessions = 6`, below OpenSSH's
      default 10) and proactive keepalive (15 s interval / 5 s timeout) to drop dead links early.
 2. **Phase 2 (single host observer & frontend poll consolidation)**:
-   - Consolidate `tasks`, `taskevents`, and `bootstrapWatcher` into one per-host observer; parallelize
-     `board.Relay.Poll`; consolidate frontend O(N) `useGitInfo` / `useBoardStatus` / visibility hooks.
+   - The existing `taskevents.Publisher` owns the single full observation per host. REST reads its
+     snapshots; Board consumes process matches from the same collection rather than pane SSH
+     detection. Keep optional presence checks outside publication and join workers on shutdown.
+   - Run `board.Relay.Poll` hosts concurrently under existing operation deadlines and command slots.
+   - Extend `GET /api/sessions` with repeated optional `git_info` selections and optional row metadata.
+     Preserve JSON, Zod, generated contract fixtures, and the individual manual-refresh endpoint.
+     Cold and stale overview lookups never wait for SSH; use Phase 1 SWR singleflight.
+   - Share frontend overview and token-scoped Board polling, and one native visibility listener.
+     Hidden/background panes do not request periodic metadata. No host-agent transport or terminal
+     backpressure is introduced in this phase.
 3. **Phase 3 (host-side resident agent `internal/hostagent` + `cmd/panemux-agent` + terminal delivery control)**:
    - Ship a lightweight Go binary (`cmd/panemux-agent`) reusing local `internal/tasks` and
      `internal/session` logic, managed through `internal/hosttools` (GitHub Releases + `checksums.txt`

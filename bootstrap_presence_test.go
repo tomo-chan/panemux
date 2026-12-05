@@ -30,7 +30,7 @@ func TestBoardPresenceDebouncesAndStopsAfterSessionConfirmation(t *testing.T) {
 	participant := &countingParticipation{fakeParticipation: fakeParticipation{present: true}}
 	current := map[string]string{"pane-a": "local"}
 	cache := board.NewBoardCache()
-	watcher := newBootstrapWatcher(bootstrapWatcherConfig{
+	watcher := newFixtureBootstrapWatcher(bootstrapWatcherConfig{
 		Manager: manager, PaneHosts: current, Team: "team", Observe: cache.RecordParticipation,
 		CurrentPaneHosts:     func() map[string]string { return current },
 		ParticipationForHost: func(string) board.Participation { return participant },
@@ -64,7 +64,7 @@ func TestBoardPresenceConfirmationFollowsPaneAndHostLifecycle(t *testing.T) {
 	manager.Add(pane)
 	participant := &countingParticipation{fakeParticipation: fakeParticipation{present: true}}
 	current := map[string]string{"pane-a": "local"}
-	watcher := newBootstrapWatcher(bootstrapWatcherConfig{
+	watcher := newFixtureBootstrapWatcher(bootstrapWatcherConfig{
 		Manager: manager, PaneHosts: current, Team: "team",
 		CurrentPaneHosts:     func() map[string]string { return current },
 		ParticipationForHost: func(string) board.Participation { return participant },
@@ -108,7 +108,7 @@ func TestBoardPresenceRetriesUntilConfirmed(t *testing.T) {
 			if failure == "path error" {
 				participant.availableErr = board.ErrParticipationPath
 			}
-			watcher := newBootstrapWatcher(bootstrapWatcherConfig{
+			watcher := newFixtureBootstrapWatcher(bootstrapWatcherConfig{
 				Manager: manager, PaneHosts: map[string]string{"pane-a": "local"}, Team: "team",
 				ParticipationForHost: func(string) board.Participation { return participant },
 			})
@@ -147,7 +147,7 @@ func TestBoardPresencePauseIsSilentAndRetryable(t *testing.T) {
 	pane := &fakeAgentSession{id: "pane-a", detectType: "codex", detectOK: true}
 	manager.Add(pane)
 	cache := board.NewBoardCache()
-	watcher := newBootstrapWatcher(bootstrapWatcherConfig{
+	watcher := newFixtureBootstrapWatcher(bootstrapWatcherConfig{
 		Manager: manager, PaneHosts: map[string]string{"pane-a": "local"}, Team: "team", Observe: cache.RecordParticipation,
 		ParticipationForHost: func(string) board.Participation { return client },
 	})

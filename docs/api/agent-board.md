@@ -127,7 +127,7 @@ configured `agent_board.team`; `local` and `ssh:local` are distinct hosts.
   one-to-one match supplies `state`, `waiting_for`, and `status_since` (keeping `self_report`
   supplemental). Ambiguous matches or failed/pending latest host collection fall back to
   `self_report` or `unreported`. Identical tmux session names on different hosts are not ambiguous.
-- Task observations come solely from existing `/api/tasks` and task-event collections (no extra
+- Task observations come solely from the shared host snapshots used by `/api/tasks` and task events (no extra
   polling or expiry timer; status reads never refresh them). Each collection receives a monotonic
   in-process generation at start; each host retains its newest applied generation (including failed
   or pending empty results) and ignores older results regardless of wall-clock timestamps.

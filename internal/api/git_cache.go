@@ -189,6 +189,15 @@ func (c *swrCache[K, V]) Has(key K) bool {
 	return ok
 }
 
+// ReadOrRefresh never waits, including on a cold miss. Background loads use
+// the same singleflight and invalidation guard as individual Git requests.
+func (c *swrCache[K, V]) ReadOrRefresh(
+	key K, load func(context.Context, V, bool) (V, bool),
+) (V, bool) {
+	val, _, hit, _ := c.lookupOrStart(c.bgCtx, key, nil, load)
+	return val, hit
+}
+
 func (c *swrCache[K, V]) Delete(key K) {
 	c.mu.Lock()
 	if call, ok := c.inFlight[key]; ok {

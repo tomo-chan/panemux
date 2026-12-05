@@ -55,6 +55,21 @@ describe('useBoardStatus', () => {
     vi.restoreAllMocks()
   })
 
+  it('shares polling and the message cursor across simultaneous consumers', async () => {
+    vi.useFakeTimers()
+    window.fetch = fetchRouter({ messages: () => messagesResponse([message()]) })
+    const first = renderHook(() => useBoardStatus({ enabled: true, token: 'tok' }))
+    const second = renderHook(() => useBoardStatus({ enabled: true, token: 'tok' }))
+    await act(async () => {})
+    expect(window.fetch).toHaveBeenCalledTimes(2)
+    expect(second.result.current.messages).toHaveLength(1)
+    first.unmount()
+    await act(async () => { vi.advanceTimersByTime(5000) })
+    expect(window.fetch).toHaveBeenCalledTimes(4)
+    expect(window.fetch).toHaveBeenLastCalledWith('/api/board/messages?since=1', expect.anything())
+    expect(second.result.current.messages).toHaveLength(1)
+  })
+
   it('does not fetch while disabled', () => {
     window.fetch = vi.fn()
 

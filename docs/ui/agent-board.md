@@ -11,6 +11,11 @@ Agent Board reuses the shared modal, overlay-panel, color, status, and focus-res
 
 ## Dashboard
 
+All enabled consumers with the same bearer token share one status/message poll, message cursor,
+epoch, error state, and bounded feed. Opening a message form beside the dashboard does not add
+requests. Polling stops while hidden or after the final consumer leaves, and visibility restoration
+starts one update. Different tokens never share data.
+
 ![Agent Board showing task observation, supplemental self-report, and equal names on separate hosts, including names without panes.](../images/agent-board.png)
 
 - Opens from the Agent Board button or `Cmd/Ctrl+Shift+B`; both entry points are absent when the

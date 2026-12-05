@@ -15,6 +15,30 @@ describe('useSessionsOverview', () => {
     vi.restoreAllMocks()
   })
 
+  it('cancels an outstanding overview when hidden and starts one fresh request on return', async () => {
+    const requests: AbortSignal[] = []
+    window.fetch = vi.fn((_url, init) => {
+      requests.push(init!.signal as AbortSignal)
+      return new Promise<Response>(() => {})
+    })
+    const hook = renderHook(() => useSessionsOverview())
+    await act(async () => {})
+    expect(requests).toHaveLength(1)
+    await act(async () => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(requests[0].aborted).toBe(true)
+    await act(async () => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(requests).toHaveLength(2)
+    expect(requests[1].aborted).toBe(false)
+    hook.unmount()
+    expect(requests[1].aborted).toBe(true)
+  })
+
   it('fetches sessions and indexes them by id', async () => {
     window.fetch = vi.fn().mockResolvedValue({
       ok: true,

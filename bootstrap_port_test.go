@@ -28,7 +28,7 @@ func TestBootstrapWithoutAParticipationLookupDoesNotWrite(t *testing.T) {
 	manager := session.NewManager()
 	pane := &fakeAgentSession{id: "pane-a", detectType: string(agent.Claude), detectOK: true}
 	manager.Add(pane)
-	watcher := newBootstrapWatcher(bootstrapWatcherConfig{
+	watcher := newFixtureBootstrapWatcher(bootstrapWatcherConfig{
 		Manager: manager, PaneHosts: map[string]string{"pane-a": "host-a"}, Team: "team-a",
 	})
 	watcher.pollOnce(context.Background())

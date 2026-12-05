@@ -676,6 +676,7 @@ export const App: React.FC = () => {
         handleMovePane(sourcePaneId, { type: 'pane-edge', targetPaneId, edge })
       },
       maximizedPaneId,
+      metadataVisible: layer === 'workspaces',
       dragSourcePaneId,
       setDragSourcePaneId,
       displayConfig: displayConfig ?? DEFAULT_DISPLAY,

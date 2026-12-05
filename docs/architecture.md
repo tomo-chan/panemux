@@ -134,26 +134,27 @@ invokes agmsg scripts, through `host.Runner`; board logic uses its message ports
 
 ### Task dashboard flow
 
-The visible dashboard polls tasks through `internal/tasks` and the handler-owned host execution
-pool. The API enriches collection with repository metadata, records and enabled summaries; the
+The visible dashboard reads the host snapshots owned by `internal/taskevents`, collected through
+`internal/tasks` and the handler-owned host execution pool. The API enriches each snapshot with repository metadata, records and enabled summaries; the
 browser matches tasks to panes. Launch/resume and temporary task/host terminals reuse that host
 boundary but have separate lifecycle contracts. See [Tasks backend](backend/tasks/index.md),
 [task API](api/tasks.md), and [adapter contracts](backend/agent-registry.md#capability-adapters).
 
 ### Task event flow
 
-While at least one browser tab holds `/ws/tasks/events`, `internal/taskevents` observes every host
-with the lightweight collection, each host 5 seconds after its previous observation finished, and
+While event subscribers, REST readers, or enabled Agent Board need observations,
+`internal/taskevents` observes every host with the full collection, each host 5 seconds after its
+previous observation finished, and
 publishes the difference from what it last observed: tasks added, changed and removed, and hosts'
 statuses, each numbered by `seq` within the server's `epoch`. A new subscriber first gets a snapshot.
 A host that fails publishes only its status; its tasks stay as last observed. Observation stops
-when the last subscriber leaves, keeping what it observed. The server publishes every state change and decides
+when the last consumer leaves and Board is disabled, keeping the event model. The server publishes every state change and decides
 nothing about it: each tab's store feeds the task dashboard's states, the pane and workspace
 attention and the browser notifications, and the tab matches tasks to panes itself. Full behavior is
 in [Task events](backend/tasks/events.md).
 
 ```text
- hosts ──attentionScript──▶ internal/tasks ──▶ internal/taskevents ──▶ /ws/tasks/events
+ hosts ──collectScript──▶ internal/tasks ──▶ internal/taskevents ──▶ /ws/tasks/events
                                                (model, diff, seq,        │ one per tab
                                                 fan-out)                 ▼
                                                      task event store ──▶ dashboard states

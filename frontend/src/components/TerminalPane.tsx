@@ -39,7 +39,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ pane }) => {
   const isActivePane = ctx?.activePaneId === pane.id
   const isDragSource = ctx?.dragSourcePaneId === pane.id
   const dragActive = Boolean(ctx?.dragSourcePaneId)
-  const gitInfoEnabled = !ctx?.maximizedPaneId || ctx.maximizedPaneId === pane.id
+  const gitInfoEnabled = ctx?.metadataVisible !== false && (!ctx?.maximizedPaneId || ctx.maximizedPaneId === pane.id)
 
   const { gitInfo, refreshIfStale, refreshNow } = useGitInfo(pane.id, gitInfoEnabled)
   // Paths and localhost URLs open in the split preview (issues #385 and

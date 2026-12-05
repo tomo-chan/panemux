@@ -1,3 +1,4 @@
+import { usePageVisibility } from './usePageVisibility'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Task,
@@ -155,13 +156,13 @@ export function useTasks(enabled: boolean): TasksState {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [updatedAt, setUpdatedAt] = useState<number | null>(null)
-  const [isVisible, setIsVisible] = useState(() => document.visibilityState === 'visible')
+  const isVisible = usePageVisibility()
   const inFlight = useRef(false)
   // Counts record saves. A collection that was running when a save landed
   // read the records before it, so its answer is dropped rather than allowed
   // to put the old record back; the next poll brings the new one.
   const recordSaves = useRef(0)
-  // Set when a task was started or resumed while a collection was running.
+  // Coalesces explicit refreshes and mutations while a collection is running.
   // That collection began before the task existed, so another one runs as
   // soon as it finishes instead of the task waiting for the next poll.
   const collectAgain = useRef(false)
@@ -217,8 +218,8 @@ export function useTasks(enabled: boolean): TasksState {
       setError(err instanceof Error ? err.message : `Reconnect ${host} failed`)
       return
     }
-    await refresh()
-  }, [refresh])
+    await refreshAfterAction()
+  }, [refreshAfterAction])
 
   const saveRecord = useCallback(async (task: Task, record: { done: boolean; labels: string[] }) => {
     if (!task.session_id) return 'This task has no session ID to record against'
@@ -358,11 +359,7 @@ export function useTasks(enabled: boolean): TasksState {
     }
   }, [])
 
-  useEffect(() => {
-    const handleVisibilityChange = () => setIsVisible(document.visibilityState === 'visible')
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
-  }, [])
+
 
   useEffect(() => {
     if (!enabled || !isVisible) return
@@ -378,7 +375,7 @@ export function useTasks(enabled: boolean): TasksState {
     error,
     loading,
     updatedAt,
-    refresh,
+    refresh: refreshAfterAction,
     reconnect,
     saveRecord,
     launch,

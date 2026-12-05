@@ -55,9 +55,14 @@ A task is one coding-agent session:
 
 ## Collection
 
-Collection runs every `10 s` while the dashboard is visible (plus manual Refresh) or every `5 s`
-for live tasks while `/ws/tasks/events` has a subscriber; nothing collects otherwise. Live stream
-precedence is owned by [Task events](events.md#task-dashboard).
+A single host observer in `internal/taskevents` runs the full collection `5 s` after each host's
+previous observation finishes. REST dashboard reads, event subscribers, and Board pane detection
+share these snapshots; the dashboard's `10 s` HTTP refresh does not launch another host script.
+A first REST read awaits initial host results when none exist; configuration edits and explicit
+task mutations invalidate snapshots and wake the existing host loop. Observation runs while a stream or
+REST reader needs it, and throughout server operation when Agent Board is enabled. On-demand
+launch/resume validation remains separate from periodic observation. Live stream precedence is
+owned by [Task events](events.md#task-dashboard).
 
 Each collection runs one fixed `sh -s` script per host
 ([Task collection security](../../security/tasks.md#task-collection)) reading only agent-written

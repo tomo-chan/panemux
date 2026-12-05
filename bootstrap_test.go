@@ -229,14 +229,13 @@ func TestBootstrapWatcher_RunLoop_StopsOnContextCancel(t *testing.T) {
 	w := newLocalWatcher(manager, localAgmsgDir(t, true), "panemux", nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	tick := make(chan time.Time)
 	done := make(chan struct{})
 	go func() {
-		w.runLoop(ctx, tick)
+		w.Run(ctx)
 		close(done)
 	}()
 
-	tick <- time.Now() // another detection tick
+	w.updates <- struct{}{} // another shared observation
 	cancel()
 
 	select {

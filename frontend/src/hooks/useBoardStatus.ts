@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { subscribePageVisibility } from './usePageVisibility'
+import { useCallback, useSyncExternalStore } from 'react'
 import { BoardIdentity, BoardParticipation, BoardMessage, BoardMessagesResponseSchema, BoardStatusEntry, BoardStatusResponseSchema } from '../schemas'
 
 const BOARD_STATUS_POLL_INTERVAL_MS = 5000
@@ -27,24 +28,38 @@ function errorMessageForStatus(status: number): string {
 // and docs/api/agent-board.md: GET /api/board/status always returns a full
 // snapshot, while GET /api/board/messages?since=<seq> is incremental against
 // panemux's own monotonic cursor (not an agmsg-native id).
+const EMPTY: UseBoardStatusResult = { identities: {}, participation: {}, statuses: {}, messages: [], error: null }
+const stores = new Map<string, ReturnType<typeof createStore>>()
+
 export function useBoardStatus({ enabled, token }: UseBoardStatusOptions): UseBoardStatusResult {
-  const [identities, setIdentities] = useState<Record<string, BoardIdentity>>({})
-  const [participation, setParticipation] = useState<Record<string, BoardParticipation>>({})
-  const [statuses, setStatuses] = useState<Record<string, BoardStatusEntry>>({})
-  const [messages, setMessages] = useState<BoardMessage[]>([])
-  const [error, setError] = useState<string | null>(null)
-  const [isVisible, setIsVisible] = useState(() => document.visibilityState === 'visible')
-  const lastSeqRef = useRef(0)
-  const epochRef = useRef('')
-  const inFlightRef = useRef(false)
+  const active = enabled && token !== ''
+  const store = active ? (stores.get(token) ?? createStore(token)) : null
+  const subscribe = useCallback((listener: () => void) => store ? store.subscribe(listener) : () => {}, [store])
+  return useSyncExternalStore(subscribe, store ? store.getSnapshot : () => EMPTY)
+}
 
-  useEffect(() => {
-    const handleVisibilityChange = () => setIsVisible(document.visibilityState === 'visible')
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
-  }, [])
+function createStore(token: string) {
+  let snapshot = EMPTY
+  const listeners = new Set<() => void>()
+  const update = (patch: Partial<UseBoardStatusResult>) => {
+    snapshot = { ...snapshot, ...patch }
+    for (const listener of listeners) listener()
+  }
+  const setIdentities = (identities: Record<string, BoardIdentity>) => update({ identities })
+  const setParticipation = (participation: Record<string, BoardParticipation>) => update({ participation })
+  const setStatuses = (statuses: Record<string, BoardStatusEntry>) => update({ statuses })
+  const setError = (error: string | null) => update({ error })
+  const setMessages = (messages: BoardMessage[] | ((prev: BoardMessage[]) => BoardMessage[])) =>
+    update({ messages: typeof messages === 'function' ? messages(snapshot.messages) : messages })
+  const lastSeqRef = { current: 0 }
+  const epochRef = { current: '' }
+  let inFlight = false
+  let again = false
+  let cancelled = { current: true }
+  let timer: ReturnType<typeof setInterval> | undefined
+  let unsubscribeVisibility: (() => void) | undefined
 
-  const poll = useCallback(async (cancelledRef: { current: boolean }) => {
+  const poll = async (cancelledRef: { current: boolean }) => {
     const headers = { Authorization: `Bearer ${token}` }
     // The status and messages requests are independent, but both report
     // into one error slot — statusError takes priority over messagesError
@@ -121,38 +136,53 @@ export function useBoardStatus({ enabled, token }: UseBoardStatusOptions): UseBo
     if (cancelledRef.current) return
 
     setError(statusError ?? messagesError)
-  }, [token])
+  }
 
-  useEffect(() => {
-    if (!enabled || !token || !isVisible) return
-
-    const cancelledRef = { current: false }
-    // A poll that outlives the interval must not be joined by a second one:
-    // both would send the same since cursor, both would get the same rows
-    // back, and the feed would show every one of them twice. Skipping the
-    // tick is the right response rather than queueing it — the next tick
-    // re-reads the same cursor a few seconds later anyway.
-    const pollUnlessBusy = async () => {
-      if (inFlightRef.current) return
-      inFlightRef.current = true
-      try {
-        await poll(cancelledRef)
-      } finally {
-        inFlightRef.current = false
+  const pollUnlessBusy = async () => {
+    if (cancelled.current) return
+    if (inFlight) { again = true; return }
+    inFlight = true
+    try {
+      await poll(cancelled)
+    } finally {
+      inFlight = false
+      if (again) {
+        again = false
+        void pollUnlessBusy()
       }
     }
-
+  }
+  const stop = () => {
+    cancelled.current = true
+    clearInterval(timer)
+    timer = undefined
+  }
+  const visibilityChanged = () => {
+    if (document.visibilityState !== 'visible') { stop(); return }
+    if (timer !== undefined) return
+    cancelled = { current: false }
     void pollUnlessBusy()
-    const interval = setInterval(() => {
-      void pollUnlessBusy()
-    }, BOARD_STATUS_POLL_INTERVAL_MS)
-
-    return () => {
-      cancelledRef.current = true
-      inFlightRef.current = false
-      clearInterval(interval)
-    }
-  }, [enabled, token, isVisible, poll])
-
-  return { identities, statuses, participation, messages, error }
+    timer = setInterval(() => { void pollUnlessBusy() }, BOARD_STATUS_POLL_INTERVAL_MS)
+  }
+  const store = {
+    getSnapshot: () => snapshot,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      if (listeners.size === 1) {
+        stores.set(token, store)
+        unsubscribeVisibility = subscribePageVisibility(visibilityChanged)
+        visibilityChanged()
+      }
+      return () => {
+        listeners.delete(listener)
+        if (listeners.size === 0) {
+          stop()
+          unsubscribeVisibility?.()
+          stores.delete(token)
+        }
+      }
+    },
+  }
+  stores.set(token, store)
+  return store
 }

@@ -65,6 +65,23 @@ func TestRelay_Poll_NoKnownHosts_NoOp(t *testing.T) {
 	assert.NoError(t, r.Poll(context.Background()))
 }
 
+func TestRelayPollDeliversWhileAnotherHostIsBlocked(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cache := NewBoardCache()
+	fast := &fakeMessageClient{hostID: "host-b", sinceRows: []Row{
+		{ID: "1", Team: "panemux", From: "sender", To: "receiver", Body: "ready"},
+	}}
+	r := newTestRelay(cache, map[string]MessageClient{
+		"host-a": &blockingMessageClient{hostID: "host-a"}, "host-b": fast,
+	}, nil)
+	done := make(chan error, 1)
+	go func() { done <- r.Poll(ctx) }()
+	assert.Eventually(t, func() bool { return len(cache.MessagesSince(0)) == 1 }, time.Second, time.Millisecond)
+	cancel()
+	<-done
+}
+
 func TestRelay_Poll_AlreadyCanceledContext_ReturnsErrorImmediately(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "host-a"}
 	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"host-a": hostA}, nil)

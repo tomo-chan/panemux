@@ -13,11 +13,11 @@ import (
 
 // hostOperationTimeout bounds every individual Since/Send call the relay
 // makes against one host. Poll's own ctx is process-lifetime (canceled only
-// on shutdown), so without a per-operation bound one unresponsive host
-// (dead SSH connection, wedged message transport process) would stall pollHost — and
-// therefore every other host queued behind it in the same Poll pass, since
-// hosts are polled sequentially — indefinitely instead of just for this one
-// poll cycle.
+// on shutdown), so an operation deadline also bounds a half-open connection
+// or wedged messaging process. Poll runs hosts concurrently: a slow source
+// cannot hold up other hosts' delivery. Its own operations still need this
+// deadline so the source eventually reports failure and its next poll can
+// retry instead of waiting indefinitely.
 const hostOperationTimeout = 10 * time.Second
 
 // Routing is an immutable snapshot supplied by the composition root.
@@ -148,23 +148,31 @@ func (r *Relay) Poll(ctx context.Context) error {
 		limit = r.backfillLimit
 	}
 
-	var errs []error
+	hosts := sortedHostKeys(r.routing().Clients)
+	errs := make([]error, len(hosts))
+	changes := make([]bool, len(hosts))
+	var wg sync.WaitGroup
+	for i, host := range hosts {
+		wg.Go(func() {
+			var err error
+			changes[i], err = r.pollHost(ctx, host, limit)
+			if err != nil {
+				errs[i] = fmt.Errorf("host %q: %w", host, err)
+			}
+		})
+	}
+	wg.Wait()
 	changed := false
-	for _, host := range sortedHostKeys(r.routing().Clients) {
-		hostChanged, err := r.pollHost(ctx, host, limit)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("host %q: %w", host, err))
-			continue
-		}
-		changed = changed || hostChanged
+	for _, advanced := range changes {
+		changed = changed || advanced
 	}
 
 	if changed && r.persist != nil {
 		r.persist(r.Cursors())
 	}
 
-	if len(errs) > 0 {
-		return fmt.Errorf("agent board relay: %w", errors.Join(errs...))
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("agent board relay: %w", err)
 	}
 	return nil
 }

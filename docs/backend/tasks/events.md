@@ -14,8 +14,8 @@ visual presentation lives in [Task Dashboard and Attention UI](../../ui/tasks.md
 
 ## Observation model
 
-- **Observed state only**: uses [task collection](collection.md#collection) without stopped-session
-  searches. Terminal output is never scanned for prompts; Codex command-approval waits require the
+- **Observed state only**: derives live events from the shared full
+  [task collection](collection.md#collection), excluding stopped tasks from wire frames. Terminal output is never scanned for prompts; Codex command-approval waits require the
   [Codex permission hook](collection.md#codex-permission-requests).
 - **Agents only**: non-agent programs are never covered; Devin is not yet supported
   ([issue #276](https://github.com/tomo-chan/panemux/issues/276)).
@@ -67,19 +67,26 @@ agent files publish as `unknown` or `run` without a wait ID.
  observation:  stopped ──▶ running ──none left──▶ stopped (model kept)
 ```
 
-- **Subscriber-driven**: observation runs only while at least one subscriber is connected (shared
-  across all subscribers). The first subscriber starts immediate observation across all hosts
-  (unanswered hosts appear `pending` in the initial snapshot).
+- **Shared demand**: the publisher owns one observation loop per host for event subscribers,
+  REST snapshot readers, and enabled Agent Board. The first consumer starts immediate observation
+  across all hosts (unanswered hosts appear `pending` in stream snapshots). REST reads reuse full
+  results, including stopped tasks, while the stream derives only live task changes. Board keeps
+  observation running without browser subscribers.
 - **Per-host cycle**: each host runs `5 s` after its previous observation finishes (no overlap; slow
   hosts lengthen only their own cycle up to the `15 s` collection timeout). Configured hosts are
   reread each cycle so `ssh_connections` additions/removals take effect.
-- **Stop preserves model**: when the last subscriber disconnects, observation stops while retaining
+- **Explicit mutations**: launch/resume, reconnect, host configuration edits, and answered waits
+  invalidate affected snapshots. REST synchronizes host membership and revisions before returning,
+  waking the existing host loop rather than starting a parallel collector. An in-flight result
+  from an older revision is discarded before publication or Board side effects.
+- **Stop preserves model**: when the last consumer leaves and Board is disabled, observation stops while retaining
   last-observed tasks, `epoch`, `seq`, and unsigned `wait_id`s (so reloads do not re-mint unsigned
   wait IDs). Restarting marks hosts `pending` until they answer and publishes diffs against the
   retained model.
 - **In-flight runs finish cleanly**: stopping does not interrupt an in-flight host script (closing a
   remote channel is not known to stop it); results arriving after stop are discarded, and a new
   subscriber arriving before completion resumes without overlapping.
+- **Shutdown**: the server cancels and joins observation workers before releasing task services.
 - **Non-blocking fan-out**: publishing never waits on a slow subscriber. Frames are never dropped
   mid-stream; a stalled connection is closed so its tab reconnects from a fresh snapshot. Socket
   writes carry no deadline, so only the stalled connection's handler waits for its socket to close.

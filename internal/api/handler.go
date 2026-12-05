@@ -54,6 +54,8 @@ type Handler struct {
 	boardTaskGeneration    uint64
 	gitInfoCache           *swrCache[string, gitInfoResponse]
 	tasks                  *tasks.Service
+	taskSnapshot           func(context.Context) tasks.Snapshot
+	hostObserved           func(tasks.HostResult)
 	execution              *hostexec.Pool
 	hostTools              *hosttools.Service
 	taskRecords            *tasks.RecordStore
@@ -544,17 +546,31 @@ func panesInLayout(layout config.LayoutNode) []*config.PaneConfig {
 // GetSessions lists all active sessions.
 func (h *Handler) GetSessions(w http.ResponseWriter, r *http.Request) {
 	sessions := h.manager.List()
+	selected := make(map[string]bool)
+	for _, id := range r.URL.Query()["git_info"] {
+		selected[id] = true
+	}
 	list := make([]sessionInfo, 0, len(sessions))
 	for _, s := range sessions {
 		if h.boardAttaches.isAttach(s.ID()) {
 			continue // the board's attach is not a pane
 		}
-		list = append(list, sessionInfo{
+		info := sessionInfo{
 			ID:    s.ID(),
 			Type:  string(s.Type()),
 			Title: s.Title(),
 			State: string(s.State()),
-		})
+		}
+		if selected[s.ID()] {
+			git, ok := h.gitInfoCache.ReadOrRefresh(s.ID(),
+				func(ctx context.Context, _ gitInfoResponse, _ bool) (gitInfoResponse, bool) {
+					return h.computeGitInfo(ctx, s)
+				})
+			if ok {
+				info.GitInfo = &git
+			}
+		}
+		list = append(list, info)
 	}
 	writeJSON(w, list)
 }
@@ -684,10 +700,11 @@ func (h *Handler) GetDisplay(w http.ResponseWriter, r *http.Request) {
 }
 
 type sessionInfo struct {
-	ID    string `json:"id"`
-	Type  string `json:"type"`
-	Title string `json:"title"`
-	State string `json:"state"`
+	GitInfo *gitInfoResponse `json:"git_info,omitempty"`
+	ID      string           `json:"id"`
+	Type    string           `json:"type"`
+	Title   string           `json:"title"`
+	State   string           `json:"state"`
 }
 
 // GetSSHConnections returns the sorted names of configured SSH connections,

@@ -118,19 +118,6 @@ export const WorkspacesResponseSchema = z.object({
 
 export type WorkspacesResponse = z.infer<typeof WorkspacesResponseSchema>
 
-export const SessionInfoSchema = z.object({
-  id: z.string(),
-  type: z.string(),
-  title: z.string(),
-  state: z.enum(['connecting', 'connected', 'disconnected', 'exited']),
-})
-
-export type SessionInfo = z.infer<typeof SessionInfoSchema>
-
-export const SessionInfoListSchema = z.array(SessionInfoSchema)
-
-export type SessionInfoList = z.infer<typeof SessionInfoListSchema>
-
 export const SessionStateSchema = z.enum(['connected', 'disconnected', 'exited'])
 
 export type SessionState = z.infer<typeof SessionStateSchema>
@@ -169,6 +156,20 @@ export const GitInfoSchema = z.object({
 })
 
 export type GitInfo = z.infer<typeof GitInfoSchema>
+
+export const SessionInfoSchema = z.object({
+  id: z.string(),
+  type: z.string(),
+  title: z.string(),
+  git_info: GitInfoSchema.optional(),
+  state: z.enum(['connecting', 'connected', 'disconnected', 'exited']),
+})
+
+export type SessionInfo = z.infer<typeof SessionInfoSchema>
+
+export const SessionInfoListSchema = z.array(SessionInfoSchema)
+
+export type SessionInfoList = z.infer<typeof SessionInfoListSchema>
 
 export const SSHConnectionsResponseSchema = z.object({
   names: z.array(z.string()),

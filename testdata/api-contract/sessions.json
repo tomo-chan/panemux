@@ -6,6 +6,9 @@
     "type": "local"
   },
   {
+    "git_info": {
+      "is_git": false
+    },
     "id": "pane-editor",
     "state": "connected",
     "title": "pane-editor",

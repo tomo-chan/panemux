@@ -447,6 +447,7 @@ func TestLaunch_LocalRunsTheScriptOnThePanemuxHost(t *testing.T) {
 	got, err := svc.Launch(context.Background(), req)
 
 	require.NoError(t, err)
+	assert.Equal(t, uint64(1), svc.ObservationRevision(""), "launch invalidates the observer's previous snapshot")
 	assert.Equal(t, Launched{
 		TaskID: "local:claude:" + testSessionID, SessionID: testSessionID, TmuxSession: "task-0f0e0d0c",
 	}, got)

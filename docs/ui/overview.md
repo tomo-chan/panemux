@@ -85,6 +85,14 @@ Confirm sends the request. Confirm takes initial focus. Destructive confirmation
 
 ## Frontend runtime
 
+### Shared visibility and metadata polling
+
+One native `visibilitychange` listener fans out to task and overview polling, shared Board polling,
+and terminal repaint callbacks. Pollers suspend while hidden and refresh on return; terminal
+repainting stays separate from metadata requests. The task event WebSocket remains connected for
+background notifications. Pane Git metadata is selected in the single overview request; background
+panes retain cached metadata without starting periodic requests.
+
 ### Initial page load
 
 ```text

@@ -132,6 +132,27 @@ func TestBoardIdentitiesDeferLiveResultUntilPublisherAcceptance(t *testing.T) {
 	assert.Equal(t, "task", readIdentities(t, h)["main@local"].Source)
 }
 
+func TestHostObserverReceivesAcceptedResultsAndConnectionInvalidation(t *testing.T) {
+	h := setupBoardRouter(board.NewBoardCache(), nil)
+	t.Cleanup(h.Close)
+	h.SetTaskService(tasks.New(tasks.Options{RunLocal: func(context.Context, string) ([]byte, error) {
+		return taskCollection("sample", ""), nil
+	}}))
+	observed := make(chan tasks.HostResult, 2)
+	h.SetHostObserver(func(result tasks.HostResult) { observed <- result })
+	source := h.TaskEventSource().(taskevents.DeferredSource)
+	_, _, stale := source.CollectHostLiveDeferred(context.Background(), "")
+	h.cfgMu.Lock()
+	h.invalidateBoardConnections([]string{""})
+	h.cfgMu.Unlock()
+	assert.Equal(t, tasks.HostConnecting, (<-observed).Status)
+	stale()
+	assert.Empty(t, observed, "an invalidated collection must not reach Board projection")
+	_, _, accepted := source.CollectHostLiveDeferred(context.Background(), "")
+	accepted()
+	assert.Equal(t, tasks.HostOK, (<-observed).Status)
+}
+
 func TestBoardIdentitiesConnectionInvalidationPreservesOtherAndUnchangedHosts(t *testing.T) {
 	e, task := observedSSHBoard(t)
 	result := tasks.HostResult{Name: "secret", Status: tasks.HostOK}

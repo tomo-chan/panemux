@@ -1,3 +1,4 @@
+import { subscribePageVisibility } from './usePageVisibility'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -259,11 +260,11 @@ export function useTerminal({
       }
     }
 
-    document.addEventListener('visibilitychange', handleVisibilityChange)
+    const unsubscribeVisibility = subscribePageVisibility(handleVisibilityChange)
     window.addEventListener('focus', repaintCurrentTerminal)
 
     return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      unsubscribeVisibility()
       window.removeEventListener('focus', repaintCurrentTerminal)
     }
   }, [])
