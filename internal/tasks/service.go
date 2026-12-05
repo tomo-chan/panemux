@@ -43,7 +43,8 @@ const (
 
 // HostResult is one host's outcome in a collection.
 type HostResult struct {
-	CollectedAt *time.Time `json:"collected_at,omitempty"`
+	BoardAgents []BoardAgent `json:"-"`
+	CollectedAt *time.Time   `json:"collected_at,omitempty"`
 	// Name is the ssh_connections key, or "" for the panemux host.
 	Name   string     `json:"name"`
 	Status HostStatus `json:"status"`
@@ -51,6 +52,14 @@ type HostResult struct {
 	// UnreadableStateFiles are the host's Claude Code state files that could
 	// not be read (issue #313). Only a full collection reports them.
 	UnreadableStateFiles []UnreadableStateFile `json:"unreadable_state_files,omitempty"`
+}
+
+// BoardAgent is an agent detected from the collection's own process table.
+// PID chooses the newest matching descendant without another pane exec.
+type BoardAgent struct {
+	Agent    agent.ID
+	Location Location
+	PID      int
 }
 
 // Snapshot is one collection across every host.
@@ -283,6 +292,11 @@ func (s *Service) CollectHostLive(ctx context.Context, name string) (HostResult,
 	return s.collectHostAttention(ctx, name)
 }
 
+// CollectHostSnapshot supplies both full dashboard records and live observations.
+func (s *Service) CollectHostSnapshot(ctx context.Context, name string) (HostResult, []Task) {
+	return s.collectHostAndProbe(ctx, name)
+}
+
 // collectHosts runs collect for the panemux host and each of names at once.
 func (s *Service) collectHosts(ctx context.Context, names []string,
 	collect func(ctx context.Context, name string) (HostResult, []Task),
@@ -423,6 +437,14 @@ func (s *Service) collectRaw(
 	s.dropDismissedPermissions(name, &raw)
 	if s.opts.AfterCollection != nil {
 		s.opts.AfterCollection(host.Host(name))
+	}
+	builder := newTaskBuilder(name, raw, collectedAt)
+	for _, proc := range raw.Processes {
+		if def, matched := agent.MatchBoardProcess(proc.Command); matched {
+			result.BoardAgents = append(result.BoardAgents, BoardAgent{
+				Agent: def.ID, PID: proc.PID, Location: builder.locate(proc.PID),
+			})
+		}
 	}
 	result.Status = HostOK
 	result.CollectedAt = &collectedAt

@@ -1,3 +1,4 @@
+import { usePageVisibility } from './usePageVisibility'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Task,
@@ -155,7 +156,7 @@ export function useTasks(enabled: boolean): TasksState {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [updatedAt, setUpdatedAt] = useState<number | null>(null)
-  const [isVisible, setIsVisible] = useState(() => document.visibilityState === 'visible')
+  const isVisible = usePageVisibility()
   const inFlight = useRef(false)
   // Counts record saves. A collection that was running when a save landed
   // read the records before it, so its answer is dropped rather than allowed
@@ -358,11 +359,7 @@ export function useTasks(enabled: boolean): TasksState {
     }
   }, [])
 
-  useEffect(() => {
-    const handleVisibilityChange = () => setIsVisible(document.visibilityState === 'visible')
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
-  }, [])
+
 
   useEffect(() => {
     if (!enabled || !isVisible) return

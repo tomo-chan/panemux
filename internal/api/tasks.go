@@ -288,8 +288,23 @@ func (s taskEventSource) CollectHostLiveDeferred(
 	ctx context.Context, name string,
 ) (tasks.HostResult, []tasks.Task, func()) {
 	generation := s.h.beginBoardTaskCollection()
-	result, list := s.h.tasks.CollectHostLive(ctx, name)
-	return result, list, func() { s.h.recordBoardTasks(generation, result, list) }
+	result, list := s.h.tasks.CollectHostSnapshot(ctx, name)
+	return result, list, func() {
+		if s.h.recordBoardTasks(generation, result, list) && s.h.hostObserved != nil {
+			s.h.hostObserved(result)
+		}
+	}
+}
+
+// SetTaskObservation connects REST and Board to the event publisher's single
+// host observation loop. Configure it before serving requests.
+func (h *Handler) SetTaskObservation(collect func(context.Context) tasks.Snapshot) {
+	h.taskSnapshot = collect
+}
+
+// SetHostObserver registers the process's Board projection before startup.
+func (h *Handler) SetHostObserver(observed func(tasks.HostResult)) {
+	h.hostObserved = observed
 }
 
 // TaskEventSource is the task collector as the task event publisher
@@ -319,17 +334,7 @@ func (h *Handler) GetTasks(w http.ResponseWriter, r *http.Request) {
 	if refuseCrossSite(w, r) {
 		return
 	}
-	generation := h.beginBoardTaskCollection()
-	snapshot := h.tasks.Collect(r.Context())
-	for _, result := range snapshot.Hosts {
-		var list []tasks.Task
-		for _, task := range snapshot.Tasks {
-			if task.Host == result.Name {
-				list = append(list, task)
-			}
-		}
-		h.recordBoardTasks(generation, result, list)
-	}
+	snapshot := h.collectTaskSnapshot(r.Context())
 	h.pendingTaskLabels.Apply(snapshot, h.addTaskLabels)
 
 	collected := make(map[string]bool, len(snapshot.Hosts))
@@ -586,3 +591,25 @@ func (h *Handler) lookupTaskGitWithStatus(ctx context.Context, host, cwd string,
 
 // HostExecution is the shared execution owner used by both boards.
 func (h *Handler) HostExecution() *hostexec.Pool { return h.execution }
+
+// collectTaskSnapshot also supports handlers embedded without a stream server.
+func (h *Handler) collectTaskSnapshot(ctx context.Context) tasks.Snapshot {
+	generation := h.beginBoardTaskCollection()
+	collect := h.taskSnapshot
+	if collect == nil {
+		collect = h.tasks.Collect
+	}
+	snapshot := collect(ctx)
+	if h.taskSnapshot == nil {
+		for _, result := range snapshot.Hosts {
+			var list []tasks.Task
+			for _, task := range snapshot.Tasks {
+				if task.Host == result.Name {
+					list = append(list, task)
+				}
+			}
+			h.recordBoardTasks(generation, result, list)
+		}
+	}
+	return snapshot
+}

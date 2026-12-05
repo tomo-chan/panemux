@@ -109,14 +109,18 @@ agent_board:
 
 ## Pane detection and bootstrap
 
-With `agent_board.enabled: true`, the watcher detects agents in configured panes whose hosts resolve
-using the registry's Board rules (`claude`, `codex`, `cursor`, `gemini`, `grok-build`, `opencode`;
+With `agent_board.enabled: true`, the watcher projects the single host observer's process table
+into configured panes whose hosts resolve, using the registry's Board rules (`claude`, `codex`, `cursor`, `gemini`, `grok-build`, `opencode`;
 explicit-only and desktop agents are not guessed).
 
 - **No PTY writes**: the watcher never writes to a pane's PTY, never joins agents, never claims
   identities, and never sends onboarding instructions. `instructed` stays `false` for API
   compatibility. `board-bootstrap-state.json` is neither read, written, nor deleted.
-- **Availability checks**: address validation precedes detection. After two consecutive polls detect
+- **Shared detection**: each full host snapshot includes Board-rule matches located through the
+  same process ancestry, tmux mapping, and validated pane environment used by task collection.
+  The newest matching PID names the pane's detected agent. The watcher reacts to coalesced snapshot
+  notifications; it owns no periodic timer and never calls pane `DetectInteractiveAgent`.
+- **Availability checks**: address validation precedes detection. After two consecutive observations detect
   the same session, host availability is checked via the shared execution port and remembered for
   that session (discarded on session replacement, host change, or pane removal). Failed discovery or
   presence probes retry on later polls; managed tool-update pauses are silent and retryable; SSH
@@ -225,6 +229,9 @@ attribution is not same-user authentication: any same-user process on `H` can im
 
 ### Polling, startup backfill, and connection handling
 
+- Hosts within a relay poll run concurrently, retaining per-host operation deadlines and the
+  shared command connection's session semaphore. One slow host does not delay another host's
+  delivery. Errors are joined in stable host order and changed cursors are persisted once per pass.
 - Each poll reads a bounded newest window, selects rows after its opaque cursor, validates and
   records originals, forwards eligible rows, and advances the source cursor even after a forwarding
   failure (atomic snapshot write only when cursors changed). Managed tool-update pauses leave the
@@ -260,7 +267,6 @@ attribution is not same-user authentication: any same-user process on `H` can im
   compatibility only for its read API, not write scripts; untested versions warn and continue.
 - **Command center**: single conversation per panemux instance (no per-workspace or concurrent
   sessions); each query spawns a fresh `claude -p` process.
-- **Detection cost**: with Agent Board enabled, every eligible configured pane polls every `5 s`
-  (local `ps`, tmux queries, remote SSH detection commands, unshared across panes), growing linearly
-  with pane count; availability probes wait for two consecutive detections and stop after
-  confirmation for that pane session.
+- **Detection cost**: Board shares the task observer's one full script per host and performs pane
+  matching in memory. Optional messaging availability probes still wait for two detections and
+  stop after confirmation for that pane session; a slow probe does not block task publication.

@@ -101,6 +101,7 @@ func buildServerServices(
 		cfg, manager, handler.HostExecution(), handler.HostTools(), handler.ReadBoardConfig,
 	)
 	handler.SetBoard(boardCache, boardRelay)
+	handler.SetHostObserver(boardBootstrap.ObserveHost)
 	handler.HostTools().StartAutoUpdates(hosttools.AgmsgTool)
 	commandRunner := setupCommandCenter(cfg)
 
@@ -204,7 +205,7 @@ func runServer(
 	// Same reasoning as boardRelay.HasClients() above: no board-enabled pane
 	// at all means every tick would be a guaranteed no-op.
 	if boardBootstrap.HasWork() {
-		go boardBootstrap.Run(boardCtx, defaultBootstrapPollInterval)
+		go boardBootstrap.Run(boardCtx)
 	}
 
 	errCh := make(chan error, 1)

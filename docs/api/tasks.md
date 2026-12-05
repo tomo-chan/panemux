@@ -13,6 +13,10 @@ availability, and navigation rules live in [task collection](../backend/tasks/co
 
 ## `GET /api/tasks`
 
+Reads the host observer's latest full snapshots, shared with task events and Board detection,
+then applies records, availability, summaries, and Git enrichment. A first read waits for initial
+observations; subsequent reads during observation do not launch another collection script.
+
 Collects every host. Returns JSON with `hosts`, `agents`, `tasks`, and `summaries_enabled`;
 individual host errors do not fail the request (`200` even if all fail).
 

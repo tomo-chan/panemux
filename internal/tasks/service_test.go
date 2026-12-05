@@ -187,7 +187,8 @@ func TestCollect_LocalHostOnly(t *testing.T) {
 
 	snap := svc.Collect(context.Background())
 	require.Len(t, snap.Hosts, 1)
-	assert.Equal(t, HostResult{Name: "", Status: HostOK, CollectedAt: &collectedAt}, snap.Hosts[0])
+	assert.Equal(t, HostResult{Name: "", Status: HostOK, CollectedAt: &collectedAt,
+		BoardAgents: []BoardAgent{{Agent: "claude", PID: 7, Location: Location{Kind: LocationOutside}}}}, snap.Hosts[0])
 	require.Len(t, snap.Tasks, 1)
 	assert.Equal(t, "local:claude:local-sess", snap.Tasks[0].ID)
 	assert.Equal(t, collectedAt.Add(-time.Second), *snap.Tasks[0].StatusSince)

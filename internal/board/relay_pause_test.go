@@ -15,11 +15,13 @@ type pausingClient struct {
 }
 
 func (c *pausingClient) LeaseMessages() (MessageClient, func(), error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.paused {
 		return nil, nil, errors.New("tool is updating")
 	}
 	c.leases++
-	return c.fakeMessageClient, func() { c.leases-- }, nil
+	return c.fakeMessageClient, func() { c.mu.Lock(); defer c.mu.Unlock(); c.leases-- }, nil
 }
 
 func TestRelayPausedDestinationPreservesSourceCursor(t *testing.T) {

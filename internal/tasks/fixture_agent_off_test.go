@@ -23,7 +23,7 @@ func TestShippedBuild_HasNoFixtureAgentAdapters(t *testing.T) {
 	assert.Empty(t, fixtureCollectAdapters())
 	assert.Empty(t, fixtureLaunchAdapters())
 	assert.Empty(t, fixtureSummaryAdapters())
-	assert.Equal(t, "claude|codex", collectPlan.prefilter)
+	assert.NotContains(t, collectPlan.prefilter, "panemux-fixture-agent")
 	assert.Equal(t, []string{"claude", "codex"}, LaunchAgents())
 	assert.False(t, CanLaunch("panemux-fixture-agent"))
 	_, ok := summaryPlan.lookup("panemux-fixture-agent")

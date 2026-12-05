@@ -5,14 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
+	"sync"
 	"time"
 
+	"panemux/internal/agent"
 	"panemux/internal/board"
 	"panemux/internal/session"
+	"panemux/internal/tasks"
 )
-
-// defaultBootstrapPollInterval matches the relay interval for detection updates.
-const defaultBootstrapPollInterval = 5 * time.Second
 
 // bootstrapProbeTimeout bounds an individual remote presence probe
 // checkPane makes. Deliberately shorter than boardStartupProbeTimeout
@@ -29,6 +30,8 @@ const bootstrapProbeTimeout = 3 * time.Second
 // no dependency on internal/config, mirroring board.RelayConfig's own
 // existing dependency direction (see relay.go's RelayConfig comment).
 type bootstrapWatcherConfig struct {
+	PaneLocation         func(string) tasks.Location
+	Detect               func(string, string) (agent.ID, bool, error)
 	CurrentPaneHosts     func() map[string]string
 	SyncParticipation    func(map[string]string)
 	Manager              *session.Manager
@@ -39,8 +42,12 @@ type bootstrapWatcherConfig struct {
 	WatchEnabled         bool
 }
 
-// bootstrapWatcher detects agents for display only, from its single polling goroutine.
+// bootstrapWatcher projects shared host observations into pane participation.
 type bootstrapWatcher struct {
+	paneLocation         func(string) tasks.Location
+	detect               func(string, string) (agent.ID, bool, error)
+	snapshots            map[string]tasks.HostResult
+	updates              chan struct{}
 	currentPaneHosts     func() map[string]string
 	syncParticipation    func(map[string]string)
 	observe              func(string, string, string, bool)
@@ -53,7 +60,7 @@ type bootstrapWatcher struct {
 	// pane. A kind is added when its warning is logged and removed when the
 	// condition it reports clears, so each warning is logged once per failing
 	// streak rather than once per tick
-	// (the poll loop would otherwise repeat it for as long as the condition
+	// (the observation loop would otherwise repeat it for as long as the condition
 	// lasts, which for a dead tmux server or a dropped SSH connection is the
 	// life of the process) and rather than once for the life of the pane (a
 	// failure that returns after a recovery is news again). The kinds are
@@ -61,6 +68,7 @@ type bootstrapWatcher struct {
 	// not silence the others. See #218.
 	warned       map[string]warnedPane
 	team         string
+	mu           sync.Mutex
 	watchEnabled bool
 }
 
@@ -90,6 +98,10 @@ const (
 // newBootstrapWatcher returns a detection watcher ready to poll or run.
 func newBootstrapWatcher(cfg bootstrapWatcherConfig) *bootstrapWatcher {
 	return &bootstrapWatcher{
+		paneLocation:         cfg.PaneLocation,
+		detect:               cfg.Detect,
+		snapshots:            map[string]tasks.HostResult{},
+		updates:              make(chan struct{}, 1),
 		manager:              cfg.Manager,
 		currentPaneHosts:     cfg.CurrentPaneHosts,
 		syncParticipation:    cfg.SyncParticipation,
@@ -105,23 +117,20 @@ func newBootstrapWatcher(cfg bootstrapWatcherConfig) *bootstrapWatcher {
 }
 
 // HasWork keeps enabled live configurations running even when there are no panes.
-// Callers use this to skip starting the poll loop entirely, mirroring
+// Callers use this to skip starting the observation loop entirely, mirroring
 // Relay.HasClients.
 func (b *bootstrapWatcher) HasWork() bool {
 	return b.watchEnabled || len(b.paneHosts) > 0
 }
 
-// Run polls every interval until ctx is canceled, running one immediate
-// pollOnce first. Mirrors Relay.Run.
-func (b *bootstrapWatcher) Run(ctx context.Context, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	b.runLoop(ctx, ticker.C)
+// Run reacts to shared host observations until ctx is canceled.
+func (b *bootstrapWatcher) Run(ctx context.Context) {
+	b.runLoop(ctx, b.updates)
 }
 
 // runLoop is Run's actual loop, factored out so tests can drive it with an
 // injected tick channel instead of real time. Mirrors Relay.runLoop.
-func (b *bootstrapWatcher) runLoop(ctx context.Context, tick <-chan time.Time) {
+func (b *bootstrapWatcher) runLoop(ctx context.Context, tick <-chan struct{}) {
 	b.pollOnce(ctx)
 	for {
 		select {
@@ -131,6 +140,49 @@ func (b *bootstrapWatcher) runLoop(ctx context.Context, tick <-chan time.Time) {
 			b.pollOnce(ctx)
 		}
 	}
+}
+
+// ObserveHost accepts the collector's snapshot without blocking publication on
+// optional messaging presence checks. Updates coalesce while a check runs.
+func (b *bootstrapWatcher) ObserveHost(result tasks.HostResult) {
+	b.mu.Lock()
+	b.snapshots[result.Name] = result
+	b.mu.Unlock()
+	select {
+	case b.updates <- struct{}{}:
+	default:
+	}
+}
+
+func (b *bootstrapWatcher) detectedAgent(paneID, host string) (agent.ID, bool, error) {
+	if b.detect != nil {
+		return b.detect(paneID, host)
+	}
+	name := strings.TrimPrefix(host, "ssh:")
+	if host == boardHostIDLocal {
+		name = ""
+	}
+	b.mu.Lock()
+	result, known := b.snapshots[name]
+	b.mu.Unlock()
+	if !known || b.paneLocation == nil {
+		return "", false, nil
+	}
+	if result.Status != tasks.HostOK {
+		return "", false, errors.New("host observation unavailable")
+	}
+	location := b.paneLocation(paneID)
+	var newest tasks.BoardAgent
+	for _, detected := range result.BoardAgents {
+		matches := location.Kind == tasks.LocationTmux && detected.Location.Kind == tasks.LocationTmux &&
+			location.TmuxSession != "" && location.TmuxSession == detected.Location.TmuxSession ||
+			location.Kind == tasks.LocationOutside && detected.Location.Kind == tasks.LocationOutside &&
+				detected.Location.PaneID == paneID
+		if matches && detected.PID > newest.PID {
+			newest = detected
+		}
+	}
+	return newest.Agent, newest.PID != 0, nil
 }
 
 // pollOnce refreshes detection and display without sending terminal input.
@@ -204,12 +256,7 @@ func (b *bootstrapWatcher) checkPaneWithParticipant(
 	}
 	b.clearWarning(paneID, warnKindIdentifier)
 
-	detector, ok := sess.(session.AgentTypeDetector)
-	if !ok {
-		delete(b.pending, paneID)
-		return
-	}
-	agentID, detected, err := detector.DetectInteractiveAgent()
+	agentID, detected, err := b.detectedAgent(paneID, host)
 	if err != nil {
 		// Warned once per failing streak, not once per tick: detection runs
 		// a command inside the pane, so it keeps failing for as long as the

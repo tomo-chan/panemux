@@ -9,6 +9,7 @@ import (
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
 	"panemux/internal/session"
+	"panemux/internal/tasks"
 	"sync"
 	"time"
 )
@@ -50,6 +51,17 @@ func setupBoard(
 		}
 	}
 	bootstrap := newBootstrapWatcher(bootstrapWatcherConfig{
+		PaneLocation: func(id string) tasks.Location {
+			location := tasks.Location{Kind: tasks.LocationOutside, PaneID: id}
+			readConfig(func(current *config.Config) {
+				for _, pane := range current.AllPanes() {
+					if pane.ID == id && (pane.Type == config.PaneTypeTmux || pane.Type == config.PaneTypeSSHTmux) {
+						location = tasks.Location{Kind: tasks.LocationTmux, TmuxSession: pane.TmuxSession}
+					}
+				}
+			})
+			return location
+		},
 		Manager: manager, PaneHosts: paneHosts,
 		CurrentPaneHosts:  func() map[string]string { return routing().PaneHosts },
 		WatchEnabled:      cfg.AgentBoard.Enabled,

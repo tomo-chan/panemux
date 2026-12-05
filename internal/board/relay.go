@@ -148,23 +148,31 @@ func (r *Relay) Poll(ctx context.Context) error {
 		limit = r.backfillLimit
 	}
 
-	var errs []error
+	hosts := sortedHostKeys(r.routing().Clients)
+	errs := make([]error, len(hosts))
+	changes := make([]bool, len(hosts))
+	var wg sync.WaitGroup
+	for i, host := range hosts {
+		wg.Go(func() {
+			var err error
+			changes[i], err = r.pollHost(ctx, host, limit)
+			if err != nil {
+				errs[i] = fmt.Errorf("host %q: %w", host, err)
+			}
+		})
+	}
+	wg.Wait()
 	changed := false
-	for _, host := range sortedHostKeys(r.routing().Clients) {
-		hostChanged, err := r.pollHost(ctx, host, limit)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("host %q: %w", host, err))
-			continue
-		}
-		changed = changed || hostChanged
+	for _, advanced := range changes {
+		changed = changed || advanced
 	}
 
 	if changed && r.persist != nil {
 		r.persist(r.Cursors())
 	}
 
-	if len(errs) > 0 {
-		return fmt.Errorf("agent board relay: %w", errors.Join(errs...))
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("agent board relay: %w", err)
 	}
 	return nil
 }

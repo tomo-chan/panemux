@@ -197,8 +197,10 @@ Frontend persistence rules live in
 - Local/`tmux` panes inspect locally; `ssh`/`ssh_tmux` panes run equivalent remote Git inspection
   (requiring remote **Git 2.31+** for `git rev-parse --path-format=absolute --git-common-dir`; older
   Git degrades to no Git info).
-- Visible pane headers fetch immediately on visibility and refresh every `10 s` while both tab and
-  pane are visible (paused when hidden behind maximize; immediate refresh on restore).
+- One overview request to `/api/sessions` every `10 s` selects Git metadata for visible pane
+  headers with repeated `git_info` parameters. Pane hooks subscribe to the shared cache rather
+  than owning timers or initial HTTP requests. Hidden tabs, background workspace layers, and
+  panes behind maximize do not request metadata; restoration triggers one overview refresh.
 - The server caches each session's `git-info` response for `30 s` with stale-while-revalidate and
   singleflight coalescing (cleared on session delete or recreate; expired entries return stale
   immediately while refreshing once in the background, and transient SSH/timeout errors are not
@@ -206,7 +208,7 @@ Frontend persistence rules live in
   detection, shell/directory lookup) enforce a `5 s` timeout including session open. Explicit
   refresh triggers (pane click/focus, tab restore, VS Code open) skip frontend requests only when an
   answer is `< 10 s` old.
-- Workspace-summary polling (`/api/sessions` + Git metadata) is frontend-only and best-effort every
-  `10 s` while visible without mounting hidden terminals.
+- Workspace summaries use the same overview and cached Git metadata without mounting hidden
+  terminals. A cold Git cache is filled asynchronously and appears on a later overview response.
 - Unchanged Codex/Claude logs reuse the last parsed worktree result by file fingerprint (checking
   remote file metadata first before transferring full `jsonl`).

@@ -44,12 +44,12 @@ func (h *Handler) beginBoardTaskCollection() uint64 {
 // Replacing a host observation also removes tasks no longer observed. A failed or
 // pending collection removes task priority without discarding self-reports.
 // Keep its generation even without tasks so late older results cannot restore it.
-func (h *Handler) recordBoardTasks(generation uint64, result tasks.HostResult, list []tasks.Task) {
+func (h *Handler) recordBoardTasks(generation uint64, result tasks.HostResult, list []tasks.Task) bool {
 	h.cfgMu.RLock()
 	defer h.cfgMu.RUnlock()
 	if result.Name != "" {
 		if _, ok := h.cfg.SSHConnections[result.Name]; !ok {
-			return
+			return false
 		}
 	}
 	h.boardTasksMu.Lock()
@@ -61,7 +61,7 @@ func (h *Handler) recordBoardTasks(generation uint64, result tasks.HostResult, l
 	// per unique host from the config map; CollectHostLive records its host once.
 	// Equal generations replace previous outcomes; only strictly older results are stale.
 	if generation < h.boardTasks[result.Name].generation {
-		return
+		return false
 	}
 	observation := boardTaskObservation{generation: generation}
 	if result.Status == tasks.HostOK {
@@ -69,6 +69,7 @@ func (h *Handler) recordBoardTasks(generation uint64, result tasks.HostResult, l
 		observation.tasks = append([]tasks.Task(nil), list...)
 	}
 	h.boardTasks[result.Name] = observation
+	return true
 }
 
 // invalidateBoardConnections runs under cfgMu after a successful save. Keep
@@ -82,6 +83,9 @@ func (h *Handler) invalidateBoardConnections(names []string) {
 	for _, name := range names {
 		h.boardTaskGeneration++
 		h.boardTasks[name] = boardTaskObservation{generation: h.boardTaskGeneration}
+		if h.hostObserved != nil {
+			h.hostObserved(tasks.HostResult{Name: name, Status: tasks.HostConnecting})
+		}
 	}
 }
 

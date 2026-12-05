@@ -10,6 +10,7 @@ export const WORKSPACE_DROP_ZONE_THICKNESS = 20
 export const DIVIDER_DROP_ZONE_THICKNESS = 24
 
 export interface LayoutActionsContextValue {
+	metadataVisible?: boolean
   onSplit: (paneId: string, direction: 'horizontal' | 'vertical') => void
   onCreatePaneBeside: (targetPaneId: string, edge: Extract<PaneEdge, 'right' | 'bottom'>) => void
   onClose: (paneId: string) => void
