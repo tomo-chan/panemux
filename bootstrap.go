@@ -178,6 +178,7 @@ func (b *bootstrapWatcher) detectedAgent(paneID, host string) (agent.ID, bool, e
 			location.TmuxSession != "" && location.TmuxSession == detected.Location.TmuxSession ||
 			location.Kind == tasks.LocationOutside && detected.Location.Kind == tasks.LocationOutside &&
 				detected.Location.PaneID == paneID
+		//mutation:exempt[CONDITIONALS_BOUNDARY] unreachable — collected process PIDs are positive and unique
 		if matches && detected.PID > newest.PID {
 			newest = detected
 		}

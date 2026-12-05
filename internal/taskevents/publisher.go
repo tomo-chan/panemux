@@ -70,6 +70,7 @@ type Publisher struct {
 	runs    sync.WaitGroup
 	// observing is whether observation runs.
 	observing  bool
+	keepAlive  bool
 	supervised bool
 	closed     bool
 }
@@ -137,7 +138,7 @@ func (p *Publisher) Observe() {
 	if p.closed {
 		return
 	}
-	p.readers++
+	p.keepAlive = true
 	if !p.observing {
 		p.startLocked()
 	}
@@ -151,10 +152,7 @@ func (p *Publisher) unsubscribe(sub *eventSubscriber) {
 	}
 	delete(p.subs, sub)
 	close(sub.frames)
-	if len(p.subs) == 0 && p.readers == 0 && p.observing {
-		p.observing = false
-		close(p.stop)
-	}
+	p.stopIfUnusedLocked()
 }
 
 // Close stops observation, cancels any observation in flight and closes
@@ -196,17 +194,14 @@ func (p *Publisher) startLocked() {
 // and starts an observation loop for each host that has none.
 func (p *Publisher) syncHostsLocked() {
 	names := append([]string{""}, p.src.Hosts()...)
-	changes := p.model.syncHosts(names)
-	p.publishLocked(changes)
+	p.publishLocked(p.model.syncHosts(names))
 	for name := range p.latest {
 		if _, known := p.model.hosts[name]; !known {
 			delete(p.latest, name)
 		}
 	}
-	if len(changes) > 0 {
-		close(p.updated)
-		p.updated = make(chan struct{})
-	}
+	close(p.updated)
+	p.updated = make(chan struct{})
 	if !p.observing {
 		// Publishing dropped the last subscriber: nobody is left to
 		// observe a host just added for.
@@ -348,7 +343,13 @@ func (p *Publisher) publishLocked(frames []Frame) {
 			}
 		}
 	}
-	if dropped && len(p.subs) == 0 && p.readers == 0 && p.observing {
+	if dropped {
+		p.stopIfUnusedLocked()
+	}
+}
+
+func (p *Publisher) stopIfUnusedLocked() {
+	if !p.keepAlive && p.readers == 0 && len(p.subs) == 0 && p.observing {
 		p.observing = false
 		close(p.stop)
 	}
@@ -366,10 +367,7 @@ func (p *Publisher) Collect(ctx context.Context) tasks.Snapshot {
 	}
 	defer func() {
 		p.readers--
-		if p.readers == 0 && len(p.subs) == 0 && p.observing {
-			p.observing = false
-			close(p.stop)
-		}
+		p.stopIfUnusedLocked()
 		p.mu.Unlock()
 	}()
 	for {

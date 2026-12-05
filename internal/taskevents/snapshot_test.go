@@ -86,6 +86,36 @@ func TestSnapshotCancellationBeforeAnyHostAnswers(t *testing.T) {
 	src.answerChan("") <- hostAnswer{result: okHost("")}
 }
 
+func TestSnapshotStopsObservationAfterItsLastReaderLeaves(t *testing.T) {
+	src := immediateSource{newFakeSource()}
+	p := New(src, Options{Interval: time.Hour})
+	t.Cleanup(func() { p.Close(); p.Wait() })
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	require.Len(t, p.Collect(ctx).Hosts, 1)
+	snapshot, _, unsubscribe := p.Subscribe()
+	defer unsubscribe()
+	require.Len(t, snapshot.Hosts, 1)
+	assert.Equal(t, HostPending, snapshot.Hosts[0].Status, "a new consumer must restart the stopped observer")
+}
+
+func TestBoardKeepsObservationActiveAfterRestAndStreamReadersLeave(t *testing.T) {
+	src := immediateSource{newFakeSource()}
+	p := New(src, Options{Interval: time.Hour})
+	t.Cleanup(func() { p.Close(); p.Wait() })
+	p.Observe()
+	p.Observe() // process startup may request the same lifetime observation twice
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	require.Len(t, p.Collect(ctx).Hosts, 1)
+	_, _, unsubscribe := p.Subscribe()
+	unsubscribe()
+	snapshot, _, next := p.Subscribe()
+	defer next()
+	require.Len(t, snapshot.Hosts, 1)
+	assert.Equal(t, tasks.HostOK, snapshot.Hosts[0].Status, "Board keeps the same observation active")
+}
+
 func TestSnapshotSynchronizesAddedAndRemovedHostsBeforeReturning(t *testing.T) {
 	src := immediateSource{newFakeSource()}
 	p := New(src, Options{Interval: time.Hour})
