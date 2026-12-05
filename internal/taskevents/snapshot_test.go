@@ -2,6 +2,7 @@ package taskevents
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -9,6 +10,55 @@ import (
 	"github.com/stretchr/testify/require"
 	"panemux/internal/tasks"
 )
+
+type immediateSource struct{ *fakeSource }
+
+func (s immediateSource) CollectHostLive(_ context.Context, name string) (tasks.HostResult, []tasks.Task) {
+	return okHost(name), nil
+}
+
+type revisionSource struct {
+	*fakeSource
+	revision atomic.Uint64
+}
+
+func (s *revisionSource) ObservationRevision(string) uint64 { return s.revision.Load() }
+
+func TestSnapshotRejectsInvalidatedInFlightObservationAndRefreshesWithoutOverlap(t *testing.T) {
+	src := &revisionSource{fakeSource: newFakeSource()}
+	p := New(src, Options{Interval: time.Hour})
+	t.Cleanup(p.Close)
+	p.Observe()
+	src.awaitStart(t, "")
+	src.revision.Add(1) // a launch, reconnect, or config edit invalidated this host
+	done := make(chan tasks.Snapshot, 1)
+	go func() { done <- p.Collect(context.Background()) }()
+	assert.Equal(t, 1, src.callCount(""), "an in-flight host must never be joined by a second collector")
+	src.answerChan("") <- hostAnswer{result: okHost(""), tasks: []tasks.Task{{ID: "stale"}}}
+	src.answer(t, "", okHost(""), tasks.Task{ID: "fresh"})
+	select {
+	case snapshot := <-done:
+		require.Len(t, snapshot.Tasks, 1)
+		assert.Equal(t, "fresh", snapshot.Tasks[0].ID)
+		assert.Equal(t, 2, src.callCount(""))
+	case <-time.After(time.Second):
+		t.Fatal("invalidating a host did not wake its existing observer")
+	}
+}
+
+func TestSnapshotSynchronizesAddedAndRemovedHostsBeforeReturning(t *testing.T) {
+	src := immediateSource{newFakeSource()}
+	p := New(src, Options{Interval: time.Hour})
+	t.Cleanup(func() { p.Close(); p.Wait() })
+	p.Observe()
+	require.Len(t, p.Collect(context.Background()).Hosts, 1)
+	src.setHosts("new")
+	snapshot := p.Collect(context.Background())
+	require.Len(t, snapshot.Hosts, 2)
+	assert.Equal(t, "new", snapshot.Hosts[1].Name)
+	src.setHosts()
+	require.Len(t, p.Collect(context.Background()).Hosts, 1)
+}
 
 func TestSnapshotSharesTheStreamsHostObservation(t *testing.T) {
 	src := newFakeSource()

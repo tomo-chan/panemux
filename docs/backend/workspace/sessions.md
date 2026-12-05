@@ -201,6 +201,7 @@ Frontend persistence rules live in
   headers with repeated `git_info` parameters. Pane hooks subscribe to the shared cache rather
   than owning timers or initial HTTP requests. Hidden tabs, background workspace layers, and
   panes behind maximize do not request metadata; restoration triggers one overview refresh.
+- A completed manual refresh takes precedence over any older overview response.
 - The server caches each session's `git-info` response for `30 s` with stale-while-revalidate and
   singleflight coalescing (cleared on session delete or recreate; expired entries return stale
   immediately while refreshing once in the background, and transient SSH/timeout errors are not

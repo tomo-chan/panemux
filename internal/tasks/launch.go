@@ -593,6 +593,7 @@ func (s *Service) launch(ctx context.Context, host string, p launchParams) (Laun
 	if p.sessionID != "" {
 		launched.TaskID = taskID(host, p.agent, p.sessionID)
 	}
+	s.invalidateObservation(host)
 	return launched, nil
 }
 

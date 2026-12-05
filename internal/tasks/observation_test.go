@@ -33,3 +33,20 @@ func TestHostSnapshotDetectsBoardAgentsInTheSameCollection(t *testing.T) {
 	assert.Equal(t, "plain", result.BoardAgents[2].Location.PaneID)
 	assert.True(t, strings.Contains(collectScript, "cursor-agent"), "board-only agents must enter the env probe")
 }
+
+func TestHostObservationRevisionsFollowExplicitMutations(t *testing.T) {
+	svc := New(Options{Hosts: func() []string { return []string{"dev"} }})
+	t.Cleanup(svc.Close)
+	assert.Zero(t, svc.ObservationRevision("dev"))
+	assert.Zero(t, svc.ObservationRevision(""))
+	require.ErrorIs(t, svc.Reconnect("absent"), ErrUnknownHost)
+	assert.Zero(t, svc.ObservationRevision("absent"))
+	require.NoError(t, svc.Reconnect("dev"))
+	assert.Equal(t, uint64(1), svc.ObservationRevision("dev"))
+	svc.ForgetHost("dev")
+	assert.Equal(t, uint64(2), svc.ObservationRevision("dev"))
+	require.ErrorIs(t, svc.DismissWait(""), ErrInvalidWait)
+	require.NoError(t, svc.DismissWait("answered"))
+	assert.Equal(t, uint64(3), svc.ObservationRevision("dev"))
+	assert.Equal(t, uint64(1), svc.ObservationRevision(""))
+}

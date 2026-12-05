@@ -26,6 +26,9 @@ type DeferredSource interface {
 	CollectHostLiveDeferred(context.Context, string) (tasks.HostResult, []tasks.Task, func())
 }
 
+// VersionedSource marks host mutations without adding another observation loop.
+type VersionedSource interface{ ObservationRevision(string) uint64 }
+
 // Options configures a Publisher. Every field has a default.
 type Options struct {
 	// Interval is how long after one observation of a host finished the
@@ -51,10 +54,12 @@ type Publisher struct {
 	cancel context.CancelFunc
 
 	// mu guards everything below it.
-	model   *eventModel
-	subs    map[*eventSubscriber]struct{}
-	latest  map[string]tasks.Snapshot
-	updated chan struct{}
+	model     *eventModel
+	subs      map[*eventSubscriber]struct{}
+	latest    map[string]tasks.Snapshot
+	updated   chan struct{}
+	wake      map[string]chan struct{}
+	revisions map[string]uint64
 	// stop is closed when observation stops.
 	stop chan struct{}
 	// looping is the hosts whose observation loop is running.
@@ -83,15 +88,17 @@ func New(src Source, opts Options) *Publisher {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Publisher{
-		src:     src,
-		opts:    opts,
-		ctx:     ctx,
-		cancel:  cancel,
-		model:   newEventModel(newEpoch()),
-		subs:    map[*eventSubscriber]struct{}{},
-		looping: map[string]bool{},
-		latest:  map[string]tasks.Snapshot{},
-		updated: make(chan struct{}),
+		src:       src,
+		opts:      opts,
+		ctx:       ctx,
+		cancel:    cancel,
+		model:     newEventModel(newEpoch()),
+		subs:      map[*eventSubscriber]struct{}{},
+		looping:   map[string]bool{},
+		latest:    map[string]tasks.Snapshot{},
+		updated:   make(chan struct{}),
+		wake:      map[string]chan struct{}{},
+		revisions: map[string]uint64{},
 	}
 }
 
@@ -189,11 +196,16 @@ func (p *Publisher) startLocked() {
 // and starts an observation loop for each host that has none.
 func (p *Publisher) syncHostsLocked() {
 	names := append([]string{""}, p.src.Hosts()...)
-	p.publishLocked(p.model.syncHosts(names))
+	changes := p.model.syncHosts(names)
+	p.publishLocked(changes)
 	for name := range p.latest {
 		if _, known := p.model.hosts[name]; !known {
 			delete(p.latest, name)
 		}
+	}
+	if len(changes) > 0 {
+		close(p.updated)
+		p.updated = make(chan struct{})
 	}
 	if !p.observing {
 		// Publishing dropped the last subscriber: nobody is left to
@@ -201,6 +213,10 @@ func (p *Publisher) syncHostsLocked() {
 		return
 	}
 	for _, name := range names {
+		if p.wake[name] == nil {
+			p.wake[name] = make(chan struct{}, 1)
+		}
+		p.syncRevisionLocked(name)
 		if !p.looping[name] {
 			p.looping[name] = true
 			p.runs.Go(func() { p.observeHost(name) })
@@ -240,25 +256,37 @@ func (p *Publisher) superviseHosts() {
 // a result that arrives after either is discarded.
 func (p *Publisher) observeHost(name string) {
 	for {
+		p.mu.Lock()
+		p.syncRevisionLocked(name)
+		revision, wake := p.revisions[name], p.wake[name]
+		select {
+		case <-wake:
+		default:
+		}
+		p.mu.Unlock()
 		result, observed, accept := p.collectHost(name)
 		p.mu.Lock()
 		if !p.continueLocked(name) {
 			p.mu.Unlock()
 			return
 		}
-		if accept != nil {
-			accept()
+		p.syncRevisionLocked(name)
+		if revision == p.revisions[name] {
+			if accept != nil {
+				accept()
+			}
+			p.latest[name] = tasks.Snapshot{Hosts: []tasks.HostResult{result}, Tasks: observed}
+			close(p.updated)
+			p.updated = make(chan struct{})
+			p.publishLocked(p.model.applyHost(name, result, observed))
 		}
-		p.latest[name] = tasks.Snapshot{Hosts: []tasks.HostResult{result}, Tasks: observed}
-		close(p.updated)
-		p.updated = make(chan struct{})
-		p.publishLocked(p.model.applyHost(name, result, observed))
 		stop := p.stop
 		p.mu.Unlock()
 
 		select {
 		case <-time.After(p.opts.Interval):
 		case <-stop:
+		case <-wake:
 		}
 		p.mu.Lock()
 		if !p.continueLocked(name) {
@@ -266,6 +294,20 @@ func (p *Publisher) observeHost(name string) {
 			return
 		}
 		p.mu.Unlock()
+	}
+}
+
+func (p *Publisher) syncRevisionLocked(name string) {
+	if source, ok := p.src.(VersionedSource); ok {
+		revision := source.ObservationRevision(name)
+		if p.revisions[name] != revision {
+			p.revisions[name] = revision
+			delete(p.latest, name)
+			select {
+			case p.wake[name] <- struct{}{}:
+			default:
+			}
+		}
 	}
 }
 
@@ -285,6 +327,8 @@ func (p *Publisher) continueLocked(name string) bool {
 		return true
 	}
 	delete(p.looping, name)
+	delete(p.wake, name)
+	delete(p.revisions, name)
 	return false
 }
 
@@ -317,6 +361,8 @@ func (p *Publisher) Collect(ctx context.Context) tasks.Snapshot {
 	p.readers++
 	if !p.closed && !p.observing {
 		p.startLocked()
+	} else if !p.closed {
+		p.syncHostsLocked()
 	}
 	defer func() {
 		p.readers--

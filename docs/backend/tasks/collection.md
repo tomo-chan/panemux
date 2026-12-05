@@ -58,7 +58,8 @@ A task is one coding-agent session:
 A single host observer in `internal/taskevents` runs the full collection `5 s` after each host's
 previous observation finishes. REST dashboard reads, event subscribers, and Board pane detection
 share these snapshots; the dashboard's `10 s` HTTP refresh does not launch another host script.
-A first REST read awaits initial host results when none exist. Observation runs while a stream or
+A first REST read awaits initial host results when none exist; configuration edits and explicit
+task mutations invalidate snapshots and wake the existing host loop. Observation runs while a stream or
 REST reader needs it, and throughout server operation when Agent Board is enabled. On-demand
 launch/resume validation remains separate from periodic observation. Live stream precedence is
 owned by [Task events](events.md#task-dashboard).

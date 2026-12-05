@@ -7,6 +7,9 @@ const GIT_INFO_RECHECK_THROTTLE_MS = 5000
 const activePanes = new Map<string, number>()
 const activeListeners = new Set<() => void>()
 let activeKey = ''
+let revision = 0
+
+export function getGitInfoRevision(): number { return revision }
 
 function changedActivePanes() {
   activeKey = [...activePanes.keys()].sort().join('\u0000')
@@ -19,11 +22,12 @@ export function useGitInfoSelection(): string {
   }, () => activeKey)
 }
 
-export function acceptOverviewGitInfo(sessionId: string, gitInfo: GitInfo) {
+export function acceptOverviewGitInfo(sessionId: string, gitInfo: GitInfo, requestedRevision: number) {
   const entry = getOrCreateCacheEntry(sessionId)
   // An explicit request started after this overview may contain fresher data.
-  if (entry.inFlight) return
+  if (entry.inFlight || entry.revision > requestedRevision) return
   entry.gitInfo = gitInfo
+  entry.revision = ++revision
   entry.lastFetchedAt = Date.now()
   notifyGitInfoListeners(sessionId, gitInfo)
 }
@@ -33,6 +37,7 @@ interface GitInfoCacheEntry {
   lastFetchedAt: number
   lastCheckedAt: number
   inFlight: Promise<void> | null
+  revision: number
 }
 
 const DEFAULT_GIT_INFO: GitInfo = { is_git: false }
@@ -62,6 +67,7 @@ export function useGitInfo(sessionId: string, enabled = true): UseGitInfoResult 
         if (!res.ok) return
         const data = GitInfoSchema.parse(await res.json())
         cacheEntry.gitInfo = data
+        cacheEntry.revision = ++revision
         cacheEntry.lastFetchedAt = Date.now()
         setGitInfo(data)
         notifyGitInfoListeners(sessionId, data)
@@ -164,6 +170,7 @@ function getOrCreateCacheEntry(sessionId: string): GitInfoCacheEntry {
     lastFetchedAt: 0,
     lastCheckedAt: 0,
     inFlight: null,
+    revision: 0,
   }
   gitInfoCache.set(sessionId, created)
   return created

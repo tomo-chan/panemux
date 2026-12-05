@@ -149,7 +149,8 @@ type Service struct {
 	// marked "Input given" (issue #384); guarded by mu. They live in memory
 	// only: after a restart a request whose turn has finished is not shown
 	// anyway.
-	dismissedWaits map[string]bool
+	dismissedWaits       map[string]bool
+	observationRevisions map[string]uint64
 	// The task summaries; see summaries.go. summaryMu guards summaries and
 	// summaryTasks. summaryCtx ends when the service is closed; summaryWG
 	// counts summary work.
@@ -226,22 +227,23 @@ func New(opts Options) *Service {
 		})
 	}
 	return &Service{
-		probing:        map[string]bool{},
-		probeCtx:       probeCtx,
-		probeCancel:    probeCancel,
-		probeTimeout:   probeTimeout,
-		opts:           opts,
-		execution:      opts.Execution,
-		ownsExecution:  ownsExecution,
-		resumeLocks:    map[string]*resumeLock{},
-		dismissedWaits: map[string]bool{},
-		summaries:      map[summaryKey]*summaryEntry{},
-		summaryTasks:   map[string]map[summaryKey]summaryTask{},
-		summaryPlan:    plan,
-		summarizers:    summarizers,
-		summarySlots:   make(chan struct{}, summaryConcurrency),
-		summaryCtx:     summaryCtx,
-		summaryCancel:  summaryCancel,
+		probing:              map[string]bool{},
+		probeCtx:             probeCtx,
+		probeCancel:          probeCancel,
+		probeTimeout:         probeTimeout,
+		opts:                 opts,
+		execution:            opts.Execution,
+		ownsExecution:        ownsExecution,
+		resumeLocks:          map[string]*resumeLock{},
+		dismissedWaits:       map[string]bool{},
+		observationRevisions: map[string]uint64{},
+		summaries:            map[summaryKey]*summaryEntry{},
+		summaryTasks:         map[string]map[summaryKey]summaryTask{},
+		summaryPlan:          plan,
+		summarizers:          summarizers,
+		summarySlots:         make(chan struct{}, summaryConcurrency),
+		summaryCtx:           summaryCtx,
+		summaryCancel:        summaryCancel,
 	}
 }
 
@@ -295,6 +297,21 @@ func (s *Service) CollectHostLive(ctx context.Context, name string) (HostResult,
 // CollectHostSnapshot supplies both full dashboard records and live observations.
 func (s *Service) CollectHostSnapshot(ctx context.Context, name string) (HostResult, []Task) {
 	return s.collectHostAndProbe(ctx, name)
+}
+
+// ObservationRevision invalidates snapshots after an explicit host mutation.
+func (s *Service) ObservationRevision(name string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	version := s.observationRevisions[name]
+	s.observationRevisions[name] = version
+	return version
+}
+
+func (s *Service) invalidateObservation(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.observationRevisions[name]++
 }
 
 // collectHosts runs collect for the panemux host and each of names at once.
@@ -465,6 +482,9 @@ func (s *Service) DismissWait(signature string) error {
 	}
 	s.mu.Lock()
 	s.dismissedWaits[signature] = true
+	for name := range s.observationRevisions {
+		s.observationRevisions[name]++
+	}
 	s.mu.Unlock()
 	return nil
 }
@@ -530,12 +550,19 @@ func (s *Service) openConn(name string) Conn { return s.execution.Current(name) 
 // replace — the host was edited while it showed connecting — so its failure
 // is not remembered and its connection is closed when it arrives.
 func (s *Service) Reconnect(name string) error {
-	return s.execution.Reconnect(name) //nolint:wrapcheck // transparent shared pool operation
+	if err := s.execution.Reconnect(name); err != nil {
+		return err //nolint:wrapcheck // preserve shared pool errors
+	}
+	s.invalidateObservation(name)
+	return nil
 }
 
 // ForgetHost invalidates pooled execution for a config writer, including a
 // removed host. It deliberately avoids calling the Hosts membership callback.
-func (s *Service) ForgetHost(name string) { s.execution.Forget(name) }
+func (s *Service) ForgetHost(name string) {
+	s.execution.Forget(name)
+	s.invalidateObservation(name)
+}
 
 // Close stops probes and summaries, and closes only an execution pool it created.
 // The caller retains ownership of an injected pool shared with Agent Board.

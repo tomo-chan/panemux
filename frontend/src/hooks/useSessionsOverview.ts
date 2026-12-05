@@ -1,4 +1,4 @@
-import { acceptOverviewGitInfo, useGitInfoSelection } from './useGitInfo'
+import { acceptOverviewGitInfo, getGitInfoRevision, useGitInfoSelection } from './useGitInfo'
 import { usePageVisibility } from './usePageVisibility'
 import { useCallback, useEffect, useState } from 'react'
 import { SessionInfo, SessionInfoListSchema } from '../schemas'
@@ -11,6 +11,7 @@ export function useSessionsOverview(enabled = true): Record<string, SessionInfo>
   const isVisible = usePageVisibility()
 
   const fetchSessions = useCallback(async (signal: AbortSignal) => {
+    const revision = getGitInfoRevision()
     try {
       const query = new URLSearchParams(selection ? selection.split('\u0000').map((id) => ['git_info', id]) : [])
       const res = await fetch('/api/sessions' + (query.size ? '?' + query.toString() : ''), { signal })
@@ -18,7 +19,7 @@ export function useSessionsOverview(enabled = true): Record<string, SessionInfo>
       const sessions = SessionInfoListSchema.parse(await res.json())
       if (signal.aborted) return
       for (const session of sessions) {
-        if (session.git_info) acceptOverviewGitInfo(session.id, session.git_info)
+        if (session.git_info) acceptOverviewGitInfo(session.id, session.git_info, revision)
       }
       setSessionsById(Object.fromEntries(sessions.map((session) => [session.id, session])))
     } catch {

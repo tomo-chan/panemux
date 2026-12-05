@@ -78,3 +78,17 @@ it('retains previous metadata on a failed explicit refresh and switches session 
   hook.rerender({ id: 'b' })
   expect(hook.result.current.gitInfo.is_git).toBe(false)
 })
+
+it('does not let an older overview overwrite a completed manual refresh', async () => {
+  let finishOverview!: (value: Response) => void
+  window.fetch = vi.fn((url) => String(url).endsWith('/git-info')
+    ? Promise.resolve({ ok: true, json: async () => ({ is_git: true, branch: 'manual' }) } as Response)
+    : new Promise<Response>((resolve) => { finishOverview = resolve }))
+  const pane = renderHook(() => useGitInfo('a'))
+  renderHook(() => useSessionsOverview())
+  await act(async () => {})
+  await act(async () => { await pane.result.current.refreshNow() })
+  await act(async () => { finishOverview(overview()) })
+  expect(pane.result.current.gitInfo.branch).toBe('manual')
+  expect(window.fetch).toHaveBeenCalledTimes(2)
+})

@@ -75,6 +75,10 @@ agent files publish as `unknown` or `run` without a wait ID.
 - **Per-host cycle**: each host runs `5 s` after its previous observation finishes (no overlap; slow
   hosts lengthen only their own cycle up to the `15 s` collection timeout). Configured hosts are
   reread each cycle so `ssh_connections` additions/removals take effect.
+- **Explicit mutations**: launch/resume, reconnect, host configuration edits, and answered waits
+  invalidate affected snapshots. REST synchronizes host membership and revisions before returning,
+  waking the existing host loop rather than starting a parallel collector. An in-flight result
+  from an older revision is discarded before publication or Board side effects.
 - **Stop preserves model**: when the last consumer leaves and Board is disabled, observation stops while retaining
   last-observed tasks, `epoch`, `seq`, and unsigned `wait_id`s (so reloads do not re-mint unsigned
   wait IDs). Restarting marks hosts `pending` until they answer and publishes diffs against the
