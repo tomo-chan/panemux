@@ -11,18 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSWRCacheServesStaleImmediatelyAndCoalescesRefreshes(t *testing.T) {
-	var nowMu sync.Mutex
+func TestSWRCacheCoalescesColdMisses(t *testing.T) {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
-	cache := newSWRCache[string, string](30*time.Second, func() time.Time {
-		nowMu.Lock()
-		defer nowMu.Unlock()
-		return now
-	})
+	cache := newSWRCache[string, string](30*time.Second, func() time.Time { return now })
+	t.Cleanup(cache.Close)
 
-	// Cold miss coalesces concurrent callers into a single load.
-	started := make(chan struct{})
-	release := make(chan struct{})
+	started, release := make(chan struct{}), make(chan struct{})
 	var loads atomic.Int32
 	var wg sync.WaitGroup
 	results := make([]string, 3)
@@ -30,13 +24,14 @@ func TestSWRCacheServesStaleImmediatelyAndCoalescesRefreshes(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			v, ok := cache.GetOrLoad(context.Background(), "k", nil, func(context.Context) (string, bool) {
-				if loads.Add(1) == 1 {
-					close(started)
-				}
-				<-release
-				return "v1", true
-			})
+			v, ok := cache.GetOrLoad(context.Background(), "k", nil,
+				func(context.Context, string, bool) (string, bool) {
+					if loads.Add(1) == 1 {
+						close(started)
+					}
+					<-release
+					return "v1", true
+				})
 			require.True(t, ok)
 			results[i] = v
 		}(i)
@@ -46,24 +41,36 @@ func TestSWRCacheServesStaleImmediatelyAndCoalescesRefreshes(t *testing.T) {
 	wg.Wait()
 	assert.Equal(t, int32(1), loads.Load(), "concurrent cold misses must coalesce")
 	assert.Equal(t, []string{"v1", "v1", "v1"}, results)
+}
 
-	// Stale hit returns immediately without blocking on a slow refresh, and
-	// coalesces multiple stale readers into one background refresh.
+func TestSWRCacheServesStaleImmediatelyAndCoalescesRefreshes(t *testing.T) {
+	var nowMu sync.Mutex
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	cache := newSWRCache[string, string](30*time.Second, func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	})
+	t.Cleanup(cache.Close)
+	cache.Set("k", "v1")
+
 	nowMu.Lock()
 	now = now.Add(31 * time.Second)
 	nowMu.Unlock()
 
-	bgStarted := make(chan struct{})
-	bgRelease := make(chan struct{})
+	bgStarted, bgRelease := make(chan struct{}), make(chan struct{})
 	var bgLoads atomic.Int32
 	for range 3 {
-		v, ok := cache.GetOrLoad(context.Background(), "k", nil, func(context.Context) (string, bool) {
-			if bgLoads.Add(1) == 1 {
-				close(bgStarted)
-			}
-			<-bgRelease
-			return "v2", true
-		})
+		v, ok := cache.GetOrLoad(context.Background(), "k", nil,
+			func(_ context.Context, prev string, hasPrev bool) (string, bool) {
+				assert.True(t, hasPrev)
+				assert.Equal(t, "v1", prev)
+				if bgLoads.Add(1) == 1 {
+					close(bgStarted)
+				}
+				<-bgRelease
+				return "v2", true
+			})
 		require.True(t, ok)
 		assert.Equal(t, "v1", v, "stale entry must be served immediately")
 	}
@@ -72,8 +79,7 @@ func TestSWRCacheServesStaleImmediatelyAndCoalescesRefreshes(t *testing.T) {
 	cache.Wait()
 	assert.Equal(t, int32(1), bgLoads.Load(), "concurrent stale hits must trigger only one background refresh")
 
-	// Fresh entry now holds the refreshed value.
-	v, ok := cache.GetOrLoad(context.Background(), "k", nil, func(context.Context) (string, bool) {
+	v, ok := cache.GetOrLoad(context.Background(), "k", nil, func(context.Context, string, bool) (string, bool) {
 		t.Fatal("fresh entry must not call load")
 		return "", false
 	})
@@ -81,54 +87,130 @@ func TestSWRCacheServesStaleImmediatelyAndCoalescesRefreshes(t *testing.T) {
 	assert.Equal(t, "v2", v)
 }
 
-func TestSWRCacheDeletePreventsInFlightRefreshFromRepopulating(t *testing.T) {
+func TestSWRCacheDeleteInvalidatesInFlightAndPreventsLeakAcrossRecreate(t *testing.T) {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	cache := newSWRCache[string, string](30*time.Second, func() time.Time { return now })
-	cache.Set("pane-1", "old")
-	now = now.Add(31 * time.Second)
+	t.Cleanup(cache.Close)
 
-	started := make(chan struct{})
-	release := make(chan struct{})
-	v, ok := cache.GetOrLoad(context.Background(), "pane-1", nil, func(context.Context) (string, bool) {
-		close(started)
-		<-release
-		return "stale-writeback", true
+	oldStarted, oldRelease := make(chan struct{}), make(chan struct{})
+	oldDone := make(chan struct{})
+	go func() {
+		defer close(oldDone)
+		cache.GetOrLoad(context.Background(), "pane-1", nil, func(context.Context, string, bool) (string, bool) {
+			close(oldStarted)
+			<-oldRelease
+			return "old-session", true
+		})
+	}()
+	<-oldStarted
+
+	cache.Delete("pane-1")
+
+	// A recreated session with the same key must not ride along on the old
+	// session's in-flight load.
+	got, ok := cache.GetOrLoad(context.Background(), "pane-1", nil, func(context.Context, string, bool) (string, bool) {
+		return "new-session", true
 	})
 	require.True(t, ok)
-	assert.Equal(t, "old", v)
+	assert.Equal(t, "new-session", got)
 
-	<-started
-	cache.Delete("pane-1")
-	close(release)
+	close(oldRelease)
+	<-oldDone
 	cache.Wait()
-	assert.False(t, cache.Has("pane-1"), "deleted key must not be repopulated by an older in-flight refresh")
+
+	// The old session's late completion must not overwrite the new session's entry.
+	got, ok = cache.GetOrLoad(context.Background(), "pane-1", nil, func(context.Context, string, bool) (string, bool) {
+		t.Fatal("new session entry must stay fresh")
+		return "", false
+	})
+	require.True(t, ok)
+	assert.Equal(t, "new-session", got)
 }
 
-func TestSWRCacheWaiterHonorsContextCancellation(t *testing.T) {
+func TestSWRCacheAcceptRetriesAfterWeakerInFlightLoad(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	cache := newSWRCache[string, taskGitCacheEntry](30*time.Second, func() time.Time { return now })
+	t.Cleanup(cache.Close)
+
+	weakStarted, weakRelease := make(chan struct{}), make(chan struct{})
+	weakDone := make(chan struct{})
+	go func() {
+		defer close(weakDone)
+		cache.GetOrLoad(context.Background(), "repo", func(e taskGitCacheEntry) bool { return true },
+			func(context.Context, taskGitCacheEntry, bool) (taskGitCacheEntry, bool) {
+				close(weakStarted)
+				<-weakRelease
+				return taskGitCacheEntry{info: &taskGitInfo{Branch: "main"}, withPR: false}, true
+			})
+	}()
+	<-weakStarted
+
+	richDone := make(chan taskGitCacheEntry, 1)
+	go func() {
+		v, ok := cache.GetOrLoad(context.Background(), "repo", func(e taskGitCacheEntry) bool { return e.withPR },
+			func(context.Context, taskGitCacheEntry, bool) (taskGitCacheEntry, bool) {
+				return taskGitCacheEntry{info: &taskGitInfo{Branch: "main", PRNumber: 42}, withPR: true}, true
+			})
+		require.True(t, ok)
+		richDone <- v
+	}()
+
+	close(weakRelease)
+	<-weakDone
+	got := <-richDone
+	assert.True(t, got.withPR, "caller requiring PR metadata must not accept weaker in-flight result")
+	assert.Equal(t, 42, got.info.PRNumber)
+}
+
+func TestSWRCacheWaiterHonorsCancellationAndLeaderCancelDoesNotBreakWaiter(t *testing.T) {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	cache := newSWRCache[string, string](30*time.Second, func() time.Time { return now })
+	t.Cleanup(cache.Close)
 
 	started := make(chan struct{})
-	release := make(chan struct{})
-	leaderDone := make(chan struct{})
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leaderDone := make(chan bool, 1)
 	go func() {
-		defer close(leaderDone)
-		cache.GetOrLoad(context.Background(), "k", nil, func(context.Context) (string, bool) {
+		_, ok := cache.GetOrLoad(leaderCtx, "k", nil, func(ctx context.Context, _ string, _ bool) (string, bool) {
 			close(started)
-			<-release
-			return "v1", true
+			<-ctx.Done()
+			return "", false
 		})
+		leaderDone <- ok
 	}()
 	<-started
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	_, ok := cache.GetOrLoad(ctx, "k", nil, func(context.Context) (string, bool) {
+	// A waiter with a short timeout aborts without starting a second load.
+	shortCtx, cancelShort := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancelShort()
+	_, ok := cache.GetOrLoad(shortCtx, "k", nil, func(context.Context, string, bool) (string, bool) {
 		t.Fatal("waiter must not start a second load")
 		return "", false
 	})
 	assert.False(t, ok)
 
-	close(release)
-	<-leaderDone
+	// Canceling the leader lets a healthy waiter retry with its own context.
+	waiterDone := make(chan string, 1)
+	go func() {
+		v, ok := cache.GetOrLoad(context.Background(), "k", nil, func(context.Context, string, bool) (string, bool) {
+			return "v1", true
+		})
+		require.True(t, ok)
+		waiterDone <- v
+	}()
+	cancelLeader()
+	assert.False(t, <-leaderDone)
+	assert.Equal(t, "v1", <-waiterDone)
+}
+
+func TestSWRCacheTransientFailureDoesNotPoisonCache(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	cache := newSWRCache[string, string](30*time.Second, func() time.Time { return now })
+	t.Cleanup(cache.Close)
+
+	_, ok := cache.GetOrLoad(context.Background(), "k", nil, func(context.Context, string, bool) (string, bool) {
+		return "transient-error", false
+	})
+	assert.False(t, ok)
+	assert.False(t, cache.Has("k"), "uncacheable failure must not populate the cache")
 }

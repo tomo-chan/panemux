@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -21,13 +22,13 @@ const (
 
 	commandKeepaliveInterval = 15 * time.Second
 	commandKeepaliveTimeout  = 5 * time.Second
-)
 
-// sshExecTimeout bounds auxiliary SSH exec commands on pane and utility
-// connections (CWD, workdir inspection, Git context, agent detection, shell
-// and directory listing) so a half-open SSH link cannot hang an HTTP handler
-// or exhaust browser connection slots (issue #538).
-var sshExecTimeout = 5 * time.Second
+	// sshExecTimeout bounds auxiliary SSH exec commands on pane and utility
+	// connections (CWD, workdir inspection, Git context, agent detection, shell
+	// and directory listing) so a half-open SSH link cannot hang an HTTP handler
+	// or exhaust browser connection slots (issue #538).
+	sshExecTimeout = 5 * time.Second
+)
 
 // CommandConn is an SSH connection kept open to run short, non-interactive
 // commands, one exec channel each. The shared host executor holds one per
@@ -37,7 +38,8 @@ type CommandConn struct {
 	client        *ssh.Client
 	jumpClient    *ssh.Client // non-nil when connected via ProxyJump; closed after client
 	sem           chan struct{}
-	stopKeepalive chan struct{}
+	keepaliveCtx  context.Context
+	stopKeepalive context.CancelFunc
 	closeOnce     sync.Once
 }
 
@@ -62,11 +64,19 @@ func newCommandConnWithLimits(
 	maxSessions int,
 	keepaliveInterval, keepaliveTimeout time.Duration,
 ) *CommandConn {
+	if maxSessions <= 0 {
+		maxSessions = commandMaxSessions
+	}
+	if keepaliveInterval > 0 && keepaliveTimeout <= 0 {
+		keepaliveTimeout = commandKeepaliveTimeout
+	}
+	keepaliveCtx, stopKeepalive := context.WithCancel(context.Background())
 	c := &CommandConn{
 		client:        client,
 		jumpClient:    jumpClient,
 		sem:           make(chan struct{}, maxSessions),
-		stopKeepalive: make(chan struct{}),
+		keepaliveCtx:  keepaliveCtx,
+		stopKeepalive: stopKeepalive,
 	}
 	if keepaliveInterval > 0 {
 		go c.keepaliveLoop(keepaliveInterval, keepaliveTimeout)
@@ -79,10 +89,10 @@ func (c *CommandConn) keepaliveLoop(interval, timeout time.Duration) {
 	defer ticker.Stop()
 	for {
 		select {
-		case <-c.stopKeepalive:
+		case <-c.keepaliveCtx.Done():
 			return
 		case <-ticker.C:
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			ctx, cancel := context.WithTimeout(c.keepaliveCtx, timeout)
 			err := c.Ping(ctx)
 			cancel()
 			if err != nil {
@@ -104,6 +114,8 @@ func (c *CommandConn) Run(ctx context.Context, cmd string, stdin io.Reader) ([]b
 		return nil, err
 	}
 	select {
+	case <-c.keepaliveCtx.Done():
+		return nil, errors.New("ssh command connection closed")
 	case c.sem <- struct{}{}:
 		defer func() { <-c.sem }()
 	case <-ctx.Done():
@@ -112,15 +124,51 @@ func (c *CommandConn) Run(ctx context.Context, cmd string, stdin io.Reader) ([]b
 	return runSSHClientOutput(ctx, c.client, cmd, stdin)
 }
 
-// runSSHClientOutput runs cmd on client in a new exec channel bounded by ctx.
-// Canceling ctx closes the channel so a half-open SSH link cannot hang callers.
-func runSSHClientOutput(ctx context.Context, client *ssh.Client, cmd string, stdin io.Reader) ([]byte, error) {
+// openSSHSessionWithContext opens a new SSH session while respecting ctx so a
+// half-open TCP link (blocking SSH_MSG_CHANNEL_OPEN_CONFIRMATION) cannot hang
+// callers indefinitely.
+func openSSHSessionWithContext(ctx context.Context, client *ssh.Client) (*ssh.Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	sess, err := client.NewSession()
+	type result struct {
+		sess *ssh.Session
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		sess, err := client.NewSession()
+		select {
+		case ch <- result{sess: sess, err: err}:
+		default:
+			if sess != nil {
+				_ = sess.Close()
+			}
+		}
+	}()
+	select {
+	case res := <-ch:
+		if res.err != nil {
+			return nil, fmt.Errorf("new ssh session: %w", res.err)
+		}
+		return res.sess, nil
+	case <-ctx.Done():
+		go func() {
+			if res := <-ch; res.sess != nil {
+				_ = res.sess.Close()
+			}
+		}()
+		return nil, ctx.Err()
+	}
+}
+
+// runSSHClientOutput runs cmd on client in a new exec channel bounded by ctx.
+// Canceling ctx aborts session open or closes the channel so a half-open SSH
+// link cannot hang callers.
+func runSSHClientOutput(ctx context.Context, client *ssh.Client, cmd string, stdin io.Reader) ([]byte, error) {
+	sess, err := openSSHSessionWithContext(ctx, client)
 	if err != nil {
-		return nil, fmt.Errorf("new ssh session: %w", err)
+		return nil, err
 	}
 	defer sess.Close()
 	sess.Stdin = stdin
@@ -240,7 +288,7 @@ func (c *CommandConn) InspectGitContext(ctx context.Context, cwd string) (GitCon
 func (c *CommandConn) Close() error {
 	var err error
 	c.closeOnce.Do(func() {
-		close(c.stopKeepalive)
+		c.stopKeepalive()
 		err = c.client.Close()
 		if c.jumpClient != nil {
 			_ = c.jumpClient.Close()

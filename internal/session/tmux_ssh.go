@@ -87,12 +87,7 @@ func newTmuxSSHAttachFromClient(
 // checkTmuxSSHSession fails unless a tmux session named exactly tmuxSession is
 // running on the remote host. See checkTmuxLocalSession for why.
 func checkTmuxSSHSession(client *ssh.Client, tmuxSession string) error {
-	sess, err := client.NewSession()
-	if err != nil {
-		return fmt.Errorf("new ssh session for tmux has-session: %w", err)
-	}
-	defer sess.Close()
-	if err := sess.Run(tmuxSSHHasSessionCommand(tmuxSession)); err != nil {
+	if _, err := newBoundedSSHRunner(client).Output(tmuxSSHHasSessionCommand(tmuxSession)); err != nil {
 		return tmuxSessionNotRunning(tmuxSession, err)
 	}
 	return nil

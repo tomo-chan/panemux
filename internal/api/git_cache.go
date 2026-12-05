@@ -14,17 +14,20 @@ import (
 //   - Cold misses (or entries rejected by accept, e.g. when a caller needs PR
 //     metadata that a stopped-only entry omitted) coalesce concurrent callers
 //     into one in-flight load.
+//   - Delete and Set invalidate any matching in-flight call so stale results
+//     never repopulate or leak across recreated sessions.
 //
 // See docs/decisions/ssh-performance.md (issue #538).
 type swrCache[K comparable, V any] struct {
 	nowFn    func() time.Time
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
 	entries  map[K]swrEntry[V]
 	inFlight map[K]*swrCall[V]
-	deleted  map[K]uint64
 	ttl      time.Duration
-	gen      uint64
 	bg       sync.WaitGroup
 	mu       sync.Mutex
+	closed   bool
 }
 
 type swrEntry[V any] struct {
@@ -33,83 +36,127 @@ type swrEntry[V any] struct {
 }
 
 type swrCall[V any] struct {
-	done chan struct{}
-	val  V
-	gen  uint64
-	ok   bool
+	done        chan struct{}
+	val         V
+	ok          bool
+	invalidated bool
 }
 
 func newSWRCache[K comparable, V any](ttl time.Duration, nowFn func() time.Time) *swrCache[K, V] {
+	//nolint:gosec // bgCancel is stored on swrCache and invoked by Close()
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	return &swrCache[K, V]{
 		nowFn:    nowFn,
+		bgCtx:    bgCtx,
+		bgCancel: bgCancel,
 		ttl:      ttl,
 		entries:  make(map[K]swrEntry[V]),
 		inFlight: make(map[K]*swrCall[V]),
-		deleted:  make(map[K]uint64),
 	}
 }
 
-// GetOrLoad returns a cached value or runs load(ctx) once across concurrent
-// callers. When accept is non-nil and returns false for a cached value, the
-// entry is treated as a miss so callers requiring richer data (e.g. withPR)
-// still refresh synchronously.
+// GetOrLoad returns a cached value or runs load once across concurrent callers.
+// When accept is non-nil and returns false for a cached or in-flight value,
+// the caller triggers a fresh load rather than accepting the insufficient entry.
+// load receives the previous cached entry (if any) so background SWR refreshes
+// can preserve richer flags such as withPR.
 func (c *swrCache[K, V]) GetOrLoad(
 	ctx context.Context,
 	key K,
 	accept func(V) bool,
-	load func(context.Context) (V, bool),
+	load func(ctx context.Context, prev V, hasPrev bool) (V, bool),
 ) (V, bool) {
-	now := c.nowFn()
-	c.mu.Lock()
-	if entry, ok := c.entries[key]; ok && (accept == nil || accept(entry.val)) {
-		if !now.After(entry.expiresAt) {
-			c.mu.Unlock()
-			return entry.val, true
+	for {
+		if err := ctx.Err(); err != nil {
+			var zero V
+			return zero, false
 		}
-		// Stale hit: return immediately and coalesce one background refresh.
-		c.startBackgroundLocked(key, load)
-		c.mu.Unlock()
-		return entry.val, true
-	}
-	if call, ok := c.inFlight[key]; ok {
-		c.mu.Unlock()
+		val, call, hit, started := c.lookupOrStart(ctx, key, accept, load)
+		if hit {
+			return val, true
+		}
+		if call == nil {
+			var zero V
+			return zero, false
+		}
 		select {
 		case <-call.done:
-			return call.val, call.ok
+			if call.ok && (accept == nil || accept(call.val)) {
+				return call.val, true
+			}
+			// Do not spin when the load we started ourselves failed (e.g. a
+			// transient SSH error). When we rode along on another caller's
+			// weaker or canceled load, loop once to run our own load.
+			if started && !call.ok {
+				return call.val, false
+			}
 		case <-ctx.Done():
 			var zero V
 			return zero, false
 		}
 	}
-	c.gen++
-	call := &swrCall[V]{done: make(chan struct{}), gen: c.gen}
-	c.inFlight[key] = call
-	c.mu.Unlock()
-
-	val, ok := load(ctx)
-	c.finishCall(key, call, val, ok)
-	return val, ok
 }
 
-func (c *swrCache[K, V]) startBackgroundLocked(key K, load func(context.Context) (V, bool)) {
-	if _, running := c.inFlight[key]; running {
-		return
+func (c *swrCache[K, V]) lookupOrStart(
+	ctx context.Context,
+	key K,
+	accept func(V) bool,
+	load func(ctx context.Context, prev V, hasPrev bool) (V, bool),
+) (val V, call *swrCall[V], hit, started bool) {
+	now := c.nowFn()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if entry, ok := c.entries[key]; ok && (accept == nil || accept(entry.val)) {
+		if !now.After(entry.expiresAt) {
+			return entry.val, nil, true, false
+		}
+		// Stale hit: return immediately and coalesce one background refresh.
+		if !c.closed {
+			c.startLoadLocked(c.bgCtx, key, entry.val, true, load)
+		}
+		return entry.val, nil, true, false
 	}
-	c.gen++
-	call := &swrCall[V]{done: make(chan struct{}), gen: c.gen}
+	if existing, ok := c.inFlight[key]; ok {
+		return val, existing, false, false
+	}
+	if c.closed {
+		return val, nil, false, false
+	}
+	prev, hasPrev := c.entries[key]
+	return val, c.startLoadLocked(ctx, key, prev.val, hasPrev, load), false, true
+}
+
+func (c *swrCache[K, V]) startLoadLocked(
+	loadCtx context.Context,
+	key K,
+	prev V,
+	hasPrev bool,
+	load func(ctx context.Context, prev V, hasPrev bool) (V, bool),
+) *swrCall[V] {
+	if existing, running := c.inFlight[key]; running {
+		return existing
+	}
+	call := &swrCall[V]{done: make(chan struct{})}
 	c.inFlight[key] = call
 	c.bg.Add(1)
 	go func() {
 		defer c.bg.Done()
-		val, ok := load(context.Background())
-		c.finishCall(key, call, val, ok)
+		var (
+			val V
+			ok  bool
+		)
+		defer func() {
+			c.finishCall(key, call, val, ok)
+		}()
+		val, ok = load(loadCtx, prev, hasPrev)
 	}()
+	return call
 }
 
 func (c *swrCache[K, V]) finishCall(key K, call *swrCall[V], val V, ok bool) {
-	call.val, call.ok = val, ok
 	c.mu.Lock()
-	if ok && c.deleted[key] < call.gen {
+	call.val, call.ok = val, ok
+	if ok && !call.invalidated && !c.closed {
 		c.entries[key] = swrEntry[V]{val: val, expiresAt: c.nowFn().Add(c.ttl)}
 	}
 	if c.inFlight[key] == call {
@@ -121,6 +168,10 @@ func (c *swrCache[K, V]) finishCall(key K, call *swrCall[V], val V, ok bool) {
 
 func (c *swrCache[K, V]) Set(key K, val V) {
 	c.mu.Lock()
+	if call, ok := c.inFlight[key]; ok {
+		call.invalidated = true
+		delete(c.inFlight, key)
+	}
 	c.entries[key] = swrEntry[V]{val: val, expiresAt: c.nowFn().Add(c.ttl)}
 	c.mu.Unlock()
 }
@@ -134,13 +185,24 @@ func (c *swrCache[K, V]) Has(key K) bool {
 
 func (c *swrCache[K, V]) Delete(key K) {
 	c.mu.Lock()
-	c.gen++
-	c.deleted[key] = c.gen
+	if call, ok := c.inFlight[key]; ok {
+		call.invalidated = true
+		delete(c.inFlight, key)
+	}
 	delete(c.entries, key)
 	c.mu.Unlock()
 }
 
-// Wait blocks until all background SWR refreshes have completed.
+// Wait blocks until all in-flight loads have completed.
 func (c *swrCache[K, V]) Wait() {
+	c.bg.Wait()
+}
+
+// Close cancels background refreshes and waits for all in-flight loads to exit.
+func (c *swrCache[K, V]) Close() {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	c.bgCancel()
 	c.bg.Wait()
 }

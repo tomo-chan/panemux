@@ -213,7 +213,6 @@ func NewHandler(
 	h.tasks = newTaskService(h)
 	h.taskRecords = tasks.NewRecordStore("")
 	h.pendingTaskLabels = tasks.NewPendingLabels(func() time.Time { return h.nowFn() }, log.Printf)
-	h.taskGitLookup = h.lookupTaskGit
 	h.createSession = session.CreateFromConfig
 	h.createTmuxAttach = session.CreateTmuxAttach
 	h.boardAttaches = newBoardAttaches()
@@ -1018,35 +1017,40 @@ func (h *Handler) GetGitInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, _ := h.gitInfoCache.GetOrLoad(r.Context(), id, nil, func(ctx context.Context) (gitInfoResponse, bool) {
-		return h.computeGitInfo(ctx, sess), ctx.Err() == nil
-	})
+	resp, _ := h.gitInfoCache.GetOrLoad(
+		r.Context(), id, nil,
+		func(ctx context.Context, _ gitInfoResponse, _ bool) (gitInfoResponse, bool) {
+			return h.computeGitInfo(ctx, sess)
+		},
+	)
 	writeJSON(w, resp)
 }
 
-// computeGitInfo resolves a session's current git/PR metadata. This is the
-// expensive path: process and transcript scanning, remote git inspection
-// over SSH, and `gh pr view` lookups. Callers should go through gitInfoCache
-// in GetGitInfo rather than calling this directly on every request.
-func (h *Handler) computeGitInfo(ctx context.Context, sess session.Session) gitInfoResponse {
+// computeGitInfo resolves a session's current git/PR metadata and reports
+// whether the result is stable enough to cache. Transient SSH/timeout errors
+// return cacheable=false so a brief link stall does not overwrite a good
+// cached entry or poison the cache for 30 s.
+func (h *Handler) computeGitInfo(ctx context.Context, sess session.Session) (gitInfoResponse, bool) {
 	cwdGetter, ok := sess.(session.CWDGetter)
 	if !ok {
-		return gitInfoResponse{IsGit: false}
+		return gitInfoResponse{IsGit: false}, true
 	}
 
 	cwd, err := cwdGetter.GetCWD()
 	if err != nil {
-		return gitInfoResponse{IsGit: false}
+		return gitInfoResponse{IsGit: false}, false
 	}
 
 	err = gitExistsFn()
 	if err != nil {
-		return gitInfoResponse{IsGit: false}
+		return gitInfoResponse{IsGit: false}, true
 	}
 
 	activeContexts, err := h.resolveActiveGitContexts(sess, cwd)
 	if err != nil {
-		return gitInfoResponse{IsGit: false}
+		var gitErr *session.GitContextError
+		notGit := errors.As(err, &gitErr) && gitErr.Cause == session.GitContextCauseNotGitRepo
+		return gitInfoResponse{IsGit: false}, notGit
 	}
 
 	worktrees := h.lookupPRInfoForContexts(ctx, sess, activeContexts)
@@ -1060,7 +1064,7 @@ func (h *Handler) computeGitInfo(ctx context.Context, sess session.Session) gitI
 		PRURL:     primary.PRURL,
 		PRNumber:  primary.PRNumber,
 		Worktrees: worktrees,
-	}
+	}, ctx.Err() == nil
 }
 
 // clearGitInfoCache discards any cached git-info response for a session, so

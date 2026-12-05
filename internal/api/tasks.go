@@ -301,6 +301,8 @@ func (h *Handler) TaskEventSource() taskevents.Source {
 // Close releases what the handler holds open across requests: the task
 // dashboard's per-host connections, and the preview's relays and hosts.
 func (h *Handler) Close() {
+	h.gitInfoCache.Close()
+	h.taskGitCache.Close()
 	h.boardAttaches.close()
 	h.tasks.Close()
 	h.hostTools.Close()
@@ -492,12 +494,14 @@ func (h *Handler) taskGitInfos(
 			defer func() { <-sem }()
 			key := taskGitKey(t.host, t.cwd)
 			accept := func(entry taskGitCacheEntry) bool { return entry.withPR || !t.withPR }
-			entry, _ := h.taskGitCache.GetOrLoad(ctx, key, accept, func(loadCtx context.Context) (taskGitCacheEntry, bool) {
-				info := h.taskGitLookup(loadCtx, t.host, t.cwd, t.withPR)
-				// An abandoned request stopped `gh` and remote git runs rather than
-				// getting their answer, so do not cache its partial result.
-				return taskGitCacheEntry{info: info, withPR: t.withPR}, loadCtx.Err() == nil
-			})
+			entry, _ := h.taskGitCache.GetOrLoad(
+				ctx, key, accept,
+				func(loadCtx context.Context, prev taskGitCacheEntry, hasPrev bool) (taskGitCacheEntry, bool) {
+					needPR := t.withPR || (hasPrev && prev.withPR)
+					info, cacheable := h.resolveTaskGit(loadCtx, t.host, t.cwd, needPR)
+					return taskGitCacheEntry{info: info, withPR: needPR}, cacheable && loadCtx.Err() == nil
+				},
+			)
 			mu.Lock()
 			results[key] = entry.info
 			mu.Unlock()
@@ -507,17 +511,32 @@ func (h *Handler) taskGitInfos(
 	return results
 }
 
+// resolveTaskGit delegates to a test-injected taskGitLookup when present, or
+// calls lookupTaskGitWithStatus so transient SSH/timeout failures do not
+// poison the cache for 30 s.
+func (h *Handler) resolveTaskGit(ctx context.Context, host, cwd string, withPR bool) (*taskGitInfo, bool) {
+	if h.taskGitLookup != nil {
+		return h.taskGitLookup(ctx, host, cwd, withPR), true
+	}
+	return h.lookupTaskGitWithStatus(ctx, host, cwd, withPR)
+}
+
 // lookupTaskGit resolves one directory's git metadata, or nil when it is not
 // in a repository or cannot be inspected. host is "" for the panemux host.
 // The pull request is looked up only when withPR is set.
 func (h *Handler) lookupTaskGit(ctx context.Context, host, cwd string, withPR bool) *taskGitInfo {
+	info, _ := h.lookupTaskGitWithStatus(ctx, host, cwd, withPR)
+	return info
+}
+
+func (h *Handler) lookupTaskGitWithStatus(ctx context.Context, host, cwd string, withPR bool) (*taskGitInfo, bool) {
 	var (
 		gitCtx session.GitContext
 		err    error
 	)
 	if host == "" {
 		if err = gitExistsFn(); err != nil {
-			return nil
+			return nil, true
 		}
 		gitCtx, err = h.inspectLocalGitContext(cwd)
 	} else {
@@ -526,7 +545,11 @@ func (h *Handler) lookupTaskGit(ctx context.Context, host, cwd string, withPR bo
 		gitCtx, err = h.tasks.InspectGitContext(lookupCtx, host, cwd)
 	}
 	if err != nil {
-		return nil
+		if host == "" {
+			return nil, true
+		}
+		var gitErr *session.GitContextError
+		return nil, errors.As(err, &gitErr) && gitErr.Cause == session.GitContextCauseNotGitRepo
 	}
 
 	info := &taskGitInfo{
@@ -549,7 +572,7 @@ func (h *Handler) lookupTaskGit(ctx context.Context, host, cwd string, withPR bo
 		}
 	}
 	info.Autolinks = autolinkRefs(h.cfg.TaskDashboard.Autolinks, gitCtx.Branch, prTitle)
-	return info
+	return info, true
 }
 
 // HostExecution is the shared execution owner used by both boards.

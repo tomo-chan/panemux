@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -266,17 +267,20 @@ func TestCommandConnLimitsConcurrentExecSessionsAndRespectsContext(t *testing.T)
 
 func TestCommandConnKeepaliveClosesDeadConnection(t *testing.T) {
 	client, transport := startSessionTestSSHServer(t, nil)
-	conn := newCommandConnWithLimits(client, nil, 2, 20*time.Millisecond, 20*time.Millisecond)
+	conn := newCommandConnWithLimits(client, nil, 0, 20*time.Millisecond, 20*time.Millisecond)
 	t.Cleanup(func() { _ = conn.Close() })
 
 	// Drop the underlying transport so the periodic keepalive fails and closes
 	// the CommandConn proactively instead of waiting for a caller timeout.
 	transport.closeConnections()
-	require.Eventually(t, func() bool {
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-		defer cancel()
-		return conn.Ping(ctx) != nil
-	}, time.Second, 15*time.Millisecond)
+	select {
+	case <-conn.keepaliveCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("keepaliveLoop did not proactively close CommandConn after transport drop")
+	}
+
+	_, err := conn.Run(context.Background(), "echo after-close", nil)
+	require.ErrorContains(t, err, "closed")
 }
 
 func TestBoundedSSHRunnerTimesOutOnStalledExec(t *testing.T) {
@@ -287,4 +291,59 @@ func TestBoundedSSHRunnerTimesOutOnStalledExec(t *testing.T) {
 	_, err := runner.Output("tmux new-session -A -s stalled")
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Less(t, time.Since(start), time.Second, "stalled auxiliary exec must not hang indefinitely")
+}
+
+func TestRunSSHClientOutputTimesOutWhenNewSessionStalls(t *testing.T) {
+	// A half-open SSH link drops SSH_MSG_CHANNEL_OPEN_CONFIRMATION so
+	// client.NewSession() itself blocks indefinitely unless guarded by ctx.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	stop := make(chan struct{})
+	t.Cleanup(func() {
+		close(stop)
+		_ = ln.Close()
+	})
+	serverCfg := &ssh.ServerConfig{NoClientAuth: true}
+	serverCfg.AddHostKey(testSSHSigner(t))
+	go func() {
+		raw, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer raw.Close()
+		srv, chans, reqs, srvErr := ssh.NewServerConn(raw, serverCfg)
+		if srvErr != nil {
+			return
+		}
+		defer srv.Close()
+		go ssh.DiscardRequests(reqs)
+		// Deliberately never accept or reject incoming NewChannel requests to
+		// simulate a packet blackhole on channel open.
+		for {
+			select {
+			case _, ok := <-chans:
+				if !ok {
+					return
+				}
+				<-stop
+				return
+			case <-stop:
+				return
+			}
+		}
+	}()
+
+	client, err := ssh.Dial("tcp", ln.Addr().String(), &ssh.ClientConfig{
+		User:            "test",
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(), //nolint:gosec // test loopback listener
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err = runSSHClientOutput(ctx, client, "echo never", nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(start), time.Second, "stalled NewSession must respect ctx timeout")
 }

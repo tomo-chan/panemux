@@ -199,9 +199,13 @@ Frontend persistence rules live in
   Git degrades to no Git info).
 - Visible pane headers fetch immediately on visibility and refresh every `10 s` while both tab and
   pane are visible (paused when hidden behind maximize; immediate refresh on restore).
-- The server caches each session's `git-info` response for `30 s` (cleared on session delete or
-  recreate). Explicit refresh triggers (pane click/focus, tab restore, VS Code open) skip frontend
-  requests only when an answer is `< 10 s` old.
+- The server caches each session's `git-info` response for `30 s` with stale-while-revalidate and
+  singleflight coalescing (cleared on session delete or recreate; expired entries return stale
+  immediately while refreshing once in the background, and transient SSH/timeout errors are not
+  cached). Auxiliary SSH exec commands (`GetCWD`, workdir inspection, Git inspection, agent
+  detection, shell/directory lookup) enforce a `5 s` timeout including session open. Explicit
+  refresh triggers (pane click/focus, tab restore, VS Code open) skip frontend requests only when an
+  answer is `< 10 s` old.
 - Workspace-summary polling (`/api/sessions` + Git metadata) is frontend-only and best-effort every
   `10 s` while visible without mounting hidden terminals.
 - Unchanged Codex/Claude logs reuse the last parsed worktree result by file fingerprint (checking

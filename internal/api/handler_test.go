@@ -2346,7 +2346,9 @@ func TestLookupPRInfo_TimesOutAndFallsBack(t *testing.T) {
 	prLookupTimeout = 10 * time.Millisecond
 	t.Cleanup(func() { prLookupTimeout = prev })
 
-	url, number := h.lookupPRInfo(context.Background(), newMockSession("s1"), t.TempDir(), session.GitContext{Branch: "feature/slow"})
+	url, number := h.lookupPRInfo(
+		context.Background(), newMockSession("s1"), t.TempDir(), session.GitContext{Branch: "feature/slow"},
+	)
 	assert.Empty(t, url)
 	assert.Zero(t, number)
 }
