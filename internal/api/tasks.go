@@ -203,8 +203,7 @@ type tasksResponse struct {
 }
 
 type taskGitCacheEntry struct {
-	expiresAt time.Time
-	info      *taskGitInfo
+	info *taskGitInfo
 	// withPR is whether the lookup ran `gh pr view`. An entry without it
 	// does not serve a directory a running task uses.
 	withPR bool
@@ -472,60 +471,39 @@ func taskGitTargets(list []tasks.Task, collected map[string]bool) []taskGitTarge
 }
 
 // taskGitInfos looks up git metadata once per (host, directory), serving
-// repeats from a cache that lives as long as a pane header's does. The pull
-// request is looked up only for a directory a running task uses: taskGitFor
-// never reports one for a stopped task.
+// repeats and stale entries without blocking callers via the shared swrCache.
+// The pull request is looked up only for a directory a running task uses:
+// taskGitFor never reports one for a stopped task.
 func (h *Handler) taskGitInfos(
 	ctx context.Context, list []tasks.Task, collected map[string]bool,
 ) map[string]*taskGitInfo {
 	targets := taskGitTargets(list, collected)
 	results := make(map[string]*taskGitInfo, len(targets))
-	var pending []taskGitTarget
-	now := h.nowFn()
-	h.taskGitCacheMu.Lock()
-	for _, t := range targets {
-		key := taskGitKey(t.host, t.cwd)
-		if entry, ok := h.taskGitCache[key]; ok && now.Before(entry.expiresAt) && (entry.withPR || !t.withPR) {
-			results[key] = entry.info
-			continue
-		}
-		pending = append(pending, t)
-	}
-	h.taskGitCacheMu.Unlock()
-
 	var (
 		wg  sync.WaitGroup
 		mu  sync.Mutex
 		sem = make(chan struct{}, taskGitLookupConcurrency)
 	)
-	for _, t := range pending {
+	for _, t := range targets {
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(t taskGitTarget) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			info := h.taskGitLookup(ctx, t.host, t.cwd, t.withPR)
+			key := taskGitKey(t.host, t.cwd)
+			accept := func(entry taskGitCacheEntry) bool { return entry.withPR || !t.withPR }
+			entry, _ := h.taskGitCache.GetOrLoad(ctx, key, accept, func(loadCtx context.Context) (taskGitCacheEntry, bool) {
+				info := h.taskGitLookup(loadCtx, t.host, t.cwd, t.withPR)
+				// An abandoned request stopped `gh` and remote git runs rather than
+				// getting their answer, so do not cache its partial result.
+				return taskGitCacheEntry{info: info, withPR: t.withPR}, loadCtx.Err() == nil
+			})
 			mu.Lock()
-			results[taskGitKey(t.host, t.cwd)] = info
+			results[key] = entry.info
 			mu.Unlock()
 		}(t)
 	}
 	wg.Wait()
-
-	// A request abandoned while its lookups ran stopped `gh` and the remote
-	// git runs rather than getting their answer, so nothing it looked up is
-	// cached as the directory's metadata.
-	if ctx.Err() != nil {
-		return results
-	}
-	h.taskGitCacheMu.Lock()
-	for _, t := range pending {
-		key := taskGitKey(t.host, t.cwd)
-		h.taskGitCache[key] = taskGitCacheEntry{
-			info: results[key], withPR: t.withPR, expiresAt: now.Add(gitInfoCacheTTL),
-		}
-	}
-	h.taskGitCacheMu.Unlock()
 	return results
 }
 

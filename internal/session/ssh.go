@@ -686,13 +686,7 @@ func DetectRemoteShell(cfg SSHConfig) (string, error) {
 }
 
 func detectRemoteShellFromClient(client *ssh.Client) (string, error) {
-	sess, err := client.NewSession()
-	if err != nil {
-		return "", fmt.Errorf("creating session: %w", err)
-	}
-	defer sess.Close()
-
-	out, err := sess.Output("echo $SHELL")
+	out, err := newBoundedSSHRunner(client).Output("echo $SHELL")
 	if err != nil {
 		return "", fmt.Errorf("detecting remote shell: %w", err)
 	}
@@ -730,13 +724,7 @@ func listRemoteDirectoriesFromClient(
 	path string,
 	showHidden bool,
 ) ([]DirectoryEntry, string, error) {
-	sess, err := client.NewSession()
-	if err != nil {
-		return nil, "", fmt.Errorf("creating session: %w", err)
-	}
-	defer sess.Close()
-
-	out, err := sess.Output(remoteDirectoryListCommand(path, showHidden))
+	out, err := newBoundedSSHRunner(client).Output(remoteDirectoryListCommand(path, showHidden))
 	if err != nil {
 		return nil, "", fmt.Errorf("listing remote directories: %w", err)
 	}
@@ -1015,12 +1003,7 @@ const sshGitContextCmdTemplate = `cd %[1]s && ` +
 // GetCWD returns the current working directory of the interactive shell by
 // inspecting the sshd process tree. See sshGetCWDCmd for the full rationale.
 func (s *SSHSession) GetCWD() (string, error) {
-	sess, err := s.client.NewSession()
-	if err != nil {
-		return "", fmt.Errorf("new ssh session for cwd: %w", err)
-	}
-	defer sess.Close()
-	out, err := sess.Output(sshGetCWDCmd)
+	out, err := newBoundedSSHRunner(s.client).Output(sshGetCWDCmd)
 	if err != nil {
 		return "", fmt.Errorf("cwd over ssh: %w", err)
 	}
@@ -1039,7 +1022,7 @@ func (s *SSHSession) GetActiveWorkdirs() ([]string, error) {
 
 	return activeRemoteWorkdirsFromSessionFactory(
 		func() (sshSessionRunner, error) {
-			return s.client.NewSession()
+			return newBoundedSSHRunner(s.client), nil
 		},
 		fmt.Sprintf("session=%s type=%s", s.id, s.Type()),
 		baseCWD,
@@ -1050,20 +1033,14 @@ func (s *SSHSession) GetActiveWorkdirs() ([]string, error) {
 // process currently running on this SSH connection — see AgentTypeDetector.
 func (s *SSHSession) DetectInteractiveAgent() (agent.ID, bool, error) {
 	return detectRemoteAgentTypeFromSessionFactory(func() (sshSessionRunner, error) {
-		return s.client.NewSession()
+		return newBoundedSSHRunner(s.client), nil
 	})
 }
 
 // InspectGitContext resolves Git metadata on the remote host for the provided
 // absolute working directory.
 func (s *SSHSession) InspectGitContext(cwd string) (GitContext, error) {
-	sess, err := s.client.NewSession()
-	if err != nil {
-		return GitContext{}, fmt.Errorf("new ssh session for git context: %w", err)
-	}
-	defer sess.Close()
-
-	return remoteGitContext(sess, cwd)
+	return remoteGitContext(newBoundedSSHRunner(s.client), cwd)
 }
 
 func remoteShellPID(runner sshSessionRunner) (int, error) {

@@ -1,0 +1,69 @@
+---
+type: Decision
+title: "SSH throughput, stalls, and host-side agent decisions"
+description: "Root-cause inventory, architecture comparison (current SSH improvements, host-side resident agent over Unix socket vs exec stdio, transport separation, delivery control), and phased plan for issue #538."
+---
+
+# SSH throughput, stalls, and host-side agent decisions
+
+## Problem and scale target (2026-12-05, issue #538)
+
+Operators running multiple SSH hosts with 10+ active agents per host and ~10 visible terminal panes
+experience high client CPU/battery usage, periodic UI freezes, and terminal input stalls on slow or
+lossy links.
+
+Code audit identified four structural bottlenecks before any new layer was added:
+
+1. **Unbounded auxiliary SSH exec calls and browser connection exhaustion**:
+   `GET /api/sessions/{id}/git-info` ran per-pane 10 s polls backed by `SSHSession` /
+   `TmuxSSHSession` exec calls without context timeouts. A half-open SSH link hung handlers until
+   TCP keepalive expiry, exhausting the browser's 6-connection HTTP/1.1 pool and freezing unrelated
+   menus and APIs.
+2. **Duplicate Git/PR caches and synchronous expiry recomputation**:
+   `internal/api/handler.go` (`gitInfoCacheBySession`) and `internal/api/tasks.go` (`taskGitCache`)
+   maintained two independent 30 s caches that both blocked HTTP callers on TTL expiry and did not
+   coalesce concurrent refreshes.
+3. **Uncontrolled `CommandConn` concurrency and reactive-only keepalive**:
+   Multiple background pollers (`tasks`, `taskevents`, `board.Relay`, `hosttools`) shared one
+   `CommandConn` without a session-slot semaphore (risking OpenSSH's default `MaxSessions=10`
+   rejections) and without proactive keepalive to drop dead transports early.
+4. **Triple backend polling and O(N) frontend polling**:
+   `tasks.Service.Collect`, `taskevents.Publisher`, and `bootstrapWatcher` independently polled
+   `ps`/`tmux` on the same hosts, while `useGitInfo` and `useBoardStatus` multiplied HTTP requests
+   linearly with visible panes and panels.
+
+## Architecture comparison
+
+| Criterion | A. Current SSH exec hardening only | B1. Host-side agent (exec stdin/stdout RPC) | B2. Host-side resident agent (user Unix socket + SSH tunnel) | C. Full PTY emulation inside host agent |
+|---|---|---|---|---|
+| **UI stall resistance** | High on healthy links; still pays per-poll exec overhead on slow links | High; single long-lived channel eliminates repeated shell startup | Highest; shared host cache + incremental diff push + instant reconnect | Highest, but duplicates `tmux` |
+| **SSH traffic & host load** | Moderate (still periodic full snapshots) | Low (incremental events per connection) | Lowest (shared across sessions/reconnects per user) | Lowest, highest host complexity |
+| **OS & privilege** | Any POSIX + SSH, zero install | Linux/macOS Go binary in `~/.local/lib/panemux/`, user-only | Linux/macOS Go binary in `~/.local/lib/panemux/`, user-only, `0600` Unix socket | Same, plus PTY/VT state machine |
+| **Open ports / services** | None | None | None (on-demand self-daemon + idle exit; no `systemd`/`launchd`) | None |
+| **Install / update / fallback** | N/A | Managed via `internal/hosttools` + SHA256 `checksums.txt`; fallback to A | Same as B1 | Same, higher version-skew risk |
+| **DRY / YAGNI fit** | Good foundation | Simple, loses cross-reconnect state | Best balance: reuses local `internal/tasks` & `internal/session` logic | Rejected (YAGNI: `tmux` already holds PTY state) |
+
+## Chosen direction and phased rollout
+
+We adopt **B2 (resident Go host-side agent over a mode-`0600` per-user Unix socket, reached through
+an SSH tunnel, with automatic fallback to hardened SSH exec)** in three cohesive phases so existing
+duplication is removed *before* adding the agent:
+
+1. **Phase 1 (this change — fallback safety net & cache unification)**:
+   - Unify `gitInfoCache` and `taskGitCache` onto a single generic `swrCache` (stale-while-revalidate
+     + singleflight + delete-generation guard), eliminating blocking refreshes and duplicate cache
+     plumbing in `internal/api`.
+   - Bound all auxiliary `SSHSession` / `TmuxSSHSession` / shell / directory exec calls via shared
+     `runSSHClientOutput` + `sshExecTimeout` (5 s).
+   - Add `CommandConn` per-connection concurrency limiting (`commandMaxSessions = 6`, below OpenSSH's
+     default 10) and proactive keepalive (15 s interval / 5 s timeout) to drop dead links early.
+2. **Phase 2 (single host observer & frontend poll consolidation)**:
+   - Consolidate `tasks`, `taskevents`, and `bootstrapWatcher` into one per-host observer; parallelize
+     `board.Relay.Poll`; consolidate frontend O(N) `useGitInfo` / `useBoardStatus` / visibility hooks.
+3. **Phase 3 (host-side resident agent `internal/hostagent` + `cmd/panemux-agent` + terminal delivery control)**:
+   - Ship a lightweight Go binary (`cmd/panemux-agent`) reusing local `internal/tasks` and
+     `internal/session` logic, managed through `internal/hosttools` (GitHub Releases + `checksums.txt`
+     SHA256 verification, local cross-build cache in dev, explicit install/update/stop/remove, and
+     transparent fallback to Phase 1's SSH exec path on hosts where installation is unavailable).
+   - Add WebSocket output backpressure (prioritizing interactive input and `Ctrl-C`, preventing
+     blind replay of unconfirmed input after disconnect) and background-pane delivery throttling.

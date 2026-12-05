@@ -575,7 +575,10 @@ func TestGetTasks_GitLookupsAreSharedPerDirectoryAndCached(t *testing.T) {
 
 	now = now.Add(gitInfoCacheTTL + time.Second)
 	getTasks(t, h)
-	assert.Len(t, lookups, 2, "looked up again once the cache entry expires")
+	h.taskGitCache.Wait()
+	mu.Lock()
+	assert.Len(t, lookups, 2, "looked up again in the background once the cache entry expires")
+	mu.Unlock()
 }
 
 func TestGetTasks_NoGitLookupOnAHostThatFailed(t *testing.T) {

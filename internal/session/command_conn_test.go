@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -220,4 +221,70 @@ func TestCommandConnConcurrentExecCancellationIsIsolated(t *testing.T) {
 	out, err = conn.Run(bounded, "after-cancel", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "after-cancel", string(out))
+}
+
+func TestCommandConnLimitsConcurrentExecSessionsAndRespectsContext(t *testing.T) {
+	var inFlight, maxSeen atomic.Int32
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	client, _ := startSessionTestSSHServer(t, func(command string) testSSHResponse {
+		cur := inFlight.Add(1)
+		for {
+			prev := maxSeen.Load()
+			if cur <= prev || maxSeen.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		if command == "hold" {
+			entered <- struct{}{}
+			<-release
+		}
+		inFlight.Add(-1)
+		return testSSHResponse{stdout: command}
+	})
+	conn := newCommandConnWithLimits(client, nil, 2, 0, 0)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	done := make(chan error, 2)
+	for range 2 {
+		go func() { _, err := conn.Run(context.Background(), "hold", nil); done <- err }()
+	}
+	<-entered
+	<-entered
+
+	waitCtx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	_, err := conn.Run(waitCtx, "queued", nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded, "caller waiting for a session slot must honor ctx")
+	assert.Equal(t, int32(2), maxSeen.Load(), "in-flight exec channels must not exceed maxSessions")
+
+	close(release)
+	for range 2 {
+		require.NoError(t, <-done)
+	}
+}
+
+func TestCommandConnKeepaliveClosesDeadConnection(t *testing.T) {
+	client, transport := startSessionTestSSHServer(t, nil)
+	conn := newCommandConnWithLimits(client, nil, 2, 20*time.Millisecond, 20*time.Millisecond)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	// Drop the underlying transport so the periodic keepalive fails and closes
+	// the CommandConn proactively instead of waiting for a caller timeout.
+	transport.closeConnections()
+	require.Eventually(t, func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		return conn.Ping(ctx) != nil
+	}, time.Second, 15*time.Millisecond)
+}
+
+func TestBoundedSSHRunnerTimesOutOnStalledExec(t *testing.T) {
+	client, _ := startSessionTestSSHServer(t, nil)
+	runner := boundedSSHRunner{client: client, timeout: 60 * time.Millisecond}
+
+	start := time.Now()
+	_, err := runner.Output("tmux new-session -A -s stalled")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(start), time.Second, "stalled auxiliary exec must not hang indefinitely")
 }

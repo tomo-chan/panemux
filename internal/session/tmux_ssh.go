@@ -259,12 +259,9 @@ func (s *TmuxSSHSession) PreviewSSHConfig() SSHConfig { return s.previewCfg }
 
 // GetCWD runs `tmux display-message` over a new SSH exec channel to get the active pane's CWD.
 func (s *TmuxSSHSession) GetCWD() (string, error) {
-	sess, err := s.client.NewSession()
-	if err != nil {
-		return "", fmt.Errorf("new ssh session for tmux cwd: %w", err)
-	}
-	defer sess.Close()
-	out, err := sess.Output(fmt.Sprintf("tmux display-message -p -t '%s' '#{pane_current_path}'", s.tmuxSession))
+	out, err := newBoundedSSHRunner(s.client).Output(
+		fmt.Sprintf("tmux display-message -p -t '%s' '#{pane_current_path}'", s.tmuxSession),
+	)
 	if err != nil {
 		return "", fmt.Errorf("tmux display-message over ssh: %w", err)
 	}
@@ -278,7 +275,7 @@ func (s *TmuxSSHSession) GetCWD() (string, error) {
 func (s *TmuxSSHSession) GetActiveWorkdirs() ([]string, error) {
 	return tmuxSSHActiveWorkdirsFromSessionFactory(
 		func() (sshSessionRunner, error) {
-			return s.client.NewSession()
+			return newBoundedSSHRunner(s.client), nil
 		},
 		fmt.Sprintf("session=%s type=%s tmux_session=%s", s.id, s.Type(), s.tmuxSession),
 		s.tmuxSession,
@@ -291,7 +288,7 @@ func (s *TmuxSSHSession) GetActiveWorkdirs() ([]string, error) {
 func (s *TmuxSSHSession) DetectInteractiveAgent() (agent.ID, bool, error) {
 	return tmuxSSHDetectInteractiveAgentFromSessionFactory(
 		func() (sshSessionRunner, error) {
-			return s.client.NewSession()
+			return newBoundedSSHRunner(s.client), nil
 		},
 		s.tmuxSession,
 	)
@@ -326,13 +323,7 @@ func tmuxSSHDetectInteractiveAgentFromSessionFactory(
 // InspectGitContext resolves Git metadata on the remote host for the provided
 // absolute working directory.
 func (s *TmuxSSHSession) InspectGitContext(cwd string) (GitContext, error) {
-	sess, err := s.client.NewSession()
-	if err != nil {
-		return GitContext{}, fmt.Errorf("new ssh session for tmux git context: %w", err)
-	}
-	defer sess.Close()
-
-	return remoteGitContext(sess, cwd)
+	return remoteGitContext(newBoundedSSHRunner(s.client), cwd)
 }
 
 func parseRemoteTmuxPaneInfo(out []byte) (int, string, error) {
