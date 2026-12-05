@@ -122,13 +122,17 @@ describe('useTasks', () => {
     expect(result.current.error).toBeNull()
   })
 
-  it('does not start a second request while one is in flight', async () => {
+  it('coalesces explicit refreshes made during an outstanding request and applies the new host list', async () => {
     let resolve: (value: Response) => void = () => {}
-    window.fetch = vi.fn().mockImplementation(() => new Promise<Response>((r) => { resolve = r }))
+    const withHost = { ...payload, hosts: [...payload.hosts, { name: 'new-host', status: 'connecting' }] }
+    window.fetch = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>((r) => { resolve = r }))
+      .mockResolvedValue(ok(withHost))
     const { result } = renderHook(() => useTasks(true))
     expect(result.current.loading).toBe(true)
 
     await act(async () => {
+      void result.current.refresh()
       void result.current.refresh()
     })
     expect(window.fetch).toHaveBeenCalledTimes(1)
@@ -137,6 +141,8 @@ describe('useTasks', () => {
       resolve(ok(payload))
     })
     expect(result.current.loading).toBe(false)
+    expect(window.fetch).toHaveBeenCalledTimes(2)
+    expect(result.current.data?.hosts.map((host) => host.name)).toContain('new-host')
   })
 
   it('reconnects a host and then refreshes', async () => {

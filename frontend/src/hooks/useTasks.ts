@@ -162,7 +162,7 @@ export function useTasks(enabled: boolean): TasksState {
   // read the records before it, so its answer is dropped rather than allowed
   // to put the old record back; the next poll brings the new one.
   const recordSaves = useRef(0)
-  // Set when a task was started or resumed while a collection was running.
+  // Coalesces explicit refreshes and mutations while a collection is running.
   // That collection began before the task existed, so another one runs as
   // soon as it finishes instead of the task waiting for the next poll.
   const collectAgain = useRef(false)
@@ -218,8 +218,8 @@ export function useTasks(enabled: boolean): TasksState {
       setError(err instanceof Error ? err.message : `Reconnect ${host} failed`)
       return
     }
-    await refresh()
-  }, [refresh])
+    await refreshAfterAction()
+  }, [refreshAfterAction])
 
   const saveRecord = useCallback(async (task: Task, record: { done: boolean; labels: string[] }) => {
     if (!task.session_id) return 'This task has no session ID to record against'
@@ -375,7 +375,7 @@ export function useTasks(enabled: boolean): TasksState {
     error,
     loading,
     updatedAt,
-    refresh,
+    refresh: refreshAfterAction,
     reconnect,
     saveRecord,
     launch,
