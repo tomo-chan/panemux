@@ -204,6 +204,7 @@ func runServer(
 	}
 	// Same reasoning as boardRelay.HasClients() above: no board-enabled pane
 	// at all means every tick would be a guaranteed no-op.
+	//coverage:exempt process-lifetime signal loop; Board projection is tested through service wiring
 	if boardBootstrap.HasWork() {
 		go boardBootstrap.Run(boardCtx)
 	}

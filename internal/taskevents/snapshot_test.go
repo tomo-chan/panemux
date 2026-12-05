@@ -46,6 +46,46 @@ func TestSnapshotRejectsInvalidatedInFlightObservationAndRefreshesWithoutOverlap
 	}
 }
 
+func TestSnapshotCoalescesInvalidationsBeforeTheFirstObservationFinishes(t *testing.T) {
+	src := &revisionSource{fakeSource: newFakeSource()}
+	src.revision.Store(1)
+	p := New(src, Options{Interval: time.Hour})
+	t.Cleanup(p.Close)
+	p.Observe()
+	src.awaitStart(t, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, revision := range []uint64{2, 3} {
+		src.revision.Store(revision)
+		p.Collect(ctx)
+	}
+	src.answerChan("") <- hostAnswer{result: okHost(""), tasks: []tasks.Task{{ID: "stale"}}}
+	src.answer(t, "", okHost(""), tasks.Task{ID: "fresh"})
+	snapshot := p.Collect(context.Background())
+	require.Len(t, snapshot.Tasks, 1)
+	assert.Equal(t, "fresh", snapshot.Tasks[0].ID)
+	assert.Equal(t, 2, src.callCount(""))
+}
+
+func TestSnapshotCancellationBeforeAnyHostAnswers(t *testing.T) {
+	src := newFakeSource()
+	p := New(src, Options{Interval: time.Hour})
+	t.Cleanup(p.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan tasks.Snapshot, 1)
+	go func() { done <- p.Collect(ctx) }()
+	src.awaitStart(t, "")
+	cancel()
+	select {
+	case snapshot := <-done:
+		require.Len(t, snapshot.Hosts, 1)
+		assert.Equal(t, tasks.HostError, snapshot.Hosts[0].Status)
+	case <-time.After(time.Second):
+		t.Fatal("snapshot did not stop waiting for an unanswered host")
+	}
+	src.answerChan("") <- hostAnswer{result: okHost("")}
+}
+
 func TestSnapshotSynchronizesAddedAndRemovedHostsBeforeReturning(t *testing.T) {
 	src := immediateSource{newFakeSource()}
 	p := New(src, Options{Interval: time.Hour})

@@ -42,3 +42,20 @@ func TestBoardProjectionUsesHostSnapshotWithoutPaneDetection(t *testing.T) {
 		})
 	}
 }
+
+func TestConfiguredTmuxPaneUsesSharedDetectionAndClearsOnHostFailure(t *testing.T) {
+	isolatedHome(t)
+	pane := paneConfig("pane")
+	pane.Type, pane.TmuxSession = "tmux", "work"
+	manager := session.NewManager()
+	manager.Add(&fakeAgentSession{id: "pane", detectErr: errors.New("pane detection must not run")})
+	cache, _, watcher := setupTestBoard(t, boardEnabledConfig(pane), manager)
+	watcher.ObserveHost(tasks.HostResult{Status: tasks.HostOK, BoardAgents: []tasks.BoardAgent{
+		{Agent: agent.Codex, PID: 10, Location: tasks.Location{Kind: tasks.LocationTmux, TmuxSession: "work"}},
+	}})
+	watcher.pollOnce(context.Background())
+	require.Equal(t, "codex", cache.ParticipationSnapshot()["pane"].AgentType)
+	watcher.ObserveHost(tasks.HostResult{Status: tasks.HostError})
+	watcher.pollOnce(context.Background())
+	assert.Empty(t, cache.ParticipationSnapshot()["pane"].AgentType)
+}

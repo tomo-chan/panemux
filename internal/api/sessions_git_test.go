@@ -56,3 +56,18 @@ func TestSessionsGitSelectionServesCacheWithoutWaitingForColdLoad(t *testing.T) 
 	h.GetSessions(rr, httptest.NewRequest("GET", "/api/sessions", nil))
 	assert.NotContains(t, rr.Body.String(), "git_info")
 }
+
+func TestSessionsColdGitLoadAppearsInTheNextOverview(t *testing.T) {
+	mgr := session.NewManager()
+	mgr.Add(newMockSession("cold"))
+	h := NewHandler(&config.Config{}, mgr, nil, nil)
+	t.Cleanup(h.Close)
+	request := func() string {
+		rr := httptest.NewRecorder()
+		h.GetSessions(rr, httptest.NewRequest("GET", "/api/sessions?git_info=cold", nil))
+		return rr.Body.String()
+	}
+	assert.NotContains(t, request(), "git_info")
+	h.gitInfoCache.Wait()
+	assert.Contains(t, request(), `"git_info":{"is_git":false}`)
+}

@@ -299,7 +299,7 @@ func (s *Service) CollectHostSnapshot(ctx context.Context, name string) (HostRes
 	return s.collectHostAndProbe(ctx, name)
 }
 
-// ObservationRevision invalidates snapshots after an explicit host mutation.
+// ObservationRevision identifies the host version read by the shared observer.
 func (s *Service) ObservationRevision(name string) uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
