@@ -76,8 +76,8 @@ func New(
 	forwards := portforward.New(portforward.Options{})
 	apiHandler.SetPortForwards(forwards)
 	wsHandler := ws.NewHandler(manager)
-	// The task event publisher observes nothing until the stream has a
-	// subscriber; the server owns it and closes it on shutdown.
+	// One publisher serves REST readers, event subscribers, and enabled
+	// Board; the server starts Board demand and joins workers on shutdown.
 	taskEvents := taskevents.New(apiHandler.TaskEventSource(), taskEventOptions)
 	apiHandler.SetTaskObservation(taskEvents.Collect)
 	taskEventsHandler := ws.NewTaskEventsHandler(taskEvents)

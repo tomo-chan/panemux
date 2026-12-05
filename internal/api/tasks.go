@@ -330,10 +330,10 @@ func (h *Handler) Close() {
 	h.previewHosts.close()
 }
 
-// GetTasks collects the agent sessions on every host and returns them with
-// each task's git and pull request metadata. It collects on every call —
-// the dashboard polls it only while it is on screen — and reports a host
-// that failed in that host's entry rather than failing the request.
+// GetTasks returns the shared host snapshot with each task's Git and PR
+// metadata. The dashboard reads it only while on screen; the observer owns
+// collection scheduling. Host failures are reported in the host's entry
+// rather than failing the whole request.
 func (h *Handler) GetTasks(w http.ResponseWriter, r *http.Request) {
 	if refuseCrossSite(w, r) {
 		return

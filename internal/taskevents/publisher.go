@@ -15,8 +15,8 @@ type Source interface {
 	// Hosts is the configured hosts besides the panemux host, read on every
 	// cycle.
 	Hosts() []string
-	// CollectHostLive observes one host's running tasks, within its own
-	// timeout.
+	// CollectHostLive observes one host's full snapshot within its timeout.
+	// The event model excludes stopped tasks from publication.
 	CollectHostLive(ctx context.Context, name string) (tasks.HostResult, []tasks.Task)
 }
 
@@ -44,8 +44,8 @@ const (
 	defaultEventBuffer   = 256
 )
 
-// Publisher observes the hosts while the stream has a subscriber and fans
-// every change out to the subscribers.
+// Publisher shares host observations among REST, stream, and Board consumers
+// and fans live task changes out to event subscribers.
 type Publisher struct {
 	src Source
 	// ctx ends only when the publisher closes: an observation in flight
@@ -79,7 +79,7 @@ type eventSubscriber struct {
 	frames chan Frame
 }
 
-// New makes a publisher. Nothing is observed until Subscribe.
+// New makes a publisher. Subscribe, Collect, or Observe starts observation.
 func New(src Source, opts Options) *Publisher {
 	if opts.Interval <= 0 {
 		opts.Interval = defaultEventInterval
@@ -112,8 +112,8 @@ func newEpoch() string {
 
 // Subscribe returns the snapshot of everything currently known and the
 // frames that follow it. The channel is closed by cancel, by the publisher
-// closing, or when the subscriber falls Buffer frames behind. The first
-// subscriber starts observation; cancel by the last one stops it.
+// closing, or when the subscriber falls Buffer frames behind. Observation
+// stops after the last consumer leaves unless Board keeps it active.
 func (p *Publisher) Subscribe() (Frame, <-chan Frame, func()) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -202,8 +202,8 @@ func runServer(
 	if boardRelay.HasClients() {
 		go boardRelay.Run(boardCtx, defaultBoardPollInterval)
 	}
-	// Same reasoning as boardRelay.HasClients() above: no board-enabled pane
-	// at all means every tick would be a guaranteed no-op.
+	// The projection worker reacts to shared host observations, not a timer.
+	// Enabled live configurations keep it available even without initial panes.
 	//coverage:exempt process-lifetime signal loop; Board projection is tested through service wiring
 	if boardBootstrap.HasWork() {
 		go boardBootstrap.Run(boardCtx)

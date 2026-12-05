@@ -13,11 +13,11 @@ import (
 
 // hostOperationTimeout bounds every individual Since/Send call the relay
 // makes against one host. Poll's own ctx is process-lifetime (canceled only
-// on shutdown), so without a per-operation bound one unresponsive host
-// (dead SSH connection, wedged message transport process) would stall pollHost — and
-// therefore every other host queued behind it in the same Poll pass, since
-// hosts are polled sequentially — indefinitely instead of just for this one
-// poll cycle.
+// on shutdown), so an operation deadline also bounds a half-open connection
+// or wedged messaging process. Poll runs hosts concurrently: a slow source
+// cannot hold up other hosts' delivery. Its own operations still need this
+// deadline so the source eventually reports failure and its next poll can
+// retry instead of waiting indefinitely.
 const hostOperationTimeout = 10 * time.Second
 
 // Routing is an immutable snapshot supplied by the composition root.

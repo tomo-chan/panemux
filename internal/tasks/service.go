@@ -6,8 +6,8 @@
 // reused across collections and independent of any pane's own connection,
 // and runs one fixed script over it (collectScript) that reads only what the
 // agents write for themselves (~/.claude/sessions, ~/.claude/projects) and
-// what `ps` and `tmux` report. Nothing collects in the background: a
-// collection runs only when the dashboard asks for one.
+// what `ps` and `tmux` report. The shared observer owns periodic collection;
+// direct collections also validate explicit task mutations.
 package tasks
 
 import (
@@ -288,8 +288,8 @@ func (s *Service) Hosts() []string {
 	return names
 }
 
-// CollectHostLive is CollectAttention for one host ("" is the panemux
-// host): the task event publisher observes each host on a cycle of its own.
+// CollectHostLive is the lightweight running-task view for one host.
+// The shared publisher uses CollectHostSnapshot to also serve REST and Board.
 func (s *Service) CollectHostLive(ctx context.Context, name string) (HostResult, []Task) {
 	return s.collectHostAttention(ctx, name)
 }

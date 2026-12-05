@@ -15,12 +15,12 @@ import (
 	"panemux/internal/tasks"
 )
 
-// bootstrapProbeTimeout bounds an individual remote presence probe
-// checkPane makes. Deliberately shorter than boardStartupProbeTimeout
-// (10s, sized for a one-shot startup call): pollOnce runs every board pane
-// sequentially within one defaultBootstrapPollInterval-wide tick, so an
-// unreachable host's probe must not be allowed to eat most of that budget
-// and delay every other pane queued behind it in the same tick.
+// bootstrapProbeTimeout bounds an individual messaging presence probe.
+// The projection worker checks eligible panes from the latest shared host
+// snapshots. Update notifications coalesce while a check runs; publication
+// never waits on optional messaging checks. Keep this bound short so an
+// unreachable host cannot hold up other panes' detection and availability
+// updates in the projection worker.
 const bootstrapProbeTimeout = 3 * time.Second
 
 // bootstrapWatcherConfig supplies fixed or live inputs the bootstrap
@@ -128,8 +128,8 @@ func (b *bootstrapWatcher) Run(ctx context.Context) {
 	b.runLoop(ctx, b.updates)
 }
 
-// runLoop is Run's actual loop, factored out so tests can drive it with an
-// injected tick channel instead of real time. Mirrors Relay.runLoop.
+// runLoop projects snapshots on coalesced update notifications, keeping
+// optional presence checks outside the shared host observation loop.
 func (b *bootstrapWatcher) runLoop(ctx context.Context, tick <-chan struct{}) {
 	b.pollOnce(ctx)
 	for {
