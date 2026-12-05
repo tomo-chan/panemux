@@ -149,7 +149,7 @@ func TestLaunchScript_AReusedSessionsWindowRunsTheAgentThroughTheLoginShell(t *t
 
 	require.NoError(t, parseLaunchOutput(h.run(t, script, shell)))
 
-	assert.Equal(t, []string{"new-window", "-t", "=task-0f0e0d0c:", "--"}, h.args(t, "tmux.args")[:4])
+	assert.Equal(t, []string{"new-window", "-t", "=task-0f0e0d0c:", "-P", "-F", "#{pane_id}", "--"}, h.args(t, "tmux.args")[:7])
 	assert.Equal(t, []string{"bashrc"}, h.lines(t, "claude.rc"))
 	assert.Equal(t, []string{"--resume=" + testSessionID}, h.args(t, "claude.args"))
 	assert.Equal(t, []string{cwd}, h.lines(t, "claude.pwd"))
@@ -216,7 +216,7 @@ func TestLaunchScript_StartsTheAgentDirectlyWhenTheShellIsNotOneItRunsThrough(t 
 			assert.Equal(t, []string{""}, h.lines(t, "claude.rc"))
 			assert.Empty(t, h.launchEnv(t))
 			assert.Empty(t, h.promptFilesLeft(t))
-			assert.Equal(t, []string{"new-session", "-d", "-s", "task-0f0e0d0c", "--", "sh", "-c"}, h.args(t, "tmux.args")[:7])
+			assert.Equal(t, []string{"new-session", "-d", "-s", "task-0f0e0d0c", "-P", "-F", "#{pane_id}", "--", "sh", "-c"}, h.args(t, "tmux.args")[:10])
 			assert.NoFileExists(t, filepath.Join(h.log, "shell.args"), "the shell is not run to start the agent")
 		})
 	}
@@ -383,10 +383,10 @@ func TestLaunchScript_AnRCThatChangesItsPositionalParametersDoesNotChangeWhatRun
 
 // An rc that never hands over — one that execs another shell, as a
 // ~/.bashrc ending in `exec zsh` does where the login shell cannot be
-// changed, or exits — leaves the agent unstarted, but not the prompt's file:
-// it is read and removed before the user's shell runs.
+// changed, or exits — is refused with RefusedShellNoHandover, leaves no
+// prompt or handover marker file behind, and kills the leftover pane.
 func TestLaunchScript_AnRCThatNeverHandsOverLeavesNoPromptFile(t *testing.T) {
-	for _, rc := range []string{"exec /bin/sh -c :", "exit 0"} {
+	for _, rc := range []string{"exec /bin/sh -c :", "exit 0", "set -e\nfalse"} {
 		t.Run(rc, func(t *testing.T) {
 			shell := lookUpShell(t, "bash")
 			h := newStubHost(t, true, true)
@@ -394,10 +394,123 @@ func TestLaunchScript_AnRCThatNeverHandsOverLeavesNoPromptFile(t *testing.T) {
 			script, err := buildLaunchScript(newParams(t, t.TempDir(), "hello"))
 			require.NoError(t, err)
 
-			require.NoError(t, parseLaunchOutput(h.run(t, script, shell)))
+			err = parseLaunchOutput(h.run(t, script, shell))
+			var launchErr *LaunchError
+			require.ErrorAs(t, err, &launchErr)
+			assert.Equal(t, RefusedShellNoHandover, launchErr.Code)
 
 			assert.NoFileExists(t, filepath.Join(h.log, "claude.args"))
 			assert.Empty(t, h.promptFilesLeft(t))
+			assert.Empty(t, h.handoverFilesLeft(t))
+			assert.Equal(t, []string{"kill-pane", "-t", "%1"}, h.args(t, "tmux.killed"))
 		})
 	}
+}
+
+// PANEMUX_TASK_LAUNCH=1 is visible only while the user's rc runs so an rc that
+// normally execs another shell can skip that exec for task launches, and is
+// unset before the agent starts.
+func TestLaunchScript_RCBranchingOnPanemuxTaskLaunchAllowsHandover(t *testing.T) {
+	rcs := map[string]string{
+		"bash": ".bashrc",
+		"zsh":  ".zshrc",
+		"sh":   ".profile",
+	}
+	for name, rc := range rcs {
+		for _, mode := range []launchMode{launchNew, launchResume} {
+			t.Run(name+"/"+string(mode), func(t *testing.T) {
+				shell := lookUpShell(t, name)
+				h := newStubHost(t, true, true)
+				require.NoError(t, os.WriteFile(filepath.Join(h.tmp, ".bash_profile"),
+					[]byte("[ -f ~/.bashrc ] && . ~/.bashrc\n"), 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(h.tmp, rc), []byte(
+					"[ -n \"${PANEMUX_TASK_LAUNCH:-}\" ] || exec /bin/sh -c :\nexport PANEMUX_TEST_RC=branched\n"), 0o600))
+				cwd := t.TempDir()
+				p := newParams(t, cwd, "hello")
+				if mode == launchResume {
+					p = newParams(t, cwd, "")
+					p.mode = launchResume
+				}
+				script, err := buildLaunchScript(p)
+				require.NoError(t, err)
+
+				require.NoError(t, parseLaunchOutput(h.run(t, script, shell)))
+
+				assert.Equal(t, []string{"branched"}, h.lines(t, "claude.rc"))
+				assert.Equal(t, []string{cwd}, h.lines(t, "claude.pwd"))
+				envLeft, readErr := os.ReadFile(filepath.Join(h.log, "claude.launchenv"))
+				require.NoError(t, readErr)
+				assert.Empty(t, strings.TrimSpace(string(envLeft)), "PANEMUX_TASK_LAUNCH must be unset before agent start")
+				assert.Empty(t, h.handoverFilesLeft(t))
+			})
+		}
+	}
+}
+
+func (h stubHost) handoverFilesLeft(t *testing.T) []string {
+	t.Helper()
+	var left []string
+	for _, name := range h.leftoverFiles(t) {
+		if strings.HasPrefix(name, "panemux-handover.") {
+			left = append(left, name)
+		}
+	}
+	return left
+}
+
+// Under a real tmux, an rc that execs an idle shell or exits never leaves an
+// orphaned session behind (and a reused session keeps its existing window).
+func TestLaunchScript_RealTmuxCleansUpAndRefusesWhenRCExecsOrExits(t *testing.T) {
+	shell := lookUpShell(t, "bash")
+	for _, tc := range []struct {
+		name string
+		rc   string
+	}{
+		{"exec-idle-shell", "exec /bin/sh"},
+		{"exit", "exit 0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRealTmuxHost(t)
+			require.NoError(t, os.WriteFile(filepath.Join(h.tmp, ".bash_profile"),
+				[]byte("[ -f ~/.bashrc ] && . ~/.bashrc\n"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(h.tmp, ".bashrc"),
+				[]byte("case $- in *i*) "+tc.rc+" ;; esac\n"), 0o600))
+			p := newParams(t, t.TempDir(), "hello")
+			script, err := buildLaunchScript(p)
+			require.NoError(t, err)
+
+			err = parseLaunchOutput(h.run(t, script, shell))
+			var launchErr *LaunchError
+			require.ErrorAs(t, err, &launchErr)
+			assert.Equal(t, RefusedShellNoHandover, launchErr.Code)
+
+			check := exec.Command("tmux", "has-session", "-t", "="+p.tmuxSession)
+			check.Env = append(os.Environ(), "TMUX_TMPDIR="+h.tmuxDir)
+			assert.Error(t, check.Run(), "the leftover tmux session must be cleaned up")
+			assert.Empty(t, h.promptFilesLeft(t))
+			assert.Empty(t, h.handoverFilesLeft(t))
+		})
+	}
+
+	t.Run("reuse-window-keeps-existing-session", func(t *testing.T) {
+		h := newRealTmuxHost(t)
+		require.NoError(t, os.WriteFile(filepath.Join(h.tmp, ".bash_profile"), []byte("exit 0\n"), 0o600))
+		sleep, err := exec.LookPath("sleep")
+		require.NoError(t, err)
+		p := newParams(t, t.TempDir(), "")
+		p.mode = launchResume
+		p.reuseSession = true
+		h.tmux(t, "new-session", "-d", "-s", p.tmuxSession, "--", sleep, "60")
+		script, err := buildLaunchScript(p)
+		require.NoError(t, err)
+
+		err = parseLaunchOutput(h.run(t, script, shell))
+		var launchErr *LaunchError
+		require.ErrorAs(t, err, &launchErr)
+		assert.Equal(t, RefusedShellNoHandover, launchErr.Code)
+
+		out := h.tmux(t, "list-windows", "-t", "="+p.tmuxSession, "-F", "#{window_index}")
+		assert.Len(t, strings.Split(strings.TrimSpace(out), "\n"), 1, "only the original window remains")
+		assert.Empty(t, h.handoverFilesLeft(t))
+	})
 }

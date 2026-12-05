@@ -37,7 +37,13 @@ the panemux host or an `ssh_connections` host without creating a pane or pane co
   `dash`, `ksh`, `mksh`) exec the agent directly. RC directory or positional-arg changes do not
   affect launch (even with `#` in CWD). The prompt travels via mode-`0600` temp file (`$TMPDIR` or
   `/tmp`, `panemux-task.XXXXXXXX`) read and deleted before rc runs (also deleted on tmux start
-  failure). See [Task launch security](../../security/tasks.md#task-launch-and-resume).
+  failure). While rc executes, `PANEMUX_TASK_LAUNCH=1` is exported (unset before agent exec) so
+  startup files that normally `exec` another shell can skip it for task launches. When a login
+  shell is used, the launch script waits up to 5 s inside the same remote `sh -s` call for a
+  mode-`0600` handover marker to be deleted right before agent exec; if the pane exits or times out
+  first, panemux kills the created pane (closing a new session or only the added window on reuse),
+  removes the marker, and refuses with `shell-no-handover`. See
+  [Task launch security](../../security/tasks.md#task-launch-and-resume).
 - **Codex launch**: runs `codex --no-daemon -c check_for_update_on_startup=false -- <first
   instruction>` in `task-<8 random hex digits>` (initial response names tmux only). `codex --help`
   must advertise `--no-daemon` before creating tmux (else refuses with

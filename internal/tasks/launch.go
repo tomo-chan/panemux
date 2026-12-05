@@ -57,6 +57,9 @@ const (
 	RefusedTmuxExists  = "tmux-exists"
 	RefusedTmuxFailed  = "tmux-failed"
 	RefusedPromptFile  = "prompt-file"
+	// RefusedShellNoHandover is a login shell whose startup files never handed
+	// over to the agent (for example, an rc that runs `exec zsh` or `exit`).
+	RefusedShellNoHandover = "shell-no-handover"
 	// RefusedUnsupported is an agent and mode no adapter has a command for.
 	// Launch and Resume refuse those before anything runs.
 	RefusedUnsupported = "unsupported"
@@ -65,11 +68,13 @@ const (
 // launchErrorMessages are the messages of the template's own refusals.
 // composeLaunch adds each agent's no-<agent> and its adapters' refusals.
 var launchErrorMessages = map[string]string{
-	RefusedNoTmux:      "tmux is not installed on the host",
-	RefusedNoCWD:       "the working directory does not exist on the host",
-	RefusedTmuxExists:  "a tmux session with the task's name already exists on the host",
-	RefusedTmuxFailed:  "tmux could not start the session on the host",
-	RefusedPromptFile:  "the prompt could not be written to a temporary file on the host",
+	RefusedNoTmux:     "tmux is not installed on the host",
+	RefusedNoCWD:      "the working directory does not exist on the host",
+	RefusedTmuxExists: "a tmux session with the task's name already exists on the host",
+	RefusedTmuxFailed: "tmux could not start the session on the host",
+	RefusedPromptFile: "the prompt could not be written to a temporary file on the host",
+	RefusedShellNoHandover: "the host shell's startup files did not hand over to the agent " +
+		"(if your rc runs exec or exit, skip it when PANEMUX_TASK_LAUNCH is set)",
 	RefusedUnsupported: "panemux cannot start the agent that way",
 }
 
@@ -230,51 +235,83 @@ case ${SHELL:-} in
   esac
   ;;
 esac
-start='login=$1 shpath=$2 cmd=$3 f=$4
-shift 4
+start='login=$1 shpath=$2 cmd=$3 f=$4 mark=$5
+shift 5
 if [ -n "$f" ]; then
   p=$(cat -- "$f"); rm -f -- "$f"
   set -- "$p" "$2" "$3" "$4"
 fi
 [ -n "$login" ] || exec sh -c "$cmd" sh "$@"
-vars="PANEMUX_LAUNCH_SH PANEMUX_LAUNCH_CMD"
+vars="PANEMUX_LAUNCH_SH PANEMUX_LAUNCH_CMD PANEMUX_LAUNCH_MARK PANEMUX_TASK_LAUNCH"
 vars="$vars PANEMUX_LAUNCH_1 PANEMUX_LAUNCH_2 PANEMUX_LAUNCH_3 PANEMUX_LAUNCH_4"
-PANEMUX_LAUNCH_SH=$shpath PANEMUX_LAUNCH_CMD="unset $vars; $cmd"
+PANEMUX_LAUNCH_SH=$shpath PANEMUX_LAUNCH_MARK=$mark PANEMUX_TASK_LAUNCH=1
+PANEMUX_LAUNCH_CMD="rm -f -- \"\$PANEMUX_LAUNCH_MARK\"; unset $vars; $cmd"
 PANEMUX_LAUNCH_1=$1 PANEMUX_LAUNCH_2=$2 PANEMUX_LAUNCH_3=$3 PANEMUX_LAUNCH_4=${4-}
 export $vars
 c="exec \"\$PANEMUX_LAUNCH_SH\" -c \"\$PANEMUX_LAUNCH_CMD\" sh"
 c="$c \"\$PANEMUX_LAUNCH_1\" \"\$PANEMUX_LAUNCH_2\" \"\$PANEMUX_LAUNCH_3\" \"\$PANEMUX_LAUNCH_4\""
 exec "$login" -lic "$c"'
+wait_handover() {
+  [ -n "$mark" ] || return 0
+  i=0
+  while [ -e "$mark" ]; do
+    tmux display-message -p -t "$pane" '#{pane_id}' >/dev/null 2>&1 || break
+    [ "$i" -ge 50 ] && break
+    sleep 0.1 2>/dev/null || sleep 1
+    i=$((i + 1))
+  done
+  if [ -e "$mark" ]; then
+    tmux kill-pane -t "$pane" 2>/dev/null || true
+    rm -f -- "$mark"
+    say 'error shell-no-handover'
+    return 1
+  fi
+  return 0
+}
+use_window=no
 if tmux has-session -t "=$name" 2>/dev/null; then
   if [ "$mode" = resume ] && [ "$reuse" = yes ]; then
-    tmux new-window -t "=$name:" -- \
-      sh -c "$start" sh "$login" "$shpath" "$resume" '' "$cwd" "$bin" "$sid" 2>/dev/null ||
-      { say 'error tmux-failed'; exit 0; }
-    say ok
+    use_window=yes
+  else
+    say 'error tmux-exists'
     exit 0
   fi
-  say 'error tmux-exists'
-  exit 0
 fi
-if [ "$mode" = resume ]; then
-  tmux new-session -d -s "$name" -- \
-    sh -c "$start" sh "$login" "$shpath" "$resume" '' "$cwd" "$bin" "$sid" 2>/dev/null ||
-    { say 'error tmux-failed'; exit 0; }
-  say ok
-  exit 0
-fi
-umask 077
-f=$(mktemp "${TMPDIR:-/tmp}/panemux-task.XXXXXXXX" 2>/dev/null) || { say 'error prompt-file'; exit 0; }
-cat >"$f" <<'PANEMUX_PROMPT_{{TAG}}'
+f=''
+if [ "$mode" != resume ]; then
+  umask 077
+  f=$(mktemp "${TMPDIR:-/tmp}/panemux-task.XXXXXXXX" 2>/dev/null) || { say 'error prompt-file'; exit 0; }
+  cat >"$f" <<'PANEMUX_PROMPT_{{TAG}}'
 {{PROMPT}}
 PANEMUX_PROMPT_{{TAG}}
-if ! tmux new-session -d -s "$name" -- \
-  sh -c "$start" sh "$login" "$shpath" "$run" "$f" '' "$bin" "$sid" "$cwd" 2>/dev/null; then
-  rm -f -- "$f"
+fi
+mark=''
+if [ -n "$login" ]; then
+  umask 077
+  mark=$(mktemp "${TMPDIR:-/tmp}/panemux-handover.XXXXXXXX" 2>/dev/null) || {
+    [ -n "$f" ] && rm -f -- "$f"
+    say 'error prompt-file'
+    exit 0
+  }
+fi
+if [ "$use_window" = yes ]; then
+  pane=$(tmux new-window -t "=$name:" -P -F '#{pane_id}' -- \
+    sh -c "$start" sh "$login" "$shpath" "$resume" '' "$mark" "$cwd" "$bin" "$sid" 2>/dev/null)
+elif [ "$mode" = resume ]; then
+  pane=$(tmux new-session -d -s "$name" -P -F '#{pane_id}' -- \
+    sh -c "$start" sh "$login" "$shpath" "$resume" '' "$mark" "$cwd" "$bin" "$sid" 2>/dev/null)
+else
+  pane=$(tmux new-session -d -s "$name" -P -F '#{pane_id}' -- \
+    sh -c "$start" sh "$login" "$shpath" "$run" "$f" "$mark" '' "$bin" "$sid" "$cwd" 2>/dev/null)
+fi || {
+  [ -n "$f" ] && rm -f -- "$f"
+  [ -n "$mark" ] && rm -f -- "$mark"
   say 'error tmux-failed'
   exit 0
+}
+if wait_handover; then
+  say ok
 fi
-say ok
 `
 
 // buildLaunchScript checks every value that goes into the script and fills

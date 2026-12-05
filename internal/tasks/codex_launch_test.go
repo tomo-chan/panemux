@@ -69,7 +69,7 @@ func TestLaunchScript_NewCodexTask(t *testing.T) {
 	assert.Equal(t, []string{cwd}, h.lines(t, "codex.pwd"))
 	assert.Equal(t, []string{h.bin + ":" + codexDir}, h.lines(t, "codex.path"))
 	tmuxArgs := h.args(t, "tmux.args")
-	assert.Equal(t, []string{"new-session", "-d", "-s", "task-0a1b2c3d", "--", "sh"}, tmuxArgs[:6])
+	assert.Equal(t, []string{"new-session", "-d", "-s", "task-0a1b2c3d", "-P", "-F", "#{pane_id}", "--", "sh"}, tmuxArgs[:9])
 	assert.NotContains(t, strings.Join(tmuxArgs, "\n"), "touch pwned")
 	assert.Empty(t, h.leftoverFiles(t)[1:], "only the login shell stand-in is left: %v", h.leftoverFiles(t))
 	assert.NoFileExists(t, filepath.Join(h.log, "claude.args"))

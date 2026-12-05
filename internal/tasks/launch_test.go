@@ -59,32 +59,40 @@ case "$1" in
 has-session)
   [ -e "$STUB_LOG/exists" ] && exit 0
   exit 1 ;;
+display-message)
+  exit 1 ;;
+kill-pane)
+  printf '%s\0' "$@" > "$STUB_LOG/tmux.killed"
+  exit 0 ;;
 new-session|new-window)
   printf '%s\0' "$@" > "$STUB_LOG/tmux.args"
   [ -e "$STUB_LOG/fail-new" ] && exit 1
   shift
+  print_pane=no
   while [ $# -gt 0 ]; do
     case "$1" in
     -d) shift ;;
-    -s|-t) shift 2 ;;
+    -P) print_pane=yes; shift ;;
+    -s|-t|-F) shift 2 ;;
     --) shift; break ;;
     *) exit 3 ;;
     esac
   done
   cd "$HOME" || exit 4
-  "$@"
-  exit $? ;;
+  "$@" || true
+  [ "$print_pane" = yes ] && printf '%%1\n'
+  exit 0 ;;
 esac
 exit 2
 `
 
 // stubClaude records its arguments, its directory, PANEMUX_TEST_RC (the
-// variable the login shell tests' rc files export) and any PANEMUX_LAUNCH_
-// variable the launch left in its environment.
+// variable the login shell tests' rc files export) and any PANEMUX_LAUNCH_ or
+// PANEMUX_TASK_LAUNCH variable the launch left in its environment.
 const stubClaude = `#!/bin/sh
 printf '%s\0' "$@" > "$STUB_LOG/claude.args"
 printf '%s\n' "${PANEMUX_TEST_RC-}" > "$STUB_LOG/claude.rc"
-export -p | grep PANEMUX_LAUNCH > "$STUB_LOG/claude.launchenv"
+export -p | grep -E 'PANEMUX_LAUNCH|PANEMUX_TASK_LAUNCH' > "$STUB_LOG/claude.launchenv"
 pwd > "$STUB_LOG/claude.pwd"
 `
 
@@ -98,7 +106,7 @@ func newStubHost(t *testing.T, withTmux, withClaude bool) stubHost {
 	// PATH holds only this directory, so a tmux or claude installed on the
 	// machine running the suite is never found; the few utilities the script
 	// uses are linked in.
-	for _, tool := range []string{"sh", "cat", "mktemp", "rm", "tail", "grep"} {
+	for _, tool := range []string{"sh", "cat", "mktemp", "rm", "tail", "grep", "sleep"} {
 		path, err := exec.LookPath(tool)
 		require.NoError(t, err)
 		require.NoError(t, os.Symlink(path, filepath.Join(h.bin, tool)))
@@ -174,7 +182,7 @@ func TestLaunchScript_NewTaskHandsThePromptToClaudeAsOneArgumentAfterTheEndOfOpt
 	assert.Equal(t, []string{cwd}, h.lines(t, "claude.pwd"))
 	tmuxArgs := h.args(t, "tmux.args")
 	require.GreaterOrEqual(t, len(tmuxArgs), 8)
-	assert.Equal(t, []string{"new-session", "-d", "-s", "task-0f0e0d0c", "--", "sh"}, tmuxArgs[:6])
+	assert.Equal(t, []string{"new-session", "-d", "-s", "task-0f0e0d0c", "-P", "-F", "#{pane_id}", "--", "sh"}, tmuxArgs[:9])
 	assert.NotContains(t, strings.Join(tmuxArgs, "\n"), "touch pwned", "the prompt must not reach tmux's arguments")
 	assert.Empty(t, h.leftoverFiles(t), "the prompt file is removed once claude has read it")
 	assert.NoFileExists(t, filepath.Join(cwd, "pwned"))
@@ -391,7 +399,9 @@ func TestLaunchError_MessagesAreFixedPerCode(t *testing.T) {
 		RefusedTmuxExists:  "a tmux session with the task's name already exists on the host",
 		RefusedTmuxFailed:  "tmux could not start the session on the host",
 		RefusedPromptFile:  "the prompt could not be written to a temporary file on the host",
-		"other":            `the host refused the launch ("other")`,
+		RefusedShellNoHandover: "the host shell's startup files did not hand over to the agent " +
+			"(if your rc runs exec or exit, skip it when PANEMUX_TASK_LAUNCH is set)",
+		"other": `the host refused the launch ("other")`,
 	} {
 		assert.Equal(t, want, (&LaunchError{Code: code}).Error(), code)
 	}
@@ -811,7 +821,7 @@ func TestLaunchScript_ASessionOfTheSameNameIsReusedOnlyForAPermittedResume(t *te
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, []string{"new-window", "-t", "=task-0f0e0d0c:", "--", "sh"}, h.args(t, "tmux.args")[:5])
+			assert.Equal(t, []string{"new-window", "-t", "=task-0f0e0d0c:", "-P", "-F", "#{pane_id}", "--", "sh"}, h.args(t, "tmux.args")[:8])
 			assert.Equal(t, []string{"--resume=" + testSessionID}, h.args(t, "claude.args"))
 			assert.Equal(t, []string{cwd}, h.lines(t, "claude.pwd"))
 		})
