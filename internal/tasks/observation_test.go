@@ -19,7 +19,7 @@ func TestHostSnapshotDetectsBoardAgentsInTheSameCollection(t *testing.T) {
 		calls++
 		return fullOutput("::panemux-tasks v2", "::now 1000",
 			"::section ps", "10 1 sh", "11 10 gemini", "12 11 opencode", "20 1 cursor-agent",
-			"::section tmux", "10 work\t1:1", "::section env", "20 plain",
+			"::section tmux", "10 1:1 work", "::section env", "20 plain",
 			"::end"), nil
 	}})
 	t.Cleanup(svc.Close)
@@ -55,7 +55,7 @@ func TestHostSnapshotLimitsTmuxBoardDetectionToSelectedPane(t *testing.T) {
 	svc := New(Options{RunLocal: func(context.Context, string) ([]byte, error) {
 		return fullOutput("::panemux-tasks v2", "::now 1000", "::section ps",
 			"10 1 sh", "11 10 claude", "20 1 sh", "99 20 codex",
-			"::section tmux", "10 work\t1:1", "20 work\t0:1", "::end"), nil
+			"::section tmux", "10 1:1 work", "20 0:1 work", "::end"), nil
 	}})
 	t.Cleanup(svc.Close)
 	result, _ := svc.CollectHostSnapshot(context.Background(), "")

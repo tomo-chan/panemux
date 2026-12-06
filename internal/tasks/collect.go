@@ -29,7 +29,7 @@ import (
 //	::now <unix seconds>         the host's own clock
 //	::section <agent>/<name>     an adapter's live section, in registration order
 //	::section ps                 "<pid> <ppid> <command>", this user's processes only
-//	::section tmux               "<pane pid> <tmux session name>"
+//	::section tmux               "<pane pid> <window active>:<pane active> <tmux session name>"
 //	::section cwd                "<pid> <cwd>" for this user's processes that may be agents
 //	::section env                "<pid> <PANEMUX_PANE_ID>" for the same processes, when set
 //	::section <agent>/<name>     an adapter's stopped section (collectScript only)
@@ -118,7 +118,7 @@ func commonSections(prefilter string) []collectSection {
 		{name: sectionPS, script: `ps -U "$uid" -o pid=,ppid=,command= 2>/dev/null
 `},
 		{name: sectionTmux, script: `
-tmux list-panes -a -F '#{pane_pid} #{session_name}	#{window_active}:#{pane_active}' 2>/dev/null
+tmux list-panes -a -F '#{pane_pid} #{window_active}:#{pane_active} #{session_name}' 2>/dev/null
 `},
 		{name: sectionCWD, script: `agents=$(ps -U "$uid" -o pid=,command= 2>/dev/null |
 	awk 'tolower($2 " " $3) ~ /` + prefilter + `/ { print $1 }')
@@ -348,8 +348,13 @@ func (raw *rawSnapshot) addRow(section, line string) {
 		}
 	case sectionTmux:
 		if pid, rest, ok := leadingPID(line); ok && rest != "" {
-			name, active, _ := strings.Cut(rest, "\t")
-			raw.TmuxPanes = append(raw.TmuxPanes, tmuxPane{PanePID: pid, Session: name, Selected: active == "1:1"})
+			selected := false
+			active, name, _ := strings.Cut(rest, " ")
+			switch active {
+			case "0:0", "0:1", "1:0", "1:1":
+				rest, selected = name, active == "1:1"
+			}
+			raw.TmuxPanes = append(raw.TmuxPanes, tmuxPane{PanePID: pid, Session: rest, Selected: selected})
 		}
 	case sectionCWD:
 		if pid, rest, ok := leadingPID(line); ok && rest != "" {

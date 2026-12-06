@@ -87,3 +87,30 @@ func TestBoardKeepAliveOnlyObservesReferencedHosts(t *testing.T) {
 	require.Eventually(t, func() bool { live, _ := src.counts(""); return live >= 1 }, time.Second, time.Millisecond)
 	cancel()
 }
+
+type fullRevisionSource struct{ *revisionSource }
+
+func (s fullRevisionSource) CollectHostSnapshotDeferred(
+	ctx context.Context, name string,
+) (tasks.HostResult, []tasks.Task, func()) {
+	result, list := s.CollectHostLive(ctx, name)
+	return result, list, nil
+}
+func TestFullRequestCoalescesWithRevisionWakeAndInFlightLiveCollection(t *testing.T) {
+	src := fullRevisionSource{&revisionSource{fakeSource: newFakeSource()}}
+	p := New(src, Options{Interval: time.Hour})
+	defer func() { p.Close(); p.Wait() }()
+	p.Observe()
+	src.awaitStart(t, "")
+	src.revision.Add(1)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	requestSnapshot(ctx, t, p)
+	assert.Equal(t, 1, src.callCount(""), "full collection must wait for the running live script")
+	src.answerChan("") <- hostAnswer{result: okHost(""), tasks: []tasks.Task{{ID: "old"}}}
+	src.answer(t, "", okHost(""), tasks.Task{ID: "fresh", State: tasks.StateStop})
+	snapshot := requestSnapshot(context.Background(), t, p)
+	require.Len(t, snapshot.Tasks, 1)
+	assert.Equal(t, "fresh", snapshot.Tasks[0].ID)
+	assert.Equal(t, 2, src.callCount(""))
+}

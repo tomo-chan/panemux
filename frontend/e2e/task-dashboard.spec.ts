@@ -514,7 +514,7 @@ test('table supports keyboard sorting, shared details, scrolling and narrow scre
   const data = await (await request.get('/api/tasks')).json()
   const template = data.tasks.find((task: { state: string }) => task.state !== 'stop')
   expect(template).toBeTruthy()
-  await page.route('**/api/tasks', route => route.fulfill({ json: { ...data,
+  await page.route(/\/api\/tasks(?:\?.*)?$/, route => route.fulfill({ json: { ...data,
     tasks: Array.from({ length: 35 }, (_, index) => ({ ...template,
       id: `table-${index}`, cwd: `/tmp/sample-project/session-${index}`,
       summary: { state: 'ready', text: 'A long session summary that stays inside its own cell while every independent column remains readable.' },
@@ -582,7 +582,7 @@ test('group rows stretch across states with shared scrolling, sticky bands and l
     waiting_for: index === 6 ? 'Review the migration plan and its rollback steps before continuing. '.repeat(8) : 'Input needed',
   }))
   tasks.push({ ...tasks[0], id: 'group-done', state: 'stop', done: true, labels: ['finished'] })
-  await page.route('**/api/tasks', route => route.fulfill({ json: { ...data, tasks } }))
+  await page.route(/\/api\/tasks(?:\?.*)?$/, route => route.fulfill({ json: { ...data, tasks } }))
   await openDashboard(page)
   await page.getByLabel('Group tasks by').selectOption('label')
   const board = page.getByRole('region', { name: 'Task board', exact: true })
@@ -679,7 +679,7 @@ test('notification jumps uncover a card underneath its sticky group band', async
     labels: [i < 10 ? 'alpha' : 'beta'], waiting_for: 'Review the sample change',
     location: { kind: 'outside', attachable: false },
   }))
-  await page.route('**/api/tasks', route => route.fulfill({ json: { ...data, tasks } }))
+  await page.route(/\/api\/tasks(?:\?.*)?$/, route => route.fulfill({ json: { ...data, tasks } }))
   await page.addInitScript(() => {
     const recorded: Array<{ click: () => void }> = []
     ;(window as Window & { __groupNotifications?: typeof recorded }).__groupNotifications = recorded
