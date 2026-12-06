@@ -13,11 +13,11 @@ import (
 
 // hostOperationTimeout bounds every individual Since/Send call the relay
 // makes against one host. Poll's own ctx is process-lifetime (canceled only
-// on shutdown), so without a per-operation bound one unresponsive host
-// (dead SSH connection, wedged message transport process) would stall pollHost — and
-// therefore every other host queued behind it in the same Poll pass, since
-// hosts are polled sequentially — indefinitely instead of just for this one
-// poll cycle.
+// on shutdown), so an operation deadline also bounds a half-open connection
+// or wedged messaging process. Poll runs hosts concurrently: a slow source
+// cannot hold up other hosts' delivery. Its own operations still need this
+// deadline so the source eventually reports failure and its next poll can
+// retry instead of waiting indefinitely.
 const hostOperationTimeout = 10 * time.Second
 
 // Routing is an immutable snapshot supplied by the composition root.
@@ -58,12 +58,14 @@ type Relay struct {
 	currentRouting func() Routing
 	persist        func([]CursorEntry)
 	cursors        map[string]string // host -> host-local opaque cursor ID
+	polling        map[string]bool
+	lastPollErrors map[string]string
 	team           string
-	lastPollError  string
 	limit          int
 	backfillLimit  int
 	opTimeout      time.Duration
 	mu             sync.Mutex
+	persistMu      sync.Mutex
 	backfilled     bool
 }
 
@@ -81,6 +83,8 @@ func NewRelay(cache *BoardCache, cfg RelayConfig) *Relay {
 		currentRouting: cfg.CurrentRouting,
 		persist:        cfg.PersistCursors,
 		cursors:        make(map[string]string),
+		polling:        make(map[string]bool),
+		lastPollErrors: make(map[string]string),
 		team:           cfg.Team,
 		limit:          cfg.Limit,
 		backfillLimit:  cfg.BackfillLimit,
@@ -148,23 +152,44 @@ func (r *Relay) Poll(ctx context.Context) error {
 		limit = r.backfillLimit
 	}
 
-	var errs []error
-	changed := false
-	for _, host := range sortedHostKeys(r.routing().Clients) {
-		hostChanged, err := r.pollHost(ctx, host, limit)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("host %q: %w", host, err))
+	hosts := sortedHostKeys(r.routing().Clients)
+	errs := make([]error, len(hosts))
+	changes := make([]bool, len(hosts))
+	var wg sync.WaitGroup
+	for i, host := range hosts {
+		r.mu.Lock()
+		busy := r.polling[host]
+		if !busy {
+			r.polling[host] = true
+		}
+		r.mu.Unlock()
+		if busy {
 			continue
 		}
-		changed = changed || hostChanged
+		wg.Go(func() {
+			defer func() { r.mu.Lock(); delete(r.polling, host); r.mu.Unlock() }()
+			var err error
+			changes[i], err = r.pollHost(ctx, host, limit)
+			if err != nil {
+				errs[i] = fmt.Errorf("host %q: %w", host, err)
+			}
+			r.logPollResult(host, errs[i])
+		})
+	}
+	wg.Wait()
+	changed := false
+	for _, advanced := range changes {
+		changed = changed || advanced
 	}
 
 	if changed && r.persist != nil {
+		r.persistMu.Lock()
 		r.persist(r.Cursors())
+		r.persistMu.Unlock()
 	}
 
-	if len(errs) > 0 {
-		return fmt.Errorf("agent board relay: %w", errors.Join(errs...))
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("agent board relay: %w", err)
 	}
 	return nil
 }
@@ -213,8 +238,9 @@ func (r *Relay) pollHost(ctx context.Context, host string, limit int) (bool, err
 		leased[dest] = c
 	}
 	routing.Clients = leased
+	failedDestinations := make(map[string]bool)
 	for _, row := range rows {
-		r.processRowUsing(ctx, host, row, routing)
+		r.processRowUsing(ctx, host, row, routing, failedDestinations)
 	}
 
 	newCursor := lastRowID(rows, cursor)
@@ -242,10 +268,12 @@ func lastRowID(rows []Row, prev string) string {
 // processRow records accepted originals at their source host. Qualified senders
 // are copies (or forgeries), so they never enter history, status or relay again.
 func (r *Relay) processRow(ctx context.Context, sourceHost string, row Row) {
-	r.processRowUsing(ctx, sourceHost, row, r.routing())
+	r.processRowUsing(ctx, sourceHost, row, r.routing(), nil)
 }
 
-func (r *Relay) processRowUsing(ctx context.Context, sourceHost string, row Row, routing Routing) {
+func (r *Relay) processRowUsing(
+	ctx context.Context, sourceHost string, row Row, routing Routing, failedDestinations map[string]bool,
+) {
 	target, ok := resolveRecipient(row.To, routing)
 	if !ok || !r.validFromUsing(sourceHost, row, routing) {
 		log.Printf("agent board relay: dropping invalid row from host %q: from %q to %q", sourceHost, row.From, row.To)
@@ -280,10 +308,16 @@ func (r *Relay) processRowUsing(ctx context.Context, sourceHost string, row Row,
 		log.Printf("agent board relay: no client for host %q while relaying to pane %q", target.Host, row.To)
 		return
 	}
+	if failedDestinations[target.Host] {
+		return
+	}
 	sendCtx, cancel := context.WithTimeout(ctx, r.opTimeout)
 	defer cancel()
 	if err := client.Send(sendCtx, row.Team, from, target.Name, row.Body); err != nil {
 		log.Printf("agent board relay: relaying to host %q failed: %v", target.Host, err)
+		if failedDestinations != nil && errors.Is(err, context.DeadlineExceeded) {
+			failedDestinations[target.Host] = true
+		}
 	}
 }
 
@@ -341,26 +375,27 @@ func (r *Relay) Run(ctx context.Context, interval time.Duration) {
 // runLoop is Run's actual loop, factored out so tests can drive it with an
 // injected tick channel instead of real time.
 func (r *Relay) runLoop(ctx context.Context, tick <-chan time.Time) {
-	r.pollLogged(ctx)
+	var polls sync.WaitGroup
+	defer polls.Wait()
+	polls.Go(func() { _ = r.Poll(ctx) })
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick:
-			r.pollLogged(ctx)
+			polls.Go(func() { _ = r.Poll(ctx) })
 		}
 	}
 }
 
-func (r *Relay) pollLogged(ctx context.Context) {
-	err := r.Poll(ctx)
+func (r *Relay) logPollResult(host string, err error) {
 	state := ""
 	if err != nil {
 		state = err.Error()
 	}
 	r.mu.Lock()
-	changed := state != r.lastPollError
-	r.lastPollError = state
+	changed := state != r.lastPollErrors[host]
+	r.lastPollErrors[host] = state
 	r.mu.Unlock()
 	if changed && err != nil {
 		log.Printf("agent board relay: poll error: %v", err)

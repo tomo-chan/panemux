@@ -633,6 +633,10 @@ var apiCases = map[string]apiCase{
 		assert.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
 		rr = e.do(t, http.MethodPost, "/api/tasks/input-given", `{"wait_signature":"w1-0"}`)
 		assert.Equal(t, http.StatusNoContent, rr.Code, rr.Body.String())
+		rr = e.do(t, http.MethodPost, "/api/tasks/input-given", `{"wait_signature":"w1-0","host":""}`)
+		assert.Equal(t, http.StatusNoContent, rr.Code, rr.Body.String())
+		rr = e.do(t, http.MethodPost, "/api/tasks/input-given", `{"wait_signature":"w1-0","host":"missing"}`)
+		assert.Equal(t, http.StatusNotFound, rr.Code)
 	}},
 
 	"GET /api/hosts/agmsg": {run: func(t *testing.T, e *apiEnv) {

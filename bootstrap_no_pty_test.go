@@ -28,7 +28,7 @@ func TestBoardDetectionNeverWritesToPTY(t *testing.T) {
 				participant.addressErr = errors.New("invalid")
 			}
 			cache := board.NewBoardCache()
-			watcher := newBootstrapWatcher(bootstrapWatcherConfig{
+			watcher := newFixtureBootstrapWatcher(bootstrapWatcherConfig{
 				Manager: manager, PaneHosts: map[string]string{"pane-a": "local"}, Team: "team",
 				Observe:              cache.RecordParticipation,
 				ParticipationForHost: func(string) board.Participation { return participant },

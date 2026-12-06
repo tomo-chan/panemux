@@ -14,8 +14,9 @@ The task dashboard ([behavior](../backend/tasks/collection.md)) collects on the 
 every `ssh_connections` host without letting request, config, or host text become command text:
 
 - `collectScript` and `attentionScript` compose once at startup from Go constants and collect
-  adapter fragments (`[a-z0-9-]` process hints only). Attention collection runs only with active
-  subscribers, at most once concurrently and no faster than every 5 seconds per host.
+  adapter fragments (`[a-z0-9-]` process hints only). Periodic attention collection runs with active
+  subscribers or Board pane demand, at most once concurrently and 5 seconds after completion per
+  host. REST full collection and explicit refresh use the same loop without overlapping scripts.
 - Execution runs `sh -s` with the script on stdin (local `HOME` from `internal/homedir` and
   process-group kill on context cancellation). Hosts are dial data via the guarded
   [SSH connection API](../api/workspace.md#apiconfigssh-connections) (rejecting control

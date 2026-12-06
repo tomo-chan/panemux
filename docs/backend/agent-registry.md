@@ -90,7 +90,7 @@ yields no agent even if a later rule could match.
 
 | Rule | Consumer | Matching semantics |
 |---|---|---|
-| Board | Agent Board polling (`AgentTypeDetector`) | Program basename against patterns (trailing `*` matches any suffix) with no exclude token in argv |
+| Board | Agent Board pane detection (`BoardAgents` in the shared host observation) | Program basename against patterns (trailing `*` matches any suffix) with no exclude token in argv |
 | Task | Task collection and pane workdirs (`ActiveWorkdirGetter` via `MatchInteractiveSession` for `workdir` agents) | Claude Code: path component of program or `node`/`bun`/`deno` script is `claude` or `claude-code`, excluding `-p`/`--print`. Codex: basename `codex` whose first positional argument is not a non-interactive subcommand |
 
 Board exclude tokens are `-p`/`--print` (Claude) and `exec` (Codex); none are verified for the other

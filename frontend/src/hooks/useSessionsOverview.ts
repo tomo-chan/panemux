@@ -1,3 +1,5 @@
+import { acceptOverviewGitInfo, getGitInfoRevision, useGitInfoSelection } from './useGitInfo'
+import { usePageVisibility } from './usePageVisibility'
 import { useCallback, useEffect, useState } from 'react'
 import { SessionInfo, SessionInfoListSchema } from '../schemas'
 
@@ -5,36 +7,46 @@ const SESSIONS_POLL_INTERVAL_MS = 10000
 
 export function useSessionsOverview(enabled = true): Record<string, SessionInfo> {
   const [sessionsById, setSessionsById] = useState<Record<string, SessionInfo>>({})
-  const [isVisible, setIsVisible] = useState(() => document.visibilityState === 'visible')
+  const selection = useGitInfoSelection()
+  const isVisible = usePageVisibility()
 
-  const fetchSessions = useCallback(async () => {
+  const fetchSessions = useCallback(async (signal: AbortSignal) => {
+    const revision = getGitInfoRevision()
     try {
-      const res = await fetch('/api/sessions')
+      const query = new URLSearchParams(selection ? selection.split('\u0000').map((id) => ['git_info', id]) : [])
+      const res = await fetch('/api/sessions' + (query.size ? '?' + query.toString() : ''), { signal })
       if (!res.ok) return
       const sessions = SessionInfoListSchema.parse(await res.json())
+      if (signal.aborted) return
+      for (const session of sessions) {
+        if (session.git_info) acceptOverviewGitInfo(session.id, session.git_info, revision)
+      }
       setSessionsById(Object.fromEntries(sessions.map((session) => [session.id, session])))
+      return selection.split('\u0000').some((id) => id && !sessions.some((session) => session.id === id && session.git_info))
     } catch {
       // Session polling is best-effort for the dashboard.
     }
-  }, [])
+  }, [selection])
 
-  useEffect(() => {
-    const handleVisibilityChange = () => {
-      setIsVisible(document.visibilityState === 'visible')
-    }
-
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
-  }, [])
 
   useEffect(() => {
     if (!enabled || !isVisible) return
 
-    void fetchSessions()
-    const interval = setInterval(() => {
-      void fetchSessions()
-    }, SESSIONS_POLL_INTERVAL_MS)
-    return () => clearInterval(interval)
+    const controller = new AbortController()
+    let inFlight = false
+    let retry: ReturnType<typeof setTimeout> | undefined
+    const poll = async (retryMissing = false) => {
+      if (inFlight) return
+      inFlight = true
+      try {
+        const missing = await fetchSessions(controller.signal)
+        if (retryMissing && missing && !controller.signal.aborted) retry = setTimeout(() => { void poll() }, 500)
+      } finally { inFlight = false }
+    }
+    // Coalesce pane registrations from the same React commit into one request.
+    void Promise.resolve().then(() => { if (!controller.signal.aborted) void poll(true) })
+    const interval = setInterval(() => { void poll() }, SESSIONS_POLL_INTERVAL_MS)
+    return () => { controller.abort(); clearInterval(interval); clearTimeout(retry) }
   }, [enabled, fetchSessions, isVisible])
 
   return sessionsById

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"panemux/internal/agent"
 	"panemux/internal/agmsg"
 	"panemux/internal/board"
 	"panemux/internal/host"
@@ -53,9 +54,28 @@ func newTestBootstrapWatcher(cfg testBootstrapWatcherConfig) *bootstrapWatcher {
 			Participation: agmsg.NewClient(agmsg.ClientConfig{HostID: id, Path: path, Runner: runner}),
 			runner:        runner, resolve: cfg.ResolvePath, id: id}
 	}
-	return newBootstrapWatcher(bootstrapWatcherConfig{
+	return newFixtureBootstrapWatcher(bootstrapWatcherConfig{
 		Manager:              cfg.Manager,
 		PaneHosts:            cfg.PaneHosts,
 		Team:                 cfg.Team,
 		ParticipationForHost: func(id string) board.Participation { return participants[id] }})
+}
+
+// Detection is injected only in legacy decision tests; production consumes the
+// host observer and never invokes a pane's legacy fixture detector.
+func newFixtureBootstrapWatcher(cfg bootstrapWatcherConfig) *bootstrapWatcher {
+	cfg.Detect = func(paneID, _ string) (agent.ID, bool, error) {
+		sess, ok := cfg.Manager.Get(paneID)
+		if !ok {
+			return "", false, nil
+		}
+		detector, ok := sess.(interface {
+			DetectInteractiveAgent() (agent.ID, bool, error)
+		})
+		if !ok {
+			return "", false, nil
+		}
+		return detector.DetectInteractiveAgent()
+	}
+	return newBootstrapWatcher(cfg)
 }

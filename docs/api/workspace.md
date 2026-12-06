@@ -103,6 +103,15 @@ Returns a list of active sessions with `id`, `type`, `title`, and `state`. Task 
 attaches ([`POST /api/tasks/attach`](tasks.md#post-apitasksattach)) and host terminals
 ([`POST /api/hosts/terminal`](tasks.md#post-apihoststerminal)) are not listed.
 
+Optional repeated `git_info=<session-id>` query parameters select sessions whose rows may include
+`git_info`, with the same JSON shape as `GET /api/sessions/{id}/git-info`. Unknown IDs are ignored
+and duplicates coalesce. Unselected rows and legacy requests omit this field. Cache hits return
+immediately, including stale values; cold misses omit `git_info` while starting a background load.
+Refreshes share the individual endpoint's SWR singleflight and session invalidation guard, so
+neither cold nor stale SSH metadata delays the overview. The individual endpoint remains available
+for explicit refresh and existing clients. The UI retries a cold selected overview once after
+`500 ms`, preserving nonblocking server reads.
+
 ### `POST /api/sessions`
 
 Creates a session from a `PaneConfig` payload, provided the pane ID does not already exist.

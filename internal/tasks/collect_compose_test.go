@@ -156,7 +156,9 @@ func TestCollectPrefilter_CoversEveryTaskRule(t *testing.T) {
 	for _, r := range collectAdapters() {
 		hints = append(hints, r.adapter.processHints()...)
 	}
-	assert.Equal(t, strings.Join(hints, "|"), collectPlan.prefilter)
+	for _, hint := range hints {
+		assert.Contains(t, collectPlan.prefilter, hint)
+	}
 	prefilter := regexp.MustCompile(`awk '(tolower\(\$2 " " \$3\) ~ /` +
 		regexp.QuoteMeta(collectPlan.prefilter) + `/ \{ print \$1 \})'`)
 	m := prefilter.FindStringSubmatch(collectScript)

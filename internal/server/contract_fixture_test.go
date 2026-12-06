@@ -229,8 +229,10 @@ var contractFixtures = map[string]contractFixture{
 		// the genuine POST /api/sessions path.
 		e.mgr.Add(newWSFakeSession("pane-editor"))
 		e.mgr.Add(newWSFakeSession("pane-build"))
+		prime := e.do(t, http.MethodGet, "/api/sessions/pane-editor/git-info", "")
+		require.Equal(t, http.StatusOK, prime.Code)
 
-		rr := e.do(t, http.MethodGet, "/api/sessions", "")
+		rr := e.do(t, http.MethodGet, "/api/sessions?git_info=pane-editor", "")
 		require.Equal(t, http.StatusOK, rr.Code)
 		// Sorted, because this is the one capture whose order is not the
 		// server's own. GetSessions returns session.Manager.List(), which

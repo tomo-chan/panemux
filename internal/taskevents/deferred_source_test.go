@@ -29,6 +29,7 @@ func TestPublisherCommitsOnlyAcceptedDeferredObservations(t *testing.T) {
 			t.Cleanup(p.Close)
 			p.model.syncHosts([]string{"build"})
 			p.observing = true
+			p.keepAlive = true
 			p.stop = make(chan struct{})
 			p.looping["build"] = true
 			done := make(chan struct{})

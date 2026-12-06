@@ -3,6 +3,7 @@ package tasks
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"panemux/internal/agent"
@@ -143,6 +144,16 @@ func composeCollect(defs []agent.Definition, adapters []registeredCollect) (coll
 	var hints []string
 	for _, r := range adapters {
 		hints = append(hints, r.adapter.processHints()...)
+	}
+	for _, def := range defs {
+		if rule := def.Detection.Board; rule != nil {
+			for _, pattern := range rule.Patterns {
+				hint := strings.TrimSuffix(pattern, "*")
+				if !slices.Contains(hints, hint) {
+					hints = append(hints, hint)
+				}
+			}
+		}
 	}
 	plans := collectPlans{prefilter: strings.Join(hints, "|")}
 

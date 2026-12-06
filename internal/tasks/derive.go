@@ -212,7 +212,7 @@ type stateDiagnostics interface {
 type taskBuilder struct {
 	collectedAt time.Time
 	procs       map[int]process
-	panes       map[int]string
+	panes       map[int]tmuxPane
 	host        string
 	// agents are the adapters' prepared parts, in registration order. An
 	// adapter the output has no part for gets an empty one.
@@ -231,13 +231,13 @@ func newTaskBuilder(host string, raw rawSnapshot, collectedAt time.Time) *taskBu
 		raw:         raw,
 		collectedAt: collectedAt,
 		procs:       make(map[int]process, len(raw.Processes)),
-		panes:       make(map[int]string, len(raw.TmuxPanes)),
+		panes:       make(map[int]tmuxPane, len(raw.TmuxPanes)),
 	}
 	for _, p := range raw.Processes {
 		b.procs[p.PID] = p
 	}
 	for _, p := range raw.TmuxPanes {
-		b.panes[p.PanePID] = p.Session
+		b.panes[p.PanePID] = p
 	}
 	for _, r := range collectPlan.full.adapters {
 		collected, ok := raw.Agents[r.id]
@@ -329,19 +329,25 @@ func (b *taskBuilder) id(agent, key string) string {
 // An agent outside tmux carries the pane its own environment names; an
 // ancestor's is not used, as the agent is what inherited it from the pane.
 func (b *taskBuilder) locate(pid int) Location {
+	if pane, ok := b.tmuxPane(pid); ok {
+		return Location{
+			Kind: LocationTmux, TmuxSession: pane.Session,
+			Attachable: validTmuxSessionName.MatchString(pane.Session),
+		}
+	}
+	return Location{Kind: LocationOutside, PaneID: b.raw.PaneIDs[pid]}
+}
+
+func (b *taskBuilder) tmuxPane(pid int) (tmuxPane, bool) {
 	seen := map[int]bool{}
 	for current, steps := pid, 0; steps < maxParentWalk; steps++ {
-		//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — parseProcessRow and leadingPID drop pid 0, so neither map has it
+		//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — parsed PIDs and parent PIDs cannot be negative
 		if current <= 0 || seen[current] {
 			break
 		}
 		seen[current] = true
-		if name, ok := b.panes[current]; ok {
-			return Location{
-				Kind:        LocationTmux,
-				TmuxSession: name,
-				Attachable:  validTmuxSessionName.MatchString(name),
-			}
+		if pane, ok := b.panes[current]; ok {
+			return pane, true
 		}
 		proc, ok := b.procs[current]
 		if !ok {
@@ -349,7 +355,7 @@ func (b *taskBuilder) locate(pid int) Location {
 		}
 		current = proc.PPID
 	}
-	return Location{Kind: LocationOutside, PaneID: b.raw.PaneIDs[pid]}
+	return tmuxPane{}, false
 }
 
 // hostMillis converts a host timestamp (Unix milliseconds on the host's own

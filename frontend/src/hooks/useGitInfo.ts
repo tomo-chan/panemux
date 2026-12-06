@@ -1,23 +1,43 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useSyncExternalStore } from 'react'
 import { GitInfo, GitInfoSchema } from '../schemas'
 
-// Matches GIT_INFO_POLL_INTERVAL_MS: since the steady-state poll already
-// keeps the cache within 10s of fresh while a pane is visible, an
-// interaction-triggered refresh (click/focus/keydown, visibility regain)
-// should not tolerate data any older than that before treating it as stale.
-// Keeping this aligned with the poll interval also bounds the worst-case
-// staleness of an explicit refresh to this value plus the server-side cache
-// TTL, instead of compounding a larger, independent client-side window on
-// top of it.
+// Match the overview interval when deciding whether interaction needs a refresh.
 const GIT_INFO_STALE_MS = 10000
 const GIT_INFO_RECHECK_THROTTLE_MS = 5000
-const GIT_INFO_POLL_INTERVAL_MS = 10000
+const activePanes = new Map<string, number>()
+const activeListeners = new Set<() => void>()
+let activeKey = ''
+let revision = 0
+
+export function getGitInfoRevision(): number { return revision }
+
+function changedActivePanes() {
+  activeKey = [...activePanes.keys()].sort().join('\u0000')
+  for (const listener of activeListeners) listener()
+}
+export function useGitInfoSelection(): string {
+  return useSyncExternalStore((listener) => {
+    activeListeners.add(listener)
+    return () => { activeListeners.delete(listener) }
+  }, () => activeKey)
+}
+
+export function acceptOverviewGitInfo(sessionId: string, gitInfo: GitInfo, requestedRevision: number) {
+  const entry = getOrCreateCacheEntry(sessionId)
+  // An explicit request started after this overview may contain fresher data.
+  if (entry.inFlight || entry.revision > requestedRevision) return
+  entry.gitInfo = gitInfo
+  entry.revision = ++revision
+  entry.lastFetchedAt = Date.now()
+  notifyGitInfoListeners(sessionId, gitInfo)
+}
 
 interface GitInfoCacheEntry {
   gitInfo: GitInfo
   lastFetchedAt: number
   lastCheckedAt: number
   inFlight: Promise<void> | null
+  revision: number
 }
 
 const DEFAULT_GIT_INFO: GitInfo = { is_git: false }
@@ -32,7 +52,6 @@ export interface UseGitInfoResult {
 
 export function useGitInfo(sessionId: string, enabled = true): UseGitInfoResult {
   const [gitInfo, setGitInfo] = useState<GitInfo>(() => getOrCreateCacheEntry(sessionId).gitInfo)
-  const [isVisible, setIsVisible] = useState(() => document.visibilityState === 'visible')
 
   const refreshNow = useCallback(async () => {
     const cacheEntry = getOrCreateCacheEntry(sessionId)
@@ -48,8 +67,8 @@ export function useGitInfo(sessionId: string, enabled = true): UseGitInfoResult 
         if (!res.ok) return
         const data = GitInfoSchema.parse(await res.json())
         cacheEntry.gitInfo = data
+        cacheEntry.revision = ++revision
         cacheEntry.lastFetchedAt = Date.now()
-        setGitInfo(data)
         notifyGitInfoListeners(sessionId, data)
       } catch {
         // ignore errors silently — git info is best-effort
@@ -82,36 +101,21 @@ export function useGitInfo(sessionId: string, enabled = true): UseGitInfoResult 
   }, [refreshNow, sessionId])
 
   useEffect(() => {
-    const handleVisibilityChange = () => {
-      setIsVisible(document.visibilityState === 'visible')
-    }
-
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
-  }, [])
-
-  useEffect(() => {
-    if (!enabled || !isVisible) return
-    void refreshIfStale()
-  }, [enabled, isVisible, refreshIfStale])
-
-  // Steady-state poll: keeps the pane header current even when nothing
-  // interacts with this specific pane (e.g. an agent working autonomously
-  // after `claude --resume`). The backend caches its own expensive work
-  // (remote git/PR lookups) on a longer TTL, so it's safe to poll it
-  // unconditionally here rather than relying on the interaction-driven
-  // staleness throttle in refreshIfStale.
-  useEffect(() => {
-    if (!enabled || !isVisible) return
-    const interval = setInterval(() => {
-      void refreshNow()
-    }, GIT_INFO_POLL_INTERVAL_MS)
-    return () => clearInterval(interval)
-  }, [enabled, isVisible, refreshNow])
-
-  useEffect(() => {
     setGitInfo(getOrCreateCacheEntry(sessionId).gitInfo)
+    return subscribeToGitInfo(sessionId, setGitInfo)
   }, [sessionId])
+
+  useEffect(() => {
+    if (!enabled) return
+    activePanes.set(sessionId, (activePanes.get(sessionId) ?? 0) + 1)
+    changedActivePanes()
+    return () => {
+      const count = (activePanes.get(sessionId) ?? 1) - 1
+      if (count === 0) activePanes.delete(sessionId)
+      else activePanes.set(sessionId, count)
+      changedActivePanes()
+    }
+  }, [enabled, sessionId])
 
   return { gitInfo, refreshIfStale, refreshNow }
 }
@@ -165,6 +169,7 @@ function getOrCreateCacheEntry(sessionId: string): GitInfoCacheEntry {
     lastFetchedAt: 0,
     lastCheckedAt: 0,
     inFlight: null,
+    revision: 0,
   }
   gitInfoCache.set(sessionId, created)
   return created
@@ -194,6 +199,8 @@ function notifyGitInfoListeners(sessionId: string, gitInfo: GitInfo) {
 }
 
 export function __resetGitInfoCacheForTests() {
+  activePanes.clear()
+  changedActivePanes()
   gitInfoCache.clear()
   gitInfoListeners.clear()
 }

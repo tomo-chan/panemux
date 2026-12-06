@@ -6,8 +6,8 @@
 // reused across collections and independent of any pane's own connection,
 // and runs one fixed script over it (collectScript) that reads only what the
 // agents write for themselves (~/.claude/sessions, ~/.claude/projects) and
-// what `ps` and `tmux` report. Nothing collects in the background: a
-// collection runs only when the dashboard asks for one.
+// what `ps` and `tmux` report. The shared observer owns periodic collection;
+// direct collections also validate explicit task mutations.
 package tasks
 
 import (
@@ -43,7 +43,8 @@ const (
 
 // HostResult is one host's outcome in a collection.
 type HostResult struct {
-	CollectedAt *time.Time `json:"collected_at,omitempty"`
+	BoardAgents []BoardAgent `json:"-"`
+	CollectedAt *time.Time   `json:"collected_at,omitempty"`
 	// Name is the ssh_connections key, or "" for the panemux host.
 	Name   string     `json:"name"`
 	Status HostStatus `json:"status"`
@@ -51,6 +52,14 @@ type HostResult struct {
 	// UnreadableStateFiles are the host's Claude Code state files that could
 	// not be read (issue #313). Only a full collection reports them.
 	UnreadableStateFiles []UnreadableStateFile `json:"unreadable_state_files,omitempty"`
+}
+
+// BoardAgent is an agent detected from the collection's own process table.
+// PID chooses the newest matching descendant without another pane exec.
+type BoardAgent struct {
+	Agent    agent.ID
+	Location Location
+	PID      int
 }
 
 // Snapshot is one collection across every host.
@@ -140,7 +149,8 @@ type Service struct {
 	// marked "Input given" (issue #384); guarded by mu. They live in memory
 	// only: after a restart a request whose turn has finished is not shown
 	// anyway.
-	dismissedWaits map[string]bool
+	dismissedWaits       map[string]bool
+	observationRevisions map[string]uint64
 	// The task summaries; see summaries.go. summaryMu guards summaries and
 	// summaryTasks. summaryCtx ends when the service is closed; summaryWG
 	// counts summary work.
@@ -217,22 +227,23 @@ func New(opts Options) *Service {
 		})
 	}
 	return &Service{
-		probing:        map[string]bool{},
-		probeCtx:       probeCtx,
-		probeCancel:    probeCancel,
-		probeTimeout:   probeTimeout,
-		opts:           opts,
-		execution:      opts.Execution,
-		ownsExecution:  ownsExecution,
-		resumeLocks:    map[string]*resumeLock{},
-		dismissedWaits: map[string]bool{},
-		summaries:      map[summaryKey]*summaryEntry{},
-		summaryTasks:   map[string]map[summaryKey]summaryTask{},
-		summaryPlan:    plan,
-		summarizers:    summarizers,
-		summarySlots:   make(chan struct{}, summaryConcurrency),
-		summaryCtx:     summaryCtx,
-		summaryCancel:  summaryCancel,
+		probing:              map[string]bool{},
+		probeCtx:             probeCtx,
+		probeCancel:          probeCancel,
+		probeTimeout:         probeTimeout,
+		opts:                 opts,
+		execution:            opts.Execution,
+		ownsExecution:        ownsExecution,
+		resumeLocks:          map[string]*resumeLock{},
+		dismissedWaits:       map[string]bool{},
+		observationRevisions: map[string]uint64{},
+		summaries:            map[summaryKey]*summaryEntry{},
+		summaryTasks:         map[string]map[summaryKey]summaryTask{},
+		summaryPlan:          plan,
+		summarizers:          summarizers,
+		summarySlots:         make(chan struct{}, summaryConcurrency),
+		summaryCtx:           summaryCtx,
+		summaryCancel:        summaryCancel,
 	}
 }
 
@@ -274,13 +285,34 @@ func (s *Service) CollectAttention(ctx context.Context) Snapshot {
 func (s *Service) Hosts() []string {
 	names := s.hostNames()
 	s.forgetHostsExcept(names)
+	s.forgetSummaryHostsExcept(names)
 	return names
 }
 
-// CollectHostLive is CollectAttention for one host ("" is the panemux
-// host): the task event publisher observes each host on a cycle of its own.
+// CollectHostLive is the lightweight running-task view for one host.
+// The shared publisher requests CollectHostSnapshot only for REST reads.
 func (s *Service) CollectHostLive(ctx context.Context, name string) (HostResult, []Task) {
 	return s.collectHostAttention(ctx, name)
+}
+
+// CollectHostSnapshot supplies both full dashboard records and live observations.
+func (s *Service) CollectHostSnapshot(ctx context.Context, name string) (HostResult, []Task) {
+	return s.collectHostAndProbe(ctx, name)
+}
+
+// ObservationRevision identifies the host version read by the shared observer.
+func (s *Service) ObservationRevision(name string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	version := s.observationRevisions[name]
+	s.observationRevisions[name] = version
+	return version
+}
+
+func (s *Service) invalidateObservation(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.observationRevisions[name]++
 }
 
 // collectHosts runs collect for the panemux host and each of names at once.
@@ -424,6 +456,17 @@ func (s *Service) collectRaw(
 	if s.opts.AfterCollection != nil {
 		s.opts.AfterCollection(host.Host(name))
 	}
+	builder := newTaskBuilder(name, raw, collectedAt)
+	for _, proc := range raw.Processes {
+		if def, matched := agent.MatchBoardProcess(proc.Command); matched {
+			if pane, inTmux := builder.tmuxPane(proc.PID); inTmux && !pane.Selected {
+				continue
+			}
+			result.BoardAgents = append(result.BoardAgents, BoardAgent{
+				Agent: def.ID, PID: proc.PID, Location: builder.locate(proc.PID),
+			})
+		}
+	}
 	result.Status = HostOK
 	result.CollectedAt = &collectedAt
 	return result, raw, collectedAt, true
@@ -437,13 +480,20 @@ var ErrInvalidWait = errors.New("no wait signature")
 // as answered ("Input given", issue #384): the session is no longer shown
 // waiting on it. A newer request of the session signs differently and waits
 // again. A signature that names no such request changes nothing.
-func (s *Service) DismissWait(signature string) error {
+func (s *Service) DismissWait(signature string, hosts ...string) error {
 	if signature == "" {
 		return ErrInvalidWait
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.dismissedWaits[signature] = true
-	s.mu.Unlock()
+	if len(hosts) > 0 {
+		s.observationRevisions[hosts[0]]++
+	} else {
+		for name := range s.observationRevisions {
+			s.observationRevisions[name]++
+		}
+	}
 	return nil
 }
 
@@ -508,12 +558,19 @@ func (s *Service) openConn(name string) Conn { return s.execution.Current(name) 
 // replace — the host was edited while it showed connecting — so its failure
 // is not remembered and its connection is closed when it arrives.
 func (s *Service) Reconnect(name string) error {
-	return s.execution.Reconnect(name) //nolint:wrapcheck // transparent shared pool operation
+	if err := s.execution.Reconnect(name); err != nil {
+		return err //nolint:wrapcheck // preserve shared pool errors
+	}
+	s.invalidateObservation(name)
+	return nil
 }
 
 // ForgetHost invalidates pooled execution for a config writer, including a
 // removed host. It deliberately avoids calling the Hosts membership callback.
-func (s *Service) ForgetHost(name string) { s.execution.Forget(name) }
+func (s *Service) ForgetHost(name string) {
+	s.execution.Forget(name)
+	s.invalidateObservation(name)
+}
 
 // Close stops probes and summaries, and closes only an execution pool it created.
 // The caller retains ownership of an injected pool shared with Agent Board.
@@ -558,4 +615,11 @@ func (s *Service) forgetHostsExcept(names []string) {
 	}
 	s.mu.Unlock()
 	s.execution.Retain(names)
+}
+
+// RefreshObservations invalidates configured hosts for an explicit dashboard refresh.
+func (s *Service) RefreshObservations() {
+	for _, name := range append([]string{""}, s.Hosts()...) {
+		s.invalidateObservation(name)
+	}
 }

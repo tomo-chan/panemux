@@ -13,8 +13,15 @@ availability, and navigation rules live in [task collection](../backend/tasks/co
 
 ## `GET /api/tasks`
 
-Collects every host. Returns JSON with `hosts`, `agents`, `tasks`, and `summaries_enabled`;
-individual host errors do not fail the request (`200` even if all fail).
+Returns every configured host's latest full observation, then applies records, availability,
+summaries, and Git enrichment. Full collection is requested through the existing host loop only
+when no full result is cached since the latest live observation. Reads wait for that result;
+periodic event and Board observation stays lightweight and never scans stopped sessions.
+`?refresh=1` explicitly invalidates all configured hosts and waits for new full observations,
+coalescing with each host's existing loop instead of overlapping collection scripts.
+
+Returns JSON with `hosts`, `agents`, `tasks`, and `summaries_enabled`; individual host errors do
+not fail the request (`200` even if all fail).
 
 - `hosts`: panemux host first (`""`), then `ssh_connections` keys in name order. `status` is `ok`,
   `error` (with `error`), or `connecting`; `collected_at` is present when `status` is `ok`.
@@ -179,12 +186,14 @@ Marks a Codex permission-request wait as answered
 ([Codex permission requests](../backend/tasks/collection.md#codex-permission-requests)):
 
 ```json
-{ "wait_signature": "w1-<hex>" }
+{ "wait_signature": "w1-<hex>", "host": "" }
 ```
 
 - Next collection shows the task as its turn reads without the request (usually `busy`). Unknown
   signatures change nothing.
-- `204`; `400` invalid body or empty `wait_signature`; `403` cross-site.
+- Optional `host` is `""` for the panemux host or a configured SSH key. Only that host's
+  observation is invalidated; omitting `host` preserves legacy invalidation of every host.
+- `204`; `400` invalid body or empty `wait_signature`; `404` unknown host; `403` cross-site.
 
 ## `GET` and `POST /api/tasks/codex-hook`, `POST /api/tasks/codex-hook/auto-update`
 

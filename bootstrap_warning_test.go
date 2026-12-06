@@ -29,7 +29,7 @@ func TestBootstrapPreservesSeparatePathAndPresenceWarnings(t *testing.T) {
 		return []byte(testAgmsgProbePrefix + "yes"), nil
 	})
 	client := agmsg.NewClient(agmsg.ClientConfig{HostID: "ssh:dev", Path: "~/agmsg", Runner: runner})
-	watcher := newBootstrapWatcher(bootstrapWatcherConfig{
+	watcher := newFixtureBootstrapWatcher(bootstrapWatcherConfig{
 		ParticipationForHost: func(string) board.Participation { return client },
 	})
 	pathWarning := `agent board bootstrap: no resolved agmsg installation path for host "ssh:dev" (pane "pane-a")`
@@ -63,7 +63,7 @@ func TestBootstrapPreservesIdentifierWarning(t *testing.T) {
 			pane := &fakeAgentSession{id: ids[1], detectOK: true, detectType: "codex"}
 			manager.Add(pane)
 			client := agmsg.NewClient(agmsg.ClientConfig{Path: "/opt/agmsg"})
-			watcher := newBootstrapWatcher(bootstrapWatcherConfig{
+			watcher := newFixtureBootstrapWatcher(bootstrapWatcherConfig{
 				Manager: manager, PaneHosts: map[string]string{ids[1]: "host-a"}, Team: ids[0],
 				ParticipationForHost: func(string) board.Participation { return client },
 			})

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -287,6 +288,7 @@ func TestBoardBroadcastQualifiedRecipientsAndPartialFailure(t *testing.T) {
 	}
 }
 
+//efficacy:exempt unchanged projection assertions; make the fake safe for shared collection probes
 func TestBoardIdentitiesExistingCollectorsPublishAndClearObservations(t *testing.T) {
 	for _, live := range []bool{false, true} {
 		t.Run(strconv.FormatBool(live), func(t *testing.T) {
@@ -294,9 +296,9 @@ func TestBoardIdentitiesExistingCollectorsPublishAndClearObservations(t *testing
 			defer h.Close()
 			h.cfg.Layout.Children[0].Pane.Type = "tmux"
 			h.cfg.Layout.Children[0].Pane.TmuxSession = "task-7c21"
-			fail := false
+			var fail atomic.Bool
 			h.SetTaskService(tasks.New(tasks.Options{RunLocal: func(context.Context, string) ([]byte, error) {
-				if fail {
+				if fail.Load() {
 					return nil, errors.New("collection failed")
 				}
 				return taskCollection("sample", "/workspace/user/project"), nil
@@ -312,7 +314,7 @@ func TestBoardIdentitiesExistingCollectorsPublishAndClearObservations(t *testing
 			got := readIdentities(t, h)
 			require.Contains(t, got, "main@local")
 			assert.Equal(t, "task", got["main@local"].Source)
-			fail = true
+			fail.Store(true)
 			collect()
 			assert.Empty(t, readIdentities(t, h))
 		})

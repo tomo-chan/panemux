@@ -421,6 +421,7 @@ function unexercisedOptionalPaths(): string[] {
   return [...out.seen].filter((path) => !out.populated.has(path)).sort()
 }
 
+//efficacy:exempt unchanged agmsg round-trip; the adjacent optional-field ledger changes for session Git metadata
 it('round-trips the agmsg host-tool response without losing fields', () => {
   const captured = readFixture('host-agmsg')
   expect(schemas.AgmsgToolSchema.parse(captured)).toEqual(captured)
@@ -434,6 +435,12 @@ const unexercisedOptionals: Record<string, string> = {
   // Only reachable for a pane whose live cwd is a real repository: that needs
   // session.CWDGetter (procfs on Linux, lsof on macOS) and a `gh pr view`
   // lookup, neither of which make check may depend on.
+  'sessions[].git_info.branch': 'needs a pane with a live Git repository',
+  'sessions[].git_info.repo': 'needs a pane with a live Git repository',
+  'sessions[].git_info.repo_url': 'needs a pane with a live Git repository',
+  'sessions[].git_info.pr_number': 'needs a live PR lookup',
+  'sessions[].git_info.pr_url': 'needs a live PR lookup',
+  'sessions[].git_info.worktrees': 'needs a pane with a live Git repository',
   'git-info.branch': 'needs a pane whose live cwd is a real git repository',
   'git-info.repo': 'needs a pane whose live cwd is a real git repository',
   'git-info.repo_url': 'needs a pane whose live cwd is a real git repository',

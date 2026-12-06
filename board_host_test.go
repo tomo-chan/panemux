@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"io"
+	"panemux/internal/agent"
 	"panemux/internal/agmsg"
 	"panemux/internal/board"
 	"panemux/internal/config"
@@ -345,6 +346,9 @@ func TestGlobalBoardIncludesShellAddressesAndPublishesParticipation(t *testing.T
 	cfg.SSHConnections = map[string]config.SSHConnection{"build": {}}
 	cache, _, watcher := setupTestBoard(t, cfg, manager)
 	require.Equal(t, map[string]string{"agent": "local", "shell": "local", "remote-shell": "ssh:build"}, watcher.paneHosts)
+	watcher.ObserveHost(tasks.HostResult{Status: tasks.HostOK, BoardAgents: []tasks.BoardAgent{
+		{Agent: agent.Codex, PID: 1, Location: tasks.Location{Kind: tasks.LocationOutside, PaneID: "agent"}},
+	}})
 	watcher.pollOnce(context.Background())
 	state := cache.ParticipationSnapshot()["agent"]
 	require.Equal(t, "codex", state.AgentType)
@@ -353,7 +357,7 @@ func TestGlobalBoardIncludesShellAddressesAndPublishesParticipation(t *testing.T
 	require.False(t, cache.ParticipationSnapshot()["agent"].Instructed)
 	require.False(t, cache.ParticipationSnapshot()["shell"].Instructed)
 	require.Empty(t, cache.ParticipationSnapshot()["shell"].AgentType)
-	agentSession.detectOK = false
+	watcher.ObserveHost(tasks.HostResult{Status: tasks.HostOK})
 	watcher.pollOnce(context.Background())
 	require.Empty(t, cache.ParticipationSnapshot()["agent"].AgentType)
 	require.False(t, cache.ParticipationSnapshot()["agent"].Instructed)
@@ -392,7 +396,7 @@ func TestBootstrapForgetsInstructionWhenPaneChangesHost(t *testing.T) {
 			if next != "" {
 				current["pane"] = next
 			}
-			watcher := newBootstrapWatcher(bootstrapWatcherConfig{
+			watcher := newFixtureBootstrapWatcher(bootstrapWatcherConfig{
 				PaneHosts:        map[string]string{"pane": "host-a"},
 				CurrentPaneHosts: func() map[string]string { return current },
 			})

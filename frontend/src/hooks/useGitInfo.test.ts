@@ -1,362 +1,117 @@
-import { renderHook, waitFor, act } from '@testing-library/react'
-import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { __resetGitInfoCacheForTests, useGitInfo, useGitInfoSnapshotMap } from './useGitInfo'
+import { act, renderHook } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { __resetGitInfoCacheForTests, acceptOverviewGitInfo, getGitInfoRevision, useGitInfo, useGitInfoSnapshotMap } from './useGitInfo'
+import { useSessionsOverview } from './useSessionsOverview'
 
-describe('useGitInfo', () => {
-  beforeEach(() => {
-    Object.defineProperty(document, 'visibilityState', {
-      configurable: true,
-      value: 'visible',
-    })
+beforeEach(() => {
+  vi.useFakeTimers()
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+})
+afterEach(() => {
+  __resetGitInfoCacheForTests()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+function overview() {
+  return { ok: true, json: async () => [
+    { id: 'a', type: 'local', title: 'A', state: 'connected', git_info: { is_git: true, branch: 'topic' } },
+    { id: 'b', type: 'local', title: 'B', state: 'connected', git_info: { is_git: false } },
+  ] } as Response
+}
+it('updates multiple panes from one overview request and excludes background panes', async () => {
+  window.fetch = vi.fn(async () => overview())
+  const panes = renderHook(() => ({ a: useGitInfo('a'), b: useGitInfo('b', false) }))
+  const owner = renderHook(() => useSessionsOverview())
+  await act(async () => {})
+  expect(window.fetch).toHaveBeenCalledTimes(1)
+  expect(window.fetch).toHaveBeenCalledWith('/api/sessions?git_info=a', { signal: expect.any(AbortSignal) })
+  expect(panes.result.current.a.gitInfo.branch).toBe('topic')
+  expect(panes.result.current.b.gitInfo.is_git).toBe(false)
+  await act(async () => { vi.advanceTimersByTime(10000) })
+  expect(window.fetch).toHaveBeenCalledTimes(2)
+  owner.unmount()
+})
+it('pauses all metadata polling when hidden and refreshes once on return', async () => {
+  window.fetch = vi.fn(async () => overview())
+  renderHook(() => { useGitInfo('a'); useGitInfo('b'); useSessionsOverview() })
+  await act(async () => {})
+  expect(window.fetch).toHaveBeenCalledTimes(1)
+  await act(async () => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+    document.dispatchEvent(new Event('visibilitychange'))
   })
-
-  afterEach(() => {
-    __resetGitInfoCacheForTests()
-    vi.useRealTimers()
-    vi.restoreAllMocks()
+  await act(async () => { vi.advanceTimersByTime(30000) })
+  expect(window.fetch).toHaveBeenCalledTimes(1)
+  await act(async () => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+    document.dispatchEvent(new Event('visibilitychange'))
   })
-
-  it('returns isGit false initially before fetch resolves', () => {
-    window.fetch = vi.fn().mockReturnValue(new Promise(() => {}))
-    const { result } = renderHook(() => useGitInfo('pane1'))
-    expect(result.current.gitInfo.is_git).toBe(false)
-    expect(result.current.gitInfo.branch).toBeUndefined()
-    expect(result.current.gitInfo.repo).toBeUndefined()
+  expect(window.fetch).toHaveBeenCalledTimes(2)
+})
+it('keeps the individual endpoint for explicit refresh and shares its result', async () => {
+  let resolve!: (value: unknown) => void
+  window.fetch = vi.fn(() => new Promise<Response>((done) => { resolve = done as typeof resolve }))
+  const first = renderHook(() => useGitInfo('a'))
+  const second = renderHook(() => useGitInfo('a'))
+  const map = renderHook(() => useGitInfoSnapshotMap(['a']))
+  expect(window.fetch).not.toHaveBeenCalled()
+  await act(async () => {
+    const one = first.result.current.refreshNow()
+    const two = second.result.current.refreshNow()
+    resolve({ ok: true, json: async () => ({ is_git: true, branch: 'manual' }) })
+    await Promise.all([one, two])
   })
-
-  it('returns branch and repo when in a git repo', async () => {
-    window.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({ is_git: true, branch: 'main', repo: 'myrepo', pr_number: 1, pr_url: 'https://github.com/example/repo/pull/1' }),
-    } as Response)
-
-    const { result } = renderHook(() => useGitInfo('pane1'))
-    await waitFor(() => expect(result.current.gitInfo.is_git).toBe(true))
-    expect(result.current.gitInfo.branch).toBe('main')
-    expect(result.current.gitInfo.repo).toBe('myrepo')
-    expect(result.current.gitInfo.pr_number).toBe(1)
-    expect(result.current.gitInfo.pr_url).toBe('https://github.com/example/repo/pull/1')
-  })
-
-  it('calls /api/sessions/{id}/git-info with the correct session id', async () => {
-    window.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({ is_git: false }),
-    } as Response)
-
-    renderHook(() => useGitInfo('my-session-id'))
-    await waitFor(() => expect(window.fetch).toHaveBeenCalledTimes(1))
-    expect(window.fetch).toHaveBeenCalledWith('/api/sessions/my-session-id/git-info')
-  })
-
-  it('does not fetch while disabled', () => {
-    window.fetch = vi.fn()
-
-    renderHook(() => useGitInfo('pane1', false))
-
-    expect(window.fetch).not.toHaveBeenCalled()
-  })
-
-  it('fetches immediately when re-enabled', async () => {
-    window.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({ is_git: false }),
-    } as Response)
-
-    const { rerender } = renderHook(({ enabled }) => useGitInfo('pane1', enabled), {
-      initialProps: { enabled: false },
-    })
-
-    expect(window.fetch).not.toHaveBeenCalled()
-
-    rerender({ enabled: true })
-
-    await waitFor(() => expect(window.fetch).toHaveBeenCalledTimes(1))
-  })
-
-  it('does not refetch on visibility restore while data is still fresh', async () => {
-    window.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({ is_git: false }),
-    } as Response)
-
-    renderHook(() => useGitInfo('pane1'))
-    await waitFor(() => expect(window.fetch).toHaveBeenCalledTimes(1))
-
-    Object.defineProperty(document, 'visibilityState', {
-      configurable: true,
-      value: 'hidden',
-    })
-    await act(async () => {
-      document.dispatchEvent(new Event('visibilitychange'))
-    })
-
-    Object.defineProperty(document, 'visibilityState', {
-      configurable: true,
-      value: 'visible',
-    })
-    await act(async () => {
-      document.dispatchEvent(new Event('visibilitychange'))
-    })
-
-    expect(window.fetch).toHaveBeenCalledTimes(1)
-  })
-
-  it('refetches on visibility restore after the cached data becomes stale', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-06-21T00:00:00Z'))
-    window.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({ is_git: false }),
-    } as Response)
-
-    renderHook(() => useGitInfo('pane1'))
-    await act(async () => {
-      await Promise.resolve()
-    })
-    expect(window.fetch).toHaveBeenCalledTimes(1)
-
-    // Go hidden immediately so the steady-state poll (which only runs while
-    // the tab is visible) cannot itself refresh the cache in the background;
-    // this isolates the visibility-restore refresh path from polling.
-    Object.defineProperty(document, 'visibilityState', {
-      configurable: true,
-      value: 'hidden',
-    })
-    await act(async () => {
-      document.dispatchEvent(new Event('visibilitychange'))
-    })
-
-    act(() => {
-      vi.advanceTimersByTime(10001)
-    })
-
-    Object.defineProperty(document, 'visibilityState', {
-      configurable: true,
-      value: 'visible',
-    })
-    await act(async () => {
-      document.dispatchEvent(new Event('visibilitychange'))
-    })
-
-    await act(async () => {
-      await Promise.resolve()
-    })
-    expect(window.fetch).toHaveBeenCalledTimes(2)
-  })
-
-  it('throttles stale checks triggered in quick succession', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-06-21T00:00:00Z'))
-    window.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({ is_git: false }),
-    } as Response)
-
-    // Disabled so the steady-state poll doesn't run; this test targets
-    // refreshIfStale's own throttle in isolation.
-    const { result } = renderHook(() => useGitInfo('pane1', false))
-    await act(async () => {
-      await result.current.refreshIfStale()
-    })
-    expect(window.fetch).toHaveBeenCalledTimes(1)
-
-    act(() => {
-      vi.advanceTimersByTime(10001)
-    })
-
-    await act(async () => {
-      await result.current.refreshIfStale()
-      await result.current.refreshIfStale()
-    })
-
-    expect(window.fetch).toHaveBeenCalledTimes(2)
-  })
-
-  it('refreshes immediately when refreshNow is called', async () => {
-    window.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({ is_git: false }),
-    } as Response)
-
-    const { result } = renderHook(() => useGitInfo('pane1'))
-    await waitFor(() => expect(window.fetch).toHaveBeenCalledTimes(1))
-
-    await act(async () => {
-      await result.current.refreshNow()
-    })
-
-    expect(window.fetch).toHaveBeenCalledTimes(2)
-  })
-
-  it('reuses the in-flight request when refreshNow is called twice before the first fetch settles', async () => {
-    let resolveFetch!: (value: Response) => void
-    const fetchPromise = new Promise<Response>((resolve) => {
-      resolveFetch = resolve
-    })
-    window.fetch = vi.fn().mockReturnValue(fetchPromise)
-
-    const { result } = renderHook(() => useGitInfo('pane1', false))
-
-    const firstCall = result.current.refreshNow()
-    const secondCall = result.current.refreshNow()
-
-    expect(window.fetch).toHaveBeenCalledTimes(1)
-
-    await act(async () => {
-      resolveFetch({
-        ok: true,
-        json: () => Promise.resolve({ is_git: false }),
-      } as Response)
-      await Promise.all([firstCall, secondCall])
-    })
-
-    expect(window.fetch).toHaveBeenCalledTimes(1)
-  })
-
-  it('throttles repeated stale checks after a non-ok response', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-06-21T00:00:00Z'))
-    window.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404 } as Response)
-
-    const { result } = renderHook(() => useGitInfo('pane1', false))
-
-    await act(async () => {
-      await result.current.refreshIfStale()
-      await result.current.refreshIfStale()
-    })
-
-    expect(window.fetch).toHaveBeenCalledTimes(1)
-    expect(result.current.gitInfo.is_git).toBe(false)
-  })
-
-  it('silently ignores fetch errors', async () => {
-    let rejectFetch!: (error: Error) => void
-    const fetchPromise = new Promise<Response>((_, reject) => {
-      rejectFetch = reject
-    })
-    window.fetch = vi.fn().mockReturnValue(fetchPromise)
-
-    const { result } = renderHook(() => useGitInfo('pane1'))
-
-    await act(async () => {
-      rejectFetch(new Error('network error'))
-      await fetchPromise.catch(() => {})
-    })
-
-    expect(result.current.gitInfo.is_git).toBe(false)
-  })
-
-  it('polls automatically every 10 seconds while the tab and pane remain visible, with no interaction required', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-06-21T00:00:00Z'))
-    window.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({ is_git: false }),
-    } as Response)
-
-    renderHook(() => useGitInfo('pane1'))
-    await act(async () => {
-      await Promise.resolve()
-    })
-    expect(window.fetch).toHaveBeenCalledTimes(1)
-
-    await act(async () => {
-      vi.advanceTimersByTime(10000)
-      await Promise.resolve()
-    })
-    expect(window.fetch).toHaveBeenCalledTimes(2)
-
-    await act(async () => {
-      vi.advanceTimersByTime(10000)
-      await Promise.resolve()
-    })
-    expect(window.fetch).toHaveBeenCalledTimes(3)
-  })
-
-  it('stops polling once the pane becomes disabled', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-06-21T00:00:00Z'))
-    window.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({ is_git: false }),
-    } as Response)
-
-    const { rerender } = renderHook(({ enabled }) => useGitInfo('pane1', enabled), {
-      initialProps: { enabled: true },
-    })
-    await act(async () => {
-      await Promise.resolve()
-    })
-    expect(window.fetch).toHaveBeenCalledTimes(1)
-
-    rerender({ enabled: false })
-
-    await act(async () => {
-      vi.advanceTimersByTime(30000)
-      await Promise.resolve()
-    })
-    expect(window.fetch).toHaveBeenCalledTimes(1)
-  })
-
-  it('stops polling while the browser tab is hidden and resumes once visible again', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-06-21T00:00:00Z'))
-    window.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({ is_git: false }),
-    } as Response)
-
-    renderHook(() => useGitInfo('pane1'))
-    await act(async () => {
-      await Promise.resolve()
-    })
-    expect(window.fetch).toHaveBeenCalledTimes(1)
-
-    Object.defineProperty(document, 'visibilityState', {
-      configurable: true,
-      value: 'hidden',
-    })
-    await act(async () => {
-      document.dispatchEvent(new Event('visibilitychange'))
-    })
-
-    await act(async () => {
-      vi.advanceTimersByTime(30000)
-      await Promise.resolve()
-    })
-    expect(window.fetch).toHaveBeenCalledTimes(1)
-
-    Object.defineProperty(document, 'visibilityState', {
-      configurable: true,
-      value: 'visible',
-    })
-    await act(async () => {
-      document.dispatchEvent(new Event('visibilitychange'))
-      await Promise.resolve()
-    })
-
-    await act(async () => {
-      vi.advanceTimersByTime(10000)
-      await Promise.resolve()
-    })
-    expect(window.fetch).not.toHaveBeenCalledTimes(1)
-  })
-
-  it('shares cached git info with snapshot consumers without triggering extra fetches', async () => {
-    window.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({ is_git: true, branch: 'main', repo: 'panemux', pr_number: 42 }),
-    } as Response)
-
-    const snapshot = renderHook(() => useGitInfoSnapshotMap(['pane1']))
-    expect(snapshot.result.current.pane1?.is_git).toBe(false)
-
-    renderHook(() => useGitInfo('pane1'))
-
-    await waitFor(() => expect(snapshot.result.current.pane1?.repo).toBe('panemux'))
-    expect(snapshot.result.current.pane1?.branch).toBe('main')
-    expect(snapshot.result.current.pane1?.pr_number).toBe(42)
-    expect(window.fetch).toHaveBeenCalledTimes(1)
-  })
+  expect(window.fetch).toHaveBeenCalledTimes(1)
+  expect(window.fetch).toHaveBeenCalledWith('/api/sessions/a/git-info')
+  expect(second.result.current.gitInfo.branch).toBe('manual')
+  expect(map.result.current.a.branch).toBe('manual')
+  await act(async () => { await first.result.current.refreshIfStale() })
+  expect(window.fetch).toHaveBeenCalledTimes(1)
+})
+it('retains previous metadata on a failed explicit refresh and switches session subscriptions', async () => {
+  window.fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ is_git: true, branch: 'saved' }) })
+    .mockRejectedValueOnce(new Error('offline'))
+  const hook = renderHook(({ id }) => useGitInfo(id), { initialProps: { id: 'a' } })
+  await act(async () => { await hook.result.current.refreshNow() })
+  await act(async () => { await hook.result.current.refreshNow() })
+  expect(hook.result.current.gitInfo.branch).toBe('saved')
+  const refreshA = hook.result.current.refreshNow
+  hook.rerender({ id: 'b' })
+  expect(hook.result.current.gitInfo.is_git).toBe(false)
+  act(() => { acceptOverviewGitInfo('a', { is_git: true, branch: 'old-a' }, getGitInfoRevision()) })
+  expect(hook.result.current.gitInfo.is_git).toBe(false)
+  act(() => { acceptOverviewGitInfo('b', { is_git: true, branch: 'new-b' }, getGitInfoRevision()) })
+  expect(hook.result.current.gitInfo.branch).toBe('new-b')
+  vi.mocked(window.fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ is_git: true, branch: 'late-a' }) } as Response)
+  await act(async () => { await refreshA() })
+  expect(hook.result.current.gitInfo.branch).toBe('new-b')
+})
+
+it('does not let an older overview overwrite a completed manual refresh', async () => {
+  let finishOverview!: (value: Response) => void
+  window.fetch = vi.fn((url) => String(url).endsWith('/git-info')
+    ? Promise.resolve({ ok: true, json: async () => ({ is_git: true, branch: 'manual' }) } as Response)
+    : new Promise<Response>((resolve) => { finishOverview = resolve }))
+  const pane = renderHook(() => useGitInfo('a'))
+  renderHook(() => useSessionsOverview())
+  await act(async () => {})
+  await act(async () => { await pane.result.current.refreshNow() })
+  await act(async () => { finishOverview(overview()) })
+  expect(pane.result.current.gitInfo.branch).toBe('manual')
+  expect(window.fetch).toHaveBeenCalledTimes(2)
+})
+
+it('retries a missing selected Git result once shortly after a cold overview', async () => {
+ window.fetch = vi.fn().mockResolvedValueOnce({ok:true,json:async()=>[
+  {id:'a',type:'local',title:'A',state:'connected'},
+ ]}).mockResolvedValue(overview())
+ const pane=renderHook(()=>useGitInfo('a'))
+ renderHook(()=>useSessionsOverview())
+ await act(async()=>{})
+ expect(pane.result.current.gitInfo.is_git).toBe(false)
+ await act(async()=>{vi.advanceTimersByTime(500)})
+ expect(window.fetch).toHaveBeenCalledTimes(2)
+ expect(pane.result.current.gitInfo.branch).toBe('topic')
+ await act(async()=>{vi.advanceTimersByTime(500)})
+ expect(window.fetch).toHaveBeenCalledTimes(2)
 })

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -63,6 +64,23 @@ func newTestRelay(cache *BoardCache, clients map[string]MessageClient, paneHosts
 func TestRelay_Poll_NoKnownHosts_NoOp(t *testing.T) {
 	r := newTestRelay(NewBoardCache(), nil, nil)
 	assert.NoError(t, r.Poll(context.Background()))
+}
+
+func TestRelayPollDeliversWhileAnotherHostIsBlocked(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cache := NewBoardCache()
+	fast := &fakeMessageClient{hostID: "host-b", sinceRows: []Row{
+		{ID: "1", Team: "panemux", From: "sender", To: "receiver", Body: "ready"},
+	}}
+	r := newTestRelay(cache, map[string]MessageClient{
+		"host-a": &blockingMessageClient{hostID: "host-a"}, "host-b": fast,
+	}, nil)
+	done := make(chan error, 1)
+	go func() { done <- r.Poll(ctx) }()
+	assert.Eventually(t, func() bool { return len(cache.MessagesSince(0)) == 1 }, time.Second, time.Millisecond)
+	cancel()
+	<-done
 }
 
 func TestRelay_Poll_AlreadyCanceledContext_ReturnsErrorImmediately(t *testing.T) {
@@ -719,14 +737,46 @@ func TestPollLogsOnlyWhenFailureStateChanges(t *testing.T) {
 	logs := captureBoardLog(t)
 	client := &fakeMessageClient{hostID: "dev", sinceErr: errors.New("offline")}
 	relay := NewRelay(NewBoardCache(), RelayConfig{Clients: map[string]MessageClient{"dev": client}})
-	relay.pollLogged(context.Background())
-	relay.pollLogged(context.Background())
+	_ = relay.Poll(context.Background())
+	_ = relay.Poll(context.Background())
 	require.Equal(t, 1, strings.Count(logs.String(), "poll error:"))
 	client.sinceErr = nil
-	relay.pollLogged(context.Background())
+	_ = relay.Poll(context.Background())
 	client.sinceErr = errors.New("offline")
-	relay.pollLogged(context.Background())
+	_ = relay.Poll(context.Background())
 	require.Equal(t, 2, strings.Count(logs.String(), "poll error:"))
+}
+
+func TestConcurrentPollTicksLogPersistentHostFailureOnce(t *testing.T) {
+	logs := captureBoardLog(t)
+	dead := &blockingMessageClient{hostID: "ssh:host-a"}
+	healthy := &fakeMessageClient{hostID: "ssh:host-b"}
+	relay := NewRelay(NewBoardCache(), RelayConfig{
+		Clients:          map[string]MessageClient{dead.HostID(): dead, healthy.HostID(): healthy},
+		OperationTimeout: 100 * time.Millisecond,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	tick := make(chan time.Time)
+	done := make(chan struct{})
+	go func() { relay.runLoop(ctx, tick); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	for round := 0; round < 3; round++ {
+		if round > 0 {
+			tick <- time.Now()
+		}
+		require.Eventually(t, func() bool { return healthy.sinceCallCount() >= round*2+1 }, time.Second, time.Millisecond)
+		// Another tick polls the healthy host while the dead host is still busy.
+		tick <- time.Now()
+		require.Eventually(t, func() bool { return healthy.sinceCallCount() >= round*2+2 }, time.Second, time.Millisecond)
+		require.Eventually(t, func() bool {
+			relay.mu.Lock()
+			defer relay.mu.Unlock()
+			return !relay.polling[dead.HostID()]
+		}, time.Second, time.Millisecond)
+	}
+	cancel()
+	<-done
+	require.Equal(t, 1, strings.Count(logs.String(), "poll error:"))
 }
 
 // fakeRowsAfter models the port cursor contract for relay tests.
@@ -782,4 +832,42 @@ func TestRelaySkipsAHostRemovedBetweenRoutingSnapshots(t *testing.T) {
 	require.NoError(t, relay.Poll(context.Background()))
 	require.Zero(t, client.sinceCallCount())
 	require.Empty(t, relay.Cursors())
+}
+
+func TestRelaySkipsTimedOutDestinationForRemainingRows(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:host-a"}
+	for i := range 5 {
+		source.sinceRows = append(source.sinceRows, Row{
+			ID: strconv.Itoa(i), Team: "panemux", From: "sender", To: "peer@ssh:host-c",
+		})
+	}
+	source.sinceRows = append(source.sinceRows, Row{ID: "last", Team: "panemux", From: "sender", To: "peer@ssh:host-b"})
+	healthy := &fakeMessageClient{hostID: "ssh:host-b"}
+	cache := NewBoardCache()
+	r := NewRelay(cache, RelayConfig{Team: "panemux", OperationTimeout: 50 * time.Millisecond,
+		Clients: map[string]MessageClient{
+			"ssh:host-a": source, "ssh:host-b": healthy, "ssh:host-c": &blockingMessageClient{hostID: "ssh:host-c"},
+		}})
+	started := time.Now()
+	_ = r.Poll(context.Background())
+	assert.Less(t, time.Since(started), 200*time.Millisecond,
+		"one destination must consume at most one timeout per source pass")
+	require.Len(t, healthy.sendCalls, 1)
+	assert.Len(t, cache.MessagesSince(0), 6, "failed forwarding still records originals and advances the cursor")
+	assert.Contains(t, r.Cursors(), CursorEntry{Host: "ssh:host-a", Team: "panemux", Cursor: "last"})
+}
+
+func TestRelayRunLoopPollsHealthyHostAgainWhileOtherHostIsBlocked(t *testing.T) {
+	healthy := &fakeMessageClient{hostID: "ssh:host-b"}
+	r := newTestRelay(NewBoardCache(), map[string]MessageClient{
+		"ssh:host-a": &blockingMessageClient{hostID: "ssh:host-a"}, "ssh:host-b": healthy,
+	}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	tick := make(chan time.Time, 1)
+	done := make(chan struct{})
+	go func() { r.runLoop(ctx, tick); close(done) }()
+	defer func() { cancel(); <-done }()
+	require.Eventually(t, func() bool { return healthy.sinceCallCount() == 1 }, time.Second, time.Millisecond)
+	tick <- time.Now()
+	require.Eventually(t, func() bool { return healthy.sinceCallCount() == 2 }, time.Second, time.Millisecond)
 }

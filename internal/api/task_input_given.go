@@ -9,7 +9,8 @@ import (
 
 // taskInputGivenRequest is the body of POST /api/tasks/input-given.
 type taskInputGivenRequest struct {
-	WaitSignature string `json:"wait_signature"`
+	Host          *string `json:"host,omitempty"`
+	WaitSignature string  `json:"wait_signature"`
 }
 
 // PostTaskInputGiven marks a codex approval request answered ("Input
@@ -21,7 +22,17 @@ func (h *Handler) PostTaskInputGiven(w http.ResponseWriter, r *http.Request) {
 	if !decodeStrict(w, r, taskRecordBodyLimit, &req) {
 		return
 	}
-	if err := h.tasks.DismissWait(req.WaitSignature); errors.Is(err, tasks.ErrInvalidWait) {
+	var hosts []string
+	if req.Host != nil {
+		if *req.Host != "" {
+			if _, known := h.sshConnections()[*req.Host]; !known {
+				http.Error(w, "unknown host", http.StatusNotFound)
+				return
+			}
+		}
+		hosts = append(hosts, *req.Host)
+	}
+	if err := h.tasks.DismissWait(req.WaitSignature, hosts...); errors.Is(err, tasks.ErrInvalidWait) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
