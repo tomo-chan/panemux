@@ -485,6 +485,7 @@ func (s *Service) DismissWait(signature string, hosts ...string) error {
 		return ErrInvalidWait
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.dismissedWaits[signature] = true
 	if len(hosts) > 0 {
 		s.observationRevisions[hosts[0]]++
@@ -493,7 +494,6 @@ func (s *Service) DismissWait(signature string, hosts ...string) error {
 			s.observationRevisions[name]++
 		}
 	}
-	s.mu.Unlock()
 	return nil
 }
 
