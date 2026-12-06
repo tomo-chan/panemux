@@ -19,6 +19,7 @@ func TestPublisherRestReadForgetsRemovedHostSummaryTasks(t *testing.T) {
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"removed": {Host: "removed.invalid"}}
 	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	useTaskRecords(t, h)
 	t.Cleanup(h.Close)
 	h.SetTaskService(tasks.New(tasks.Options{Hosts: h.taskHostNames,
 		RunLocal: func(context.Context, string) ([]byte, error) { return taskCollection("local", ""), nil },
@@ -43,6 +44,7 @@ func TestPublisherRestReadForgetsRemovedHostSummaryTasks(t *testing.T) {
 
 func TestTaskRefreshInvalidatesConfiguredHostObservations(t *testing.T) {
 	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	useTaskRecords(t, h)
 	defer h.Close()
 	h.SetTaskObservation(func(context.Context) tasks.Snapshot { return tasks.Snapshot{} })
 	before := h.tasks.ObservationRevision("")
