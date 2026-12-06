@@ -243,7 +243,8 @@ attribution is not same-user authentication: any same-user process on `H` can im
 - On startup, a larger bounded backfill per host/team repopulates recent status and history (rows
   outside the backfill window are not recovered).
 - SSH dials for polling and bootstrap start in the background (returning connecting state rather
-  than consuming the pass timeout); repeated identical poll errors log only on state transitions.
+  than consuming the pass timeout); repeated identical poll errors log only on each host's failure-state transitions, even when
+  concurrent ticks skip that host while it is still polling.
   Operator sends wait for an establishing SSH connection within the send context.
 
 ## Known limitations

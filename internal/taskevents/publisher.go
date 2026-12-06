@@ -352,6 +352,8 @@ func (p *Publisher) continueLocked(name string) bool {
 	delete(p.fullRequested, name)
 	delete(p.wake, name)
 	delete(p.revisions, name)
+	delete(p.latest, name)
+	p.publishLocked(p.model.applyHost(name, tasks.HostResult{Status: HostPending}, nil))
 	return false
 }
 

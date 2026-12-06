@@ -88,6 +88,41 @@ func TestBoardKeepAliveOnlyObservesReferencedHosts(t *testing.T) {
 	cancel()
 }
 
+func TestBoardKeepAliveStoppedHostsRequireFreshFullCollection(t *testing.T) {
+	src := newCollectionModeSource()
+	p := New(src, Options{Interval: 10 * time.Millisecond})
+	defer func() { p.Close(); p.Wait() }()
+	p.Observe()
+	require.Len(t, requestSnapshot(context.Background(), t, p).Tasks, 3)
+	for _, name := range []string{"", "unused"} {
+		_, full := src.counts(name)
+		require.Equal(t, 1, full)
+	}
+	// Wait for the non-Board loops to end before opening another consumer.
+	require.Eventually(t, func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return !p.looping[""] && !p.looping["unused"]
+	}, time.Second, time.Millisecond)
+	require.Len(t, requestSnapshot(context.Background(), t, p).Tasks, 3)
+	for _, name := range []string{"", "unused"} {
+		_, full := src.counts(name)
+		assert.Equal(t, 2, full, "host %q must not reuse its stopped loop's result", name)
+	}
+	require.Eventually(t, func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return !p.looping[""] && !p.looping["unused"]
+	}, time.Second, time.Millisecond)
+	snapshot, _, cancel := p.Subscribe()
+	defer cancel()
+	for _, host := range snapshot.Hosts {
+		if host.Name != "dev" {
+			assert.Equal(t, HostPending, host.Status, "stopped host %q", host.Name)
+		}
+	}
+}
+
 type fullRevisionSource struct{ *revisionSource }
 
 func (s fullRevisionSource) CollectHostSnapshotDeferred(

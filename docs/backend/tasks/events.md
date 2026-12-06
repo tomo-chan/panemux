@@ -71,7 +71,7 @@ agent files publish as `unknown` or `run` without a wait ID.
   Agent Board. Stream subscribers observe all configured hosts (unanswered hosts appear `pending`).
   Board alone observes only hosts referenced by configured panes. Periodic cycles run lightweight
   live scripts; REST requests full collection through the same loop and reuses a full result until
-  the next live observation. Full results exclude stopped tasks from event frames.
+  the next live observation or host-loop stop. Full results exclude stopped tasks from event frames.
 - **Per-host cycle**: each host runs `5 s` after its previous observation finishes (no overlap; slow
   hosts lengthen only their own cycle up to the `15 s` collection timeout). Configured hosts are
   reread each cycle so `ssh_connections` additions/removals take effect.
@@ -82,8 +82,8 @@ agent files publish as `unknown` or `run` without a wait ID.
   from an older revision is discarded before publication or Board side effects.
 - **Stop preserves model**: when the last consumer leaves and no Board pane references the host, observation stops while retaining
   last-observed tasks, `epoch`, `seq`, and unsigned `wait_id`s (so reloads do not re-mint unsigned
-  wait IDs). Restarting marks hosts `pending` until they answer and publishes diffs against the
-  retained model.
+  wait IDs). Stopping clears the full result and marks that host `pending` until it answers
+  again; subsequent observations publish diffs against the retained tasks.
 - **In-flight runs finish cleanly**: stopping does not interrupt an in-flight host script (closing a
   remote channel is not known to stop it); results arriving after stop are discarded, and a new
   subscriber arriving before completion resumes without overlapping.

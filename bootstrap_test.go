@@ -68,7 +68,7 @@ func (f *fakeAgentSession) Run(_ context.Context, _ string, args ...string) ([]b
 	return f.boardOutputs[key], nil
 }
 
-// noAgentSession implements session.Session only (no AgentTypeDetector), for
+// noAgentSession implements session.Session only (no fixture detection capability), for
 // exercising the "capability not present" no-op path.
 type noAgentSession struct{ id string }
 
@@ -247,7 +247,7 @@ func TestBootstrapWatcher_RunLoop_StopsOnContextCancel(t *testing.T) {
 }
 
 //efficacy:exempt preserves the existing no-detector behavior after removing retired bootstrap bookkeeping
-func TestBootstrapWatcher_NoAgentTypeDetectorCapability_NoOp(t *testing.T) {
+func TestBootstrapWatcher_NoFixtureDetectionCapability_NoOp(t *testing.T) {
 	manager := session.NewManager()
 	sess := &noAgentSession{id: "pane-a"}
 	manager.Add(sess)

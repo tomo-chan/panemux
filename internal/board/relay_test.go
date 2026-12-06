@@ -737,14 +737,46 @@ func TestPollLogsOnlyWhenFailureStateChanges(t *testing.T) {
 	logs := captureBoardLog(t)
 	client := &fakeMessageClient{hostID: "dev", sinceErr: errors.New("offline")}
 	relay := NewRelay(NewBoardCache(), RelayConfig{Clients: map[string]MessageClient{"dev": client}})
-	relay.pollLogged(context.Background())
-	relay.pollLogged(context.Background())
+	_ = relay.Poll(context.Background())
+	_ = relay.Poll(context.Background())
 	require.Equal(t, 1, strings.Count(logs.String(), "poll error:"))
 	client.sinceErr = nil
-	relay.pollLogged(context.Background())
+	_ = relay.Poll(context.Background())
 	client.sinceErr = errors.New("offline")
-	relay.pollLogged(context.Background())
+	_ = relay.Poll(context.Background())
 	require.Equal(t, 2, strings.Count(logs.String(), "poll error:"))
+}
+
+func TestConcurrentPollTicksLogPersistentHostFailureOnce(t *testing.T) {
+	logs := captureBoardLog(t)
+	dead := &blockingMessageClient{hostID: "ssh:host-a"}
+	healthy := &fakeMessageClient{hostID: "ssh:host-b"}
+	relay := NewRelay(NewBoardCache(), RelayConfig{
+		Clients:          map[string]MessageClient{dead.HostID(): dead, healthy.HostID(): healthy},
+		OperationTimeout: 100 * time.Millisecond,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	tick := make(chan time.Time)
+	done := make(chan struct{})
+	go func() { relay.runLoop(ctx, tick); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	for round := 0; round < 3; round++ {
+		if round > 0 {
+			tick <- time.Now()
+		}
+		require.Eventually(t, func() bool { return healthy.sinceCallCount() >= round*2+1 }, time.Second, time.Millisecond)
+		// Another tick polls the healthy host while the dead host is still busy.
+		tick <- time.Now()
+		require.Eventually(t, func() bool { return healthy.sinceCallCount() >= round*2+2 }, time.Second, time.Millisecond)
+		require.Eventually(t, func() bool {
+			relay.mu.Lock()
+			defer relay.mu.Unlock()
+			return !relay.polling[dead.HostID()]
+		}, time.Second, time.Millisecond)
+	}
+	cancel()
+	<-done
+	require.Equal(t, 1, strings.Count(logs.String(), "poll error:"))
 }
 
 // fakeRowsAfter models the port cursor contract for relay tests.

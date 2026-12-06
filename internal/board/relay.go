@@ -59,8 +59,8 @@ type Relay struct {
 	persist        func([]CursorEntry)
 	cursors        map[string]string // host -> host-local opaque cursor ID
 	polling        map[string]bool
+	lastPollErrors map[string]string
 	team           string
-	lastPollError  string
 	limit          int
 	backfillLimit  int
 	opTimeout      time.Duration
@@ -84,6 +84,7 @@ func NewRelay(cache *BoardCache, cfg RelayConfig) *Relay {
 		persist:        cfg.PersistCursors,
 		cursors:        make(map[string]string),
 		polling:        make(map[string]bool),
+		lastPollErrors: make(map[string]string),
 		team:           cfg.Team,
 		limit:          cfg.Limit,
 		backfillLimit:  cfg.BackfillLimit,
@@ -172,6 +173,7 @@ func (r *Relay) Poll(ctx context.Context) error {
 			if err != nil {
 				errs[i] = fmt.Errorf("host %q: %w", host, err)
 			}
+			r.logPollResult(host, errs[i])
 		})
 	}
 	wg.Wait()
@@ -375,26 +377,25 @@ func (r *Relay) Run(ctx context.Context, interval time.Duration) {
 func (r *Relay) runLoop(ctx context.Context, tick <-chan time.Time) {
 	var polls sync.WaitGroup
 	defer polls.Wait()
-	polls.Go(func() { r.pollLogged(ctx) })
+	polls.Go(func() { _ = r.Poll(ctx) })
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick:
-			polls.Go(func() { r.pollLogged(ctx) })
+			polls.Go(func() { _ = r.Poll(ctx) })
 		}
 	}
 }
 
-func (r *Relay) pollLogged(ctx context.Context) {
-	err := r.Poll(ctx)
+func (r *Relay) logPollResult(host string, err error) {
 	state := ""
 	if err != nil {
 		state = err.Error()
 	}
 	r.mu.Lock()
-	changed := state != r.lastPollError
-	r.lastPollError = state
+	changed := state != r.lastPollErrors[host]
+	r.lastPollErrors[host] = state
 	r.mu.Unlock()
 	if changed && err != nil {
 		log.Printf("agent board relay: poll error: %v", err)

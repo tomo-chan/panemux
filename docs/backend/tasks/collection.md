@@ -61,8 +61,8 @@ browser, enabled Agent Board keeps only hosts referenced by its configured panes
 cycles read no stopped-session transcripts and run no availability probes.
 
 REST dashboard reads request full collection, including stopped sessions and availability probes,
-through the same host loop. A full result is reused until the next live observation; a read waits
-for a requested full result without overlapping a script already in flight. Manual Refresh
+through the same host loop. A full result is reused until the next live observation or the host loop
+stops; a read waits for a requested full result without overlapping a script already in flight. Manual Refresh
 (`GET /api/tasks?refresh=1`) invalidates configured hosts and wakes those loops. Configuration edits
 and task mutations invalidate affected hosts; answered waits include their host, with legacy
 requests invalidating all hosts. Host synchronization also removes deleted hosts' remembered and
