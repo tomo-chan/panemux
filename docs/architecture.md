@@ -143,18 +143,19 @@ boundary but have separate lifecycle contracts. See [Tasks backend](backend/task
 ### Task event flow
 
 While event subscribers, REST readers, or enabled Agent Board need observations,
-`internal/taskevents` observes every host with the full collection, each host 5 seconds after its
+`internal/taskevents` observes hosts with lightweight live collection, each host 5 seconds after its
 previous observation finished, and
 publishes the difference from what it last observed: tasks added, changed and removed, and hosts'
 statuses, each numbered by `seq` within the server's `epoch`. A new subscriber first gets a snapshot.
 A host that fails publishes only its status; its tasks stay as last observed. Observation stops
-when the last consumer leaves and Board is disabled, keeping the event model. The server publishes every state change and decides
+when no consumer needs the host, keeping the event model. Board alone observes only hosts referenced
+by configured panes; REST requests full collection through the same host loop. The server publishes every state change and decides
 nothing about it: each tab's store feeds the task dashboard's states, the pane and workspace
 attention and the browser notifications, and the tab matches tasks to panes itself. Full behavior is
 in [Task events](backend/tasks/events.md).
 
 ```text
- hosts ──collectScript──▶ internal/tasks ──▶ internal/taskevents ──▶ /ws/tasks/events
+ hosts ──live/full script──▶ internal/tasks ──▶ internal/taskevents ──▶ /ws/tasks/events
                                                (model, diff, seq,        │ one per tab
                                                 fan-out)                 ▼
                                                      task event store ──▶ dashboard states

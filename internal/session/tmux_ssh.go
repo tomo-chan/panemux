@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"panemux/internal/agent"
 	"regexp"
 	"strconv"
 	"strings"
@@ -275,44 +274,6 @@ func (s *TmuxSSHSession) GetActiveWorkdirs() ([]string, error) {
 		fmt.Sprintf("session=%s type=%s tmux_session=%s", s.id, s.Type(), s.tmuxSession),
 		s.tmuxSession,
 	)
-}
-
-// DetectInteractiveAgent reports the agent ID of any live agent
-// process currently running under the active remote tmux pane — see
-// AgentTypeDetector.
-func (s *TmuxSSHSession) DetectInteractiveAgent() (agent.ID, bool, error) {
-	return tmuxSSHDetectInteractiveAgentFromSessionFactory(
-		func() (sshSessionRunner, error) {
-			return newBoundedSSHRunner(s.client), nil
-		},
-		s.tmuxSession,
-	)
-}
-
-func tmuxSSHDetectInteractiveAgentFromSessionFactory(
-	newRunner func() (sshSessionRunner, error), tmuxSession string,
-) (agent.ID, bool, error) {
-	paneRunner, err := newRunner()
-	if err != nil {
-		return "", false, fmt.Errorf("new ssh session for active tmux pane info: %w", err)
-	}
-	defer paneRunner.Close()
-
-	out, err := paneRunner.Output(
-		fmt.Sprintf(
-			"tmux display-message -p -t '%s' '#{pane_pid}\t#{pane_current_path}'",
-			tmuxSession,
-		),
-	)
-	if err != nil {
-		return "", false, fmt.Errorf("tmux pane info over ssh: %w", err)
-	}
-	panePID, _, err := parseRemoteTmuxPaneInfo(out)
-	if err != nil {
-		return "", false, err
-	}
-
-	return detectRemoteAgentType(outputFromSessionFactory(newRunner), panePID)
 }
 
 // InspectGitContext resolves Git metadata on the remote host for the provided

@@ -165,15 +165,15 @@ export function useTasks(enabled: boolean): TasksState {
   // Coalesces explicit refreshes and mutations while a collection is running.
   // That collection began before the task existed, so another one runs as
   // soon as it finishes instead of the task waiting for the next poll.
-  const collectAgain = useRef(false)
+  const collectAgain = useRef<'read' | 'refresh' | null>(null)
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (force = false) => {
     if (inFlight.current) return
     inFlight.current = true
     setLoading(true)
     const savesAtStart = recordSaves.current
     try {
-      const res = await fetch('/api/tasks')
+      const res = await fetch('/api/tasks' + (force ? '?refresh=1' : ''))
       if (!res.ok) {
         setError(`HTTP ${res.status}`)
         return
@@ -193,18 +193,19 @@ export function useTasks(enabled: boolean): TasksState {
       inFlight.current = false
       setLoading(false)
       if (collectAgain.current) {
-        collectAgain.current = false
-        void refresh()
+        const again = collectAgain.current
+        collectAgain.current = null
+        void refresh(again === 'refresh')
       }
     }
   }, [])
 
-  const refreshAfterAction = useCallback(async () => {
+  const refreshAfterAction = useCallback(async (force = false) => {
     if (inFlight.current) {
-      collectAgain.current = true
+      if (force || collectAgain.current !== 'refresh') collectAgain.current = force ? 'refresh' : 'read'
       return
     }
-    await refresh()
+    await refresh(force)
   }, [refresh])
 
   const reconnect = useCallback(async (host: string) => {
@@ -299,7 +300,7 @@ export function useTasks(enabled: boolean): TasksState {
   const inputGiven = useCallback(async (task: Task) => {
     const signature = task.wait_signature
     if (!signature) return 'This task is not waiting'
-    const failure = await postInputGiven(signature)
+    const failure = await postInputGiven(signature, task.host)
     if (failure) return failure
     setInputGivenWaits((current) => new Set(current).add(signature))
     await refreshAfterAction()
@@ -375,7 +376,7 @@ export function useTasks(enabled: boolean): TasksState {
     error,
     loading,
     updatedAt,
-    refresh: refreshAfterAction,
+    refresh: () => refreshAfterAction(true),
     reconnect,
     saveRecord,
     launch,

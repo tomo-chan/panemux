@@ -59,3 +59,14 @@ func TestConfiguredTmuxPaneUsesSharedDetectionAndClearsOnHostFailure(t *testing.
 	watcher.pollOnce(context.Background())
 	assert.Empty(t, cache.ParticipationSnapshot()["pane"].AgentType)
 }
+
+func TestBoardConnectingObservationIsUndetectedWithoutWarning(t *testing.T) {
+	watcher := newBootstrapWatcher(bootstrapWatcherConfig{
+		PaneLocation: func(string) tasks.Location { return tasks.Location{} },
+	})
+	watcher.ObserveHost(tasks.HostResult{Status: tasks.HostConnecting})
+	id, detected, err := watcher.detectedAgent("pane", boardHostIDLocal)
+	assert.NoError(t, err)
+	assert.False(t, detected)
+	assert.Empty(t, id)
+}

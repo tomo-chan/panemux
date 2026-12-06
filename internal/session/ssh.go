@@ -1029,14 +1029,6 @@ func (s *SSHSession) GetActiveWorkdirs() ([]string, error) {
 	)
 }
 
-// DetectInteractiveAgent reports the agent ID of any live agent
-// process currently running on this SSH connection — see AgentTypeDetector.
-func (s *SSHSession) DetectInteractiveAgent() (agent.ID, bool, error) {
-	return detectRemoteAgentTypeFromSessionFactory(func() (sshSessionRunner, error) {
-		return newBoundedSSHRunner(s.client), nil
-	})
-}
-
 // InspectGitContext resolves Git metadata on the remote host for the provided
 // absolute working directory.
 func (s *SSHSession) InspectGitContext(cwd string) (GitContext, error) {
@@ -1083,38 +1075,6 @@ func activeRemoteWorkdirsFromSessionFactory(
 
 func activeRemoteWorkdirs(runner sshSessionRunner, logScope, baseCWD string, rootPID int) ([]string, error) {
 	return activeRemoteWorkdirsWithOutput(runner.Output, logScope, baseCWD, rootPID)
-}
-
-// detectRemoteAgentTypeFromSessionFactory is AgentTypeDetector's SSH
-// primitive: it stops at "which agent type is present", skipping the
-// transcript/workdir resolution activeRemoteWorkdirsFromSessionFactory does
-// afterward — cheap enough to poll frequently.
-func detectRemoteAgentTypeFromSessionFactory(newRunner func() (sshSessionRunner, error)) (agent.ID, bool, error) {
-	rootRunner, err := newRunner()
-	if err != nil {
-		return "", false, fmt.Errorf("new ssh session for remote shell pid: %w", err)
-	}
-	defer rootRunner.Close()
-
-	rootPID, err := remoteShellPID(rootRunner)
-	if err != nil {
-		return "", false, err
-	}
-
-	return detectRemoteAgentType(outputFromSessionFactory(newRunner), rootPID)
-}
-
-func detectRemoteAgentType(run remoteOutputFunc, rootPID int) (agent.ID, bool, error) {
-	out, err := run(sshListProcessesCmd)
-	if err != nil {
-		return "", false, fmt.Errorf("list remote processes: %w", err)
-	}
-	processes, err := parsePSOutput(append([]byte("PID PPID COMMAND\n"), out...))
-	if err != nil {
-		return "", false, err
-	}
-	_, agentID, ok := newestKnownAgentTypeDescendantPID(processes, rootPID)
-	return agentID, ok, nil
 }
 
 func activeRemoteWorkdirsWithOutput(

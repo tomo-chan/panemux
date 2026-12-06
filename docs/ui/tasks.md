@@ -25,7 +25,9 @@ terminal keeps its connection and scrollback. While the dashboard is shown, the 
   or `connecting…`). Long errors truncate with full tooltips.
 - Right-aligned actions are `⚠ <n> unreadable`, last-updated time, `Refresh`, `Hosts…`, blue
   `New task`, and `Workspaces`. The actions wrap together flush right and wrap internally only when
-  too narrow for the group itself.
+  too narrow for the group itself. `Refresh` explicitly requests fresh full host observations
+  (`GET /api/tasks?refresh=1`); its updated time changes after the new response arrives. Automatic
+  dashboard reads reuse full observations until a live observation makes them stale.
 
 ## Lists, filters, and cards
 
@@ -142,7 +144,8 @@ identity.
   [Task summaries](../backend/tasks/lifecycle.md#summaries) own scheduling, accounts, and retries;
   [Codex sessions](../backend/tasks/collection.md#codex-sessions) own state-note meanings.
 - `Mark done` asks inline, explaining the destination column and whether `Show done` hides it.
-  `Mark not done` and `Input given` do not ask. Failed input confirmation appears under actions as
+  `Mark not done` and `Input given` do not ask. Input confirmation sends the task host so only
+  that host is invalidated. Failed input confirmation appears under actions as
   `"Could not mark the input given: <reason>"`.
 - Labels use `×` to remove, a text box and `Add`, plus [Used before](#labels-used-before) tags that
   add immediately and filter with input. When every known label is present, show

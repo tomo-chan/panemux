@@ -91,7 +91,9 @@ One native `visibilitychange` listener fans out to task and overview polling, sh
 and terminal repaint callbacks. Pollers suspend while hidden and refresh on return; terminal
 repainting stays separate from metadata requests. The task event WebSocket remains connected for
 background notifications. Pane Git metadata is selected in the single overview request; background
-panes retain cached metadata without starting periodic requests.
+panes retain cached metadata without starting periodic requests. If a selected session has no Git
+result in its initial overview, the client retries the overview once after `500 ms`; subsequent
+requests keep the normal `10 s` cadence. Hidden pages cancel this retry.
 
 ### Initial page load
 

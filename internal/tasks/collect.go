@@ -117,7 +117,8 @@ func commonSections(prefilter string) []collectSection {
 	return []collectSection{
 		{name: sectionPS, script: `ps -U "$uid" -o pid=,ppid=,command= 2>/dev/null
 `},
-		{name: sectionTmux, script: `tmux list-panes -a -F '#{pane_pid} #{session_name}' 2>/dev/null
+		{name: sectionTmux, script: `
+tmux list-panes -a -F '#{pane_pid} #{session_name}	#{window_active}:#{pane_active}' 2>/dev/null
 `},
 		{name: sectionCWD, script: `agents=$(ps -U "$uid" -o pid=,command= 2>/dev/null |
 	awk 'tolower($2 " " $3) ~ /` + prefilter + `/ { print $1 }')
@@ -192,8 +193,9 @@ type process struct {
 }
 
 type tmuxPane struct {
-	Session string
-	PanePID int
+	Session  string
+	PanePID  int
+	Selected bool
 }
 
 // parseCollectOutput reads the output of run's script. It fails only when
@@ -346,7 +348,8 @@ func (raw *rawSnapshot) addRow(section, line string) {
 		}
 	case sectionTmux:
 		if pid, rest, ok := leadingPID(line); ok && rest != "" {
-			raw.TmuxPanes = append(raw.TmuxPanes, tmuxPane{PanePID: pid, Session: rest})
+			name, active, _ := strings.Cut(rest, "\t")
+			raw.TmuxPanes = append(raw.TmuxPanes, tmuxPane{PanePID: pid, Session: name, Selected: active == "1:1"})
 		}
 	case sectionCWD:
 		if pid, rest, ok := leadingPID(line); ok && rest != "" {

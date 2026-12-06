@@ -285,11 +285,12 @@ func (s *Service) CollectAttention(ctx context.Context) Snapshot {
 func (s *Service) Hosts() []string {
 	names := s.hostNames()
 	s.forgetHostsExcept(names)
+	s.forgetSummaryHostsExcept(names)
 	return names
 }
 
 // CollectHostLive is the lightweight running-task view for one host.
-// The shared publisher uses CollectHostSnapshot to also serve REST and Board.
+// The shared publisher requests CollectHostSnapshot only for REST reads.
 func (s *Service) CollectHostLive(ctx context.Context, name string) (HostResult, []Task) {
 	return s.collectHostAttention(ctx, name)
 }
@@ -458,6 +459,9 @@ func (s *Service) collectRaw(
 	builder := newTaskBuilder(name, raw, collectedAt)
 	for _, proc := range raw.Processes {
 		if def, matched := agent.MatchBoardProcess(proc.Command); matched {
+			if pane, inTmux := builder.tmuxPane(proc.PID); inTmux && !pane.Selected {
+				continue
+			}
 			result.BoardAgents = append(result.BoardAgents, BoardAgent{
 				Agent: def.ID, PID: proc.PID, Location: builder.locate(proc.PID),
 			})
@@ -476,14 +480,18 @@ var ErrInvalidWait = errors.New("no wait signature")
 // as answered ("Input given", issue #384): the session is no longer shown
 // waiting on it. A newer request of the session signs differently and waits
 // again. A signature that names no such request changes nothing.
-func (s *Service) DismissWait(signature string) error {
+func (s *Service) DismissWait(signature string, hosts ...string) error {
 	if signature == "" {
 		return ErrInvalidWait
 	}
 	s.mu.Lock()
 	s.dismissedWaits[signature] = true
-	for name := range s.observationRevisions {
-		s.observationRevisions[name]++
+	if len(hosts) > 0 {
+		s.observationRevisions[hosts[0]]++
+	} else {
+		for name := range s.observationRevisions {
+			s.observationRevisions[name]++
+		}
 	}
 	s.mu.Unlock()
 	return nil
@@ -607,4 +615,11 @@ func (s *Service) forgetHostsExcept(names []string) {
 	}
 	s.mu.Unlock()
 	s.execution.Retain(names)
+}
+
+// RefreshObservations invalidates configured hosts for an explicit dashboard refresh.
+func (s *Service) RefreshObservations() {
+	for _, name := range append([]string{""}, s.Hosts()...) {
+		s.invalidateObservation(name)
+	}
 }

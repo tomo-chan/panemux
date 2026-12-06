@@ -2,7 +2,6 @@ package session
 
 import (
 	"io"
-	"panemux/internal/agent"
 
 	"panemux/internal/config"
 )
@@ -71,13 +70,6 @@ type CWDGetter interface {
 // Claude Task subagent.
 type ActiveWorkdirGetter interface {
 	GetActiveWorkdirs() ([]string, error)
-}
-
-// AgentTypeDetector reports the registered ID of a live interactive agent
-// descended from the pane shell. It uses the registry Board rules without
-// resolving transcript workdirs; the messaging adapter handles participation.
-type AgentTypeDetector interface {
-	DetectInteractiveAgent() (agentID agent.ID, ok bool, err error)
 }
 
 // GitContext describes the repository state for a session's working directory.

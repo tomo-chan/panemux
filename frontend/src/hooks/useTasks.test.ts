@@ -856,7 +856,7 @@ describe('useTasks inputGiven', () => {
     expect(fetchMock.mock.calls[0]).toEqual(['/api/tasks/input-given', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ wait_signature: 'w1-abc' }),
+      body: JSON.stringify({ wait_signature: 'w1-abc', host: '' }),
     }])
     expect(fetchMock.mock.calls[1]).toEqual(['/api/tasks'])
   })
@@ -887,4 +887,12 @@ describe('useTasks inputGiven', () => {
     expect(result.current.inputGivenWaits).toEqual(new Set())
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
+})
+
+it('requests a fresh observation only for explicit Refresh', async()=>{
+ window.fetch=vi.fn().mockResolvedValue(ok(payload))
+ const hook=renderHook(()=>useTasks(true))
+ await waitFor(()=>expect(hook.result.current.data).not.toBeNull())
+ await act(async()=>{await hook.result.current.refresh()})
+ expect(window.fetch).toHaveBeenLastCalledWith('/api/tasks?refresh=1')
 })

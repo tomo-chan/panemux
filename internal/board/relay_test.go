@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -799,4 +800,42 @@ func TestRelaySkipsAHostRemovedBetweenRoutingSnapshots(t *testing.T) {
 	require.NoError(t, relay.Poll(context.Background()))
 	require.Zero(t, client.sinceCallCount())
 	require.Empty(t, relay.Cursors())
+}
+
+func TestRelaySkipsTimedOutDestinationForRemainingRows(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:host-a"}
+	for i := range 5 {
+		source.sinceRows = append(source.sinceRows, Row{
+			ID: strconv.Itoa(i), Team: "panemux", From: "sender", To: "peer@ssh:host-c",
+		})
+	}
+	source.sinceRows = append(source.sinceRows, Row{ID: "last", Team: "panemux", From: "sender", To: "peer@ssh:host-b"})
+	healthy := &fakeMessageClient{hostID: "ssh:host-b"}
+	cache := NewBoardCache()
+	r := NewRelay(cache, RelayConfig{Team: "panemux", OperationTimeout: 50 * time.Millisecond,
+		Clients: map[string]MessageClient{
+			"ssh:host-a": source, "ssh:host-b": healthy, "ssh:host-c": &blockingMessageClient{hostID: "ssh:host-c"},
+		}})
+	started := time.Now()
+	_ = r.Poll(context.Background())
+	assert.Less(t, time.Since(started), 200*time.Millisecond,
+		"one destination must consume at most one timeout per source pass")
+	require.Len(t, healthy.sendCalls, 1)
+	assert.Len(t, cache.MessagesSince(0), 6, "failed forwarding still records originals and advances the cursor")
+	assert.Contains(t, r.Cursors(), CursorEntry{Host: "ssh:host-a", Team: "panemux", Cursor: "last"})
+}
+
+func TestRelayRunLoopPollsHealthyHostAgainWhileOtherHostIsBlocked(t *testing.T) {
+	healthy := &fakeMessageClient{hostID: "ssh:host-b"}
+	r := newTestRelay(NewBoardCache(), map[string]MessageClient{
+		"ssh:host-a": &blockingMessageClient{hostID: "ssh:host-a"}, "ssh:host-b": healthy,
+	}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	tick := make(chan time.Time, 1)
+	done := make(chan struct{})
+	go func() { r.runLoop(ctx, tick); close(done) }()
+	defer func() { cancel(); <-done }()
+	require.Eventually(t, func() bool { return healthy.sinceCallCount() == 1 }, time.Second, time.Millisecond)
+	tick <- time.Now()
+	require.Eventually(t, func() bool { return healthy.sinceCallCount() == 2 }, time.Second, time.Millisecond)
 }

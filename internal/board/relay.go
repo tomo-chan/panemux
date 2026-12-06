@@ -58,12 +58,14 @@ type Relay struct {
 	currentRouting func() Routing
 	persist        func([]CursorEntry)
 	cursors        map[string]string // host -> host-local opaque cursor ID
+	polling        map[string]bool
 	team           string
 	lastPollError  string
 	limit          int
 	backfillLimit  int
 	opTimeout      time.Duration
 	mu             sync.Mutex
+	persistMu      sync.Mutex
 	backfilled     bool
 }
 
@@ -81,6 +83,7 @@ func NewRelay(cache *BoardCache, cfg RelayConfig) *Relay {
 		currentRouting: cfg.CurrentRouting,
 		persist:        cfg.PersistCursors,
 		cursors:        make(map[string]string),
+		polling:        make(map[string]bool),
 		team:           cfg.Team,
 		limit:          cfg.Limit,
 		backfillLimit:  cfg.BackfillLimit,
@@ -153,7 +156,17 @@ func (r *Relay) Poll(ctx context.Context) error {
 	changes := make([]bool, len(hosts))
 	var wg sync.WaitGroup
 	for i, host := range hosts {
+		r.mu.Lock()
+		busy := r.polling[host]
+		if !busy {
+			r.polling[host] = true
+		}
+		r.mu.Unlock()
+		if busy {
+			continue
+		}
 		wg.Go(func() {
+			defer func() { r.mu.Lock(); delete(r.polling, host); r.mu.Unlock() }()
 			var err error
 			changes[i], err = r.pollHost(ctx, host, limit)
 			if err != nil {
@@ -168,7 +181,9 @@ func (r *Relay) Poll(ctx context.Context) error {
 	}
 
 	if changed && r.persist != nil {
+		r.persistMu.Lock()
 		r.persist(r.Cursors())
+		r.persistMu.Unlock()
 	}
 
 	if err := errors.Join(errs...); err != nil {
@@ -221,8 +236,9 @@ func (r *Relay) pollHost(ctx context.Context, host string, limit int) (bool, err
 		leased[dest] = c
 	}
 	routing.Clients = leased
+	failedDestinations := make(map[string]bool)
 	for _, row := range rows {
-		r.processRowUsing(ctx, host, row, routing)
+		r.processRowUsing(ctx, host, row, routing, failedDestinations)
 	}
 
 	newCursor := lastRowID(rows, cursor)
@@ -250,10 +266,12 @@ func lastRowID(rows []Row, prev string) string {
 // processRow records accepted originals at their source host. Qualified senders
 // are copies (or forgeries), so they never enter history, status or relay again.
 func (r *Relay) processRow(ctx context.Context, sourceHost string, row Row) {
-	r.processRowUsing(ctx, sourceHost, row, r.routing())
+	r.processRowUsing(ctx, sourceHost, row, r.routing(), nil)
 }
 
-func (r *Relay) processRowUsing(ctx context.Context, sourceHost string, row Row, routing Routing) {
+func (r *Relay) processRowUsing(
+	ctx context.Context, sourceHost string, row Row, routing Routing, failedDestinations map[string]bool,
+) {
 	target, ok := resolveRecipient(row.To, routing)
 	if !ok || !r.validFromUsing(sourceHost, row, routing) {
 		log.Printf("agent board relay: dropping invalid row from host %q: from %q to %q", sourceHost, row.From, row.To)
@@ -288,10 +306,16 @@ func (r *Relay) processRowUsing(ctx context.Context, sourceHost string, row Row,
 		log.Printf("agent board relay: no client for host %q while relaying to pane %q", target.Host, row.To)
 		return
 	}
+	if failedDestinations[target.Host] {
+		return
+	}
 	sendCtx, cancel := context.WithTimeout(ctx, r.opTimeout)
 	defer cancel()
 	if err := client.Send(sendCtx, row.Team, from, target.Name, row.Body); err != nil {
 		log.Printf("agent board relay: relaying to host %q failed: %v", target.Host, err)
+		if failedDestinations != nil && errors.Is(err, context.DeadlineExceeded) {
+			failedDestinations[target.Host] = true
+		}
 	}
 }
 
@@ -349,13 +373,15 @@ func (r *Relay) Run(ctx context.Context, interval time.Duration) {
 // runLoop is Run's actual loop, factored out so tests can drive it with an
 // injected tick channel instead of real time.
 func (r *Relay) runLoop(ctx context.Context, tick <-chan time.Time) {
-	r.pollLogged(ctx)
+	var polls sync.WaitGroup
+	defer polls.Wait()
+	polls.Go(func() { r.pollLogged(ctx) })
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick:
-			r.pollLogged(ctx)
+			polls.Go(func() { r.pollLogged(ctx) })
 		}
 	}
 }

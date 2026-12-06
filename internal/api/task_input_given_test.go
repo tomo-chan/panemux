@@ -97,3 +97,13 @@ func TestPostTaskInputGiven_Refusals(t *testing.T) {
 		})
 	}
 }
+
+func TestInputGivenOnlyInvalidatesItsHost(t *testing.T) {
+	h := inputGivenHandler(t)
+	local := h.tasks.ObservationRevision("")
+	other := h.tasks.ObservationRevision("unrelated")
+	rec := postInputGiven(h, `{"wait_signature":"answered","host":""}`, false)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	assert.Equal(t, local+1, h.tasks.ObservationRevision(""))
+	assert.Equal(t, other, h.tasks.ObservationRevision("unrelated"))
+}

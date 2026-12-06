@@ -156,7 +156,7 @@ export const App: React.FC = () => {
   const [givenWaits, setGivenWaits] = useState<ReadonlySet<string>>(() => new Set())
   const markInputGiven = useCallback(async (task: TaskEventTask) => {
     const signature = task.wait_id ?? ''
-    const failure = await postInputGiven(signature)
+    const failure = await postInputGiven(signature, task.host)
     if (!failure) setGivenWaits((current) => new Set(current).add(signature))
     return failure
   }, [])

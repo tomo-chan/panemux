@@ -190,25 +190,6 @@ func (s *LocalSession) GetActiveWorkdirs() ([]string, error) {
 	return resolveInteractiveAgentWorkdirs(processes, pid, baseCWD)
 }
 
-// DetectInteractiveAgent reports the agent ID of any live agent
-// process currently running as a descendant of this pane's shell, among
-// the registered agents with a Board rule. It skips the transcript/workdir resolution
-// GetActiveWorkdirs does, so it's cheap enough to poll frequently — see
-// AgentTypeDetector.
-func (s *LocalSession) DetectInteractiveAgent() (agent.ID, bool, error) {
-	if s.pid == 0 {
-		return "", false, errors.New("session has no PID")
-	}
-
-	processes, err := listProcessesFn()
-	if err != nil {
-		return "", false, err
-	}
-
-	_, agentID, ok := newestKnownAgentTypeDescendantPID(processes, s.pid)
-	return agentID, ok, nil
-}
-
 func getPIDCWD(pid int) (string, error) {
 	switch runtime.GOOS {
 	case "linux":
@@ -303,50 +284,6 @@ func newestInteractiveAgentDescendantPID(processes []processInfo, rootPID int) (
 	return newestMatchingDescendantPID(processes, rootPID, isInteractiveAgentCommand)
 }
 
-// detectBoardAgent reports the agent ID of command, if a
-// registered agent's Board rule — which mirrors the board process rules
-// detect_proc — matches it.
-func detectBoardAgent(command string) (agent.ID, bool) {
-	d, ok := agent.MatchBoardProcess(command)
-	return d.ID, ok
-}
-
-// newestKnownAgentTypeDescendantPID is AgentTypeDetector's primitive: like
-// newestInteractiveAgentDescendantPID, but matches any
-// registered Board rule (not just claude/codex) and reports which type
-// matched, since Agent Board's bootstrap instruction differs by type.
-func newestKnownAgentTypeDescendantPID(processes []processInfo, rootPID int) (pid int, agentID agent.ID, ok bool) {
-	children := childProcessMap(processes)
-	stack := append([]processInfo(nil), children[rootPID]...)
-
-	if proc, found := processByPID(processes, rootPID); found {
-		if t, matched := detectBoardAgent(proc.Command); matched {
-			pid, agentID, ok = rootPID, t, true
-		}
-	}
-
-	for len(stack) > 0 {
-		proc := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		stack = append(stack, children[proc.PID]...)
-
-		if t, matched := detectBoardAgent(proc.Command); matched {
-			// `>=` here is killable, but only by input the OS cannot
-			// produce: two matching processes sharing a PID, where the
-			// agentID reported would differ (the PID would not). A test
-			// for it would have to fabricate that snapshot and then pin
-			// whichever type the traversal happens to reach first — an
-			// accident of stack order, not designed behavior. Issue #190.
-			//mutation:exempt[CONDITIONALS_BOUNDARY] unreachable — killable only by a fabricated snapshot with a duplicate PID
-			if !ok || proc.PID > pid {
-				pid, agentID, ok = proc.PID, t, true
-			}
-		}
-	}
-
-	return pid, agentID, ok
-}
-
 func newestMatchingDescendantPID(processes []processInfo, rootPID int, match func(string) bool) (int, bool) {
 	children := childProcessMap(processes)
 	stack := append([]processInfo(nil), children[rootPID]...)
@@ -364,7 +301,7 @@ func newestMatchingDescendantPID(processes []processInfo, rootPID int, match fun
 		stack = append(stack, children[proc.PID]...)
 
 		if match(proc.Command) {
-			// Unlike newestKnownAgentTypeDescendantPID above, this one is
+			// Workdir detection is
 			// equivalent outright rather than merely unreachable: the guard's
 			// only writes are `matched = proc.PID` and `ok = true`, so on an
 			// equal PID `>=` assigns the value already there. There is no

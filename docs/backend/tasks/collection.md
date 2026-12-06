@@ -55,14 +55,20 @@ A task is one coding-agent session:
 
 ## Collection
 
-A single host observer in `internal/taskevents` runs the full collection `5 s` after each host's
-previous observation finishes. REST dashboard reads, event subscribers, and Board pane detection
-share these snapshots; the dashboard's `10 s` HTTP refresh does not launch another host script.
-A first REST read awaits initial host results when none exist; configuration edits and explicit
-task mutations invalidate snapshots and wake the existing host loop. Observation runs while a stream or
-REST reader needs it, and throughout server operation when Agent Board is enabled. On-demand
-launch/resume validation remains separate from periodic observation. Live stream precedence is
-owned by [Task events](events.md#task-dashboard).
+A single host observer in `internal/taskevents` runs lightweight live collection `5 s` after each
+host's previous observation finishes. Event subscribers observe every configured host; without a
+browser, enabled Agent Board keeps only hosts referenced by its configured panes active. These
+cycles read no stopped-session transcripts and run no availability probes.
+
+REST dashboard reads request full collection, including stopped sessions and availability probes,
+through the same host loop. A full result is reused until the next live observation; a read waits
+for a requested full result without overlapping a script already in flight. Manual Refresh
+(`GET /api/tasks?refresh=1`) invalidates configured hosts and wakes those loops. Configuration edits
+and task mutations invalidate affected hosts; answered waits include their host, with legacy
+requests invalidating all hosts. Host synchronization also removes deleted hosts' remembered and
+persisted summaries. Observation stops when no REST reader, stream subscriber, or Board pane needs
+that host. On-demand launch/resume validation remains separate. Live stream precedence is owned by
+[Task events](events.md#task-dashboard).
 
 Each collection runs one fixed `sh -s` script per host
 ([Task collection security](../../security/tasks.md#task-collection)) reading only agent-written
@@ -73,7 +79,7 @@ files and own-user process tables:
 | `~/.claude/sessions/*.json` | Live Claude sessions: `pid`, `sessionId`, `cwd`, `status`, `waitingFor`, `statusUpdatedAt`, `updatedAt`, `startedAt`, `version` |
 | `~/.claude/projects/*/*.jsonl` changed in last `7 d` (newest `100`) | Stopped Claude sessions, first `"cwd"`, log mtime & size |
 | `ps -U <own uid> -o pid=,ppid=,command=` | Live process liveness, agent detection, parent chains |
-| `tmux list-panes -a -F '#{pane_pid} #{session_name}'` | Tmux session mapping |
+| `tmux list-panes -a` with pane PID, session name, window-active and pane-active fields | Tmux session mapping and selected-pane Board detection |
 | Working directory of candidate `claude`/`codex` PIDs | Fallback CWD when no state file supplies one |
 | `PANEMUX_PANE_ID` in candidate process env (`/proc/<pid>/environ` Linux, `ps -E` macOS) | Pane lookup for agents outside tmux ([below](lifecycle.md#the-pane-of-an-agent-outside-tmux)) |
 | `ps -U <own uid> -o pid=,etime=,command=` + open files (`/proc/<pid>/fd` or `lsof`) | Codex process age and open rollouts |

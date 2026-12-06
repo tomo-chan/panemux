@@ -65,7 +65,7 @@ Only `internal/agmsg` invokes agmsg scripts (`internal/board` depends on `Messag
 - **Package layout**: `internal/board` (ports, relay, cache, cursors, participation snapshots,
   own-send ledger), `internal/agmsg` (script adapter, paths, versions, parsing, availability, agent
   type mapping), `internal/host` & `internal/hostexec` (host identity, shared execution pool),
-  `internal/session` (terminal sessions, detection, SSH command transport), `internal/api`/`ws`/
+  `internal/session` (terminal sessions, workdir lookup, SSH command transport), `internal/api`/`ws`/
   `server` (authenticated surfaces), `internal/commandcenter`, `internal/boardmcp`.
 
 | Resource | Panemux host | SSH-reached host |
@@ -116,9 +116,10 @@ explicit-only and desktop agents are not guessed).
 - **No PTY writes**: the watcher never writes to a pane's PTY, never joins agents, never claims
   identities, and never sends onboarding instructions. `instructed` stays `false` for API
   compatibility. `board-bootstrap-state.json` is neither read, written, nor deleted.
-- **Shared detection**: each full host snapshot includes Board-rule matches located through the
+- **Shared detection**: each live or full host snapshot includes Board-rule matches located through the
   same process ancestry, tmux mapping, and validated pane environment used by task collection.
-  The newest matching PID names the pane's detected agent. The watcher reacts to coalesced snapshot
+  For tmux, only descendants of the active pane in the session's active window are eligible; the
+  newest matching PID names that pane's detected agent. The watcher reacts to coalesced snapshot
   notifications; it owns no periodic timer and never calls pane `DetectInteractiveAgent`.
 - **Availability checks**: address validation precedes detection. After two consecutive observations detect
   the same session, host availability is checked via the shared execution port and remembered for
@@ -230,11 +231,13 @@ attribution is not same-user authentication: any same-user process on `H` can im
 ### Polling, startup backfill, and connection handling
 
 - Hosts within a relay poll run concurrently, retaining per-host operation deadlines and the
-  shared command connection's session semaphore. One slow host does not delay another host's
-  delivery. Errors are joined in stable host order and changed cursors are persisted once per pass.
+  shared command connection's session semaphore. Each tick starts only hosts whose previous pass
+  finished, so a slow host never delays another host's next cycle. Errors are joined in stable host order and changed cursors are persisted once per pass.
 - Each poll reads a bounded newest window, selects rows after its opaque cursor, validates and
   records originals, forwards eligible rows, and advances the source cursor even after a forwarding
-  failure (atomic snapshot write only when cursors changed). Managed tool-update pauses leave the
+  failure (atomic snapshot write only when cursors changed). After one destination times out,
+  remaining rows for it in that source pass skip sending while still recording originals and
+  advancing the cursor; other destinations continue. Managed tool-update pauses leave the
   source batch retryable before cache/ledger/cursor mutations; lease admission checks eligibility
   first without consuming the own-send ledger so rejected rows never block valid rows.
 - On startup, a larger bounded backfill per host/team repopulates recent status and history (rows
@@ -267,6 +270,7 @@ attribution is not same-user authentication: any same-user process on `H` can im
   compatibility only for its read API, not write scripts; untested versions warn and continue.
 - **Command center**: single conversation per panemux instance (no per-workspace or concurrent
   sessions); each query spawns a fresh `claude -p` process.
-- **Detection cost**: Board shares the task observer's one full script per host and performs pane
-  matching in memory. Optional messaging availability probes still wait for two detections and
+- **Detection cost**: Board uses the task observer's lightweight live script only on hosts referenced by
+  configured panes and performs pane matching in memory. Connecting hosts are undetected without
+  detection warnings. Optional messaging availability probes still wait for two detections and
   stop after confirmation for that pane session; a slow probe does not block task publication.

@@ -19,7 +19,7 @@ func TestHostSnapshotDetectsBoardAgentsInTheSameCollection(t *testing.T) {
 		calls++
 		return fullOutput("::panemux-tasks v2", "::now 1000",
 			"::section ps", "10 1 sh", "11 10 gemini", "12 11 opencode", "20 1 cursor-agent",
-			"::section tmux", "10 work", "::section env", "20 plain",
+			"::section tmux", "10 work\t1:1", "::section env", "20 plain",
 			"::end"), nil
 	}})
 	t.Cleanup(svc.Close)
@@ -49,4 +49,18 @@ func TestHostObservationRevisionsFollowExplicitMutations(t *testing.T) {
 	require.NoError(t, svc.DismissWait("answered"))
 	assert.Equal(t, uint64(3), svc.ObservationRevision("dev"))
 	assert.Equal(t, uint64(1), svc.ObservationRevision(""))
+}
+
+func TestHostSnapshotLimitsTmuxBoardDetectionToSelectedPane(t *testing.T) {
+	svc := New(Options{RunLocal: func(context.Context, string) ([]byte, error) {
+		return fullOutput("::panemux-tasks v2", "::now 1000", "::section ps",
+			"10 1 sh", "11 10 claude", "20 1 sh", "99 20 codex",
+			"::section tmux", "10 work\t1:1", "20 work\t0:1", "::end"), nil
+	}})
+	t.Cleanup(svc.Close)
+	result, _ := svc.CollectHostSnapshot(context.Background(), "")
+	require.Equal(t, HostOK, result.Status)
+	require.Len(t, result.BoardAgents, 1)
+	assert.Equal(t, agent.Claude, result.BoardAgents[0].Agent)
+	assert.Equal(t, "work", result.BoardAgents[0].Location.TmuxSession)
 }

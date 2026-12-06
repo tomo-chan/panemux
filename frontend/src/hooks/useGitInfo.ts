@@ -69,7 +69,6 @@ export function useGitInfo(sessionId: string, enabled = true): UseGitInfoResult 
         cacheEntry.gitInfo = data
         cacheEntry.revision = ++revision
         cacheEntry.lastFetchedAt = Date.now()
-        setGitInfo(data)
         notifyGitInfoListeners(sessionId, data)
       } catch {
         // ignore errors silently — git info is best-effort

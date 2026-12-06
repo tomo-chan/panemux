@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,7 +16,7 @@ type Source interface {
 	// Hosts is the configured hosts besides the panemux host, read on every
 	// cycle.
 	Hosts() []string
-	// CollectHostLive observes one host's full snapshot within its timeout.
+	// CollectHostLive observes one host's running tasks within its timeout.
 	// The event model excludes stopped tasks from publication.
 	CollectHostLive(ctx context.Context, name string) (tasks.HostResult, []tasks.Task)
 }
@@ -25,6 +26,14 @@ type Source interface {
 type DeferredSource interface {
 	CollectHostLiveDeferred(context.Context, string) (tasks.HostResult, []tasks.Task, func())
 }
+
+// SnapshotSource supplies on-demand full dashboard observations on the same host loop.
+type SnapshotSource interface {
+	CollectHostSnapshotDeferred(context.Context, string) (tasks.HostResult, []tasks.Task, func())
+}
+
+// BoardSource limits lifetime observation to hosts referenced by Board panes.
+type BoardSource interface{ BoardHosts() []string }
 
 // VersionedSource marks host mutations without adding another observation loop.
 type VersionedSource interface{ ObservationRevision(string) uint64 }
@@ -54,12 +63,13 @@ type Publisher struct {
 	cancel context.CancelFunc
 
 	// mu guards everything below it.
-	model     *eventModel
-	subs      map[*eventSubscriber]struct{}
-	latest    map[string]tasks.Snapshot
-	updated   chan struct{}
-	wake      map[string]chan struct{}
-	revisions map[string]uint64
+	model         *eventModel
+	subs          map[*eventSubscriber]struct{}
+	latest        map[string]tasks.Snapshot
+	fullRequested map[string]bool
+	updated       chan struct{}
+	wake          map[string]chan struct{}
+	revisions     map[string]uint64
 	// stop is closed when observation stops.
 	stop chan struct{}
 	// looping is the hosts whose observation loop is running.
@@ -89,17 +99,18 @@ func New(src Source, opts Options) *Publisher {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Publisher{
-		src:       src,
-		opts:      opts,
-		ctx:       ctx,
-		cancel:    cancel,
-		model:     newEventModel(newEpoch()),
-		subs:      map[*eventSubscriber]struct{}{},
-		looping:   map[string]bool{},
-		latest:    map[string]tasks.Snapshot{},
-		updated:   make(chan struct{}),
-		wake:      map[string]chan struct{}{},
-		revisions: map[string]uint64{},
+		src:           src,
+		opts:          opts,
+		ctx:           ctx,
+		cancel:        cancel,
+		model:         newEventModel(newEpoch()),
+		subs:          map[*eventSubscriber]struct{}{},
+		looping:       map[string]bool{},
+		latest:        map[string]tasks.Snapshot{},
+		fullRequested: map[string]bool{},
+		updated:       make(chan struct{}),
+		wake:          map[string]chan struct{}{},
+		revisions:     map[string]uint64{},
 	}
 }
 
@@ -126,6 +137,7 @@ func (p *Publisher) Subscribe() (Frame, <-chan Frame, func()) {
 		p.startLocked()
 	}
 	p.subs[sub] = struct{}{}
+	p.syncHostsLocked()
 	var once sync.Once
 	return p.model.snapshot(), sub.frames, func() { once.Do(func() { p.unsubscribe(sub) }) }
 }
@@ -181,6 +193,7 @@ func (p *Publisher) Close() {
 func (p *Publisher) startLocked() {
 	p.observing = true
 	p.latest = map[string]tasks.Snapshot{}
+	p.fullRequested = map[string]bool{}
 	p.stop = make(chan struct{})
 	p.publishLocked(p.model.markPending())
 	p.syncHostsLocked()
@@ -198,6 +211,7 @@ func (p *Publisher) syncHostsLocked() {
 	for name := range p.latest {
 		if _, known := p.model.hosts[name]; !known {
 			delete(p.latest, name)
+			delete(p.fullRequested, name)
 		}
 	}
 	close(p.updated)
@@ -208,6 +222,9 @@ func (p *Publisher) syncHostsLocked() {
 		return
 	}
 	for _, name := range names {
+		if !p.hostNeededLocked(name) {
+			continue
+		}
 		if p.wake[name] == nil {
 			p.wake[name] = make(chan struct{}, 1)
 		}
@@ -254,12 +271,13 @@ func (p *Publisher) observeHost(name string) {
 		p.mu.Lock()
 		p.syncRevisionLocked(name)
 		revision, wake := p.revisions[name], p.wake[name]
+		full := p.fullRequested[name]
 		select {
 		case <-wake:
 		default:
 		}
 		p.mu.Unlock()
-		result, observed, accept := p.collectHost(name)
+		result, observed, accept := p.collectHost(name, full)
 		p.mu.Lock()
 		if !p.continueLocked(name) {
 			p.mu.Unlock()
@@ -270,7 +288,13 @@ func (p *Publisher) observeHost(name string) {
 			if accept != nil {
 				accept()
 			}
-			p.latest[name] = tasks.Snapshot{Hosts: []tasks.HostResult{result}, Tasks: observed}
+			_, separateFull := p.src.(SnapshotSource)
+			if full || !separateFull {
+				p.latest[name] = tasks.Snapshot{Hosts: []tasks.HostResult{result}, Tasks: observed}
+				delete(p.fullRequested, name)
+			} else if p.readers == 0 {
+				delete(p.latest, name)
+			}
 			close(p.updated)
 			p.updated = make(chan struct{})
 			p.publishLocked(p.model.applyHost(name, result, observed))
@@ -306,7 +330,10 @@ func (p *Publisher) syncRevisionLocked(name string) {
 	}
 }
 
-func (p *Publisher) collectHost(name string) (tasks.HostResult, []tasks.Task, func()) {
+func (p *Publisher) collectHost(name string, full bool) (tasks.HostResult, []tasks.Task, func()) {
+	if src, ok := p.src.(SnapshotSource); ok && full {
+		return src.CollectHostSnapshotDeferred(p.ctx, name)
+	}
 	if src, ok := p.src.(DeferredSource); ok {
 		return src.CollectHostLiveDeferred(p.ctx, name)
 	}
@@ -318,10 +345,11 @@ func (p *Publisher) collectHost(name string) (tasks.HostResult, []tasks.Task, fu
 // when it does not.
 func (p *Publisher) continueLocked(name string) bool {
 	_, known := p.model.hosts[name]
-	if p.observing && known {
+	if p.observing && known && p.hostNeededLocked(name) {
 		return true
 	}
 	delete(p.looping, name)
+	delete(p.fullRequested, name)
 	delete(p.wake, name)
 	delete(p.revisions, name)
 	return false
@@ -355,8 +383,8 @@ func (p *Publisher) stopIfUnusedLocked() {
 	}
 }
 
-// Collect reads the same full host snapshots as the event subscribers.
-// Only the first observation is awaited; it never starts a second collector.
+// Collect requests full snapshots through each existing host loop. Cached full
+// results are reused until a live cycle or revision invalidates them.
 func (p *Publisher) Collect(ctx context.Context) tasks.Snapshot {
 	p.mu.Lock()
 	p.readers++
@@ -371,6 +399,7 @@ func (p *Publisher) Collect(ctx context.Context) tasks.Snapshot {
 		p.mu.Unlock()
 	}()
 	for {
+		p.requestFullLocked()
 		ready := len(p.latest) == len(p.model.hosts)
 		if ready || p.closed || ctx.Err() != nil {
 			snapshot := tasks.Snapshot{Tasks: []tasks.Task{}}
@@ -393,5 +422,31 @@ func (p *Publisher) Collect(ctx context.Context) tasks.Snapshot {
 		case <-ctx.Done():
 		}
 		p.mu.Lock()
+	}
+}
+
+func (p *Publisher) hostNeededLocked(name string) bool {
+	if p.readers > 0 || len(p.subs) > 0 {
+		return true
+	}
+	if source, ok := p.src.(BoardSource); ok {
+		return p.keepAlive && slices.Contains(source.BoardHosts(), name)
+	}
+	return p.keepAlive
+}
+
+func (p *Publisher) requestFullLocked() {
+	if _, ok := p.src.(SnapshotSource); !ok {
+		return
+	}
+	for name := range p.model.hosts {
+		if _, ready := p.latest[name]; ready || p.fullRequested[name] {
+			continue
+		}
+		p.fullRequested[name] = true
+		select {
+		case p.wake[name] <- struct{}{}:
+		default:
+		}
 	}
 }

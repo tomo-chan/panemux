@@ -274,7 +274,7 @@ describe('codex permission waits in a pane', () => {
     await waitFor(() => expect(approval('main')).toBe(''))
     expect(fetchMock).toHaveBeenCalledWith('/api/tasks/input-given', expect.objectContaining({
       method: 'POST',
-      body: JSON.stringify({ wait_signature: 'w1-a' }),
+      body: JSON.stringify({ wait_signature: 'w1-a', host: '' }),
     }))
   })
 

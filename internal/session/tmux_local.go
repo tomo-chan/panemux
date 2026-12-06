@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"panemux/internal/agent"
 	"strconv"
 	"strings"
 	"sync"
@@ -177,45 +176,6 @@ func (s *TmuxLocalSession) GetCWD() (string, error) {
 // Task subagent. Returns an empty slice if no such process exists.
 func (s *TmuxLocalSession) GetActiveWorkdirs() ([]string, error) {
 	return tmuxLocalActiveWorkdirs(s.tmuxSession)
-}
-
-// DetectInteractiveAgent reports the agent ID of any live agent
-// process currently running under this tmux pane — see AgentTypeDetector.
-func (s *TmuxLocalSession) DetectInteractiveAgent() (agent.ID, bool, error) {
-	return tmuxLocalDetectInteractiveAgent(s.tmuxSession)
-}
-
-func tmuxLocalDetectInteractiveAgent(tmuxSession string) (agent.ID, bool, error) {
-	target, err := validateTmuxSessionName(tmuxSession)
-	if err != nil {
-		return "", false, err
-	}
-	out, err := tmuxLocalOutputFn(
-		"display-message",
-		"-p",
-		"-t",
-		target,
-		"#{pane_pid}",
-	)
-	if err != nil {
-		return "", false, fmt.Errorf("tmux pane pid: %w", err)
-	}
-
-	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil {
-		return "", false, fmt.Errorf("parse tmux pane pid: %w", err)
-	}
-	if pid == 0 {
-		return "", false, errors.New("tmux pane pid missing")
-	}
-
-	processes, err := listProcessesFn()
-	if err != nil {
-		return "", false, err
-	}
-
-	_, agentID, ok := newestKnownAgentTypeDescendantPID(processes, pid)
-	return agentID, ok, nil
 }
 
 func tmuxLocalActiveWorkdirs(tmuxSession string) ([]string, error) {

@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { __resetGitInfoCacheForTests, useGitInfo, useGitInfoSnapshotMap } from './useGitInfo'
+import { __resetGitInfoCacheForTests, acceptOverviewGitInfo, getGitInfoRevision, useGitInfo, useGitInfoSnapshotMap } from './useGitInfo'
 import { useSessionsOverview } from './useSessionsOverview'
 
 beforeEach(() => {
@@ -68,7 +68,6 @@ it('keeps the individual endpoint for explicit refresh and shares its result', a
   await act(async () => { await first.result.current.refreshIfStale() })
   expect(window.fetch).toHaveBeenCalledTimes(1)
 })
-//efficacy:exempt preserves existing manual-refresh failure and session-switch behavior
 it('retains previous metadata on a failed explicit refresh and switches session subscriptions', async () => {
   window.fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ is_git: true, branch: 'saved' }) })
     .mockRejectedValueOnce(new Error('offline'))
@@ -76,8 +75,16 @@ it('retains previous metadata on a failed explicit refresh and switches session 
   await act(async () => { await hook.result.current.refreshNow() })
   await act(async () => { await hook.result.current.refreshNow() })
   expect(hook.result.current.gitInfo.branch).toBe('saved')
+  const refreshA = hook.result.current.refreshNow
   hook.rerender({ id: 'b' })
   expect(hook.result.current.gitInfo.is_git).toBe(false)
+  act(() => { acceptOverviewGitInfo('a', { is_git: true, branch: 'old-a' }, getGitInfoRevision()) })
+  expect(hook.result.current.gitInfo.is_git).toBe(false)
+  act(() => { acceptOverviewGitInfo('b', { is_git: true, branch: 'new-b' }, getGitInfoRevision()) })
+  expect(hook.result.current.gitInfo.branch).toBe('new-b')
+  vi.mocked(window.fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ is_git: true, branch: 'late-a' }) } as Response)
+  await act(async () => { await refreshA() })
+  expect(hook.result.current.gitInfo.branch).toBe('new-b')
 })
 
 it('does not let an older overview overwrite a completed manual refresh', async () => {
@@ -92,4 +99,19 @@ it('does not let an older overview overwrite a completed manual refresh', async 
   await act(async () => { finishOverview(overview()) })
   expect(pane.result.current.gitInfo.branch).toBe('manual')
   expect(window.fetch).toHaveBeenCalledTimes(2)
+})
+
+it('retries a missing selected Git result once shortly after a cold overview', async () => {
+ window.fetch = vi.fn().mockResolvedValueOnce({ok:true,json:async()=>[
+  {id:'a',type:'local',title:'A',state:'connected'},
+ ]}).mockResolvedValue(overview())
+ const pane=renderHook(()=>useGitInfo('a'))
+ renderHook(()=>useSessionsOverview())
+ await act(async()=>{})
+ expect(pane.result.current.gitInfo.is_git).toBe(false)
+ await act(async()=>{vi.advanceTimersByTime(500)})
+ expect(window.fetch).toHaveBeenCalledTimes(2)
+ expect(pane.result.current.gitInfo.branch).toBe('topic')
+ await act(async()=>{vi.advanceTimersByTime(500)})
+ expect(window.fetch).toHaveBeenCalledTimes(2)
 })

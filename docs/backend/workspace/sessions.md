@@ -205,11 +205,11 @@ Frontend persistence rules live in
 - The server caches each session's `git-info` response for `30 s` with stale-while-revalidate and
   singleflight coalescing (cleared on session delete or recreate; expired entries return stale
   immediately while refreshing once in the background, and transient SSH/timeout errors are not
-  cached). Auxiliary SSH exec commands (`GetCWD`, workdir inspection, Git inspection, agent
-  detection, shell/directory lookup) enforce a `5 s` timeout including session open. Explicit
+  cached). Auxiliary SSH exec commands (`GetCWD`, workdir inspection, Git inspection, shell/directory lookup) enforce a `5 s` timeout including session open. Explicit
   refresh triggers (pane click/focus, tab restore, VS Code open) skip frontend requests only when an
   answer is `< 10 s` old.
 - Workspace summaries use the same overview and cached Git metadata without mounting hidden
-  terminals. A cold Git cache is filled asynchronously and appears on a later overview response.
+  terminals. A cold Git cache is filled asynchronously; the client retries a selected session
+  missing its initial Git result once after `500 ms`, then keeps the normal overview cadence.
 - Unchanged Codex/Claude logs reuse the last parsed worktree result by file fingerprint (checking
   remote file metadata first before transferring full `jsonl`).

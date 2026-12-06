@@ -109,7 +109,8 @@ and duplicates coalesce. Unselected rows and legacy requests omit this field. Ca
 immediately, including stale values; cold misses omit `git_info` while starting a background load.
 Refreshes share the individual endpoint's SWR singleflight and session invalidation guard, so
 neither cold nor stale SSH metadata delays the overview. The individual endpoint remains available
-for explicit refresh and existing clients.
+for explicit refresh and existing clients. The UI retries a cold selected overview once after
+`500 ms`, preserving nonblocking server reads.
 
 ### `POST /api/sessions`
 

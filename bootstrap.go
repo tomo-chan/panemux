@@ -168,6 +168,9 @@ func (b *bootstrapWatcher) detectedAgent(paneID, host string) (agent.ID, bool, e
 	if !known || b.paneLocation == nil {
 		return "", false, nil
 	}
+	if result.Status == tasks.HostConnecting {
+		return "", false, nil
+	}
 	if result.Status != tasks.HostOK {
 		return "", false, errors.New("host observation unavailable")
 	}
@@ -259,11 +262,7 @@ func (b *bootstrapWatcher) checkPaneWithParticipant(
 
 	agentID, detected, err := b.detectedAgent(paneID, host)
 	if err != nil {
-		// Warned once per failing streak, not once per tick: detection runs
-		// a command inside the pane, so it keeps failing for as long as the
-		// tmux server is gone or the SSH connection is down, and dropping
-		// the pane from pending suppresses nothing — the next tick finds the
-		// same live session and checks it again. See #218.
+		// Warn once per unavailable-host streak; connecting is an ordinary undetected state.
 		b.warnOnce(paneID, warnKindDetect, fmt.Sprintf(
 			"agent board bootstrap: detecting agent type for pane %q: %v", paneID, err,
 		))

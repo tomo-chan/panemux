@@ -62,14 +62,16 @@ func newTestBootstrapWatcher(cfg testBootstrapWatcherConfig) *bootstrapWatcher {
 }
 
 // Detection is injected only in legacy decision tests; production consumes the
-// host observer and never invokes a pane's AgentTypeDetector.
+// host observer and never invokes a pane's legacy fixture detector.
 func newFixtureBootstrapWatcher(cfg bootstrapWatcherConfig) *bootstrapWatcher {
 	cfg.Detect = func(paneID, _ string) (agent.ID, bool, error) {
 		sess, ok := cfg.Manager.Get(paneID)
 		if !ok {
 			return "", false, nil
 		}
-		detector, ok := sess.(session.AgentTypeDetector)
+		detector, ok := sess.(interface {
+			DetectInteractiveAgent() (agent.ID, bool, error)
+		})
 		if !ok {
 			return "", false, nil
 		}

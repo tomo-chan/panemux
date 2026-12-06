@@ -14,7 +14,7 @@ visual presentation lives in [Task Dashboard and Attention UI](../../ui/tasks.md
 
 ## Observation model
 
-- **Observed state only**: derives live events from the shared full
+- **Observed state only**: derives live events from lightweight live
   [task collection](collection.md#collection), excluding stopped tasks from wire frames. Terminal output is never scanned for prompts; Codex command-approval waits require the
   [Codex permission hook](collection.md#codex-permission-requests).
 - **Agents only**: non-agent programs are never covered; Devin is not yet supported
@@ -67,19 +67,20 @@ agent files publish as `unknown` or `run` without a wait ID.
  observation:  stopped ──▶ running ──none left──▶ stopped (model kept)
 ```
 
-- **Shared demand**: the publisher owns one observation loop per host for event subscribers,
-  REST snapshot readers, and enabled Agent Board. The first consumer starts immediate observation
-  across all hosts (unanswered hosts appear `pending` in stream snapshots). REST reads reuse full
-  results, including stopped tasks, while the stream derives only live task changes. Board keeps
-  observation running without browser subscribers.
+- **Shared demand**: one host loop serves event subscribers, REST snapshot readers, and enabled
+  Agent Board. Stream subscribers observe all configured hosts (unanswered hosts appear `pending`).
+  Board alone observes only hosts referenced by configured panes. Periodic cycles run lightweight
+  live scripts; REST requests full collection through the same loop and reuses a full result until
+  the next live observation. Full results exclude stopped tasks from event frames.
 - **Per-host cycle**: each host runs `5 s` after its previous observation finishes (no overlap; slow
   hosts lengthen only their own cycle up to the `15 s` collection timeout). Configured hosts are
   reread each cycle so `ssh_connections` additions/removals take effect.
 - **Explicit mutations**: launch/resume, reconnect, host configuration edits, and answered waits
-  invalidate affected snapshots. REST synchronizes host membership and revisions before returning,
+  invalidate affected snapshots. Manual Refresh invalidates all configured hosts; an answered wait
+  with a host invalidates only that host (legacy requests without a host invalidate all). REST synchronizes host membership and revisions before returning,
   waking the existing host loop rather than starting a parallel collector. An in-flight result
   from an older revision is discarded before publication or Board side effects.
-- **Stop preserves model**: when the last consumer leaves and Board is disabled, observation stops while retaining
+- **Stop preserves model**: when the last consumer leaves and no Board pane references the host, observation stops while retaining
   last-observed tasks, `epoch`, `seq`, and unsigned `wait_id`s (so reloads do not re-mint unsigned
   wait IDs). Restarting marks hosts `pending` until they answer and publishes diffs against the
   retained model.

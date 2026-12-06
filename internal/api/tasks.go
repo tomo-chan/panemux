@@ -291,13 +291,47 @@ func (s taskEventSource) CollectHostLive(ctx context.Context, name string) (task
 func (s taskEventSource) CollectHostLiveDeferred(
 	ctx context.Context, name string,
 ) (tasks.HostResult, []tasks.Task, func()) {
+	return s.observe(ctx, name, s.h.tasks.CollectHostLive)
+}
+
+func (s taskEventSource) CollectHostSnapshotDeferred(
+	ctx context.Context, name string,
+) (tasks.HostResult, []tasks.Task, func()) {
+	return s.observe(ctx, name, s.h.tasks.CollectHostSnapshot)
+}
+
+func (s taskEventSource) observe(
+	ctx context.Context, name string, collect func(context.Context, string) (tasks.HostResult, []tasks.Task),
+) (tasks.HostResult, []tasks.Task, func()) {
 	generation := s.h.beginBoardTaskCollection()
-	result, list := s.h.tasks.CollectHostSnapshot(ctx, name)
+	result, list := collect(ctx, name)
 	return result, list, func() {
 		if s.h.recordBoardTasks(generation, result, list) && s.h.hostObserved != nil {
 			s.h.hostObserved(result)
 		}
 	}
+}
+
+func (s taskEventSource) BoardHosts() []string {
+	s.h.cfgMu.RLock()
+	defer s.h.cfgMu.RUnlock()
+	hosts := map[string]bool{}
+	for _, pane := range s.h.cfg.AllPanes() {
+		name := ""
+		if pane.Type == config.PaneTypeSSH || pane.Type == config.PaneTypeSSHTmux {
+			name = pane.Connection
+			if _, exists := s.h.cfg.SSHConnections[name]; !exists {
+				continue
+			}
+		}
+		hosts[name] = true
+	}
+	names := make([]string, 0, len(hosts))
+	for name := range hosts {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // SetTaskObservation connects REST and Board to the event publisher's single
@@ -337,6 +371,9 @@ func (h *Handler) Close() {
 func (h *Handler) GetTasks(w http.ResponseWriter, r *http.Request) {
 	if refuseCrossSite(w, r) {
 		return
+	}
+	if r.URL.Query().Get("refresh") == "1" {
+		h.tasks.RefreshObservations()
 	}
 	snapshot := h.collectTaskSnapshot(r.Context())
 	h.pendingTaskLabels.Apply(snapshot, h.addTaskLabels)

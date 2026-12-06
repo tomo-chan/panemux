@@ -58,10 +58,12 @@ duplication is removed *before* adding the agent:
    - Add `CommandConn` per-connection concurrency limiting (`commandMaxSessions = 6`, below OpenSSH's
      default 10) and proactive keepalive (15 s interval / 5 s timeout) to drop dead links early.
 2. **Phase 2 (single host observer & frontend poll consolidation)**:
-   - The existing `taskevents.Publisher` owns the single full observation per host. REST reads its
-     snapshots; Board consumes process matches from the same collection rather than pane SSH
-     detection. Keep optional presence checks outside publication and join workers on shutdown.
-   - Run `board.Relay.Poll` hosts concurrently under existing operation deadlines and command slots.
+   - The existing `taskevents.Publisher` owns one loop per host: lightweight live collection for
+     events and Board, and full collection on REST demand. Board without browser subscribers
+     observes only configured pane hosts and consumes process matches from that collection rather
+     than pane SSH detection. Keep optional presence checks outside publication and join workers on shutdown.
+   - Run relay hosts independently across ticks under existing operation deadlines and command
+     slots; skip remaining sends to a timed-out destination within the source pass.
    - Extend `GET /api/sessions` with repeated optional `git_info` selections and optional row metadata.
      Preserve JSON, Zod, generated contract fixtures, and the individual manual-refresh endpoint.
      Cold and stale overview lookups never wait for SSH; use Phase 1 SWR singleflight.

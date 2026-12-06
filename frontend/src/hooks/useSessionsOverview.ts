@@ -22,6 +22,7 @@ export function useSessionsOverview(enabled = true): Record<string, SessionInfo>
         if (session.git_info) acceptOverviewGitInfo(session.id, session.git_info, revision)
       }
       setSessionsById(Object.fromEntries(sessions.map((session) => [session.id, session])))
+      return selection.split('\u0000').some((id) => id && !sessions.some((session) => session.id === id && session.git_info))
     } catch {
       // Session polling is best-effort for the dashboard.
     }
@@ -33,15 +34,19 @@ export function useSessionsOverview(enabled = true): Record<string, SessionInfo>
 
     const controller = new AbortController()
     let inFlight = false
-    const poll = async () => {
+    let retry: ReturnType<typeof setTimeout> | undefined
+    const poll = async (retryMissing = false) => {
       if (inFlight) return
       inFlight = true
-      try { await fetchSessions(controller.signal) } finally { inFlight = false }
+      try {
+        const missing = await fetchSessions(controller.signal)
+        if (retryMissing && missing && !controller.signal.aborted) retry = setTimeout(() => { void poll() }, 500)
+      } finally { inFlight = false }
     }
     // Coalesce pane registrations from the same React commit into one request.
-    void Promise.resolve().then(() => { if (!controller.signal.aborted) void poll() })
+    void Promise.resolve().then(() => { if (!controller.signal.aborted) void poll(true) })
     const interval = setInterval(() => { void poll() }, SESSIONS_POLL_INTERVAL_MS)
-    return () => { controller.abort(); clearInterval(interval) }
+    return () => { controller.abort(); clearInterval(interval); clearTimeout(retry) }
   }, [enabled, fetchSessions, isVisible])
 
   return sessionsById
