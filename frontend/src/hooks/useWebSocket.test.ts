@@ -276,15 +276,20 @@ describe('useWebSocket', () => {
 
   it('restores the retry budget after a stable connection', () => {
     const { result } = renderHook(() => useWebSocket('ws://localhost/ws/s1', {
-      onMessage: vi.fn(), reconnectDelay: 10, maxReconnectAttempts: 2,
+      onMessage: vi.fn(), reconnectDelay: 10, maxReconnectAttempts: 3,
     }))
     act(() => MockWebSocket.instances[0].simulateClose())
     act(() => vi.advanceTimersByTime(10))
     act(() => MockWebSocket.instances[1].simulateOpen())
-    act(() => vi.advanceTimersByTime(30000))
     act(() => MockWebSocket.instances[1].simulateClose())
     act(() => vi.advanceTimersByTime(10))
-    expect(MockWebSocket.instances).toHaveLength(3)
+    expect(MockWebSocket.instances).toHaveLength(2)
+    act(() => vi.advanceTimersByTime(10))
+    act(() => MockWebSocket.instances[2].simulateOpen())
+    act(() => vi.advanceTimersByTime(30000))
+    act(() => MockWebSocket.instances[2].simulateClose())
+    act(() => vi.advanceTimersByTime(10))
+    expect(MockWebSocket.instances).toHaveLength(4)
     expect(result.current.exhausted).toBe(false)
   })
 

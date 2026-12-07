@@ -63,7 +63,7 @@ describe('TaskTerminal', () => {
   const originalResizeObserver = globalThis.ResizeObserver
 
   beforeEach(() => {
-    Object.assign(terminalState, { connected: false, synchronizing: false, sessionState: 'running', reconnectFailed: false })
+    Object.assign(terminalState, { connected: false, sessionState: 'running', reconnectFailed: false })
     ResizeObserverStub.instances = []
     globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver
     useTerminalMock.mockClear()
@@ -92,6 +92,7 @@ describe('TaskTerminal', () => {
     terminalState.connected = true
     terminalState.synchronizing = true
     const { getByRole, getByTestId } = render(<TaskTerminal sessionId="attach" onStatus={vi.fn()} />)
+    terminalState.synchronizing = false
     expect(getByRole('status')).toHaveTextContent('Synchronizing terminal…')
     expect(getByTestId('task-terminal-surface')).toHaveAttribute('inert')
   })
