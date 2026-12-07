@@ -60,9 +60,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ pane }) => {
     [],
   )
 
-  const { handleResize, connected, dims, sessionState, reconnectFailed, restartSession } = useTerminal({
+  const { handleResize, connected, dims, sessionState, reconnectFailed, restartSession, synchronizing } = useTerminal({
     sessionId: pane.id,
     container: containerEl,
+    deliveryEnabled: gitInfoEnabled,
     repoURL: gitInfo.repo_url,
     onInteraction: refreshIfStale,
     onLinkActivate: openLink,
@@ -184,6 +185,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ pane }) => {
       <PaneHeader
         pane={pane}
         connected={connected}
+        synchronizing={synchronizing}
         displayConfig={displayConfig}
         isMaximized={ctx?.maximizedPaneId === pane.id}
         isDragging={isDragSource}

@@ -354,7 +354,7 @@ func TestWSIntegration_TerminalRoute_ReplaysBufferedOutputOnReconnect(t *testing
 	require.NotNil(t, conn)
 
 	assert.Equal(t, map[string]any{"type": "status", "state": "connected"}, readControl(t, conn))
-	assert.Equal(t, map[string]any{"type": "replay", "state": "start"}, readControl(t, conn))
+	assert.Equal(t, map[string]any{"type": "replay", "state": "start", "reset": true}, readControl(t, conn))
 
 	msgType, data := readFrame(t, conn)
 	assert.Equal(t, websocket.BinaryMessage, msgType)

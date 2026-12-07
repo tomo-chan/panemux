@@ -22,6 +22,12 @@ const defaultProps = {
 }
 
 describe('PaneHeader VSCode button', () => {
+  it('shows replay input suppression separately from reconnecting', () => {
+    render(<PaneHeader {...defaultProps} synchronizing />)
+    expect(screen.getByRole('status')).toHaveTextContent('Synchronizing terminal…')
+    expect(screen.queryByText('reconnecting…')).toBeNull()
+  })
+
   it('renders the VSCode button when connected', () => {
     render(<PaneHeader {...defaultProps} />)
     expect(screen.getByTitle('Open in VSCode')).toBeDefined()

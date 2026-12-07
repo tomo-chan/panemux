@@ -17,6 +17,7 @@ import {
 interface PaneHeaderProps {
   pane: PaneConfig
   connected: boolean
+  synchronizing?: boolean
   displayConfig: DisplayConfig
   isMaximized: boolean
   isDragging?: boolean
@@ -249,6 +250,7 @@ const WorktreeMenu: React.FC<WorktreeMenuProps> = ({ worktrees }) => {
 export const PaneHeader: React.FC<PaneHeaderProps> = ({
   pane,
   connected,
+  synchronizing = false,
   displayConfig,
   isMaximized,
   isDragging = false,
@@ -330,6 +332,7 @@ export const PaneHeader: React.FC<PaneHeaderProps> = ({
           )}
         </span>
       )}
+      {connected && synchronizing && <span role="status" style={{ color: '#dcdcaa' }}>Synchronizing terminal…</span>}
       {!connected && <span style={{ color: '#555' }}>reconnecting…</span>}
       <div style={{ marginLeft: 'auto', display: 'flex', gap: '4px' }}>
         <HeaderIconButton title="Pane settings" onClick={onSettings}>

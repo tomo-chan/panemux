@@ -1,4 +1,4 @@
-import { subscribePageVisibility } from './usePageVisibility'
+import { subscribePageVisibility, usePageVisibility } from './usePageVisibility'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -65,6 +65,7 @@ interface UseTerminalOptions {
   // session (the default). That route knows only panes, so a board attach
   // (issue #284) turns it off and reports reconnectFailed for its caller to
   // open the attach again.
+  deliveryEnabled?: boolean
   recoverOnDisconnect?: boolean
   // Reconnect tuning, forwarded to useWebSocket. Only overridden in tests;
   // production callers rely on useWebSocket's defaults.
@@ -81,6 +82,10 @@ interface TerminalEntry {
   repaintTimers: Set<ReturnType<typeof setTimeout>>
   resizeTimers: Set<ReturnType<typeof setTimeout>>
   send: ((data: string | ArrayBuffer | Uint8Array) => void) | null
+  pendingWriteBytes: number
+  onWriteDrained: (() => void) | null
+  transportReady: boolean
+  onReplayDrained: (() => void) | null
   replayActive: boolean
   replayWriteDepth: number
   awaitingReplayEnd: boolean
@@ -106,11 +111,21 @@ export function useTerminal({
   onLinkActivate,
   onBrowserOpenRequest,
   onPreviewPath,
+  deliveryEnabled = true,
   recoverOnDisconnect = true,
   reconnectDelay,
   maxReconnectDelay,
   maxReconnectAttempts,
 }: UseTerminalOptions) {
+  const pageVisible = usePageVisibility()
+  const deliveryActive = pageVisible && deliveryEnabled
+  const deliveryActiveRef = useRef(deliveryActive)
+  deliveryActiveRef.current = deliveryActive
+  const overloadedRef = useRef(false)
+  const pausedRef = useRef(false)
+  const awaitingResumeAckRef = useRef(false)
+  const socketOpenRef = useRef(false)
+  const [synchronizing, setSynchronizing] = useState(false)
   const termRef = useRef<Terminal | null>(null)
   const fitAddonRef = useRef<FitAddon | null>(null)
   const initializedRef = useRef(false)
@@ -132,8 +147,18 @@ export function useTerminal({
     if (!term || !entry) return
 
     if (isBinary) {
+      if (!deliveryActiveRef.current || awaitingResumeAckRef.current || overloadedRef.current) return
       const bytes = new Uint8Array(data as ArrayBuffer)
       writeTerminalBytes(entry, bytes)
+      if (!entry.replayActive && entry.pendingWriteBytes > 256 * 1024) {
+        overloadedRef.current = true
+        pausedRef.current = true
+        entry.transportReady = false
+        entry.awaitingReplayEnd = true
+        setTerminalInputSuppressed(entry, true)
+        setSynchronizing(true)
+        sendRef.current?.(JSON.stringify({ type: 'pause' }))
+      }
     } else {
       try {
         const msg = JSON.parse(data as string)
@@ -151,11 +176,17 @@ export function useTerminal({
             setSessionState('running')
             setReconnectFailed(false)
           }
+        } else if (msg.type === 'resume') {
+          awaitingResumeAckRef.current = false
         } else if (msg.type === 'replay') {
+          if (!deliveryActiveRef.current || awaitingResumeAckRef.current) return
           if (msg.state === 'start') {
+            setSynchronizing(true)
             entry.replayActive = true
             entry.awaitingReplayEnd = true
             setTerminalInputSuppressed(entry, true)
+            // Queue the reset after old writes, cancelling even a partial OSC/CSI.
+            if (msg.reset) writeTerminalBytes(entry, new TextEncoder().encode('\x18\x1b\\\x1bc'))
           } else {
             entry.replayActive = false
             entry.awaitingReplayEnd = false
@@ -191,13 +222,52 @@ export function useTerminal({
       setSessionState('running')
       setReconnectFailed(false)
       reconnectingAfterDisconnectRef.current = false
+      overloadedRef.current = false
+      socketOpenRef.current = true
       const entry = entryRef.current
-      if (entry) resetReplayState(entry)
+      if (entry) {
+        entry.transportReady = deliveryActiveRef.current
+        resetReplayState(entry)
+      }
+      pausedRef.current = !deliveryActiveRef.current
+      awaitingResumeAckRef.current = false
+      if (pausedRef.current) sendRef.current?.(JSON.stringify({ type: 'pause' }))
+    },
+    onClose: () => {
+      socketOpenRef.current = false
+      pendingMessagesRef.current.length = 0
+      const entry = entryRef.current
+      if (entry) {
+        entry.transportReady = false
+        setTerminalInputSuppressed(entry, true)
+      }
     },
     reconnectDelay,
     maxReconnectDelay,
     maxReconnectAttempts,
   })
+
+  useLayoutEffect(() => {
+    const entry = entryRef.current
+    if (entry) {
+      entry.transportReady = connected && deliveryActive && !overloadedRef.current
+      maybeRestoreTerminalInput(entry)
+    }
+    if (!connected) return
+    if (!deliveryActive && !pausedRef.current) {
+      pausedRef.current = true
+      send(JSON.stringify({ type: 'pause' }))
+    } else if (deliveryActive && pausedRef.current && !overloadedRef.current) {
+      pausedRef.current = false
+      awaitingResumeAckRef.current = true
+      setSynchronizing(true)
+      if (entry) {
+        entry.awaitingReplayEnd = true
+        setTerminalInputSuppressed(entry, true)
+      }
+      send(JSON.stringify({ type: 'resume' }))
+    }
+  }, [connected, deliveryActive, send])
 
   const recoverDisconnectedSession = useCallback(async () => {
     if (!recoverOnDisconnect) {
@@ -296,6 +366,18 @@ export function useTerminal({
       entry.disposeTimer = null
     }
 
+    entry.transportReady = socketOpenRef.current && deliveryActiveRef.current
+    entry.onReplayDrained = () => setSynchronizing(false)
+    entry.onWriteDrained = () => {
+      if (!overloadedRef.current || entry.pendingWriteBytes > 0) return
+      overloadedRef.current = false
+      if (!deliveryActiveRef.current || !socketOpenRef.current) return
+      pausedRef.current = false
+      entry.transportReady = true
+      awaitingResumeAckRef.current = true
+      sendRef.current?.(JSON.stringify({ type: 'resume' }))
+    }
+    maybeRestoreTerminalInput(entry)
     entry.attachedContainer = container
     entry.send = sendRef.current
     entry.onLinkActivate = onLinkActivateRef.current
@@ -317,6 +399,9 @@ export function useTerminal({
 
       clearScheduledRepaints(currentEntry)
       clearScheduledResizes(currentEntry)
+      currentEntry.onWriteDrained = null
+      currentEntry.onReplayDrained = null
+      currentEntry.transportReady = false
       currentEntry.attachedContainer = null
       currentEntry.send = null
       currentEntry.onLinkActivate = null
@@ -392,7 +477,7 @@ export function useTerminal({
     }
   }, [send, connected])
 
-  return { handleResize, connected, dims, sessionState, reconnectFailed, restartSession }
+  return { handleResize, connected, dims, sessionState, reconnectFailed, restartSession, synchronizing }
 }
 
 function flushPendingMessages(
@@ -489,6 +574,10 @@ function getOrCreateTerminalEntry(sessionId: string): TerminalEntry {
     repaintTimers: new Set(),
     resizeTimers: new Set(),
     send: null,
+    pendingWriteBytes: 0,
+    onWriteDrained: null,
+    transportReady: false,
+    onReplayDrained: null,
     replayActive: false,
     replayWriteDepth: 0,
     awaitingReplayEnd: false,
@@ -542,10 +631,12 @@ function getOrCreateTerminalEntry(sessionId: string): TerminalEntry {
 
   // Use the entry send ref so the same terminal instance can survive pane remounts.
   term.onData((data) => {
+    if (entry.term.options.disableStdin) return
     entry.send?.(new TextEncoder().encode(data))
   })
 
   term.onBinary((data) => {
+    if (entry.term.options.disableStdin) return
     const bytes = new Uint8Array(data.length)
     for (let i = 0; i < data.length; i++) {
       bytes[i] = data.charCodeAt(i) & 0xff
@@ -692,6 +783,7 @@ export function __resetTerminalEntriesForTests() {
 }
 
 function writeTerminalBytes(entry: TerminalEntry, bytes: Uint8Array) {
+  entry.pendingWriteBytes += bytes.byteLength
   const replayWrite = entry.replayActive
   if (replayWrite) {
     entry.replayWriteDepth++
@@ -699,6 +791,8 @@ function writeTerminalBytes(entry: TerminalEntry, bytes: Uint8Array) {
   }
 
   entry.term.write(bytes, () => {
+    entry.pendingWriteBytes -= bytes.byteLength
+    entry.onWriteDrained?.()
     if (!replayWrite) return
     entry.replayWriteDepth--
     maybeRestoreTerminalInput(entry)
@@ -707,9 +801,8 @@ function writeTerminalBytes(entry: TerminalEntry, bytes: Uint8Array) {
 
 function resetReplayState(entry: TerminalEntry) {
   entry.replayActive = false
-  entry.replayWriteDepth = 0
   entry.awaitingReplayEnd = false
-  setTerminalInputSuppressed(entry, false)
+  maybeRestoreTerminalInput(entry)
 }
 
 function setTerminalInputSuppressed(entry: TerminalEntry, suppressed: boolean) {
@@ -718,7 +811,8 @@ function setTerminalInputSuppressed(entry: TerminalEntry, suppressed: boolean) {
 
 function maybeRestoreTerminalInput(entry: TerminalEntry) {
   if (entry.awaitingReplayEnd || entry.replayWriteDepth > 0) return
-  setTerminalInputSuppressed(entry, false)
+  setTerminalInputSuppressed(entry, !entry.transportReady)
+  entry.onReplayDrained?.()
 }
 
 function isCopyShortcut(event: KeyboardEvent): boolean {

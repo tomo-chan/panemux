@@ -4,6 +4,7 @@ import { TaskTerminal, taskTerminalStatus } from './TaskTerminal'
 
 const { useTerminalMock, terminalState } = vi.hoisted(() => {
   const terminalState = {
+    synchronizing: false,
     connected: false,
     sessionState: 'running' as 'running' | 'disconnected' | 'exited',
     reconnectFailed: false,
@@ -62,7 +63,7 @@ describe('TaskTerminal', () => {
   const originalResizeObserver = globalThis.ResizeObserver
 
   beforeEach(() => {
-    Object.assign(terminalState, { connected: false, sessionState: 'running', reconnectFailed: false })
+    Object.assign(terminalState, { connected: false, synchronizing: false, sessionState: 'running', reconnectFailed: false })
     ResizeObserverStub.instances = []
     globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver
     useTerminalMock.mockClear()
@@ -85,6 +86,14 @@ describe('TaskTerminal', () => {
     const { getByTestId } = render(<TaskTerminal sessionId="board-0123456789abcdef" onStatus={onStatus} />)
     expect(getByTestId('task-terminal-surface')).toHaveAttribute('inert')
     expect(onStatus).toHaveBeenLastCalledWith('connecting')
+  })
+
+  it('shows synchronization and blocks popup input while replay drains', () => {
+    terminalState.connected = true
+    terminalState.synchronizing = true
+    const { getByRole, getByTestId } = render(<TaskTerminal sessionId="attach" onStatus={vi.fn()} />)
+    expect(getByRole('status')).toHaveTextContent('Synchronizing terminal…')
+    expect(getByTestId('task-terminal-surface')).toHaveAttribute('inert')
   })
 
   it('takes input once connected, and none again after a disconnect', () => {

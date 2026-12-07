@@ -4,6 +4,7 @@
     "type": "status"
   },
   {
+    "reset": true,
     "state": "start",
     "type": "replay"
   },

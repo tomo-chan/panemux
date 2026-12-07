@@ -88,6 +88,43 @@ func (m *Manager) Subscribe(id string) ([]byte, <-chan []byte, func(), bool) {
 	return snapshot, stream, unsubscribe, true
 }
 
+// Resync returns a snapshot and clears the same subscription under the pump lock.
+// It preserves subscriber ownership: no transient zero count can orphan an attach.
+func (m *Manager) Resync(id string, updates <-chan []byte) ([]byte, bool) {
+	m.mu.RLock()
+	entry, ok := m.sessions[id]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	if entry.closed {
+		drainUpdates(updates)
+		return entry.replay().safeSnapshot(), true
+	}
+	for _, subscriber := range entry.subscribers {
+		if subscriber == updates {
+			drainUpdates(subscriber)
+			return entry.replay().safeSnapshot(), true
+		}
+	}
+	return nil, false
+}
+
+func drainUpdates(ch <-chan []byte) {
+	for {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				return
+			}
+		default:
+			return
+		}
+	}
+}
+
 // Watch makes fn hear the session's subscriber count each time a subscriber
 // is added or removed, so an owner can act when nothing reads the session any
 // more. It replaces any earlier watcher and reports false for an unknown ID.
@@ -190,8 +227,10 @@ func (m *managedSession) publish(chunk []byte) {
 		select {
 		case subscriber <- append([]byte(nil), chunk...):
 		default:
-			// A slow client must not block session pumping or subscription cleanup.
-			// The recent replay buffer remains the source of truth for reconnects.
+			// A missing byte can corrupt an escape sequence; invalidate the
+			// queue and ask the reader to Resync instead of dropping silently.
+			drainUpdates(subscriber)
+			subscriber <- nil
 		}
 	}
 	m.mu.Unlock()
@@ -200,7 +239,7 @@ func (m *managedSession) publish(chunk []byte) {
 func (m *managedSession) subscribe() ([]byte, <-chan []byte, func()) {
 	m.mu.Lock()
 
-	snapshot := m.replay().snapshot()
+	snapshot := m.replay().safeSnapshot()
 	ch := make(chan []byte, 64)
 	if m.closed {
 		m.mu.Unlock()

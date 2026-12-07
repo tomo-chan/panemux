@@ -616,7 +616,9 @@ describe('discriminated union coverage', () => {
     expect(emitted).toEqual(['replay', 'status'])
     expect(declaredVariants(schemas.WSControlMessageSchema).filter((v) => !emitted.includes(v))).toEqual([
       'error',
+      'pause',
       'resize',
+      'resume',
     ])
   })
 

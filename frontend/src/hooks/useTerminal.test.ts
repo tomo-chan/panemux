@@ -302,6 +302,92 @@ describe('useTerminal', () => {
     expect(links).toHaveLength(0)
   })
 
+  it('pauses hidden and background panes on the same socket and suppresses input until replay drains', () => {
+    const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const container = makeContainer()
+    const { rerender, result } = renderHook(({ enabled }) => useTerminal({
+      sessionId: 's1', container, deliveryEnabled: enabled,
+    }), { initialProps: { enabled: true } })
+    const ws = MockWebSocket.instances[0]
+    act(() => ws.simulateOpen())
+    const input = mockTerm.onData.mock.calls[0][0] as (s: string) => void
+    const binary = mockTerm.onBinary.mock.calls[0][0] as (s: string) => void
+    visible.mockReturnValue('hidden')
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+    expect(ws.sent).toContain(JSON.stringify({ type: 'pause' }))
+    expect(mockTerm.options.disableStdin).toBe(true)
+    mockWrite.mockClear()
+    act(() => ws.simulateMessage(new TextEncoder().encode('hidden output').buffer))
+    expect(mockWrite).not.toHaveBeenCalled()
+    const sent = ws.sent.length
+    act(() => { input('unsafe'); binary('unsafe') })
+    expect(ws.sent).toHaveLength(sent)
+    visible.mockReturnValue('visible')
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+    expect(ws.sent).toContain(JSON.stringify({ type: 'resume' }))
+    expect(mockTerm.options.disableStdin).toBe(true)
+    let finish: (() => void) | undefined
+    mockTerm.write.mockImplementationOnce((_data, callback) => { finish = callback })
+    act(() => {
+      ws.simulateMessage(JSON.stringify({ type: 'resume' }))
+      ws.simulateMessage(JSON.stringify({ type: 'replay', state: 'start', reset: true }))
+      ws.simulateMessage(new TextEncoder().encode('current output').buffer)
+      ws.simulateMessage(JSON.stringify({ type: 'replay', state: 'end' }))
+    })
+    expect(mockTerm.write).toHaveBeenCalledWith(new TextEncoder().encode('\x18\x1b\\\x1bc'), expect.any(Function))
+    expect(mockTerm.options.disableStdin).toBe(true)
+    expect(result.current.synchronizing).toBe(true)
+    act(() => finish?.())
+    expect(mockTerm.options.disableStdin).toBe(false)
+    expect(result.current.synchronizing).toBe(false)
+    expect(MockWebSocket.instances).toHaveLength(1)
+    rerender({ enabled: false })
+    expect(ws.sent.at(-1)).toBe(JSON.stringify({ type: 'pause' }))
+    expect(mockTerm.options.disableStdin).toBe(true)
+  })
+
+  it('pauses delivery when xterm parsing is behind and resumes only after queued writes drain', () => {
+    const container = makeContainer()
+    const { result } = renderHook(() => useTerminal({ sessionId: 's1', container }))
+    const ws = MockWebSocket.instances[0]
+    act(() => ws.simulateOpen())
+    let finish: (() => void) | undefined
+    mockTerm.write.mockImplementationOnce((_data, callback) => { finish = callback })
+    act(() => ws.simulateMessage(new Uint8Array(256 * 1024 + 1).buffer))
+    expect(ws.sent.at(-1)).toBe(JSON.stringify({ type: 'pause' }))
+    expect(mockTerm.options.disableStdin).toBe(true)
+    expect(result.current.synchronizing).toBe(true)
+    mockWrite.mockClear()
+    act(() => ws.simulateMessage(new TextEncoder().encode('in flight').buffer))
+    expect(mockWrite).not.toHaveBeenCalled()
+    act(() => finish?.())
+    expect(ws.sent.at(-1)).toBe(JSON.stringify({ type: 'resume' }))
+    expect(mockTerm.options.disableStdin).toBe(true)
+    act(() => ws.simulateMessage(JSON.stringify({ type: 'replay', state: 'end' })))
+    expect(mockTerm.options.disableStdin).toBe(true)
+    act(() => {
+      ws.simulateMessage(JSON.stringify({ type: 'resume' }))
+      ws.simulateMessage(JSON.stringify({ type: 'replay', state: 'start' }))
+      ws.simulateMessage(JSON.stringify({ type: 'replay', state: 'end' }))
+    })
+    expect(mockTerm.options.disableStdin).toBe(false)
+    expect(result.current.synchronizing).toBe(false)
+  })
+
+  it('does not send or replay input typed while disconnected', () => {
+    const container = makeContainer()
+    renderHook(() => useTerminal({ sessionId: 's1', container }))
+    const ws = MockWebSocket.instances[0]
+    act(() => ws.simulateOpen())
+    act(() => ws.close())
+    expect(mockTerm.options.disableStdin).toBe(true)
+    const input = mockTerm.onData.mock.calls[0][0] as (s: string) => void
+    const sent = ws.sent.length
+    act(() => input('do-not-replay\r'))
+    act(() => ws.simulateOpen())
+    expect(ws.sent.slice(sent).filter(v => v instanceof Uint8Array)).toEqual([])
+  })
+
   it('registers onData and onBinary handlers', () => {
     const container = makeContainer()
     renderHook(() => useTerminal({ sessionId: 's1', container }))

@@ -41,12 +41,18 @@ type recordedWrite struct {
 }
 
 type recordingConn struct {
+	deadlines   []time.Time
 	writes      []recordedWrite
 	failAtWrite int
 }
 
 func newRecordingConn() *recordingConn {
 	return &recordingConn{}
+}
+
+func (c *recordingConn) SetWriteDeadline(deadline time.Time) error {
+	c.deadlines = append(c.deadlines, deadline)
+	return nil
 }
 
 func (c *recordingConn) WriteMessage(messageType int, data []byte) error {

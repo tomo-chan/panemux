@@ -126,7 +126,7 @@ func TestForwardTerminalOutputSkipsEmptyChunksAndKeepsForwarding(t *testing.T) {
 	updates <- []byte("after the empty chunk")
 	close(updates)
 
-	NewHandler(session.NewManager()).forwardTerminalOutput(conn, sess, nil, updates, "s1")
+	NewHandler(session.NewManager()).forwardTerminalOutput(conn, sess, nil, updates, "s1", nil, nil)
 
 	assert.Empty(t, updates, "the loop must run to the end of the channel, not stop at the empty chunk")
 }
@@ -140,11 +140,11 @@ func TestForwardTerminalOutputStopsOnAFailedChunkWrite(t *testing.T) {
 	require.NoError(t, conn.Close())
 	sess := newWsMock("s1")
 	updates := make(chan []byte, 3)
-	updates <- []byte("this write fails")
+	updates <- bytes.Repeat([]byte("x"), terminalFrameBytes)
 	updates <- []byte("and this one is never attempted")
 	close(updates)
 
-	NewHandler(session.NewManager()).forwardTerminalOutput(conn, sess, nil, updates, "s1")
+	NewHandler(session.NewManager()).forwardTerminalOutput(conn, sess, nil, updates, "s1", nil, nil)
 
 	assert.Len(t, updates, 1, "the loop must stop at the failed write, leaving the rest unread")
 }
@@ -171,7 +171,7 @@ func TestForwardTerminalOutputStopsWhenTheReplayPreambleCannotBeSent(t *testing.
 	close(updates)
 
 	NewHandler(session.NewManager()).forwardTerminalOutput(
-		conn, sess, []byte("buffered terminal output"), updates, "s1",
+		conn, sess, []byte("buffered terminal output"), updates, "s1", nil, nil,
 	)
 
 	assert.Len(t, updates, 1,

@@ -47,18 +47,21 @@ export function useWebSocket(url: string, options: UseWebSocketOptions) {
       return
     }
 
+    let openedAt: number | null = null
     const ws = new WebSocket(url)
     ws.binaryType = 'arraybuffer'
     wsRef.current = ws
 
     ws.onopen = () => {
+      if (wsRef.current !== ws || !mountedRef.current) return
       clearReconnectTimer()
-      attemptsRef.current = 0
+      openedAt = Date.now()
       setConnected(true)
       onOpenRef.current?.()
     }
 
     ws.onmessage = (event) => {
+      if (wsRef.current !== ws || !mountedRef.current) return
       const isBinary = isArrayBuffer(event.data)
       if (!isBinary) {
         // Validate text frames before passing to handler
@@ -73,7 +76,10 @@ export function useWebSocket(url: string, options: UseWebSocketOptions) {
     }
 
     ws.onclose = () => {
+      if (wsRef.current !== ws || !mountedRef.current) return
       setConnected(false)
+      // Repeated write-deadline disconnects must eventually reach manual recovery.
+      if (openedAt !== null && Date.now() - openedAt >= 30000) attemptsRef.current = 0
       onCloseRef.current?.()
       if (mountedRef.current) {
         // Exponential backoff (base delay doubles each attempt), capped at
@@ -105,9 +111,14 @@ export function useWebSocket(url: string, options: UseWebSocketOptions) {
   }, [connect, clearReconnectTimer])
 
   const send = useCallback((data: string | ArrayBuffer | Uint8Array) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(data)
+    const ws = wsRef.current
+    if (ws?.readyState !== WebSocket.OPEN) return
+    // Do not add interactive input to a stalled transport or resend it later.
+    if (ws.bufferedAmount > 256 * 1024) {
+      ws.close()
+      return
     }
+    ws.send(data)
   }, [])
 
   // Imperatively reconnect: detach the current socket (without triggering the
