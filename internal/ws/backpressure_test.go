@@ -95,8 +95,6 @@ func TestWS_ResyncAndDeliveryFailureBoundaries(t *testing.T) {
 }
 
 func TestWS_StopInterruptsCoalescing(t *testing.T) {
-	updates := make(chan []byte, 1)
-	updates <- []byte("pending")
 	stop := make(chan struct{})
 	close(stop)
 	chunk, active := coalesceOutput([]byte("first"), nil, stop)
@@ -104,7 +102,20 @@ func TestWS_StopInterruptsCoalescing(t *testing.T) {
 	require.Nil(t, chunk)
 	// A pending frame must also be abandoned when shutdown wins the output loop.
 	recorder := newRecordingConn()
-	NewHandler(session.NewManager()).forwardTerminalOutput(recorder, newWsMock("stop"), nil, updates, "stop", nil, stop)
+	updates := make(chan []byte)
+	stop = make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		NewHandler(session.NewManager()).forwardTerminalOutput(recorder, newWsMock("stop"), nil, updates, "stop", nil, stop)
+	}()
+	updates <- []byte("pending")
+	close(stop)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("shutdown did not interrupt output")
+	}
 	require.Empty(t, recorder.writes)
 }
 
