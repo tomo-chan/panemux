@@ -77,3 +77,18 @@ duplication is removed *before* adding the agent:
      transparent fallback to Phase 1's SSH exec path on hosts where installation is unavailable).
    - Add WebSocket output backpressure (prioritizing interactive input and `Ctrl-C`, preventing
      blind replay of unconfirmed input after disconnect) and background-pane delivery throttling.
+
+## Phase 3B: attach generations and bounded delivery (issue #592)
+
+The agreed terminal delivery branch is independent of host-agent deployment. Preserve the browser
+socket and tmux job while replacing the attach client on resynchronization. A fresh client's mode
+caches cause a complete initial redraw; refreshing an existing client cannot guarantee mode
+retransmission. tmux 3.2+ is mandatory, with client-local `sync` explicitly enabled. Its initial
+synchronized-update pair identifies this generation's redraw even though DEC 2026 has no request
+ID. Both the DCS (3.2/3.3) and CSI forms are recognized. Missing completion fails within a bounded
+time and follows the existing reconnect policy rather than leaving browser input suppressed.
+
+This keeps tmux as the sole terminal-state owner and rejects duplicate VT emulation. Plain
+`local` / `ssh` sessions retain a trimmed 256 KiB recent-history replay with no claim of complete
+state restoration. Independent input reading, bounded/coalesced output and hidden-view pause/resume
+limit frontend work without changing process ownership or retransmitting unconfirmed keystrokes.

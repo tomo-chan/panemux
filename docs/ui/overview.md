@@ -238,3 +238,21 @@ Pane movement is a re-layout operation, not a session recreation:
   3. Insert the pane into the active workspace layout.
   4. Persist with `PUT /api/workspaces/{active}/layout`.
 - For cloned `tmux` and `ssh_tmux` panes, `tmux_session` is regenerated to avoid collisions.
+
+## Terminal delivery visibility
+
+`tmux` and `ssh_tmux` require **tmux 3.2+**; versions below 3.2 are unsupported. tmux is the
+source of terminal state. Recovery attaches a new client to the same exact session, preserves
+running jobs and the browser WebSocket, and reuses the existing SSH transport. The new client's
+initial synchronized drawing restores screen, cursor, alternate screen, mouse and bracketed-paste
+modes. Replay finishes before the old attach closes. A missing synchronized-update boundary fails
+within 5 seconds and enters the existing WebSocket retry, automatic recovery and manual
+**Reconnect Session** path. No version fallback or second VT emulator is maintained.
+
+Plain `local` / `ssh` sessions replay only the latest 256 KiB of output, with incomplete leading
+UTF-8 and escape sequences removed. This cannot restore full screen or mode state.
+
+Output publication is bounded and independent of input. Hidden views pause delivery without
+closing their socket or job; returning views resynchronize. Overflow invalidates the queued stream
+and requires replay. Multiple viewers share a generation's snapshot. Replay keeps browser input
+suppressed through the last terminal-write callback, and disconnected input is never retransmitted.

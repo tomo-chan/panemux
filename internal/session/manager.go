@@ -28,11 +28,15 @@ type managedSession struct {
 	nextSubscriber int
 	// changes numbers each subscriber-count change under mu; delivered is
 	// the latest one handed to watch, under notifyMu.
-	changes   uint64
-	delivered uint64
-	closed    bool
-	mu        sync.Mutex
-	notifyMu  sync.Mutex
+	changes        uint64
+	delivered      uint64
+	closed         bool
+	mu             sync.Mutex
+	notifyMu       sync.Mutex
+	replayMu       sync.Mutex
+	generation     uint64
+	activeAttach   tmuxAttach
+	pendingReplays map[<-chan []byte][]byte
 }
 
 // NewManager creates a new session manager.
@@ -58,7 +62,7 @@ func (m *Manager) Add(s Session) {
 	m.sessions[s.ID()] = entry
 	m.mu.Unlock()
 
-	go entry.pump()
+	go entry.pump(s, 0)
 }
 
 // Get retrieves a session by ID.
@@ -187,21 +191,27 @@ func (m *Manager) CloseAll() {
 	}
 }
 
-func (m *managedSession) pump() {
+func (m *managedSession) pump(source Session, generation uint64) {
 	buf := make([]byte, 4096)
 	for {
-		n, err := m.session.Read(buf)
+		n, err := source.Read(buf)
 		if n > 0 {
 			chunk := append([]byte(nil), buf[:n]...)
-			m.publish(chunk)
+			m.publishGeneration(chunk, generation)
 		}
 		if err != nil {
+			m.mu.Lock()
+			stale := generation != m.generation
+			m.mu.Unlock()
+			if stale {
+				return
+			}
 			if err == io.EOF {
-				m.closeSubscribers()
+				m.closeSubscribers(generation)
 				return
 			}
 			log.Printf("session %s read error: %v", m.session.ID(), err)
-			m.closeSubscribers()
+			m.closeSubscribers(generation)
 			return
 		}
 	}
@@ -220,7 +230,15 @@ func (m *managedSession) replay() *replayBuffer {
 }
 
 func (m *managedSession) publish(chunk []byte) {
+	m.publishGeneration(chunk, 0)
+}
+
+func (m *managedSession) publishGeneration(chunk []byte, generation uint64) {
 	m.mu.Lock()
+	if generation != m.generation {
+		m.mu.Unlock()
+		return
+	}
 	m.replay().append(chunk)
 
 	for _, subscriber := range m.subscribers {
@@ -230,6 +248,7 @@ func (m *managedSession) publish(chunk []byte) {
 			// A missing byte can corrupt an escape sequence; invalidate the
 			// queue and ask the reader to Resync instead of dropping silently.
 			drainUpdates(subscriber)
+			delete(m.pendingReplays, subscriber)
 			subscriber <- nil
 		}
 	}
@@ -262,6 +281,7 @@ func (m *managedSession) subscribe() ([]byte, <-chan []byte, func()) {
 			return
 		}
 		delete(m.subscribers, subscriptionID)
+		delete(m.pendingReplays, subscriber)
 		close(subscriber)
 		notify := m.countChangedLocked()
 		m.mu.Unlock()
@@ -295,9 +315,9 @@ func (m *managedSession) countChangedLocked() func() {
 // closeSubscribers ends every subscription once the session's output ends.
 // The subscribers' own unsubscribes then find nothing to remove and report
 // nothing, so the watcher hears the drop to 0 from here.
-func (m *managedSession) closeSubscribers() {
+func (m *managedSession) closeSubscribers(generations ...uint64) {
 	m.mu.Lock()
-	if m.closed {
+	if m.closed || (len(generations) > 0 && generations[0] != m.generation) {
 		m.mu.Unlock()
 		return
 	}

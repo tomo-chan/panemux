@@ -134,8 +134,7 @@ func (h *Handler) forwardTerminalOutput(
 	controls <-chan string,
 	stop <-chan struct{},
 ) {
-	// Replay buffered output before consuming the live subscription.
-	if len(snapshot) > 0 && !h.sendSnapshot(conn, snapshot) {
+	if !h.initialReplay(conn, sess, snapshot, updates, sessionID) {
 		return
 	}
 
@@ -190,9 +189,19 @@ func (h *Handler) forwardTerminalOutput(
 	}
 }
 
+func (h *Handler) initialReplay(
+	conn messageWriter, sess session.Session, snapshot []byte, updates <-chan []byte, id string,
+) bool {
+	if sess.Type() == session.TypeTmux || sess.Type() == session.TypeSSHTmux {
+		return h.resyncOutput(conn, updates, id)
+	}
+	return len(snapshot) == 0 || h.sendSnapshot(conn, snapshot)
+}
+
 func (h *Handler) resyncOutput(conn messageWriter, updates <-chan []byte, id string) bool {
-	snapshot, ok := h.manager.Resync(id, updates)
-	return ok && h.sendSnapshot(conn, snapshot)
+	return h.manager.Replay(id, updates, func(snapshot []byte) bool {
+		return h.sendSnapshot(conn, snapshot)
+	})
 }
 
 func (h *Handler) pipeWebSocketToTerminal(

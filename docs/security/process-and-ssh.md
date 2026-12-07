@@ -28,6 +28,18 @@ construction time. Local tmux calls use discrete `exec.Command` args; remote com
 the validated name (or pass a single-line POSIX script to `/bin/sh` when browser interception is
 enabled; see [New `ssh_tmux` sessions](preview-and-urls.md#new-ssh_tmux-sessions)).
 
+### Terminal resynchronization
+
+Resynchronization requires tmux 3.2+ (older versions are unsupported), and replaces only the
+attach client. Revalidate the stored session name with `validateTmuxAttachName`; use discrete
+local argv and a quoted remote `=<name>` exact target with `attach-session`, never `new-session`.
+The replacement SSH channel uses the existing authenticated client and does not dial a new
+transport or close that transport when retiring an attach. Client-local `-T sync` enables tmux's
+synchronized-update capability without changing the host's tmux configuration. Accept only the
+new client's initial start/end pair (DCS on 3.2/3.3, CSI on newer versions), never an old client's
+unrelated completion. Bound initial drawing to 4 MiB and 5 seconds; failure closes the candidate
+attach and the WebSocket, preserving the running tmux job for the existing recovery policy.
+
 ### Task dashboard temporary attach (`POST /api/tasks/attach`)
 
 Only `NewTmuxLocalAttach` and `NewTmuxSSHAttach` reach tmux for task attaches

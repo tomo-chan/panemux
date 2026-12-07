@@ -27,6 +27,16 @@ Verification column values:
 | `auto (opt-in)` | Automated, but excluded from `make check` because it needs something the repo cannot assume. The command to run it is given. |
 | `manual` | No automation. The steps are written out in full so anyone can walk it. |
 
+## Terminal delivery pressure
+
+| # | Scenario | Expected | Verification |
+|---|---|---|---|
+| P592a | A tmux view resynchronizes | New attach supplies current screen at the current dimensions; old attach closes after delivery; another viewer shares that snapshot | `auto`: `internal/session/tmux_replay_test.go` — `TestTmuxReplayReplacesAttachAfterDelivery` |
+| P592b | SSH tmux view resumes twice | The same SSH transport remains usable; each old attach retires; input reaches the running job | `auto`: `internal/session/tmux_replay_ssh_test.go` — `TestTmuxSSHReplayReusesConnectionAndRetiresAttach` |
+| P592c | A tmux redraw has no completion marker | Recovery fails within a finite timeout without retiring the previous attach | `auto`: `internal/session/tmux_replay_test.go` — `TestTmuxReplayMissingSyncFailsWithoutRetiringOldAttach` |
+| P592d | Background output and input | Pause preserves the socket; Ctrl-C reaches the session; resume sends replay start, binary snapshot and end in order | `auto`: `internal/ws/backpressure_test.go` — `TestWS_PauseResumeReplaysWithoutSocketChurn`, `TestWS_QueuedOverflowKeepsKeysAndCtrlCIndependent`; `frontend/src/hooks/useTerminal.test.ts` |
+| P592e | Plain terminal history is replayed | The latest 256 KiB is safely trimmed, without claiming full state restoration | `auto`: `internal/session/replay_boundary_test.go` |
+
 ## A. Install and first run
 
 | # | Scenario | Expected | Verification |

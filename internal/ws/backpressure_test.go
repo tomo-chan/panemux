@@ -79,3 +79,58 @@ func TestWS_OutputCoalescesWithWriteDeadlines(t *testing.T) {
 		require.True(t, deadline.Before(time.Now().Add(6*time.Second)))
 	}
 }
+
+func TestWS_QueuedOverflowKeepsKeysAndCtrlCIndependent(t *testing.T) {
+	mgr := session.NewManager()
+	sess := newWsMock("overflow-input")
+	mgr.Add(sess)
+	defer mgr.CloseAll()
+	srv := setupWSServer(mgr)
+	defer srv.Close()
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL(srv, sess.ID()), nil)
+	require.NoError(t, err)
+	defer conn.Close()
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(3*time.Second)))
+	_, _, err = conn.ReadMessage()
+	require.NoError(t, err)
+	require.NoError(t, conn.WriteJSON(ControlMessage{Type: "pause"}))
+	_, data, err := conn.ReadMessage()
+	require.NoError(t, err)
+	require.JSONEq(t, `{"type":"pause"}`, string(data))
+	// More chunks than the 64-entry subscriber queue, while it has no reader.
+	for range 200 {
+		sess.out <- bytes.Repeat([]byte("x"), 4096)
+	}
+	sess.out <- []byte("OVERFLOW_COMPLETE")
+	require.Eventually(t, func() bool {
+		snapshot, _, off, ok := mgr.Subscribe(sess.ID())
+		if !ok {
+			return false
+		}
+		off()
+		return bytes.HasSuffix(snapshot, []byte("OVERFLOW_COMPLETE"))
+	}, time.Second, time.Millisecond)
+	for _, key := range []string{"ordinary-key", "\x03"} {
+		require.NoError(t, conn.WriteMessage(websocket.BinaryMessage, []byte(key)))
+		select {
+		case input := <-sess.in:
+			require.Equal(t, key, string(input))
+		case <-time.After(time.Second):
+			t.Fatal("output overflow blocked input")
+		}
+	}
+	require.NoError(t, conn.WriteJSON(ControlMessage{Type: "resume"}))
+	for _, expected := range []string{`{"type":"resume"}`, `{"type":"replay","state":"start","reset":true}`} {
+		_, data, err = conn.ReadMessage()
+		require.NoError(t, err)
+		require.JSONEq(t, expected, string(data))
+	}
+	kind, data, err := conn.ReadMessage()
+	require.NoError(t, err)
+	require.Equal(t, websocket.BinaryMessage, kind)
+	require.Len(t, data, 256*1024)
+	require.True(t, bytes.HasSuffix(data, []byte("OVERFLOW_COMPLETE")))
+	_, data, err = conn.ReadMessage()
+	require.NoError(t, err)
+	require.JSONEq(t, `{"type":"replay","state":"end"}`, string(data))
+}

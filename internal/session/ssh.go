@@ -526,12 +526,16 @@ func newSSHSessionFromClient(
 }
 
 func setupSSHPTY(sess *ssh.Session) (io.WriteCloser, *io.PipeReader, *io.PipeWriter, error) {
+	return setupSSHPTYSized(sess, 80, 24)
+}
+
+func setupSSHPTYSized(sess *ssh.Session, cols, rows uint16) (io.WriteCloser, *io.PipeReader, *io.PipeWriter, error) {
 	modes := ssh.TerminalModes{
 		ssh.ECHO:          1,
 		ssh.TTY_OP_ISPEED: 14400,
 		ssh.TTY_OP_OSPEED: 14400,
 	}
-	if err := sess.RequestPty("xterm-256color", 24, 80, modes); err != nil {
+	if err := sess.RequestPty("xterm-256color", int(rows), int(cols), modes); err != nil {
 		return nil, nil, nil, fmt.Errorf("request pty: %w", err)
 	}
 	stdin, err := sess.StdinPipe()
