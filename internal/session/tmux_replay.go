@@ -106,6 +106,7 @@ func (m *managedSession) installAttach(
 	}
 	attach.useAttach(next)
 	m.activeAttach = candidate
+	//mutation:exempt[INCREMENT_DECREMENT] equivalent: tags use equality only; either direction has the same wrap period
 	m.generation++
 	m.history = newReplayBuffer(sessionReplayLimitBytes)
 

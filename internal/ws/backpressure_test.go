@@ -57,16 +57,7 @@ func TestWS_ResyncAndDeliveryFailureBoundaries(t *testing.T) {
 			mgr := session.NewManager()
 			sess := newWsMock("boundaries")
 			if tc.registered {
-				mgr.Add(sess)
-				defer mgr.CloseAll()
-				_, ended, off, _ := mgr.Subscribe(sess.ID())
-				defer off()
-				require.NoError(t, sess.Close())
-				select {
-				case <-ended:
-				case <-time.After(time.Second):
-					t.Fatal("session pump did not close")
-				}
+				endManagedTerminal(t, mgr, sess)
 			}
 			updates := make(chan []byte, len(tc.chunks))
 			for _, chunk := range tc.chunks {
@@ -81,7 +72,21 @@ func TestWS_ResyncAndDeliveryFailureBoundaries(t *testing.T) {
 			}
 			recorder := newRecordingConn()
 			recorder.failAtWrite = tc.failAt
-			NewHandler(mgr).forwardTerminalOutput(recorder, sess, nil, updates, sess.ID(), controls, nil)
+			stop := make(chan struct{})
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				NewHandler(mgr).forwardTerminalOutput(recorder, sess, nil, updates, sess.ID(), controls, stop)
+			}()
+			timedOut := false
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				timedOut = true
+			}
+			close(stop)
+			<-done
+			require.False(t, timedOut, "delivery failure must terminate forwarding")
 			require.Len(t, recorder.writes, tc.writes)
 			if tc.writes == 4 {
 				require.JSONEq(t, `{"type":"replay","state":"start","reset":true}`, string(recorder.writes[0].data))
@@ -92,6 +97,34 @@ func TestWS_ResyncAndDeliveryFailureBoundaries(t *testing.T) {
 			}
 		})
 	}
+}
+
+func endManagedTerminal(t *testing.T, mgr *session.Manager, sess *wsMockSession) {
+	t.Helper()
+	sess.state = session.StateExited
+	mgr.Add(sess)
+	t.Cleanup(mgr.CloseAll)
+	_, ended, off, _ := mgr.Subscribe(sess.ID())
+	t.Cleanup(off)
+	require.NoError(t, sess.Close())
+	select {
+	case <-ended:
+	case <-time.After(time.Second):
+		t.Fatal("session pump did not close")
+	}
+}
+
+func TestWS_ClosedTerminalReportsExit(t *testing.T) {
+	logs := captureWSLog(t)
+	sess := newWsMock("ended")
+	sess.state = session.StateExited
+	updates := make(chan []byte)
+	close(updates)
+	recorder := newRecordingConn()
+	NewHandler(session.NewManager()).forwardTerminalOutput(recorder, sess, nil, updates, sess.ID(), nil, nil)
+	require.Len(t, recorder.writes, 1)
+	require.JSONEq(t, `{"type":"status","state":"exited"}`, string(recorder.writes[0].data))
+	require.Contains(t, logs.String(), "stream closed in state exited")
 }
 
 func TestWS_StopInterruptsCoalescing(t *testing.T) {

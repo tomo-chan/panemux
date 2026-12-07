@@ -4,10 +4,31 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestTmuxInitialRedrawBoundaries(t *testing.T) {
+	for _, markers := range [][2]string{
+		{"\x1b[?2026h", "\x1b[?2026l"},
+		{"\x1bP=1s\x1b\\", "\x1bP=2s\x1b\\"},
+	} {
+		complete := markers[0] + "SCREEN" + markers[1]
+		data, err := readTmuxRedraw(iotest.OneByteReader(strings.NewReader(complete)))
+		require.NoError(t, err)
+		require.Equal(t, complete, string(data))
+		for _, incomplete := range []string{
+			markers[1] + markers[0],
+			strings.Repeat("x", tmuxReplayLimit) + complete,
+		} {
+			data, err = readTmuxRedraw(strings.NewReader(incomplete))
+			require.Error(t, err, "only an end after this generation's start and within its byte limit completes replay")
+			require.Empty(t, data)
+		}
+	}
+}
 
 func TestTmuxReplayReplacesAttachAfterDelivery(t *testing.T) {
 	socket := "panemux-replay-" + strings.ReplaceAll(t.Name(), "/", "-")

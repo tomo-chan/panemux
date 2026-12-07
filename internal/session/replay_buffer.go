@@ -173,15 +173,11 @@ func (r *replayBuffer) safeSnapshot() []byte {
 
 // replayBoundary is a byte lexer at the eviction boundary, never a VT emulator.
 type replayBoundary struct {
-	state         byte // ground, ESC, CSI, OSC, control string, string ESC
-	stringState   byte
-	utf8Remaining byte
+	state       byte // ground, ESC, CSI, OSC, control string, string ESC
+	stringState byte
 }
 
 func (b *replayBoundary) consume(c byte) {
-	if b.consumeUTF8(c) {
-		return
-	}
 	if c == 0x18 || c == 0x1a {
 		b.state = 0
 		return
@@ -224,26 +220,4 @@ func (b *replayBoundary) consume(c byte) {
 			b.state = b.stringState
 		}
 	}
-}
-
-func (b *replayBoundary) consumeUTF8(c byte) bool {
-	if b.utf8Remaining > 0 {
-		b.utf8Remaining--
-		if c&0xc0 == 0x80 {
-			return true
-		}
-		b.utf8Remaining = 0
-	}
-	if c >= 0xc2 && c <= 0xf4 {
-		switch {
-		case c < 0xe0:
-			b.utf8Remaining = 1
-		case c < 0xf0:
-			b.utf8Remaining = 2
-		default:
-			b.utf8Remaining = 3
-		}
-		return true
-	}
-	return false
 }
