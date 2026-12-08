@@ -92,3 +92,20 @@ This keeps tmux as the sole terminal-state owner and rejects duplicate VT emulat
 `local` / `ssh` sessions retain a trimmed 256 KiB recent-history replay with no claim of complete
 state restoration. Independent input reading, bounded/coalesced output and hidden-view pause/resume
 limit frontend work without changing process ownership or retransmitting unconfirmed keystrokes.
+
+## Phase 3A transport and lifecycle (2026-12-08, issue #583)
+
+Use one per-user Unix-socket system and OpenSSH direct-streamlocal channels only. Reject a second
+stdio bridge and any special `/tmp` fallback: streamlocal policy restrictions, unsafe/overlong paths
+and protocol mismatch safely retain the Phase 1/2 exec path and expose the reason in host tools.
+Use complete existing JSON observations on change, rather than inventing a patch language. Reuse
+local tasks/session collectors once per live/full lane across subscribers, rendering host-qualified
+identities from the shared collection. Keep live and full deadlines independent so a full scan
+cannot suspend lightweight observation (issue #415).
+
+On-demand self-daemonization and five-minute idle shutdown avoid a service manager and root
+privileges. Explicit host-tool installation uses matching release assets and SHA256 checksums;
+development cross-builds use the source root. Agent-only stop/remove controls avoid imposing a
+process lifecycle on agmsg or Codex-hook adapters. Per-RPC ping deadlines remain mandatory even
+while the SSH transport is active (issue #400); input execution retains Issue #537's fixed script,
+stdin and diagnostic boundary. Phase 3B terminal delivery remains independent of these choices.

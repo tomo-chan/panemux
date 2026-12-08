@@ -204,8 +204,9 @@ Their lifetime is independent of terminal sessions. See [Split preview](backend/
   use of the authenticated routes also requires transport encryption.
 - User-controlled values never select an arbitrary executable. Shell paths, tmux names, remote
   paths, and subprocess operands follow the per-sink rules in [Security overview](security/overview.md).
-- Panemux runs no copy of itself on remote hosts. The task and agent boards share a per-host
-  command connection through `internal/host` and `internal/hostexec`, running trusted fixed scripts
+- Optional `panemux-agent` runs local observation collectors on a remote host, using a private
+  per-user Unix socket over SSH streamlocal and falling back to exec on failure. It owns no terminal
+  or agent process. The task and agent boards share a per-host command connection through `internal/host` and `internal/hostexec`, running trusted fixed scripts
   with variable values in positional arguments. Terminal panes keep their own SSH sessions. The
   split preview keeps its own SSH connection per host too, and runs no command over it: it reads files
   over SFTP and opens direct-tcpip channels to the host's loopback.

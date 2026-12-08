@@ -96,7 +96,7 @@ gh workflow run release-please.yml --ref main -f release_tag=v0.27.0
   one; active uploads are not cancelled).
 - The current workflow supplies runner setup; the recorded release SHA supplies source, runtime
   pins, GoReleaser config, and full `make check`. Recovery does not re-run release-please.
-- Manual recovery passes `--draft`: inspect the four platform archives and `checksums.txt`, then
+- Manual recovery passes `--draft`: inspect the four panemux archives, four panemux-agent archives and `checksums.txt`, then
   publish manually (push releases publish automatically).
 - If a prior run partially uploaded assets, confirm the release is still a draft and delete every
   asset (including `checksums.txt`) with `gh release delete-asset <tag> <asset-name>` before

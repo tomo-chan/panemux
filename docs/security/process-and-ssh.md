@@ -135,3 +135,31 @@ text) passing trusted script text, positional operands, and arbitrary stdin sepa
 which returns compile-time literals `open`, `google-chrome`, or `cmd` (or fails on unsupported OS)
 with discrete argv elements and no shell. Its inline `//nolint:gosec` must cite this literal-only
 provenance.
+
+## Resident host agent
+
+The optional observation daemon is user-owned and exposes only observation, ping and graceful stop
+on a private Unix socket. It accepts no scripts, arbitrary exec requests, TCP listeners or terminal
+input. The SSH client uses only `CommandConn` direct-streamlocal channels; disabled streamlocal
+forwarding, channel/RPC timeout or incompatible protocol uses the hardened exec collector.
+Application ping replies have their own deadline; SSH transport activity is not RPC liveness.
+
+Resolve the socket from absolute `$XDG_RUNTIME_DIR`, otherwise `internal/cachedir`; fail on missing
+or relative roots. Never invent a relative path or a `/tmp` alternative. Reject symlinks in the
+socket directory ancestry and require its base to be owned by the current UID and not writable by
+other users. The agent directory is mode 0700 and the socket mode 0600, both checked with `Lstat`
+and UID validation. Socket path-length or bind errors fail closed. A private, non-symlink regular
+lock file and exclusive OS lock serialize daemons; only its owner may retire a validated stale
+socket. Logs are also private regular files opened without following links. No PID file selects a
+process to kill. The detached child executes the current executable's trusted `os.Executable` path
+with a fixed argument; it is not selected from remote or browser input.
+
+Installation resolves absolute HOME through the existing host input boundary (locally
+`internal/homedir`, remotely the authenticated host's HOME). It rejects symlink install directories
+and mismatched owners, writes within a mode-0700 user directory, and transfers verified binary bytes
+via `host.InputExecutor` stdin. Fixed scripts and octal positional argument encoding preserve the
+SSH login-shell boundary and combined failure diagnostics. Release archive extraction selects only
+one regular `panemux-agent` entry after SHA256 validation; paths from the archive never become
+filesystem destinations. Development cross-builds use fixed Go argv and allowlisted OS/architecture
+operands. Stop/Remove address only the daemon's validated socket and installed binary, retaining
+agent data and unrelated tools. Same-user processes and root remain within the host trust boundary.
