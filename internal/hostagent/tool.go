@@ -194,8 +194,8 @@ func (t *Tool) Install(ctx context.Context, h host.Host) (hosttools.State, error
 	if len(fields) != 2 {
 		return hosttools.State{}, errors.New("invalid agent platform response")
 	}
-	goos := map[string]string{"Linux": "linux", "Darwin": "darwin"}[fields[0]]
-	arch := map[string]string{"x86_64": "amd64", "aarch64": archARM64, archARM64: archARM64}[fields[1]]
+	goos := map[string]string{"Linux": goosLinux, "Darwin": goosDarwin}[fields[0]]
+	arch := map[string]string{"x86_64": archAMD64, "aarch64": archARM64, archARM64: archARM64}[fields[1]]
 	data, err := t.source.Binary(ctx, goos, arch)
 	if err != nil {
 		return hosttools.State{}, err

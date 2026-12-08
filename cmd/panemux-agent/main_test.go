@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,6 +39,33 @@ func TestCommandVersionAndFailures(t *testing.T) {
 		t.Setenv("XDG_RUNTIME_DIR", "relative")
 		require.Error(t, run())
 	}
+}
+
+func TestMainReportsErrorsAndStartReturnsSocket(t *testing.T) {
+	args, stdout, stderr, exit, start := os.Args, os.Stdout, os.Stderr, exitProcess, startAgent
+	t.Cleanup(func() { os.Args = args; os.Stdout = stdout; os.Stderr = stderr; exitProcess = exit; startAgent = start })
+	output, err := os.CreateTemp(t.TempDir(), "output-*")
+	require.NoError(t, err)
+	defer output.Close()
+	os.Stdout = output
+	os.Stderr = output
+	code := 0
+	exitProcess = func(got int) { code = got }
+	os.Args = []string{"panemux-agent", "version"}
+	main()
+	require.Zero(t, code)
+	os.Args = []string{"panemux-agent", "invalid"}
+	main()
+	require.Equal(t, 1, code)
+	startAgent = func(context.Context) (string, error) { return "/runtime/demo/agent.sock", nil }
+	os.Args = []string{"panemux-agent", "start"}
+	require.NoError(t, run())
+	_, err = output.Seek(0, 0)
+	require.NoError(t, err)
+	data, err := io.ReadAll(output)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "unknown agent operation")
+	require.Contains(t, string(data), "/runtime/demo/agent.sock")
 }
 
 func TestCompetingDaemonExitCodeIsDistinctFromStartupFailure(t *testing.T) {

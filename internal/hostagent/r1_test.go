@@ -113,6 +113,7 @@ echo '{"version":"1.2.3","protocol":2}'
 	require.NoError(t, err)
 	require.Contains(t, state.Error, "23")
 	require.NoError(t, tool.Remove(context.Background(), host.Local))
+	require.Contains(t, tool.Check(context.Background(), host.Local).Error, "23")
 	tool.source = scriptRelease(t, "#!/bin/sh\nexit 19\n")
 	_, err = tool.Install(context.Background(), host.Local)
 	require.ErrorContains(t, err, "19")

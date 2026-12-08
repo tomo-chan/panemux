@@ -20,7 +20,7 @@ const AlreadyRunningExitCode = 75
 
 // privateFile never follows an existing link, including for daemon logs and locks.
 func privateFile(path string) (*os.File, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	file, err := system.openFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("open agent file: %w", err)
 	}
@@ -45,16 +45,16 @@ func ServeLocal(ctx context.Context, server *Server) error {
 		return err
 	}
 	defer lock.Close()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err = system.flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return fmt.Errorf("%w: %w", ErrAlreadyRunning, err)
 	}
-	defer func() { _ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) }()
-	if _, err = os.Lstat(path); err == nil {
+	defer func() { _ = system.flock(int(lock.Fd()), syscall.LOCK_UN) }()
+	if _, err = system.lstat(path); err == nil {
 		if err = validateSocket(path); err != nil {
 			return err
 		}
 		// Only the lock owner may retire a socket left by a crashed daemon.
-		if err = os.Remove(path); err != nil {
+		if err = system.remove(path); err != nil {
 			return fmt.Errorf("retire stale agent socket: %w", err)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -91,7 +91,7 @@ func Start(ctx context.Context) (string, error) {
 		_ = conn.Close()
 		return path, nil
 	}
-	executable, err := os.Executable()
+	executable, err := system.executable()
 	if err != nil {
 		return "", fmt.Errorf("resolve agent executable: %w", err)
 	}
@@ -111,13 +111,17 @@ func Start(ctx context.Context) (string, error) {
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
+	return waitForStart(ctx, path, logFile, exited)
+}
+
+func waitForStart(ctx context.Context, path string, logFile *os.File, exited <-chan error) (string, error) {
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return "", fmt.Errorf("agent startup: %w", ctx.Err())
-		case err = <-exited:
+		case err := <-exited:
 			var exit *exec.ExitError
 			if errors.As(err, &exit) && exit.ExitCode() == AlreadyRunningExitCode {
 				exited = nil
@@ -140,7 +144,7 @@ func Stop(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if _, err = os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+	if _, statErr := system.lstat(path); errors.Is(statErr, os.ErrNotExist) {
 		return nil
 	}
 	conn, err := dialLocal(ctx, path)
@@ -148,6 +152,10 @@ func Stop(ctx context.Context) error {
 		return retireStoppedSocket(path, err)
 	}
 	defer conn.Close()
+	return stopConnection(ctx, conn, path)
+}
+
+func stopConnection(ctx context.Context, conn net.Conn, path string) error {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		deadline = time.Now().Add(RPCTimeout)
@@ -158,20 +166,20 @@ func Stop(ctx context.Context) error {
 	if !scanner.Scan() {
 		return errors.New("agent stop: no greeting")
 	}
-	if err = json.NewEncoder(conn).Encode(Request{Op: "stop"}); err != nil {
+	if err := json.NewEncoder(conn).Encode(Request{Op: "stop"}); err != nil {
 		return fmt.Errorf("stop agent: %w", err)
 	}
 	if !scanner.Scan() {
 		return errors.New("agent stop: no acknowledgement")
 	}
 	var msg Message
-	if err = json.Unmarshal(scanner.Bytes(), &msg); err != nil || msg.Op != "stopped" {
+	if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil || msg.Op != "stopped" {
 		return errors.New("agent stop: invalid acknowledgement")
 	}
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if _, err = os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		if _, statErr := system.lstat(path); errors.Is(statErr, os.ErrNotExist) {
 			return nil
 		}
 		select {
@@ -191,13 +199,13 @@ func retireStoppedSocket(path string, dialErr error) error {
 		return err
 	}
 	defer lock.Close()
-	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+	if system.flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		return dialErr
 	}
 	if err = validateSocket(path); err != nil {
 		return err
 	}
-	if err = os.Remove(path); err != nil {
+	if err = system.remove(path); err != nil {
 		return fmt.Errorf("retire stopped agent socket: %w", err)
 	}
 	return nil

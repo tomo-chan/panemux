@@ -12,6 +12,8 @@ import (
 	"panemux/internal/cachedir"
 )
 
+const socketNetwork = "unix"
+
 func SocketPath() (string, error) {
 	base := os.Getenv("XDG_RUNTIME_DIR")
 	if base == "" {
@@ -42,7 +44,7 @@ func secureDirectory(path string) error {
 	}
 	// Check ancestors before creation so MkdirAll never traverses a symlink.
 	for p := path; p != string(filepath.Separator); p = filepath.Dir(p) {
-		info, err := os.Lstat(p)
+		info, err := system.lstat(p)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -56,10 +58,10 @@ func secureDirectory(path string) error {
 			return errors.New("agent base directory must be user-owned and not writable by other users")
 		}
 	}
-	if err := os.MkdirAll(path, 0700); err != nil {
+	if err := system.mkdirAll(path, 0700); err != nil {
 		return fmt.Errorf("create agent directory: %w", err)
 	}
-	info, err := os.Lstat(path)
+	info, err := system.lstat(path)
 	if err != nil {
 		return fmt.Errorf("inspect agent directory: %w", err)
 	}
@@ -73,7 +75,7 @@ func validateSocket(path string) error {
 	if err := secureDirectory(filepath.Dir(path)); err != nil {
 		return err
 	}
-	info, err := os.Lstat(path)
+	info, err := system.lstat(path)
 	if err != nil {
 		return fmt.Errorf("inspect agent socket: %w", err)
 	}
@@ -87,11 +89,11 @@ func listen(path string) (*net.UnixListener, error) {
 	if err := secureDirectory(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	listener, err := system.listen(socketNetwork, &net.UnixAddr{Name: path, Net: socketNetwork})
 	if err != nil {
 		return nil, fmt.Errorf("bind agent socket: %w", err)
 	}
-	if err = os.Chmod(path, 0600); err != nil {
+	if err = system.chmod(path, 0600); err != nil {
 		_ = listener.Close()
 		return nil, fmt.Errorf("protect agent socket: %w", err)
 	}

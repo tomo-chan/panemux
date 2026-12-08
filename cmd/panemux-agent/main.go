@@ -14,12 +14,17 @@ import (
 	"panemux/internal/tasks"
 )
 
+const versionCommand = "version"
+const startCommand = "start"
+
 var version = "dev"
+var exitProcess = os.Exit
+var startAgent = hostagent.Start
 
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(exitCode(err))
+		exitProcess(exitCode(err))
 	}
 }
 
@@ -38,16 +43,16 @@ func run() error {
 	}
 	var err error
 	switch os.Args[1] {
-	case "version":
+	case versionCommand:
 		err = json.NewEncoder(os.Stdout).Encode(struct {
 			Version  string `json:"version"`
 			Protocol int    `json:"protocol"`
 		}{version, hostagent.Protocol})
-	case "start":
+	case startCommand:
 		startCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 		defer stop()
 		var path string
-		path, err = hostagent.Start(startCtx)
+		path, err = startAgent(startCtx)
 		if err == nil {
 			err = json.NewEncoder(os.Stdout).Encode(struct {
 				Socket string `json:"socket"`

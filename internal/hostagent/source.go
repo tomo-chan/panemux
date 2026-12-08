@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -20,7 +19,7 @@ import (
 )
 
 // Version is set by the panemux composition root, matching its release tag.
-var Version = "dev"
+var Version = developmentVersion
 
 type Source struct {
 	Fetch   func(context.Context, string) ([]byte, error)
@@ -30,18 +29,22 @@ type Source struct {
 
 const maxArchive = 128 << 20
 const archARM64 = "arm64"
+const archAMD64 = "amd64"
+const goosDarwin = "darwin"
+const goosLinux = "linux"
+const developmentVersion = "dev"
 const binaryName = "panemux-agent"
 
 var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$`)
 
 func (s Source) Binary(ctx context.Context, goos, arch string) ([]byte, error) {
-	if (goos != "linux" && goos != "darwin") || (arch != "amd64" && arch != archARM64) {
+	if (goos != goosLinux && goos != goosDarwin) || (arch != archAMD64 && arch != archARM64) {
 		return nil, errors.New("unsupported agent platform")
 	}
 	if s.Version == "" {
 		s.Version = Version
 	}
-	if s.Version == "dev" {
+	if s.Version == developmentVersion {
 		return s.build(ctx, goos, arch)
 	}
 	if !releaseVersion.MatchString(s.Version) {
@@ -140,16 +143,16 @@ func (s Source) build(ctx context.Context, goos, arch string) ([]byte, error) {
 	root := s.DevRoot
 	if root == "" {
 		var err error
-		root, err = os.Getwd()
+		root, err = system.getwd()
 		if err != nil {
 			return nil, fmt.Errorf("agent development root: %w", err)
 		}
 	}
-	module, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	module, err := system.readFile(filepath.Join(root, "go.mod"))
 	if err != nil || !strings.HasPrefix(string(module), "module panemux\n") {
 		return nil, errors.New("development agent installation requires the panemux source directory")
 	}
-	file, err := os.CreateTemp("", "panemux-agent-build-*")
+	file, err := system.createTemp("", "panemux-agent-build-*")
 	if err != nil {
 		return nil, fmt.Errorf("agent build output: %w", err)
 	}
@@ -157,12 +160,12 @@ func (s Source) build(ctx context.Context, goos, arch string) ([]byte, error) {
 	if err = file.Close(); err != nil {
 		return nil, fmt.Errorf("close build output: %w", err)
 	}
-	defer os.Remove(path)
+	defer func() { _ = system.remove(path) }()
 	_, diagnostics, err := hostexec.RunLocalSplit(ctx, buildScript, nil, root, goos, arch, path)
 	if err != nil {
 		return nil, fmt.Errorf("build agent: %w: %s", err, diagnostics)
 	}
-	data, err := os.ReadFile(path)
+	data, err := system.readFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read agent build: %w", err)
 	}
