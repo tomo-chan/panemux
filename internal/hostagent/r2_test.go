@@ -69,5 +69,6 @@ func TestPongFreshnessBelongsToTheDeliveredState(t *testing.T) {
 	pong, err := scanMessage(scanner)
 	require.NoError(t, err)
 	require.Equal(t, opPong, pong.Op)
-	require.Equal(t, first.CollectedAt(), pong.ObservedAt)
+	require.NotNil(t, pong.ObservedAt)
+	require.WithinDuration(t, *first.CollectedAt(), *pong.ObservedAt, 0)
 }
