@@ -354,7 +354,9 @@ host selects Local; nonempty values must be configured SSH connection keys. Resp
 existing host-tool state fields: `status`, optional `version` and `error`, and `auto_update: false`.
 Statuses include `missing`, `installed`, `outdated`, `invalid` and `unknown`. `error` includes a
 retained SSH exec fallback reason even when the installed binary version is current; a protocol
-mismatch reports `outdated`. Checking does not install or start an absent binary.
+mismatch reports `outdated`. Checking does not install or start an absent binary. A check that finds
+an externally installed binary clears cached absence so observation can retry; it does not clear
+an explicit Stop.
 
 `POST /api/hosts/agent` accepts a strict JSON object with `host` and `action`. The allowed actions
 are `install`, `update`, `enable`, `stop` and `remove`; script text and paths are never accepted.

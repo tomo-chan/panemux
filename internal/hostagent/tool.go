@@ -156,6 +156,7 @@ func (t *Tool) Check(ctx context.Context, h host.Host) hosttools.State {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	delete(t.missing, h)
 	fallback := t.fallback[h]
 	for key, err := range t.observationErrors {
 		if key.host == h {

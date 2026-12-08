@@ -16,10 +16,12 @@ import (
 
 const versionCommand = "version"
 const startCommand = "start"
+const stopCommand = "stop"
 
 var version = "dev"
 var exitProcess = os.Exit
 var startAgent = hostagent.Start
+var stopAgent = hostagent.Stop
 
 func main() {
 	if err := run(); err != nil {
@@ -58,10 +60,10 @@ func run() error {
 				Socket string `json:"socket"`
 			}{path})
 		}
-	case "stop":
+	case stopCommand:
 		stopCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 		defer stop()
-		err = hostagent.Stop(stopCtx)
+		err = stopAgent(stopCtx)
 	case "__serve":
 		service := tasks.New(tasks.Options{})
 		defer service.Close()

@@ -238,14 +238,11 @@ func (s *Server) serveClient(ctx context.Context, conn net.Conn, stop context.Ca
 	}
 	requests := readRequests(ctx, conn)
 	var updates <-chan tasks.LocalObservation
-	var unsubscribe func()
-	defer func() {
-		if unsubscribe != nil {
-			unsubscribe()
-		}
-	}()
+	unsubscribe := func() {}
+	defer func() { unsubscribe() }()
 	var subscription Request
 	var previous []byte
+	var observedAt *time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -262,7 +259,7 @@ func (s *Server) serveClient(ctx context.Context, conn net.Conn, stop context.Ca
 				subscription = req
 				updates, unsubscribe = s.subscribe(serverCtx, req.Full)
 			case opPing:
-				if writeMessage(conn, Message{Op: opPong, ID: req.ID, ObservedAt: s.collectedAt(subscription.Full)}) != nil {
+				if writeMessage(conn, Message{Op: opPong, ID: req.ID, ObservedAt: observedAt}) != nil {
 					return
 				}
 			case "stop":
@@ -278,6 +275,7 @@ func (s *Server) serveClient(ctx context.Context, conn net.Conn, stop context.Ca
 			if err != nil {
 				return
 			}
+			observedAt = observation.CollectedAt()
 		}
 	}
 }
@@ -309,17 +307,4 @@ func sendObservation(conn net.Conn, observation tasks.LocalObservation, host str
 	}
 	msg.Host.CollectedAt = at
 	return state, writeMessage(conn, msg)
-}
-
-func (s *Server) collectedAt(full bool) *time.Time {
-	index := 0
-	if full {
-		index = 1
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if latest := s.lanes[index].latest; latest != nil {
-		return latest.CollectedAt()
-	}
-	return nil
 }

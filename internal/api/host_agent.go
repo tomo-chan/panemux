@@ -60,7 +60,13 @@ func (h *Handler) GetHostAgent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, state)
 }
 
-const agentUpdateAction = "update"
+const (
+	agentUpdateAction  = "update"
+	agentInstallAction = "install"
+	agentEnableAction  = "enable"
+	agentStopAction    = "stop"
+	agentRemoveAction  = "remove"
+)
 
 func (h *Handler) PostHostAgent(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -76,13 +82,13 @@ func (h *Handler) PostHostAgent(w http.ResponseWriter, r *http.Request) {
 	var err error
 	var state hosttools.State
 	switch req.Action {
-	case "enable":
+	case agentEnableAction:
 		state, err = h.hostTools.EnableAgent(ctx, target)
-	case "install", agentUpdateAction:
+	case agentInstallAction, agentUpdateAction:
 		state, err = h.hostTools.Install(ctx, hosttools.AgentTool, target)
-	case "stop":
+	case agentStopAction:
 		err = h.hostTools.StopAgent(ctx, target)
-	case "remove":
+	case agentRemoveAction:
 		err = h.hostTools.RemoveAgent(ctx, target)
 	default:
 		http.Error(w, "invalid agent action", http.StatusUnprocessableEntity)
@@ -96,7 +102,7 @@ func (h *Handler) PostHostAgent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	if req.Action == "stop" || req.Action == "remove" {
+	if req.Action == agentStopAction || req.Action == agentRemoveAction {
 		state, err = h.hostTools.Check(ctx, hosttools.AgentTool, target)
 	}
 	if err != nil {

@@ -20,11 +20,16 @@ func taskObservation(t *testing.T, invalidClock bool) tasks.LocalObservation {
 	if invalidClock {
 		now = time.Date(10001, 1, 1, 0, 0, 0, 0, time.UTC)
 	}
+	return taskObservationAt(t, now, "sample")
+}
+
+func taskObservationAt(t *testing.T, now time.Time, sessionID string) tasks.LocalObservation {
+	t.Helper()
 	service := tasks.New(tasks.Options{Now: func() time.Time { return now },
 		RunLocal: func(_ context.Context, script string) ([]byte, error) {
 			output := string(syntheticCollection(script))
 			output = strings.Replace(output, "::section claude/state\n", "::section claude/state\n::file 10.json\n"+
-				`{"pid":10,"sessionId":"sample","cwd":"/workspace/demo","status":"working","startedAt":990000}`+
+				`{"pid":10,"sessionId":"`+sessionID+`","cwd":"/workspace/demo","status":"working","startedAt":990000}`+
 				"\n::file 11.json\n{\n", 1)
 			output = strings.Replace(output, "::section ps\n", "::section ps\n10 1 claude\n11 1 claude\n", 1)
 			return []byte(output), nil

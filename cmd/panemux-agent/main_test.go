@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"panemux/internal/hostagent"
@@ -71,4 +72,22 @@ func TestMainReportsErrorsAndStartReturnsSocket(t *testing.T) {
 func TestCompetingDaemonExitCodeIsDistinctFromStartupFailure(t *testing.T) {
 	require.Equal(t, 75, exitCode(fmt.Errorf("serve: %w", hostagent.ErrAlreadyRunning)))
 	require.Equal(t, 1, exitCode(errors.New("bind failed")))
+}
+
+func TestLifecycleCommandsHaveIndependentFiveSecondBudgets(t *testing.T) {
+	args, start, stop := os.Args, startAgent, stopAgent
+	t.Cleanup(func() { os.Args = args; startAgent = start; stopAgent = stop })
+	failure := errors.New("operation failed")
+	check := func(ctx context.Context) error {
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok)
+		require.WithinDuration(t, time.Now().Add(5*time.Second), deadline, 100*time.Millisecond)
+		return failure
+	}
+	startAgent = func(ctx context.Context) (string, error) { return "", check(ctx) }
+	stopAgent = check
+	for _, command := range []string{startCommand, stopCommand} {
+		os.Args = []string{"panemux-agent", command}
+		require.ErrorIs(t, run(), failure)
+	}
 }

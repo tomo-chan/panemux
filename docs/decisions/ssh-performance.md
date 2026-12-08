@@ -123,3 +123,11 @@ change stopped state only after successful Stop, and retain best-effort shutdown
 update/removal. Retire failed transfers as non-executable `.old` files rather than leaving active
 installation temporaries. Register new packages and routes in the existing coverage and API gates;
 no gate is relaxed.
+
+### R2 observation consistency (2026-12-08)
+
+Keep pong freshness local to each subscription's last processed observation, including an
+unchanged observation that needs no payload. A lane's newer pending state cannot advance the
+clock of an older delivered snapshot. Let a successful version check clear remembered absence
+after external installation, while retaining explicit Stop state. Regression tests exercise both
+transitions and the protocol, timeout, size and idle boundaries reported by mutation testing.

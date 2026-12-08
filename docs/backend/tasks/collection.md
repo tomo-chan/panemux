@@ -74,13 +74,16 @@ observation requires an application-level ping reply within five seconds, indepe
 keepalives or unrelated transport traffic. Startup and streamlocal opening each have their own
 15-second budget; the greeting has a five-second budget. Initial snapshots have a separate 15-second
 wait. A pending snapshot falls back for that call while keeping its subscription for the next
-observation. Pong carries the latest successful collection time, so unchanged snapshots retain
-truthful freshness without full payload retransmission. Startup, channel-open, protocol and RPC
+observation. Pong carries the collection time of the last observation processed by that
+subscription, including unchanged observations suppressed by deduplication. It never advertises a
+newer pending state before its snapshot is sent, so cached snapshots retain truthful freshness
+without retransmission. Startup, channel-open, protocol and RPC
 errors automatically use the existing SSH exec collector. A failed live or full collection falls
 back for that lane while the other remains usable. Failed connections back off for one minute;
 Reconnect or a tool change clears that delay. An absent binary is remembered across both lanes
-without repeated start execs until Install/Enable resets discovery. Host edits/removal detach old
-subscriptions before new observations can use the changed connection. A dismissed Codex permission
+without repeated start execs until Install/Enable resets discovery or a version check confirms
+that an external installation now exists. A version check preserves an explicit stopped state.
+Host edits/removal detach old subscriptions before new observations can use the changed connection. A dismissed Codex permission
 uses normal exec derivation until that permission disappears, preserving Input given semantics.
 
 Clients close unused observation channels after 20 seconds, checked every five seconds. The daemon

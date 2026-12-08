@@ -122,7 +122,11 @@ func TestArchivesRejectInvalidOrIncompleteBinaryEntries(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := extractBinary(archiveBytes(t, test.headers, test.finish))
-			require.Error(t, err)
+			want := "invalid agent binary"
+			if test.name == "missing" {
+				want = "has no binary"
+			}
+			require.ErrorContains(t, err, want)
 		})
 	}
 	var incomplete bytes.Buffer
