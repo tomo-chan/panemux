@@ -125,3 +125,30 @@ func TestSlowSubscriberKeepsOnlyNewestObservation(t *testing.T) {
 	server.collectors.Wait()
 	require.Equal(t, 1, len(updates))
 }
+
+func TestNewSubscriberReceivesCachedObservationWithoutCollectingAgain(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	observation := taskObservation(t, false)
+	var calls atomic.Int32
+	server := NewServer(ServerOptions{Interval: time.Hour, Collect: func(context.Context, bool) tasks.LocalObservation {
+		calls.Add(1)
+		return observation
+	}})
+	defer func() { cancel(); server.collectors.Wait() }()
+	first, unsubscribeFirst := server.subscribe(ctx, true)
+	defer unsubscribeFirst()
+	select {
+	case <-first:
+	case <-time.After(time.Second):
+		t.Fatal("initial collection did not arrive")
+	}
+	second, unsubscribeSecond := server.subscribe(ctx, true)
+	defer unsubscribeSecond()
+	select {
+	case cached := <-second:
+		require.Equal(t, observationMessage(observation, "remote"), observationMessage(cached, "remote"))
+	default:
+		t.Fatal("new subscriber did not immediately receive the cached observation")
+	}
+	require.EqualValues(t, 1, calls.Load(), "cached delivery must not start another collection")
+}
