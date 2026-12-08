@@ -117,6 +117,7 @@ func (s *stream) observe(ctx context.Context) (Message, error) {
 		if ready {
 			snapshot := *msg
 			snapshot.Tasks = slices.Clone(msg.Tasks)
+			snapshot.Host.UnreadableStateFiles = slices.Clone(msg.Host.UnreadableStateFiles)
 			return snapshot, nil
 		}
 		select {
@@ -204,6 +205,11 @@ func (c *Client) Observe(ctx context.Context, name string, full bool) (tasks.Hos
 		return tasks.HostResult{}, nil, err
 	}
 	c.tool.observationFallback(host.Host(name), full, nil)
+	for i, name := range msg.UnreadableNames {
+		if i < len(msg.Host.UnreadableStateFiles) {
+			msg.Host.UnreadableStateFiles[i].SourceName = name
+		}
+	}
 	msg.Host.BoardAgents = msg.BoardAgents
 	msg.Host.CollectAvailability = msg.Availability
 	for i := range msg.Tasks {

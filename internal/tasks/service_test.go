@@ -1109,10 +1109,10 @@ func TestCollect_ReportsAndLogsUnreadableStateFilesWhenTheyChange(t *testing.T) 
 	host, logged := collect(stateOutput("5.json", "{", "odd\x1b.json", "{"), nil)
 	assert.Equal(t, []UnreadableStateFile{
 		{
-			name: "5.json", File: "5.json", Reason: UnreadableNotJSON, Detail: "unexpected end of JSON input",
+			SourceName: "5.json", File: "5.json", Reason: UnreadableNotJSON, Detail: "unexpected end of JSON input",
 			PID: 5, Location: &Location{Kind: LocationOutside},
 		},
-		{name: "odd\x1b.json", File: "odd�.json", Reason: UnreadableNotJSON, Detail: "unexpected end of JSON input"},
+		{SourceName: "odd\x1b.json", File: "odd�.json", Reason: UnreadableNotJSON, Detail: "unexpected end of JSON input"},
 	}, host.UnreadableStateFiles)
 	const prefix = "task collection on the panemux host: state file "
 	assert.Equal(t, []string{

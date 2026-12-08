@@ -34,14 +34,15 @@ type Request struct {
 
 // Message wraps the existing task structures, preserving their internal-only metadata.
 type Message struct {
-	Availability map[agent.ID]tasks.Availability `json:"availability,omitempty"`
-	Op           string                          `json:"op"`
-	Host         tasks.HostResult                `json:"host"`
-	Tasks        []tasks.Task                    `json:"tasks,omitempty"`
-	BoardAgents  []tasks.BoardAgent              `json:"board_agents,omitempty"`
-	Logs         []*tasks.LogVersion             `json:"logs,omitempty"`
-	ID           uint64                          `json:"id,omitempty"`
-	Protocol     int                             `json:"protocol"`
+	UnreadableNames []string                        `json:"unreadable_names,omitempty"`
+	Availability    map[agent.ID]tasks.Availability `json:"availability,omitempty"`
+	Op              string                          `json:"op"`
+	Host            tasks.HostResult                `json:"host"`
+	Tasks           []tasks.Task                    `json:"tasks,omitempty"`
+	BoardAgents     []tasks.BoardAgent              `json:"board_agents,omitempty"`
+	Logs            []*tasks.LogVersion             `json:"logs,omitempty"`
+	ID              uint64                          `json:"id,omitempty"`
+	Protocol        int                             `json:"protocol"`
 }
 
 type ServerOptions struct {
@@ -281,6 +282,9 @@ func observationMessage(observation tasks.LocalObservation, host string) Message
 	result, list := observation.Snapshot(host)
 	msg := Message{Op: opSnapshot, Host: result, Tasks: list, BoardAgents: result.BoardAgents,
 		Availability: result.CollectAvailability}
+	for _, file := range result.UnreadableStateFiles {
+		msg.UnreadableNames = append(msg.UnreadableNames, file.SourceName)
+	}
 	for _, task := range list {
 		msg.Logs = append(msg.Logs, task.Log)
 	}

@@ -398,7 +398,7 @@ func (s *Service) logUnreadableStateFiles(host string, files []UnreadableStateFi
 	// share their bounded File.
 	current := make(map[string]UnreadableStateFile, len(files))
 	for _, f := range files {
-		current[f.name] = f
+		current[f.SourceName] = f
 	}
 	s.mu.Lock()
 	if s.unreadableLogged == nil {
@@ -410,7 +410,7 @@ func (s *Service) logUnreadableStateFiles(host string, files []UnreadableStateFi
 
 	where := hostName(host)
 	for _, f := range files {
-		if previous[f.name].Reason != f.Reason {
+		if previous[f.SourceName].Reason != f.Reason {
 			s.opts.Logf("task collection on %s: state file %q cannot be read: %s: %q", where, f.File, f.Reason, f.Detail)
 		}
 	}

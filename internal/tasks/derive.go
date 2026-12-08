@@ -158,9 +158,9 @@ type UnreadableStateFile struct {
 	// Detail is what was found: the JSON error, or the offending field's
 	// value as written, bounded and without control characters.
 	Detail string `json:"detail,omitempty"`
-	// name is the file's full name, which tells two files apart when
+	// SourceName is the file's full name, which tells two files apart when
 	// their bounded File is the same.
-	name string
+	SourceName string `json:"-"`
 	// PID is the live claude process the file name (<pid>.json) names;
 	// omitted when the name carries no pid.
 	PID int `json:"pid,omitempty"`
