@@ -2,6 +2,7 @@ package hostagent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -25,6 +26,9 @@ func TestMain(m *testing.M) {
 		defer service.Close()
 		if err := ServeLocal(ctx, NewServer(ServerOptions{Collect: service.ReadLocalObservation})); err != nil {
 			fmt.Fprintln(os.Stderr, err)
+			if errors.Is(err, ErrAlreadyRunning) {
+				os.Exit(AlreadyRunningExitCode)
+			}
 			os.Exit(1)
 		}
 		return
@@ -83,7 +87,7 @@ func TestPrivateFilesAndCachePath(t *testing.T) {
 	cachedir.SetForTest(t, root)
 	path, err := SocketPath()
 	require.NoError(t, err)
-	require.Equal(t, filepath.Join(root, "panemux", "agent.sock"), path)
+	require.Equal(t, filepath.Join(root, "panemux", "agent", "agent.sock"), path)
 	require.NoError(t, secureDirectory(filepath.Dir(path)))
 	require.NoError(t, os.Symlink(filepath.Join(root, "target"), path+".log"))
 	_, err = privateFile(path + ".log")

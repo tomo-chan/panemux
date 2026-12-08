@@ -76,6 +76,8 @@ func (h *Handler) PostHostAgent(w http.ResponseWriter, r *http.Request) {
 	var err error
 	var state hosttools.State
 	switch req.Action {
+	case "enable":
+		state, err = h.hostTools.EnableAgent(ctx, target)
 	case "install", agentUpdateAction:
 		state, err = h.hostTools.Install(ctx, hosttools.AgentTool, target)
 	case "stop":

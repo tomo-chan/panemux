@@ -20,9 +20,7 @@ func observationFixture(t *testing.T) (func(string, bool) *stream, *atomic.Int32
 			return nil, context.DeadlineExceeded
 		}
 		calls.Add(1)
-		return []byte(strings.Join([]string{"::panemux-tasks v2", "::now 1000",
-			"::section claude/state", "::section codex/open", "::section codex/permission",
-			"::section ps", "::section tmux", "::section cwd", "::section env", "::end", ""}, "\n")), nil
+		return syntheticCollection(script), nil
 	}})
 	t.Cleanup(svc.Close)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

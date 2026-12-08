@@ -11,6 +11,12 @@ it('shows fallback reasons and sends only the fixed agent stop/remove actions', 
   vi.stubGlobal('fetch', fetchMock)
   render(<HostAgentTool host="build" />)
   await screen.findByText('SSH exec fallback: forwarding refused')
+  expect(screen.getByText(/Stop disables observation in this panemux process only/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Enable host agent on build' }))
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/hosts/agent', expect.objectContaining({
+    body: JSON.stringify({ host: 'build', action: 'enable' }),
+  })))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Stop host agent on build' })).toBeEnabled())
   fireEvent.click(screen.getByRole('button', { name: 'Stop host agent on build' }))
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/hosts/agent', expect.objectContaining({
     body: JSON.stringify({ host: 'build', action: 'stop' }),

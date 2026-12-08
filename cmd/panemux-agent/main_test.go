@@ -2,11 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"panemux/internal/hostagent"
 )
 
 func TestCommandVersionAndFailures(t *testing.T) {
@@ -27,7 +30,7 @@ func TestCommandVersionAndFailures(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(data, &result))
 	require.Equal(t, "dev", result.Version)
-	require.Equal(t, 1, result.Protocol)
+	require.Equal(t, 2, result.Protocol)
 	os.Stdout = output
 	for _, args := range [][]string{{"panemux-agent"}, {"panemux-agent", "unknown"},
 		{"panemux-agent", "start"}, {"panemux-agent", "stop"}, {"panemux-agent", "__serve"}} {
@@ -35,4 +38,9 @@ func TestCommandVersionAndFailures(t *testing.T) {
 		t.Setenv("XDG_RUNTIME_DIR", "relative")
 		require.Error(t, run())
 	}
+}
+
+func TestCompetingDaemonExitCodeIsDistinctFromStartupFailure(t *testing.T) {
+	require.Equal(t, 75, exitCode(fmt.Errorf("serve: %w", hostagent.ErrAlreadyRunning)))
+	require.Equal(t, 1, exitCode(errors.New("bind failed")))
 }

@@ -321,8 +321,12 @@ scanning terminal output for prompts; Codex command-approval waits require the h
 
 Each host menu includes **Host agent** independently of Agent Board enablement. It shows the
 installed version, Install/Update when needed, and any SSH exec fallback reason. Installed copies
-also offer **Update / enable**, **Stop**, and **Remove**. Installation enables on-demand observation;
-Stop leaves this panemux process on SSH exec until enabled again, and Remove retires the binary to
-an unused `.old` path. Failures remain visible and retryable. These controls do not manage agmsg,
-Codex hooks, terminals or task processes. See the [host-agent runbook](../backend/tasks/collection.md#install-update-stop-and-remove)
-for release verification, development builds and idle shutdown.
+also offer separate **Update**, **Enable**, **Stop**, and **Remove** actions. Enable resumes
+observation without acquiring or replacing the binary. Installation enables on-demand observation;
+Stop leaves this panemux process on SSH exec until Enable or a panemux restart (as explained in the
+menu), and Remove retires the binary to an unused `.old` path. A failed Stop keeps its prior
+enablement. Recovery update/removal retains a warning if the old daemon does not cooperate. Failures
+remain visible and retryable. These controls do not manage agmsg, Codex hooks, terminals or task
+processes. See the [host-agent
+runbook](../backend/tasks/collection.md#install-update-stop-and-remove) for release verification,
+development builds and idle shutdown.

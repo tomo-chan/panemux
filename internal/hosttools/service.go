@@ -160,6 +160,30 @@ func (s *Service) RemoveAgent(ctx context.Context, h host.Host) error {
 	return s.agentLifecycle(ctx, h, true)
 }
 
+func (s *Service) EnableAgent(ctx context.Context, h host.Host) (State, error) {
+	tool, err := s.tool(AgentTool, h)
+	if err != nil {
+		return State{}, err
+	}
+	enabler, ok := tool.(interface {
+		Enable(context.Context, host.Host) (State, error)
+	})
+	if !ok {
+		return State{}, errors.New("host agent enable unavailable")
+	}
+	resume, err := s.calls.Pause(ctx, AgentTool, h)
+	if err != nil {
+		return State{}, err
+	}
+	defer resume()
+	defer s.invalidate(AgentTool, h)
+	state, err := enabler.Enable(ctx, h)
+	if err != nil {
+		return State{}, fmt.Errorf("enable host agent: %w", err)
+	}
+	return state, nil
+}
+
 func (s *Service) agentLifecycle(ctx context.Context, h host.Host, remove bool) error {
 	tool, err := s.tool(AgentTool, h)
 	if err != nil {

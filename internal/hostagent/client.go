@@ -15,14 +15,21 @@ import (
 	"panemux/internal/tasks"
 )
 
+var ErrSnapshotPending = errors.New("agent snapshot is not ready")
+
+const connectionTimeout = 15 * time.Second
+const snapshotTimeout = 15 * time.Second
+
 type stream struct {
-	conn     net.Conn
-	err      error
-	changed  chan struct{}
-	latest   *Message
-	pong     uint64
-	sequence uint64
-	mu       sync.Mutex
+	observedAt  *time.Time
+	conn        net.Conn
+	err         error
+	changed     chan struct{}
+	latest      *Message
+	pong        uint64
+	sequence    uint64
+	clockOffset time.Duration
+	mu          sync.Mutex
 }
 
 func scanMessage(scanner *bufio.Scanner) (Message, error) {
@@ -59,6 +66,9 @@ func newStream(ctx context.Context, conn net.Conn, name string, full bool) (*str
 		return nil, fmt.Errorf("subscribe agent: %w", err)
 	}
 	result := &stream{conn: conn, changed: make(chan struct{})}
+	if hello.ServerTime != nil {
+		result.clockOffset = time.Since(*hello.ServerTime)
+	}
 	go result.read(scanner)
 	return result, nil
 }
@@ -73,10 +83,14 @@ func (s *stream) read(scanner *bufio.Scanner) {
 		} else {
 			switch msg.Op {
 			case opSnapshot:
-				adjustObservationClock(&msg, time.Now())
+				adjustObservationClock(&msg, s.clockOffset)
 				s.latest = &msg
 			case opPong:
 				s.pong = msg.ID
+				if msg.ObservedAt != nil {
+					at := msg.ObservedAt.Add(s.clockOffset)
+					s.observedAt = &at
+				}
 			default:
 				s.err = errors.New("unexpected agent message")
 			}
@@ -94,35 +108,67 @@ func (s *stream) read(scanner *bufio.Scanner) {
 // observe is serialized by its client lane. A ping reply is required even when
 // a cached snapshot exists; unrelated SSH traffic never satisfies this RPC.
 func (s *stream) observe(ctx context.Context) (Message, error) {
+	if err := s.ping(ctx); err != nil {
+		return Message{}, err
+	}
+	snapshotCtx, cancel := context.WithTimeout(ctx, snapshotTimeout)
+	defer cancel()
+	return s.snapshot(snapshotCtx)
+}
+
+func (s *stream) ping(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, RPCTimeout)
+	defer cancel()
 	abort := context.AfterFunc(ctx, func() { _ = s.conn.Close() })
 	defer abort()
 	s.sequence++
 	if err := json.NewEncoder(s.conn).Encode(Request{Op: opPing, ID: s.sequence}); err != nil {
 		if ctx.Err() != nil {
-			return Message{}, fmt.Errorf("agent ping: %w", ctx.Err())
+			return fmt.Errorf("agent ping: %w", ctx.Err())
 		}
-		return Message{}, fmt.Errorf("agent ping: %w", err)
+		return fmt.Errorf("agent ping: %w", err)
 	}
 	for {
 		s.mu.Lock()
-		msg, err, changed := s.latest, s.err, s.changed
-		ready := msg != nil && s.pong == s.sequence
+		pong, err, changed := s.pong, s.err, s.changed
 		s.mu.Unlock()
 		if ctx.Err() != nil {
-			return Message{}, fmt.Errorf("agent RPC: %w", ctx.Err())
+			return fmt.Errorf("agent ping: %w", ctx.Err())
 		}
+		if err != nil {
+			return err
+		}
+		if pong == s.sequence {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("agent ping: %w", ctx.Err())
+		case <-changed:
+		}
+	}
+}
+
+func (s *stream) snapshot(ctx context.Context) (Message, error) {
+	for {
+		s.mu.Lock()
+		msg, err, changed, at := s.latest, s.err, s.changed, s.observedAt
+		s.mu.Unlock()
 		if err != nil {
 			return Message{}, err
 		}
-		if ready {
+		if msg != nil {
 			snapshot := *msg
 			snapshot.Tasks = slices.Clone(msg.Tasks)
 			snapshot.Host.UnreadableStateFiles = slices.Clone(msg.Host.UnreadableStateFiles)
+			if at != nil && (snapshot.Host.CollectedAt == nil || at.After(*snapshot.Host.CollectedAt)) {
+				snapshot.Host.CollectedAt = at
+			}
 			return snapshot, nil
 		}
 		select {
 		case <-ctx.Done():
-			return Message{}, fmt.Errorf("agent RPC: %w", ctx.Err())
+			return Message{}, fmt.Errorf("%w: %w", ErrSnapshotPending, ctx.Err())
 		case <-changed:
 		}
 	}
@@ -182,13 +228,16 @@ func (c *Client) Observe(ctx context.Context, name string, full bool) (tasks.Hos
 	}
 	lane.mu.Lock()
 	defer lane.mu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, RPCTimeout)
-	defer cancel()
 	if lane.stream == nil && time.Now().Before(lane.retryAt) {
 		return tasks.HostResult{}, nil, lane.err
 	}
 	msg, err := c.observe(ctx, lane, host.Host(name), full)
 	if err != nil {
+		if errors.Is(err, ErrSnapshotPending) {
+			lane.usedAt = time.Now()
+			c.tool.observationFallback(host.Host(name), full, err)
+			return tasks.HostResult{}, nil, err
+		}
 		if lane.stream != nil {
 			lane.stream.close()
 			lane.stream = nil
@@ -220,11 +269,10 @@ func (c *Client) Observe(ctx context.Context, name string, full bool) (tasks.Hos
 	return msg.Host, msg.Tasks, nil
 }
 
-func adjustObservationClock(msg *Message, now time.Time) {
+func adjustObservationClock(msg *Message, offset time.Duration) {
 	if msg.Host.CollectedAt == nil {
 		return
 	}
-	offset := now.Sub(*msg.Host.CollectedAt)
 	for i := range msg.Tasks {
 		for _, field := range []**time.Time{&msg.Tasks[i].StatusSince, &msg.Tasks[i].StartedAt} {
 			if *field != nil {
@@ -233,27 +281,34 @@ func adjustObservationClock(msg *Message, now time.Time) {
 			}
 		}
 	}
-	msg.Host.CollectedAt = &now
+	at := msg.Host.CollectedAt.Add(offset)
+	msg.Host.CollectedAt = &at
 }
 
 func (c *Client) observe(ctx context.Context, lane *clientLane, h host.Host, full bool) (Message, error) {
 	if lane.stream == nil {
-		path, err := c.tool.start(ctx, h)
+		startCtx, cancelStart := context.WithTimeout(ctx, connectionTimeout)
+		path, err := c.tool.start(startCtx, h)
+		cancelStart()
 		if err != nil {
 			return Message{}, err
 		}
+		dialCtx, cancelDial := context.WithTimeout(ctx, connectionTimeout)
 		var conn net.Conn
 		if h == host.Local {
-			conn, err = dialLocal(ctx, path)
+			conn, err = dialLocal(dialCtx, path)
 		} else if c.dial != nil {
-			conn, err = c.dial(ctx, h, path)
+			conn, err = c.dial(dialCtx, h, path)
 		} else {
 			err = errors.New("SSH streamlocal unavailable")
 		}
+		cancelDial()
 		if err != nil {
 			return Message{}, fmt.Errorf("agent streamlocal: %w", err)
 		}
-		lane.stream, err = newStream(ctx, conn, string(h), full)
+		helloCtx, cancelHello := context.WithTimeout(ctx, RPCTimeout)
+		lane.stream, err = newStream(helloCtx, conn, string(h), full)
+		cancelHello()
 		if err != nil {
 			return Message{}, err
 		}

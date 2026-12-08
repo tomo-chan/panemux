@@ -81,7 +81,8 @@ func TestClientPreservesMetadataAndReusesThenInvalidatesConnection(t *testing.T)
 func serveSyntheticObservation(conn net.Conn) {
 	defer conn.Close()
 	enc, dec := json.NewEncoder(conn), json.NewDecoder(conn)
-	_ = enc.Encode(Message{Op: opHello, Protocol: Protocol})
+	serverTime := time.Now().Add(-time.Hour)
+	_ = enc.Encode(Message{Op: opHello, Protocol: Protocol, ServerTime: &serverTime})
 	var req Request
 	if dec.Decode(&req) != nil {
 		return

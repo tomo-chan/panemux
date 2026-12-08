@@ -639,6 +639,27 @@ var apiCases = map[string]apiCase{
 		assert.Equal(t, http.StatusNotFound, rr.Code)
 	}},
 
+	"GET /api/hosts/agent": {run: func(t *testing.T, e *apiEnv) {
+		rr := e.do(t, http.MethodGet, "/api/hosts/agent?host=", "")
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		assert.Contains(t, rr.Body.String(), "missing")
+		rr = e.do(t, http.MethodGet, "/api/hosts/agent?host=not-configured", "")
+		assert.Equal(t, http.StatusNotFound, rr.Code)
+	}},
+	"POST /api/hosts/agent": {run: func(t *testing.T, e *apiEnv) {
+		for _, action := range []string{"enable", "stop", "remove"} {
+			rr := e.do(t, http.MethodPost, "/api/hosts/agent", `{"host":"","action":"`+action+`"}`)
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+			assert.Contains(t, rr.Body.String(), "missing")
+		}
+		rr := e.do(t, http.MethodPost, "/api/hosts/agent", `{"host":"not-configured","action":"install"}`)
+		assert.Equal(t, http.StatusNotFound, rr.Code)
+		rr = e.do(t, http.MethodPost, "/api/hosts/agent", `{"host":"","action":"shell"}`)
+		assert.Equal(t, http.StatusUnprocessableEntity, rr.Code)
+		rr = e.do(t, http.MethodPost, "/api/hosts/agent", `{"host":"","action":"stop","command":"bad"}`)
+		assert.Equal(t, http.StatusBadRequest, rr.Code)
+	}},
+
 	"GET /api/hosts/agmsg": {run: func(t *testing.T, e *apiEnv) {
 		rr := e.do(t, http.MethodGet, "/api/hosts/agmsg?host=", "")
 		assert.Equal(t, http.StatusNotFound, rr.Code)

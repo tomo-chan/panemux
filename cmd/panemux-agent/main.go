@@ -19,8 +19,15 @@ var version = "dev"
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
+}
+
+func exitCode(err error) int {
+	if errors.Is(err, hostagent.ErrAlreadyRunning) {
+		return hostagent.AlreadyRunningExitCode
+	}
+	return 1
 }
 
 func run() error {

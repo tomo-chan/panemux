@@ -20,9 +20,13 @@ func SocketPath() (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("agent cache directory: %w", err)
 		}
+		base = filepath.Join(base, "panemux")
 	}
 	if !filepath.IsAbs(base) {
 		return "", errors.New("agent directory must be absolute")
+	}
+	if os.Getenv("XDG_RUNTIME_DIR") == "" {
+		return filepath.Join(base, "agent", "agent.sock"), nil
 	}
 	return filepath.Join(base, "panemux", "agent.sock"), nil
 }

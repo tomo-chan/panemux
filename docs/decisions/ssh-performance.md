@@ -109,3 +109,17 @@ development cross-builds use the source root. Agent-only stop/remove controls av
 process lifecycle on agmsg or Codex-hook adapters. Per-RPC ping deadlines remain mandatory even
 while the SSH transport is active (issue #400); input execution retains Issue #537's fixed script,
 stdin and diagnostic boundary. Phase 3B terminal delivery remains independent of these choices.
+
+### R1 operational corrections (2026-12-08)
+
+Use a dedicated private cache subdirectory alongside the browser-shim cache. A competing daemon
+launcher uses a distinct temporary-failure exit code and waits for the winning socket instead of
+reporting startup failure. Separate startup, streamlocal, greeting, ping and initial-snapshot
+budgets; preserve a pending subscription so expensive first collection can complete. Protocol 2
+uses the greeting clock for correction and pong's successful collection time for freshness.
+
+Remember absence across lanes until explicit Install/Enable. Keep Enable separate from acquisition,
+change stopped state only after successful Stop, and retain best-effort shutdown warnings during
+update/removal. Retire failed transfers as non-executable `.old` files rather than leaving active
+installation temporaries. Register new packages and routes in the existing coverage and API gates;
+no gate is relaxed.

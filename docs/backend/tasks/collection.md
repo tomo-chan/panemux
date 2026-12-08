@@ -55,59 +55,70 @@ A task is one coding-agent session:
 
 ## Optional resident host agent
 
-`panemux-agent` shares local task and Board observation across panemux clients belonging to the
-same host user. It reuses the local collectors and session parsers; it owns no terminal, task,
-agent registration, or agmsg process. Each live/full lane collects once for all its subscribers,
-with independent deadlines so a stalled full scan does not block live observation. The server
-renders host-qualified task and wait IDs for each configured SSH alias without collecting again.
+`panemux-agent` shares local task and Board observation across panemux clients belonging to the same
+host user. It reuses the local collectors and session parsers; it owns no terminal, task, agent
+registration, or agmsg process. Each live/full lane collects once for all its subscribers, with
+independent deadlines so a stalled full scan does not block live observation. The server renders
+host-qualified task and wait IDs for each configured SSH alias without collecting again.
 
 The backend first tries the installed agent, using one Unix socket path and SSH
 `direct-streamlocal@openssh.com` channels on the existing command connection. There is no stdio
 bridge. Each subscription receives an initial snapshot, then complete existing task JSON structures
-only when state changes, encoded as single-line NDJSON. Board detections, log versions and collection
-availability accompany the internal snapshot; the public task/event formats stay unchanged. Slow
-subscribers keep only the newest pending observation. The normal task-event observer reads this
-cache and continues to own browser publication.
+only when state changes, encoded as single-line NDJSON. Board detections, log versions and
+collection availability accompany the internal snapshot; the public task/event formats stay
+unchanged. Slow subscribers keep only the newest pending observation. The normal task-event observer
+reads this cache and continues to own browser publication.
 
-A greeting validates the protocol version. Every observation requires an application-level ping
-reply within five seconds, independently of SSH keepalives or unrelated transport traffic. Startup,
-channel-open, protocol and RPC errors automatically use the existing SSH exec collector. A failed
-live or full collection falls back for that lane while the other remains usable. Failed connections
-back off for one minute; Reconnect or a tool change clears that delay. Host edits/removal detach old
+A greeting validates protocol version 2 and supplies the host clock for timestamp correction. Every
+observation requires an application-level ping reply within five seconds, independently of SSH
+keepalives or unrelated transport traffic. Startup and streamlocal opening each have their own
+15-second budget; the greeting has a five-second budget. Initial snapshots have a separate 15-second
+wait. A pending snapshot falls back for that call while keeping its subscription for the next
+observation. Pong carries the latest successful collection time, so unchanged snapshots retain
+truthful freshness without full payload retransmission. Startup, channel-open, protocol and RPC
+errors automatically use the existing SSH exec collector. A failed live or full collection falls
+back for that lane while the other remains usable. Failed connections back off for one minute;
+Reconnect or a tool change clears that delay. An absent binary is remembered across both lanes
+without repeated start execs until Install/Enable resets discovery. Host edits/removal detach old
 subscriptions before new observations can use the changed connection. A dismissed Codex permission
 uses normal exec derivation until that permission disappears, preserving Input given semantics.
 
 Clients close unused observation channels after 20 seconds, checked every five seconds. The daemon
 self-launches on demand, without root, systemd or launchd, and exits five minutes after its final
-client disconnects. A reconnect receives the latest shared state while the daemon remains alive.
-The [process and SSH security requirements](../../security/process-and-ssh.md#resident-host-agent)
-cover socket permissions, ownership, path resolution and failure behavior.
+client disconnects. A reconnect receives the latest shared state while the daemon remains alive. The
+[process and SSH security requirements](../../security/process-and-ssh.md#resident-host-agent) cover
+socket permissions, ownership, path resolution and failure behavior.
 
 ### Install, update, stop and remove
 
 Open a task-dashboard host menu and use **Host agent → Install**. **Update** replaces an older or
-incompatible copy; **Update / enable** also rebuilds a development copy or re-enables an agent stopped
-in this panemux process. Installation is explicit; observing an absent agent never installs it.
-Released panemux downloads the matching `panemux-agent_<version>_<os>_<arch>.tar.gz` and verifies
-its SHA256 against that release's `checksums.txt` before extracting the binary. Development builds
-cross-build from the panemux source directory using Go, for Linux/macOS amd64/arm64, without a new
-package dependency. Run development panemux from its source root when installing the agent.
+incompatible copy; **Update** also rebuilds a development copy. **Enable** re-enables observations
+without downloading, rebuilding or replacing an installed binary. Installation is explicit;
+observing an absent agent never installs it. Released panemux downloads the matching
+`panemux-agent_<version>_<os>_<arch>.tar.gz` and verifies its SHA256 against that release's
+`checksums.txt` before extracting the binary. Development builds cross-build from the panemux source
+directory using Go, for Linux/macOS amd64/arm64, without a new package dependency. Run development
+panemux from its source root when installing the agent.
 
-The installed binary is `~/.local/lib/panemux/panemux-agent`. Updates stop the old daemon and replace
-the binary atomically. **Stop** disconnects this process's observation channels, requests graceful
-agent shutdown, and leaves observations on SSH exec until Install/Update enables it again. Other
-panemux clients may subsequently start the shared daemon. **Remove** stops the daemon and moves the
-installed binary to an unused `.old` path; it leaves tasks, agent-owned data, agmsg and Codex hooks
-alone. Install/Update enables observation again. Installer failures preserve exit errors and
-combined diagnostic output, and the host menu shows the fallback reason or `outdated` protocol
-state. [Host-agent management API](../../api/tasks.md#host-agent-management) provides the same actions.
+The installed binary is `~/.local/lib/panemux/panemux-agent`. Updates request graceful shutdown and
+replace the binary atomically. A failed shutdown remains a diagnostic warning and does not prevent
+replacing or retiring an uncooperative binary; the old daemon exits when idle, or observation falls
+back. Failed transfers are made non-executable and retired to unused `.old` paths by an exit trap.
+**Stop** disconnects this process's observation channels, requests graceful agent shutdown, and
+leaves observations on SSH exec until Enable resumes it. Failed Stop leaves the prior enablement
+unchanged. Other panemux clients may subsequently start the shared daemon. **Remove** stops the
+daemon and moves the installed binary to an unused `.old` path; it leaves tasks, agent-owned data,
+agmsg and Codex hooks alone. Stop is scoped to this panemux process and is cleared when it restarts.
+Installer failures preserve exit errors and combined diagnostic output, and the host menu shows the
+fallback reason or `outdated` protocol state. [Host-agent management
+API](../../api/tasks.md#host-agent-management) provides the same actions.
 
-For direct host administration, the binary accepts `version`, `start`, and `stop`. `start` prints the
-resolved socket as JSON and waits for daemon readiness; it does not register a login service.
+For direct host administration, the binary accepts `version`, `start`, and `stop`. `start` prints
+the resolved socket as JSON and waits for daemon readiness; it does not register a login service.
 The socket lives at `$XDG_RUNTIME_DIR/panemux/agent.sock`, or the platform cache directory's
-`panemux/agent.sock` when XDG runtime is unset. Logs and a persistent lock file live beside it.
-An overlong or unsafe path fails closed and leaves SSH exec available; there is no `/tmp` fallback.
-
+`panemux/agent/agent.sock` when XDG runtime is unset. The dedicated agent subdirectory leaves the
+shared browser-shim cache permissions unchanged. Logs and a persistent lock file live beside it. An
+overlong or unsafe path fails closed and leaves SSH exec available; there is no `/tmp` fallback.
 ## Collection
 
 A single host observer in `internal/taskevents` runs lightweight live collection `5 s` after each

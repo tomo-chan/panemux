@@ -14,6 +14,10 @@ import (
 	"time"
 )
 
+var ErrAlreadyRunning = errors.New("agent already running")
+
+const AlreadyRunningExitCode = 75
+
 // privateFile never follows an existing link, including for daemon logs and locks.
 func privateFile(path string) (*os.File, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
@@ -42,7 +46,7 @@ func ServeLocal(ctx context.Context, server *Server) error {
 	}
 	defer lock.Close()
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return fmt.Errorf("agent already running: %w", err)
+		return fmt.Errorf("%w: %w", ErrAlreadyRunning, err)
 	}
 	defer func() { _ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) }()
 	if _, err = os.Lstat(path); err == nil {
@@ -114,6 +118,11 @@ func Start(ctx context.Context) (string, error) {
 		case <-ctx.Done():
 			return "", fmt.Errorf("agent startup: %w", ctx.Err())
 		case err = <-exited:
+			var exit *exec.ExitError
+			if errors.As(err, &exit) && exit.ExitCode() == AlreadyRunningExitCode {
+				exited = nil
+				continue
+			}
 			data := make([]byte, 2048)
 			n, _ := logFile.ReadAt(data, 0)
 			return "", fmt.Errorf("agent exited during startup (%v): %s", err, data[:n])

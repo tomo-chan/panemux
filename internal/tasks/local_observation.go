@@ -46,3 +46,6 @@ func (o LocalObservation) Snapshot(name string) (HostResult, []Task) {
 	result.UnreadableStateFiles = unreadable
 	return result, list
 }
+
+// CollectedAt reports freshness without rebuilding a host's task view.
+func (o LocalObservation) CollectedAt() *time.Time { return o.result.CollectedAt }

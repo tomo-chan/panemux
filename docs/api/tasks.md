@@ -357,14 +357,16 @@ retained SSH exec fallback reason even when the installed binary version is curr
 mismatch reports `outdated`. Checking does not install or start an absent binary.
 
 `POST /api/hosts/agent` accepts a strict JSON object with `host` and `action`. The allowed actions
-are `install`, `update`, `stop` and `remove`; script text and paths are never accepted. Install and
-update acquire/verify the current version and replace the binary. Stop disables this panemux
-process's agent observations until install/update; remove additionally retires the installed binary
-to an unused `.old` path. Both return the subsequent tool state. These operations have no effect on
-agmsg or Codex-hook lifecycle. Unknown hosts return 404, unsupported actions 422, malformed or extra
-JSON fields 400, and execution/acquisition failures 502 with diagnostic output. Status probes have a
-10-second deadline; lifecycle requests have a two-minute deadline including acquisition/build.
-All routes use the shared browser request guard, as other task routes do.
+are `install`, `update`, `enable`, `stop` and `remove`; script text and paths are never accepted.
+Install and update acquire/verify the current version and replace the binary. Enable clears this
+process's stopped state without acquisition or replacement. Stop disables this panemux process's
+agent observations until Enable or a panemux restart, only after successful shutdown; remove
+additionally retires the installed binary to an unused `.old` path. Both return the subsequent tool
+state. These operations have no effect on agmsg or Codex-hook lifecycle. Unknown hosts return 404,
+unsupported actions 422, malformed or extra JSON fields 400, and execution/acquisition failures 502
+with diagnostic output. Status probes have a 10-second deadline; lifecycle requests have a
+two-minute deadline including acquisition/build. All routes use the shared browser request guard, as
+other task routes do.
 
 The [backend lifecycle contract](../backend/tasks/collection.md#optional-resident-host-agent)
 describes automatic fallback and idle shutdown. Agent NDJSON is internal to the SSH connection;

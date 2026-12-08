@@ -14,7 +14,7 @@ import (
 	"panemux/internal/tasks"
 )
 
-const Protocol = 1
+const Protocol = 2
 const RPCTimeout = 5 * time.Second
 const maxMessage = 16 << 20
 const (
@@ -34,6 +34,8 @@ type Request struct {
 
 // Message wraps the existing task structures, preserving their internal-only metadata.
 type Message struct {
+	ServerTime      *time.Time                      `json:"server_time,omitempty"`
+	ObservedAt      *time.Time                      `json:"observed_at,omitempty"`
 	UnreadableNames []string                        `json:"unreadable_names,omitempty"`
 	Availability    map[agent.ID]tasks.Availability `json:"availability,omitempty"`
 	Op              string                          `json:"op"`
@@ -188,6 +190,8 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 
 func writeMessage(conn net.Conn, msg Message) error {
 	msg.Protocol = Protocol
+	now := time.Now()
+	msg.ServerTime = &now
 	_ = conn.SetWriteDeadline(time.Now().Add(RPCTimeout))
 	if err := json.NewEncoder(conn).Encode(msg); err != nil {
 		return fmt.Errorf("write agent message: %w", err)
@@ -240,7 +244,7 @@ func (s *Server) serveClient(ctx context.Context, conn net.Conn, stop context.Ca
 			unsubscribe()
 		}
 	}()
-	var host string
+	var subscription Request
 	var previous []byte
 	for {
 		select {
@@ -255,10 +259,10 @@ func (s *Server) serveClient(ctx context.Context, conn net.Conn, stop context.Ca
 				if updates != nil || len(req.Host) > 1024 {
 					return
 				}
-				host = req.Host
+				subscription = req
 				updates, unsubscribe = s.subscribe(serverCtx, req.Full)
 			case opPing:
-				if writeMessage(conn, Message{Op: opPong, ID: req.ID}) != nil {
+				if writeMessage(conn, Message{Op: opPong, ID: req.ID, ObservedAt: s.collectedAt(subscription.Full)}) != nil {
 					return
 				}
 			case "stop":
@@ -270,7 +274,7 @@ func (s *Server) serveClient(ctx context.Context, conn net.Conn, stop context.Ca
 			}
 		case observation := <-updates:
 			var err error
-			previous, err = sendObservation(conn, observation, host, previous)
+			previous, err = sendObservation(conn, observation, subscription.Host, previous)
 			if err != nil {
 				return
 			}
@@ -305,4 +309,17 @@ func sendObservation(conn net.Conn, observation tasks.LocalObservation, host str
 	}
 	msg.Host.CollectedAt = at
 	return state, writeMessage(conn, msg)
+}
+
+func (s *Server) collectedAt(full bool) *time.Time {
+	index := 0
+	if full {
+		index = 1
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if latest := s.lanes[index].latest; latest != nil {
+		return latest.CollectedAt()
+	}
+	return nil
 }

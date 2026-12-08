@@ -28,7 +28,7 @@ export const HostAgentTool: React.FC<{ host: string }> = ({ host }) => {
     if (result.ok) setState(result.launched)
     return result
   }, [])
-  const manage = async (action: 'stop' | 'remove' | 'install') => {
+  const manage = async (action: 'stop' | 'remove' | 'install' | 'enable') => {
     setBusy(true)
     setError(null)
     const result = await postTaskAction('/api/hosts/agent', { host, action }, AgmsgToolSchema)
@@ -43,12 +43,15 @@ export const HostAgentTool: React.FC<{ host: string }> = ({ host }) => {
     {state?.error && state.status !== 'unknown' && state.status !== 'invalid' && <div role="status">{state.error}</div>}
     {state && state.status !== 'missing' && state.status !== 'unknown' && state.status !== 'invalid' && <div>
       {state.status === 'installed' && <button type="button" className="td-btn td-btn-sm" disabled={busy}
-        aria-label={`Update or enable host agent on ${host || 'Local'}`} onClick={() => void manage('install')}>Update / enable</button>}
+        aria-label={`Update host agent on ${host || 'Local'}`} onClick={() => void manage('install')}>Update</button>}
+      {state.status === 'installed' && <button type="button" className="td-btn td-btn-sm" disabled={busy}
+        aria-label={`Enable host agent on ${host || 'Local'}`} onClick={() => void manage('enable')}>Enable</button>}
       <button type="button" className="td-btn td-btn-sm" disabled={busy}
         aria-label={`Stop host agent on ${host || 'Local'}`} onClick={() => void manage('stop')}>Stop</button>
       <button type="button" className="td-btn td-btn-sm" disabled={busy}
         aria-label={`Remove host agent on ${host || 'Local'}`} onClick={() => void manage('remove')}>Remove</button>
     </div>}
+    <div className="td-muted">Stop disables observation in this panemux process only. Enable resumes it without reinstalling.</div>
     {error && <div role="alert">{error}</div>}
   </div>
 }

@@ -48,7 +48,7 @@ func TestInstallUpdateStopRemoveUseInputBoundary(t *testing.T) {
 	defer pool.Close()
 	source := scriptRelease(t, `#!/bin/sh
 case "$1" in
-version) echo '{"version":"1.2.3","protocol":1}';;
+version) echo '{"version":"1.2.3","protocol":2}';;
 stop) printf stopped > "$HOME/agent-stopped";;
 start) echo '{"socket":"/runtime/demo/agent.sock"}';;
 *) exit 9;;

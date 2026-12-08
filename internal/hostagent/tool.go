@@ -15,6 +15,8 @@ import (
 )
 
 var ErrProtocol = errors.New("agent protocol version mismatch")
+var ErrMissing = errors.New("agent is not installed; install or enable to retry")
+var ErrStopped = errors.New("agent stopped in this panemux process; use Enable to resume")
 
 const toolHome = `set -eu
 case "${HOME:-}" in /*) ;; *) echo 'cannot resolve absolute HOME' >&2; exit 1;; esac
@@ -32,7 +34,15 @@ echo '::panemux-agent'
 uname -s
 uname -m
 `
-const installScript = toolHome + `
+const recoveryStopScript = `
+stop_agent() {
+ if diagnostics=$("$bin" stop 2>&1); then return; else status=$?; fi
+ printf '::panemux-agent-warning: old daemon stop failed (exit %s): ' "$status" >&2
+ printf '%s' "$diagnostics" | tr '\n' ' ' >&2
+ printf '\n' >&2
+}
+`
+const installScript = toolHome + recoveryStopScript + `
 umask 077
 for path in "$HOME/.local" "$HOME/.local/lib" "$dir"; do
  if [ -L "$path" ]; then echo 'symlink in agent install path' >&2; exit 1; fi
@@ -42,15 +52,28 @@ for path in "$HOME/.local" "$HOME/.local/lib" "$dir"; do
 done
 chmod 700 "$dir"
 if [ -L "$bin" ]; then echo 'unsafe agent binary' >&2; exit 1; fi
-if [ -e "$bin" ]; then "$bin" stop; fi
+if [ -e "$bin" ]; then stop_agent; fi
 tmp=$(mktemp "$dir/.agent.XXXXXXXX") || exit 1
+retire_transfer() {
+ status=$?
+ if [ -n "$tmp" ] && [ -f "$tmp" ]; then
+  chmod 600 "$tmp"
+  old="$tmp.old"
+  while [ -e "$old" ] || [ -L "$old" ]; do old="$old.old"; done
+  mv "$tmp" "$old"
+ fi
+ exit "$status"
+}
+trap retire_transfer EXIT
 cat > "$tmp"
 chmod 700 "$tmp"
 "$tmp" version
 mv -f "$tmp" "$bin"
+tmp=''
 `
 const startScript = toolHome + `
 echo '::panemux-agent'
+if [ ! -e "$bin" ]; then echo '{"missing":true}'; exit 0; fi
 exec "$bin" start
 `
 const stopScript = toolHome + `
@@ -58,16 +81,18 @@ if [ ! -e "$bin" ]; then exit 0; fi
 if [ -L "$bin" ]; then echo 'unsafe agent binary' >&2; exit 1; fi
 exec "$bin" stop
 `
-const removeScript = toolHome + `
+const removeScript = toolHome + recoveryStopScript + `
 if [ ! -e "$bin" ]; then exit 0; fi
 if [ -L "$bin" ]; then echo 'unsafe agent binary' >&2; exit 1; fi
-"$bin" stop
+stop_agent
 old="$bin.old"
 while [ -e "$old" ] || [ -L "$old" ]; do old="$old.old"; done
 mv "$bin" "$old"
 `
 
 type Tool struct {
+	missing           map[host.Host]bool
+	startLocks        map[host.Host]chan struct{}
 	observationErrors map[clientKey]error
 	input             host.InputExecutor
 	Changed           func(host.Host)
@@ -79,7 +104,7 @@ type Tool struct {
 
 func NewTool(input host.InputExecutor, source Source) *Tool {
 	return &Tool{input: input, source: source, fallback: map[host.Host]error{}, stopped: map[host.Host]bool{},
-		observationErrors: map[clientKey]error{}}
+		observationErrors: map[clientKey]error{}, missing: map[host.Host]bool{}, startLocks: map[host.Host]chan struct{}{}}
 }
 
 func (t *Tool) run(ctx context.Context, h host.Host, script string, input io.Reader) ([]byte, error) {
@@ -112,7 +137,14 @@ func (t *Tool) Check(ctx context.Context, h host.Host) hosttools.State {
 		return hosttools.State{Status: hosttools.Invalid, Error: "invalid agent version response"}
 	}
 	if result.Missing {
-		return hosttools.State{Status: hosttools.Missing}
+		t.mu.Lock()
+		t.missing[h] = true
+		state := hosttools.State{Status: hosttools.Missing}
+		if warning := t.fallback[h]; warning != nil {
+			state.Error = warning.Error()
+		}
+		t.mu.Unlock()
+		return state
 	}
 	state := hosttools.State{Version: result.Version, Status: hosttools.Installed}
 	want := t.source.Version
@@ -171,19 +203,43 @@ func (t *Tool) Install(ctx context.Context, h host.Host) (hosttools.State, error
 	if t.Changed != nil {
 		t.Changed(h)
 	}
-	if _, err = t.run(ctx, h, installScript, bytes.NewReader(data)); err != nil {
+	out, err = t.run(ctx, h, installScript, bytes.NewReader(data))
+	if err != nil {
 		return hosttools.State{}, err
 	}
+	t.reset(h)
+	t.Fallback(h, recoveryWarning(out))
+	return t.Check(ctx, h), nil
+}
+
+func (t *Tool) reset(h host.Host) {
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	delete(t.stopped, h)
+	delete(t.missing, h)
 	delete(t.fallback, h)
 	for key := range t.observationErrors {
 		if key.host == h {
 			delete(t.observationErrors, key)
 		}
 	}
-	t.mu.Unlock()
+}
+
+func (t *Tool) Enable(ctx context.Context, h host.Host) (hosttools.State, error) {
+	t.reset(h)
+	if t.Changed != nil {
+		t.Changed(h)
+	}
 	return t.Check(ctx, h), nil
+}
+
+func recoveryWarning(out []byte) error {
+	for line := range strings.Lines(string(out)) {
+		if text, ok := strings.CutPrefix(line, "::panemux-agent-warning: "); ok {
+			return errors.New(strings.TrimSpace(text))
+		}
+	}
+	return nil
 }
 
 func (t *Tool) Stop(ctx context.Context, h host.Host) error {
@@ -194,30 +250,62 @@ func (t *Tool) Remove(ctx context.Context, h host.Host) error {
 }
 
 func (t *Tool) stopOrRemove(ctx context.Context, h host.Host, script string) error {
-	t.mu.Lock()
-	t.stopped[h] = true
-	t.fallback[h] = errors.New("agent stopped by operator")
-	t.mu.Unlock()
 	if t.Changed != nil {
 		t.Changed(h)
 	}
-	_, err := t.run(ctx, h, script, nil)
-	return err
+	out, err := t.run(ctx, h, script, nil)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	t.stopped[h] = true
+	t.fallback[h] = ErrStopped
+	if script == removeScript {
+		t.missing[h] = true
+		t.fallback[h] = recoveryWarning(out)
+	}
+	t.mu.Unlock()
+	return nil
 }
 
 func (t *Tool) start(ctx context.Context, h host.Host) (string, error) {
+	t.mu.Lock()
+	if t.startLocks[h] == nil {
+		t.startLocks[h] = make(chan struct{}, 1)
+	}
+	lock := t.startLocks[h]
+	t.mu.Unlock()
+	select {
+	case lock <- struct{}{}:
+		defer func() { <-lock }()
+	case <-ctx.Done():
+		return "", fmt.Errorf("wait for agent startup: %w", ctx.Err())
+	}
 	if !t.enabled(h) {
-		return "", errors.New("agent stopped by operator")
+		return "", ErrStopped
+	}
+	t.mu.Lock()
+	missing := t.missing[h]
+	t.mu.Unlock()
+	if missing {
+		return "", ErrMissing
 	}
 	out, err := t.run(ctx, h, startScript, nil)
 	if err != nil {
 		return "", err
 	}
 	var result struct {
-		Socket string `json:"socket"`
+		Socket  string `json:"socket"`
+		Missing bool   `json:"missing"`
 	}
 	if err = json.Unmarshal(marked(out), &result); err != nil {
 		return "", errors.New("invalid agent socket response")
+	}
+	if result.Missing {
+		t.mu.Lock()
+		t.missing[h] = true
+		t.mu.Unlock()
+		return "", ErrMissing
 	}
 	if !strings.HasPrefix(result.Socket, "/") || strings.ContainsAny(result.Socket, "\x00\r\n") {
 		return "", errors.New("invalid agent socket response")
