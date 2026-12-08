@@ -614,10 +614,7 @@ describe('discriminated union coverage', () => {
     const emitted = variantsIn('ws-control-frames')
 
     expect(emitted).toEqual(['pause', 'replay', 'resume', 'status'])
-    expect(declaredVariants(schemas.WSControlMessageSchema).filter((v) => !emitted.includes(v))).toEqual([
-      'error',
-      'resize',
-    ])
+    expect(declaredVariants(schemas.WSControlMessageSchema)).toEqual([...emitted, 'error', 'resize'].sort())
   })
 
   it('emits every BoardCommandFrame variant the schema declares', () => {
