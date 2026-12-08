@@ -33,12 +33,8 @@ func TestTmuxInitialRedrawBoundaries(t *testing.T) {
 func TestTmuxReplayReplacesAttachAfterDelivery(t *testing.T) {
 	socket := "panemux-replay-" + strings.ReplaceAll(t.Name(), "/", "-")
 	previousOutput, previousCommand := tmuxLocalOutputFn, tmuxLocalCommandFn
-	tmuxLocalOutputFn = func(args ...string) ([]byte, error) {
-		return replayTmuxCommand(socket, args...).Output()
-	}
-	tmuxLocalCommandFn = func(args []string) *exec.Cmd {
-		return replayTmuxCommand(socket, args...)
-	}
+	tmuxLocalOutputFn = func(args ...string) ([]byte, error) { return replayTmuxCommand(socket, args...).Output() }
+	tmuxLocalCommandFn = func(args []string) *exec.Cmd { return replayTmuxCommand(socket, args...) }
 	t.Cleanup(func() {
 		_ = exec.Command("tmux", "-L", socket, "kill-server").Run()
 		tmuxLocalOutputFn, tmuxLocalCommandFn = previousOutput, previousCommand
@@ -62,6 +58,7 @@ func TestTmuxReplayReplacesAttachAfterDelivery(t *testing.T) {
 	}, time.Second, time.Millisecond)
 	require.True(t, mgr.Replay(s.ID(), updates, func(data []byte) bool {
 		require.Contains(t, string(data), "REPLAY_SCREEN")
+		assertReplayAllowsSubscription(t, mgr, s.ID())
 		sizes, queryErr := tmuxLocalOutputFn("list-clients", "-t", "=replay", "-F", "#{client_width}x#{client_height}")
 		require.NoError(t, queryErr)
 		require.Equal(t, "120x40\n120x40\n", string(sizes))
@@ -74,16 +71,90 @@ func TestTmuxReplayReplacesAttachAfterDelivery(t *testing.T) {
 		out, queryErr := tmuxLocalOutputFn("list-clients", "-t", "=replay", "-F", "#{client_pid}")
 		return queryErr == nil && len(strings.Fields(string(out))) == 1
 	}, time.Second, time.Millisecond)
+	select {
+	case data := <-other:
+		require.Nil(t, data, "other viewer must receive snapshot invalidation before live output")
+	case <-time.After(time.Second):
+		t.Fatal("other viewer did not receive snapshot invalidation")
+	}
 	require.True(t, mgr.Replay(s.ID(), other, func(data []byte) bool {
 		require.Contains(t, string(data), "REPLAY_SCREEN")
+		assertReplayAllowsSubscription(t, mgr, s.ID())
 		out, queryErr := tmuxLocalOutputFn("list-clients", "-t", "=replay", "-F", "#{client_pid}")
 		require.NoError(t, queryErr)
 		require.Len(t, strings.Fields(string(out)), 1, "another viewer reuses the same generation snapshot")
 		return true
 	}))
+	require.False(t, mgr.Replay(s.ID(), updates, func([]byte) bool { return false }),
+		"a failed viewer send must report failure without closing the installed attach")
 	_, err = s.Write([]byte("still-alive\n"))
 	require.NoError(t, err)
 	require.Equal(t, StateConnected, s.State())
+}
+
+func assertReplayAllowsSubscription(t *testing.T, mgr *Manager, id string) {
+	t.Helper()
+	available := make(chan struct{})
+	go func() {
+		_, _, unsubscribe, subscribed := mgr.Subscribe(id)
+		if subscribed {
+			unsubscribe()
+		}
+		close(available)
+	}()
+	select {
+	case <-available:
+	case <-time.After(time.Second):
+		t.Error("slow replay delivery blocks other viewers")
+	}
+}
+
+func TestTmuxReplayPreservesResizeDuringPreparation(t *testing.T) {
+	socket := "panemux-resize-replay"
+	previousOutput, previousCommand := tmuxLocalOutputFn, tmuxLocalCommandFn
+	tmuxLocalOutputFn = func(args ...string) ([]byte, error) { return replayTmuxCommand(socket, args...).Output() }
+	var original *TmuxLocalSession
+	tmuxLocalCommandFn = func(args []string) *exec.Cmd {
+		if original != nil {
+			require.NoError(t, original.Resize(150, 50))
+		}
+		return replayTmuxCommand(socket, args...)
+	}
+	t.Cleanup(func() {
+		_ = replayTmuxCommand(socket, "kill-server").Run()
+		tmuxLocalOutputFn, tmuxLocalCommandFn = previousOutput, previousCommand
+	})
+	_, err := tmuxLocalOutputFn("new-session", "-d", "-s", "replay", "cat")
+	require.NoError(t, err)
+	original, err = NewTmuxLocalAttach("resize", "resize", "replay")
+	require.NoError(t, err)
+	require.NoError(t, original.Resize(100, 30))
+	mgr := NewManager()
+	mgr.Add(original)
+	defer mgr.CloseAll()
+	_, updates, off, _ := mgr.Subscribe(original.ID())
+	defer off()
+	require.True(t, mgr.Replay(original.ID(), updates, func([]byte) bool { return true }))
+	require.Eventually(t, func() bool {
+		out, queryErr := tmuxLocalOutputFn("list-clients", "-t", "=replay", "-F", "#{client_width}x#{client_height}")
+		return queryErr == nil && string(out) == "150x50\n"
+	}, time.Second, time.Millisecond, "replacement must retain resize received after its dimensions were captured")
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = original.Resize(150, 50)
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for range 3 {
+		require.True(t, mgr.Replay(original.ID(), updates, func([]byte) bool { return true }))
+	}
 }
 
 func TestTmuxReplayMissingSyncFailsWithoutRetiringOldAttach(t *testing.T) {

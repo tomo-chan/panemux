@@ -170,9 +170,9 @@ func (s *TmuxLocalSession) Write(p []byte) (int, error) {
 
 func (s *TmuxLocalSession) Resize(cols, rows uint16) error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.cols, s.rows = cols, rows
 	next := s.replacement
-	s.mu.Unlock()
 	if next != nil {
 		return next.Resize(cols, rows)
 	}
@@ -268,8 +268,8 @@ func (s *TmuxLocalSession) Close() error {
 
 func (s *TmuxLocalSession) closeAttach() error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.state = StateExited
-	s.mu.Unlock()
 
 	// Close the write end of the pipe (causes pr.Read to return EOF) before
 	// closing the PTY, so the bridge goroutine unblocks cleanly.
@@ -343,8 +343,12 @@ func (s *TmuxLocalSession) newAttach(ctx context.Context) (Session, error) {
 	return startTmuxLocalSized(s.id, s.title, name, args, cols, rows)
 }
 
-func (s *TmuxLocalSession) useAttach(next Session) {
+func (s *TmuxLocalSession) useAttach(next Session) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := next.Resize(s.cols, s.rows); err != nil {
+		return err
+	}
 	s.replacement = next.(*TmuxLocalSession)
+	return nil
 }

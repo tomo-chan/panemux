@@ -220,8 +220,12 @@ Frontend persistence rules live in
 source of terminal state. Recovery attaches a new client to the same exact session, preserves
 running jobs and the browser WebSocket, and reuses the existing SSH transport. The new client's
 initial synchronized drawing restores screen, cursor, alternate screen, mouse and bracketed-paste
-modes. Replay finishes before the old attach closes. A missing synchronized-update boundary fails
-within 5 seconds and enters the existing WebSocket retry, automatic recovery and manual
+modes. Attach handover applies the latest dimensions, including resizes received while the new
+client was preparing its drawing. Resize and attach closure are serialized. Replay finishes before
+the old attach closes. Replay network writes do not hold the shared session lock, so a slow viewer
+cannot block other viewers' subscription changes. The old generation stops publishing before
+replay delivery; the new pump starts after that delivery attempt, including a failed send.
+A missing synchronized-update boundary fails within 5 seconds and enters the existing WebSocket retry, automatic recovery and manual
 **Reconnect Session** path. No version fallback or second VT emulator is maintained.
 
 Plain `local` / `ssh` sessions replay only the latest 256 KiB of output, with incomplete leading

@@ -977,7 +977,8 @@ func runQueryThroughWS(t *testing.T, home string) {
 
 // captureWSControlFrames returns every JSON control frame one pane's
 // lifetime produces over /ws/{sessionID}, in order: the connect status, the
-// replay bracket around buffered output, and the final status the dashboard
+// replay bracket around buffered output, pause/resume acknowledgements and
+// the resumed replay, and the final status the dashboard
 // learns a pane exited from.
 func captureWSControlFrames(t *testing.T) []byte {
 	t.Helper()
@@ -996,6 +997,17 @@ func captureWSControlFrames(t *testing.T) []byte {
 		readRawControl(t, conn), // replay: start
 	}
 	msgType, _ := readFrame(t, conn) // the replayed output itself, binary
+	require.Equal(t, websocket.BinaryMessage, msgType)
+	frames = append(frames, readRawControl(t, conn)) // replay: end
+
+	for _, control := range []string{"pause", "resume"} {
+		require.NoError(t, conn.WriteJSON(map[string]string{"type": control}))
+		ack := readRawControl(t, conn)
+		require.JSONEq(t, `{"type":"`+control+`"}`, string(ack))
+		frames = append(frames, ack)
+	}
+	frames = append(frames, readRawControl(t, conn)) // replay: start after resume
+	msgType, _ = readFrame(t, conn)
 	require.Equal(t, websocket.BinaryMessage, msgType)
 	frames = append(frames, readRawControl(t, conn)) // replay: end
 

@@ -153,9 +153,6 @@ export function useTerminal({
       if (!entry.replayActive && entry.pendingWriteBytes > 256 * 1024) {
         overloadedRef.current = true
         pausedRef.current = true
-        entry.transportReady = false
-        entry.awaitingReplayEnd = true
-        setTerminalInputSuppressed(entry, true)
         setSynchronizing(true)
         sendRef.current?.(JSON.stringify({ type: 'pause' }))
       }
@@ -250,7 +247,7 @@ export function useTerminal({
   useLayoutEffect(() => {
     const entry = entryRef.current
     if (entry) {
-      entry.transportReady = connected && deliveryActive && !overloadedRef.current
+      entry.transportReady = connected && deliveryActive
       maybeRestoreTerminalInput(entry)
     }
     if (!connected) return

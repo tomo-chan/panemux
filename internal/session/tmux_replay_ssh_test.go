@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 
 // The SSH server runs the production attach command on a real local PTY;
 // neither the SSH channel nor tmux's initial drawing is replaced by a mock.
-func realTmuxSSHClient(t *testing.T, socket string) *ssh.Client {
+func realTmuxSSHClient(t *testing.T, socket string, beforeExec func()) *ssh.Client {
 	t.Helper()
 	cfg := &ssh.ServerConfig{NoClientAuth: true}
 	cfg.AddHostKey(testSSHSigner(t))
@@ -41,7 +42,7 @@ func realTmuxSSHClient(t *testing.T, socket string) *ssh.Client {
 			if channelErr != nil {
 				continue
 			}
-			go serveRealTmuxSSH(channel, requests, socket)
+			go serveRealTmuxSSH(channel, requests, socket, beforeExec)
 		}
 	}()
 	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
@@ -53,7 +54,7 @@ func realTmuxSSHClient(t *testing.T, socket string) *ssh.Client {
 	return client
 }
 
-func serveRealTmuxSSH(channel ssh.Channel, requests <-chan *ssh.Request, socket string) {
+func serveRealTmuxSSH(channel ssh.Channel, requests <-chan *ssh.Request, socket string, beforeExec func()) {
 	var terminal *os.File
 	var process *os.Process
 	size := &pty.Winsize{Cols: 80, Rows: 24}
@@ -96,6 +97,9 @@ func serveRealTmuxSSH(channel ssh.Channel, requests <-chan *ssh.Request, socket 
 				_ = request.Reply(false, nil)
 				continue
 			}
+			if beforeExec != nil && strings.Contains(payload.Command, "attach-session") {
+				beforeExec()
+			}
 			terminal, process = startRealTmuxPTY(channel, request, socket, payload.Command, size)
 
 		default:
@@ -112,7 +116,7 @@ func TestTmuxSSHReplayReusesConnectionAndRetiresAttach(t *testing.T) {
 	t.Cleanup(func() { _, _ = tmux("kill-server") })
 	_, err := tmux("new-session", "-d", "-s", "replay", "printf SSH_SCREEN; cat")
 	require.NoError(t, err)
-	client := realTmuxSSHClient(t, socket)
+	client := realTmuxSSHClient(t, socket, nil)
 	s, err := newTmuxSSHAttachFromClient("ssh-replay", "replay", "replay", SSHConfig{}, client, nil)
 	require.NoError(t, err)
 	require.NoError(t, s.Resize(120, 40))
@@ -145,6 +149,36 @@ func TestTmuxSSHReplayReusesConnectionAndRetiresAttach(t *testing.T) {
 		}
 	}, time.Second, time.Millisecond)
 	require.NoError(t, checkTmuxSSHSession(client, "replay"), "transport remains usable after old channel closes")
+}
+
+func TestTmuxSSHReplayPreservesResizeDuringPreparation(t *testing.T) {
+	socket := fmt.Sprintf("panemux-ssh-resize-%d", time.Now().UnixNano())
+	tmux := func(args ...string) ([]byte, error) { return replayTmuxCommand(socket, args...).Output() }
+	t.Cleanup(func() { _, _ = tmux("kill-server") })
+	_, err := tmux("new-session", "-d", "-s", "replay", "cat")
+	require.NoError(t, err)
+	var original *TmuxSSHSession
+	var attaches atomic.Int32
+	resized := make(chan error, 1)
+	client := realTmuxSSHClient(t, socket, func() {
+		if attaches.Add(1) == 2 {
+			resized <- original.Resize(150, 50)
+		}
+	})
+	original, err = newTmuxSSHAttachFromClient("resize", "resize", "replay", SSHConfig{}, client, nil)
+	require.NoError(t, err)
+	require.NoError(t, original.Resize(100, 30))
+	mgr := NewManager()
+	mgr.Add(original)
+	defer mgr.CloseAll()
+	_, updates, off, _ := mgr.Subscribe(original.ID())
+	defer off()
+	require.True(t, mgr.Replay(original.ID(), updates, func([]byte) bool { return true }))
+	require.NoError(t, <-resized)
+	require.Eventually(t, func() bool {
+		out, queryErr := tmux("list-clients", "-t", "=replay", "-F", "#{client_width}x#{client_height}")
+		return queryErr == nil && string(out) == "150x50\n"
+	}, time.Second, time.Millisecond)
 }
 
 func startRealTmuxPTY(channel ssh.Channel, request *ssh.Request, socket, command string,

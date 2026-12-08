@@ -232,13 +232,24 @@ describe('useWebSocket', () => {
     expect(MockWebSocket.instances[0].sent).toHaveLength(0)
   })
 
+  it('sends Enter and Ctrl-C behind a valid paste without closing the socket', () => {
+    const { result } = renderHook(() => useWebSocket('ws://localhost/ws/s1', { onMessage: vi.fn() }))
+    const ws = MockWebSocket.instances[0]
+    act(() => ws.simulateOpen())
+    act(() => result.current.send(new Uint8Array(1024 * 1024)))
+    ws.bufferedAmount = 1024 * 1024
+    act(() => { result.current.send(new Uint8Array([13])); result.current.send(new Uint8Array([3])) })
+    expect(result.current.connected).toBe(true)
+    expect(ws.sent.slice(1)).toEqual([new Uint8Array([13]), new Uint8Array([3])])
+  })
+
   it('closes a congested socket without queueing or replaying input and retains recovery', () => {
     const { result } = renderHook(() => useWebSocket('ws://localhost/ws/s1', {
       onMessage: vi.fn(), reconnectDelay: 10, maxReconnectAttempts: 1,
     }))
     const ws = MockWebSocket.instances[0]
     act(() => ws.simulateOpen())
-    ws.bufferedAmount = 1024 * 1024
+    ws.bufferedAmount = 2 * 1024 * 1024 + 1
     act(() => result.current.send(new Uint8Array([3])))
     expect(ws.sent).toEqual([])
     expect(result.current.connected).toBe(false)

@@ -252,9 +252,9 @@ func (s *TmuxSSHSession) Write(p []byte) (int, error) {
 
 func (s *TmuxSSHSession) Resize(cols, rows uint16) error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.cols, s.rows = cols, rows
 	next := s.replacement
-	s.mu.Unlock()
 	if next != nil {
 		return next.Resize(cols, rows)
 	}
@@ -389,8 +389,8 @@ func (s *TmuxSSHSession) Close() error {
 
 func (s *TmuxSSHSession) closeAttach() error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.state = StateExited
-	s.mu.Unlock()
 
 	s.stdin.Close()
 	if reader, ok := s.reader.(io.Closer); ok {
@@ -425,13 +425,17 @@ func (s *TmuxSSHSession) newAttach(ctx context.Context) (Session, error) {
 		return nil, err
 	}
 	next := &TmuxSSHSession{id: s.id, title: s.title, tmuxSession: name, client: s.client,
-		session: sess, stdin: stdin, reader: pr, state: StateConnected}
+		session: sess, stdin: stdin, reader: pr, state: StateConnected, cols: cols, rows: rows}
 	monitorSSHSession(sess, pw, func(state State) { next.mu.Lock(); next.state = state; next.mu.Unlock() })
 	return next, nil
 }
 
-func (s *TmuxSSHSession) useAttach(next Session) {
+func (s *TmuxSSHSession) useAttach(next Session) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := next.Resize(s.cols, s.rows); err != nil {
+		return err
+	}
 	s.replacement = next.(*TmuxSSHSession)
+	return nil
 }

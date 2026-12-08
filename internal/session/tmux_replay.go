@@ -12,7 +12,7 @@ import (
 // synchronized redraw can complete its replay; output from the old client cannot.
 type tmuxAttach interface {
 	newAttach(context.Context) (Session, error)
-	useAttach(Session)
+	useAttach(Session) error
 	closeAttach() error
 }
 
@@ -44,9 +44,9 @@ func (m *managedSession) replayTmux(attach tmuxAttach, updates <-chan []byte, se
 	cached, exists := m.pendingReplays[updates]
 	if exists {
 		delete(m.pendingReplays, updates)
-		ok := send(replayWithQueuedOutput(cached, updates))
+		snapshot := replayWithQueuedOutput(cached, updates)
 		m.mu.Unlock()
-		return ok
+		return send(snapshot)
 	}
 	m.mu.Unlock()
 
@@ -79,23 +79,19 @@ func (m *managedSession) replayTmux(attach tmuxAttach, updates <-chan []byte, se
 	case <-ctx.Done():
 		return false
 	}
-	committed = m.installAttach(attach, candidate, next, snapshot, updates, send)
-	return committed
+	var sent bool
+	committed, sent = m.installAttach(attach, candidate, next, snapshot, updates, send)
+	return sent
 }
 
 func (m *managedSession) installAttach(
 	attach, candidate tmuxAttach, next Session, snapshot []byte,
 	updates <-chan []byte, send func([]byte) bool,
-) bool {
-	// Keep publication stopped through replay:end, so no stale output can land
-	// after the reset. The input reader never takes this lock.
+) (bool, bool) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.closed {
-		return false
-	}
-	if !send(snapshot) {
-		return false
+		m.mu.Unlock()
+		return false, false
 	}
 	drainUpdates(updates)
 	old := m.session.(tmuxAttach)
@@ -104,7 +100,10 @@ func (m *managedSession) installAttach(
 	if m.activeAttach != nil {
 		old = m.activeAttach
 	}
-	attach.useAttach(next)
+	if err := attach.useAttach(next); err != nil {
+		m.mu.Unlock()
+		return false, false
+	}
 	m.activeAttach = candidate
 	//mutation:exempt[INCREMENT_DECREMENT] equivalent: tags use equality only; either direction has the same wrap period
 	m.generation++
@@ -121,9 +120,13 @@ func (m *managedSession) installAttach(
 		m.pendingReplays[subscriber] = snapshot
 		subscriber <- nil
 	}
-	go m.pump(next, m.generation)
+	generation := m.generation
+	m.mu.Unlock()
+	// The old pump is stale; start the new one only after replay delivery.
+	sent := send(snapshot)
+	go m.pump(next, generation)
 	_ = old.closeAttach()
-	return true
+	return true, sent
 }
 
 func readTmuxRedraw(reader io.Reader) ([]byte, error) {

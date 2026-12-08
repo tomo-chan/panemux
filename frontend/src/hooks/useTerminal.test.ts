@@ -355,16 +355,22 @@ describe('useTerminal', () => {
     mockTerm.write.mockImplementationOnce((_data, callback) => { finish = callback })
     act(() => ws.simulateMessage(new Uint8Array(256 * 1024 + 1).buffer))
     expect(ws.sent.at(-1)).toBe(JSON.stringify({ type: 'pause' }))
-    expect(mockTerm.options.disableStdin).toBe(true)
+    expect(mockTerm.options.disableStdin).toBe(false)
+    const input = mockTerm.onData.mock.calls[0][0] as (s: string) => void
+    const binary = mockTerm.onBinary.mock.calls[0][0] as (s: string) => void
+    act(() => { input('\x03'); binary('A') })
+    expect(ws.sent.slice(-2)).toEqual([
+      new TextEncoder().encode('\x03'), new Uint8Array([65]),
+    ])
     expect(result.current.synchronizing).toBe(true)
     mockWrite.mockClear()
     act(() => ws.simulateMessage(new TextEncoder().encode('in flight').buffer))
     expect(mockWrite).not.toHaveBeenCalled()
     act(() => finish?.())
     expect(ws.sent.at(-1)).toBe(JSON.stringify({ type: 'resume' }))
-    expect(mockTerm.options.disableStdin).toBe(true)
+    expect(mockTerm.options.disableStdin).toBe(false)
     act(() => ws.simulateMessage(JSON.stringify({ type: 'replay', state: 'end' })))
-    expect(mockTerm.options.disableStdin).toBe(true)
+    expect(mockTerm.options.disableStdin).toBe(false)
     act(() => {
       ws.simulateMessage(JSON.stringify({ type: 'resume' }))
       ws.simulateMessage(JSON.stringify({ type: 'replay', state: 'start' }))

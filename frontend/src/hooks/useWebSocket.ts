@@ -113,8 +113,8 @@ export function useWebSocket(url: string, options: UseWebSocketOptions) {
   const send = useCallback((data: string | ArrayBuffer | Uint8Array) => {
     const ws = wsRef.current
     if (ws?.readyState !== WebSocket.OPEN) return
-    // Do not add interactive input to a stalled transport or resend it later.
-    if (ws.bufferedAmount > 256 * 1024) {
+    // Allow a full server-sized paste plus following keys before treating transport as stalled.
+    if (ws.bufferedAmount > 2 * 1024 * 1024) {
       ws.close()
       return
     }

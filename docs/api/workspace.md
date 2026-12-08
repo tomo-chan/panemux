@@ -396,7 +396,10 @@ draining that work. The server acknowledges the same control type; resume is fol
 Pausing preserves the WebSocket, backend session and running job. Input has an independent reader;
 output batches are bounded by 32 KiB / 4 ms, and each WebSocket write has a 5-second deadline.
 A full 64-chunk subscriber queue requests resynchronization instead of silently dropping bytes.
-Unconfirmed input is never queued for retransmission after disconnect.
+Output overload alone does not suppress browser input; replay does, through its final xterm write
+callback. The browser closes a transport when its outgoing buffered data exceeds 2 MiB, allowing
+one valid 1 MiB paste and following keys to remain on the socket. Keys behind that paste still wait
+for transport ordering. Unconfirmed input is never queued for retransmission after disconnect.
 
 ### Replay state machine
 

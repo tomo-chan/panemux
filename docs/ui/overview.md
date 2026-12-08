@@ -241,18 +241,16 @@ Pane movement is a re-layout operation, not a session recreation:
 
 ## Terminal delivery visibility
 
-`tmux` and `ssh_tmux` require **tmux 3.2+**; versions below 3.2 are unsupported. tmux is the
-source of terminal state. Recovery attaches a new client to the same exact session, preserves
-running jobs and the browser WebSocket, and reuses the existing SSH transport. The new client's
-initial synchronized drawing restores screen, cursor, alternate screen, mouse and bracketed-paste
-modes. Replay finishes before the old attach closes. A missing synchronized-update boundary fails
-within 5 seconds and enters the existing WebSocket retry, automatic recovery and manual
-**Reconnect Session** path. No version fallback or second VT emulator is maintained.
+PaneHeader shows **Synchronizing terminal…** while connected and resynchronizing;
+TaskTerminal shows it while resynchronizing. This includes waiting for overloaded xterm writes
+to drain, requesting a resumed replay, and parsing replay output through its final write callback.
 
-Plain `local` / `ssh` sessions replay only the latest 256 KiB of output, with incomplete leading
-UTF-8 and escape sequences removed. This cannot restore full screen or mode state.
+Delivery pauses when the page is hidden or a pane is covered: other panes while one is maximized,
+workspace terminals while the task layer is open, and inactive task terminal views. Returning views
+resume on the same socket. More than 256 KiB of unparsed output also pauses delivery; live input,
+including Ctrl-C, remains enabled during this output overload. Input is suppressed during replay
+and until replay writes finish. Hidden or disconnected views also suppress input. Suppressed input
+is discarded immediately, without queueing or later retransmission.
 
-Output publication is bounded and independent of input. Hidden views pause delivery without
-closing their socket or job; returning views resynchronize. Overflow invalidates the queued stream
-and requires replay. Multiple viewers share a generation's snapshot. Replay keeps browser input
-suppressed through the last terminal-write callback, and disconnected input is never retransmitted.
+The [backend terminal delivery specification](../backend/workspace/sessions.md#terminal-delivery-and-resynchronization)
+defines tmux requirements, attach replacement, shared snapshots, and plain-terminal replay limits.
