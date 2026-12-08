@@ -220,6 +220,7 @@ const taskGitLookupTimeout = 5 * time.Second
 func newTaskService(h *Handler) *tasks.Service {
 	options := taskServiceOptions(h)
 	options.Execution = h.execution
+	options.Observe = h.observeHostAgent
 	return tasks.New(options)
 }
 
@@ -359,6 +360,7 @@ func (h *Handler) Close() {
 	h.boardAttaches.close()
 	h.tasks.Close()
 	h.hostTools.Close()
+	h.hostAgent.Close()
 	h.execution.Close()
 	h.previewRelays.Close()
 	h.previewHosts.close()
@@ -453,6 +455,7 @@ func (h *Handler) PostTaskHostReconnect(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
+	h.hostAgent.Forget(host.Host(chi.URLParam(r, "name")))
 	w.WriteHeader(http.StatusNoContent)
 }
 

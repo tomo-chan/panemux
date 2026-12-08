@@ -17,6 +17,7 @@ type ID string
 
 const CodexHookTool ID = "codex-hook"
 const AgmsgTool ID = "agmsg"
+const AgentTool ID = "panemux-agent"
 
 type Status string
 
@@ -147,6 +148,46 @@ func (s *Service) Install(ctx context.Context, id ID, h host.Host) (State, error
 	}
 	s.resetGlobalAuto(id, h)
 	return s.withGlobalAuto(id, h, got), nil
+}
+
+// StopAgent and RemoveAgent deliberately add no lifecycle requirements to
+// agmsg or codex-hook, which are owned by their respective agent processes.
+func (s *Service) StopAgent(ctx context.Context, h host.Host) error {
+	return s.agentLifecycle(ctx, h, false)
+}
+
+func (s *Service) RemoveAgent(ctx context.Context, h host.Host) error {
+	return s.agentLifecycle(ctx, h, true)
+}
+
+func (s *Service) agentLifecycle(ctx context.Context, h host.Host, remove bool) error {
+	tool, err := s.tool(AgentTool, h)
+	if err != nil {
+		return err
+	}
+	lifecycle, ok := tool.(interface {
+		Stop(context.Context, host.Host) error
+		Remove(context.Context, host.Host) error
+	})
+	if !ok {
+		return errors.New("host agent lifecycle unavailable")
+	}
+	resume, err := s.calls.Pause(ctx, AgentTool, h)
+	if err != nil {
+		return err
+	}
+	defer resume()
+	defer s.invalidate(AgentTool, h)
+	if remove {
+		if err := lifecycle.Remove(ctx, h); err != nil {
+			return fmt.Errorf("remove host agent: %w", err)
+		}
+		return nil
+	}
+	if err := lifecycle.Stop(ctx, h); err != nil {
+		return fmt.Errorf("stop host agent: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) checkCodexHook(ctx context.Context, name string) State {

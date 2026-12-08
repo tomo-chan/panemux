@@ -309,6 +309,7 @@ func (h *Handler) replaceSSHConnections(w http.ResponseWriter, next map[string]c
 	// all under cfgMu. ForgetHost does not re-enter the membership callback.
 	for _, name := range changed {
 		h.tasks.ForgetHost(name)
+		h.hostAgent.Invalidate(host.Host(name))
 	}
 	h.invalidateBoardConnections(changed)
 	return true

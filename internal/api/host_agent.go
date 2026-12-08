@@ -1,0 +1,102 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"time"
+
+	"panemux/internal/host"
+	"panemux/internal/hosttools"
+	"panemux/internal/tasks"
+)
+
+func (h *Handler) dialHostAgent(ctx context.Context, target host.Host, path string) (net.Conn, error) {
+	conn, err := h.execution.Connect(ctx, string(target))
+	if err != nil {
+		return nil, fmt.Errorf("host agent connection: %w", err)
+	}
+	dialer, ok := conn.(interface {
+		DialUnix(context.Context, string) (net.Conn, error)
+	})
+	if !ok {
+		return nil, errors.New("SSH streamlocal unavailable")
+	}
+	stream, err := dialer.DialUnix(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("open host agent channel: %w", err)
+	}
+	return stream, nil
+}
+
+func (h *Handler) observeHostAgent(
+	ctx context.Context, name string, full bool,
+) (tasks.HostResult, []tasks.Task, error) {
+	release, err := h.hostTools.BeginCall(hosttools.AgentTool, host.Host(name))
+	if err != nil {
+		return tasks.HostResult{}, nil, fmt.Errorf("admit host agent call: %w", err)
+	}
+	defer release()
+	result, list, err := h.hostAgent.Observe(ctx, name, full)
+	if err != nil {
+		return tasks.HostResult{}, nil, fmt.Errorf("observe host agent: %w", err)
+	}
+	return result, list, nil
+}
+
+func (h *Handler) GetHostAgent(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	state, err := h.hostTools.Check(ctx, hosttools.AgentTool, host.Host(r.URL.Query().Get("host")))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	writeJSON(w, state)
+}
+
+const agentUpdateAction = "update"
+
+func (h *Handler) PostHostAgent(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Host   string `json:"host"`
+		Action string `json:"action"`
+	}
+	if !decodeStrict(w, r, taskRecordBodyLimit, &req) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	target := host.Host(req.Host)
+	var err error
+	var state hosttools.State
+	switch req.Action {
+	case "install", agentUpdateAction:
+		state, err = h.hostTools.Install(ctx, hosttools.AgentTool, target)
+	case "stop":
+		err = h.hostTools.StopAgent(ctx, target)
+	case "remove":
+		err = h.hostTools.RemoveAgent(ctx, target)
+	default:
+		http.Error(w, "invalid agent action", http.StatusUnprocessableEntity)
+		return
+	}
+	if errors.Is(err, hosttools.ErrUnknownHost) {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	if req.Action == "stop" || req.Action == "remove" {
+		state, err = h.hostTools.Check(ctx, hosttools.AgentTool, target)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, state)
+}
