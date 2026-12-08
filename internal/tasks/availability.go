@@ -378,6 +378,10 @@ func (s *Service) recordCollectAvailability(host string, formats map[agent.ID]fo
 	for _, r := range collectPlan.full.adapters {
 		current[r.id] = collectAvailabilityOf(r.id, formats[r.id])
 	}
+	s.recordCollectedAvailability(host, current)
+}
+
+func (s *Service) recordCollectedAvailability(host string, current map[agent.ID]Availability) {
 	s.mu.Lock()
 	if s.collectAvailability == nil {
 		s.collectAvailability = map[string]map[agent.ID]Availability{}
