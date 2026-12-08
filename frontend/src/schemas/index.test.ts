@@ -799,6 +799,15 @@ describe('DirectoryBrowserResponseSchema', () => {
 })
 
 describe('WSControlMessageSchema', () => {
+  it('accepts backward compatible delivery controls and replay reset', () => {
+    for (const type of ['pause', 'resume']) {
+      expect(WSControlMessageSchema.safeParse({ type }).success).toBe(true)
+    }
+    expect(WSControlMessageSchema.parse({ type: 'replay', state: 'start', reset: true })).toEqual({
+      type: 'replay', state: 'start', reset: true,
+    })
+  })
+
   it('accepts resize message', () => {
     const result = WSControlMessageSchema.safeParse({
       type: 'resize',

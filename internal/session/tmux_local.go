@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +29,7 @@ var tmuxLocalCommandFn = func(args []string) *exec.Cmd {
 
 // TmuxLocalSession attaches to an existing local tmux session via PTY.
 type TmuxLocalSession struct {
+	replacement *TmuxLocalSession
 	cmd         *exec.Cmd
 	ptmx        *os.File
 	pr          *io.PipeReader // Read() reads from here
@@ -37,6 +39,7 @@ type TmuxLocalSession struct {
 	tmuxSession string
 	state       State
 	mu          sync.RWMutex
+	cols, rows  uint16
 }
 
 // NewTmuxLocal creates a new session that attaches to a local tmux session.
@@ -84,6 +87,10 @@ func tmuxSessionNotRunning(tmuxSession string, err error) error {
 // startTmuxLocal runs tmux with args on a new PTY. tmuxSession must already be
 // validated.
 func startTmuxLocal(id, title, tmuxSession string, args []string) (*TmuxLocalSession, error) {
+	return startTmuxLocalSized(id, title, tmuxSession, args, 80, 24)
+}
+
+func startTmuxLocalSized(id, title, tmuxSession string, args []string, cols, rows uint16) (*TmuxLocalSession, error) {
 	// cmd.Args is assigned after construction, rather than passed directly to
 	// exec.Command, because gosec's G204 check flags any exec.Command call
 	// whose argument list is not a literal. The args (including cwd) are
@@ -93,7 +100,7 @@ func startTmuxLocal(id, title, tmuxSession string, args []string) (*TmuxLocalSes
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 
-	ptmx, err := pty.Start(cmd)
+	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: cols, Rows: rows})
 	if err != nil {
 		return nil, fmt.Errorf("starting tmux pty: %w", err)
 	}
@@ -105,10 +112,11 @@ func startTmuxLocal(id, title, tmuxSession string, args []string) (*TmuxLocalSes
 		title:       title,
 		tmuxSession: tmuxSession,
 		state:       StateConnected,
-		cmd:         cmd,
-		ptmx:        ptmx,
-		pr:          pr,
-		pw:          pw,
+		cols:        cols, rows: rows,
+		cmd:  cmd,
+		ptmx: ptmx,
+		pr:   pr,
+		pw:   pw,
 	}
 
 	// Bridge PTY output to the pipe. After the PTY is closed (EIO on macOS),
@@ -140,6 +148,9 @@ func (s *TmuxLocalSession) Title() string { return s.title }
 func (s *TmuxLocalSession) State() State {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.replacement != nil {
+		return s.replacement.State()
+	}
 	return s.state
 }
 
@@ -148,10 +159,23 @@ func (s *TmuxLocalSession) Read(p []byte) (int, error) {
 }
 
 func (s *TmuxLocalSession) Write(p []byte) (int, error) {
+	s.mu.RLock()
+	next := s.replacement
+	s.mu.RUnlock()
+	if next != nil {
+		return next.Write(p)
+	}
 	return s.ptmx.Write(p)
 }
 
 func (s *TmuxLocalSession) Resize(cols, rows uint16) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cols, s.rows = cols, rows
+	next := s.replacement
+	if next != nil {
+		return next.Resize(cols, rows)
+	}
 	return pty.Setsize(s.ptmx, &pty.Winsize{
 		Cols: cols,
 		Rows: rows,
@@ -233,9 +257,19 @@ func tmuxLocalCWD(tmuxSession string) (string, error) {
 }
 
 func (s *TmuxLocalSession) Close() error {
+	s.mu.RLock()
+	next := s.replacement
+	s.mu.RUnlock()
+	if next != nil {
+		_ = next.Close()
+	}
+	return s.closeAttach()
+}
+
+func (s *TmuxLocalSession) closeAttach() error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.state = StateExited
-	s.mu.Unlock()
 
 	// Close the write end of the pipe (causes pr.Read to return EOF) before
 	// closing the PTY, so the bridge goroutine unblocks cleanly.
@@ -292,4 +326,29 @@ func validateTmuxSessionName(tmuxSession string) (string, error) {
 		)
 	}
 	return tmuxSession, nil
+}
+
+func (s *TmuxLocalSession) newAttach(ctx context.Context) (Session, error) {
+	name, err := validateTmuxAttachName(s.tmuxSession)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	cols, rows := s.cols, s.rows
+	s.mu.RUnlock()
+	args := append([]string{"-T", "sync"}, tmuxLocalAttachArgs(name)...)
+	return startTmuxLocalSized(s.id, s.title, name, args, cols, rows)
+}
+
+func (s *TmuxLocalSession) useAttach(next Session) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := next.Resize(s.cols, s.rows); err != nil {
+		return err
+	}
+	s.replacement = next.(*TmuxLocalSession)
+	return nil
 }

@@ -15,10 +15,15 @@ import (
 )
 
 const wsReadLimitBytes = 1 << 20 // 1 MB
+const terminalWriteTimeout = 5 * time.Second
+const terminalCoalesceDelay = 4 * time.Millisecond
+const terminalFrameBytes = 32 * 1024
 
 const (
 	controlMessageTypeResize = "resize"
 	controlMessageTypeReplay = "replay"
+	controlMessageTypePause  = "pause"
+	controlMessageTypeResume = "resume"
 )
 
 var upgrader = websocket.Upgrader{
@@ -37,9 +42,11 @@ type ControlMessage struct {
 	Message string `json:"message,omitempty"`
 	Cols    uint16 `json:"cols,omitempty"`
 	Rows    uint16 `json:"rows,omitempty"`
+	Reset   bool   `json:"reset,omitempty"`
 }
 
 type messageWriter interface {
+	SetWriteDeadline(time.Time) error
 	WriteMessage(messageType int, data []byte) error
 }
 
@@ -81,9 +88,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer conn.Close() //nolint:errcheck
 	conn.SetReadLimit(wsReadLimitBytes)
 
-	h.sendStatus(conn, "connected")
-	done := h.pipeTerminalToWebSocket(conn, sess, snapshot, updates, sessionID)
-	h.pipeWebSocketToTerminal(conn, sess, sessionID)
+	controls := make(chan string, 1)
+	stop := make(chan struct{})
+	done := h.pipeTerminalToWebSocket(conn, sess, snapshot, updates, sessionID, controls, stop)
+	h.pipeWebSocketToTerminal(conn, sess, sessionID, controls)
+	close(stop)
+	_ = conn.Close()
 	waitForTerminalPipe(done)
 }
 
@@ -102,63 +112,121 @@ func (h *Handler) pipeTerminalToWebSocket(
 	snapshot []byte,
 	updates <-chan []byte,
 	sessionID string,
+	controls <-chan string,
+	stop <-chan struct{},
 ) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		h.forwardTerminalOutput(conn, sess, snapshot, updates, sessionID)
+		defer conn.Close() //nolint:errcheck // writer failure must unblock the independent input reader
+		h.sendStatus(conn, "connected")
+		h.forwardTerminalOutput(conn, sess, snapshot, updates, sessionID, controls, stop)
 	}()
 	return done
 }
 
 func (h *Handler) forwardTerminalOutput(
-	conn *websocket.Conn,
+	conn messageWriter,
 	sess session.Session,
 	snapshot []byte,
 	updates <-chan []byte,
 	sessionID string,
+	controls <-chan string,
+	stop <-chan struct{},
 ) {
-	// Replay the buffered bytes before streaming new output. This is what keeps a
-	// workspace switch from showing a blank xterm when the PTY already emitted the
-	// prompt while the pane was unmounted.
-	if len(snapshot) > 0 {
-		if !h.sendReplay(conn, "start") {
-			return
-		}
-		if err := conn.WriteMessage(websocket.BinaryMessage, snapshot); err != nil {
-			return
-		}
-		if !h.sendReplay(conn, "end") {
-			return
-		}
+	if !h.initialReplay(conn, sess, snapshot, updates, sessionID) {
+		return
 	}
 
-	for chunk := range updates {
-		if len(chunk) == 0 {
-			continue
+	paused := false
+	for {
+		live := updates
+		if paused {
+			live = nil
 		}
-		if writeErr := conn.WriteMessage(websocket.BinaryMessage, chunk); writeErr != nil {
+		select {
+		case <-stop:
 			return
+		case control := <-controls:
+			if !writeControlMessage(conn, ControlMessage{Type: control}) {
+				return
+			}
+			paused = control == controlMessageTypePause
+			if !paused && !h.resyncOutput(conn, updates, sessionID) {
+				return
+			}
+		case chunk, ok := <-live:
+			if !ok {
+				if sess.State() != session.StateConnected {
+					//nolint:gosec // G706: sessionID is a config-defined identifier
+					log.Printf("session %s stream closed in state %s", sessionID, sess.State())
+				}
+				h.sendStatus(conn, string(sess.State()))
+				return
+			}
+			if chunk == nil {
+				if !h.resyncOutput(conn, updates, sessionID) {
+					return
+				}
+				continue
+			}
+			if len(chunk) == 0 {
+				continue
+			}
+			chunk, active := coalesceOutput(chunk, updates, stop)
+			if !active {
+				return
+			}
+			resync := chunk == nil
+			if resync {
+				if !h.resyncOutput(conn, updates, sessionID) {
+					return
+				}
+			} else if !writeMessage(conn, websocket.BinaryMessage, chunk) {
+				return
+			}
 		}
 	}
+}
 
-	if sess.State() != session.StateConnected {
-		//nolint:gosec // G706: sessionID is a config-defined identifier
-		log.Printf("session %s stream closed in state %s", sessionID, sess.State())
+func (h *Handler) initialReplay(
+	conn messageWriter, sess session.Session, snapshot []byte, updates <-chan []byte, id string,
+) bool {
+	if sess.Type() == session.TypeTmux || sess.Type() == session.TypeSSHTmux {
+		return h.resyncOutput(conn, updates, id)
 	}
+	return len(snapshot) == 0 || h.sendSnapshot(conn, snapshot)
+}
 
-	h.sendStatus(conn, string(sess.State()))
+func (h *Handler) resyncOutput(conn messageWriter, updates <-chan []byte, id string) bool {
+	return h.manager.Replay(id, updates, func(snapshot []byte) bool {
+		return h.sendSnapshot(conn, snapshot)
+	})
 }
 
 func (h *Handler) pipeWebSocketToTerminal(
 	conn *websocket.Conn,
 	sess session.Session,
 	sessionID string,
+	controls chan string,
 ) {
 	for {
 		msgType, data, err := conn.ReadMessage()
 		if err != nil {
 			return
+		}
+		if msgType == websocket.TextMessage {
+			var msg ControlMessage
+			if json.Unmarshal(data, &msg) == nil &&
+				(msg.Type == controlMessageTypePause || msg.Type == controlMessageTypeResume) {
+				// Coalesce delivery state without ever waiting behind a blocked writer.
+				select {
+				case <-controls:
+				default:
+				}
+				controls <- msg.Type
+				continue
+			}
 		}
 		h.handleWebSocketMessage(conn, sess, sessionID, msgType, data)
 	}
@@ -210,15 +278,47 @@ func (h *Handler) handleControl(conn *websocket.Conn, sess session.Session, msg 
 	}
 }
 
-func (h *Handler) sendStatus(conn *websocket.Conn, state string) {
+func (h *Handler) sendStatus(conn messageWriter, state string) {
 	_ = writeControlMessage(conn, ControlMessage{Type: "status", State: state})
 }
 
-func (h *Handler) sendReplay(conn *websocket.Conn, state string) bool {
-	return writeControlMessage(conn, ControlMessage{Type: controlMessageTypeReplay, State: state})
+func (h *Handler) sendSnapshot(conn messageWriter, snapshot []byte) bool {
+	return h.sendReplay(conn, "start") &&
+		writeMessage(conn, websocket.BinaryMessage, snapshot) && h.sendReplay(conn, "end")
+}
+
+func (h *Handler) sendReplay(conn messageWriter, state string) bool {
+	return writeControlMessage(conn, ControlMessage{Type: controlMessageTypeReplay, State: state, Reset: state == "start"})
 }
 
 func writeControlMessage(conn messageWriter, msg ControlMessage) bool {
 	data, _ := json.Marshal(msg)
-	return conn.WriteMessage(websocket.TextMessage, data) == nil
+	return writeMessage(conn, websocket.TextMessage, data)
+}
+
+func writeMessage(conn messageWriter, kind int, data []byte) bool {
+	return conn.SetWriteDeadline(time.Now().Add(terminalWriteTimeout)) == nil && conn.WriteMessage(kind, data) == nil
+}
+
+// Coalescing is bounded in both time and size, independent of the input reader.
+func coalesceOutput(chunk []byte, updates <-chan []byte, stop <-chan struct{}) ([]byte, bool) {
+	timer := time.NewTimer(terminalCoalesceDelay)
+	defer timer.Stop()
+	for len(chunk) < terminalFrameBytes {
+		select {
+		case <-stop:
+			return nil, false
+		case next, open := <-updates:
+			if !open {
+				return chunk, true
+			}
+			if next == nil {
+				return nil, true
+			}
+			chunk = append(chunk, next...)
+		case <-timer.C:
+			return chunk, true
+		}
+	}
+	return chunk, true
 }

@@ -26,6 +26,7 @@ function terminalText(target: Locator): Promise<string> {
 async function run(page: Page, id: string, command: string, expectOutput: RegExp) {
   const target = pane(page, id)
   await expect.poll(() => terminalText(target)).toContain('demo@panemux')
+  await expect(target.getByRole('status').filter({ hasText: 'Synchronizing terminal…' })).toHaveCount(0)
   await target.locator('.xterm-helper-textarea').focus()
   await page.keyboard.type(command)
   await page.keyboard.press('Enter')

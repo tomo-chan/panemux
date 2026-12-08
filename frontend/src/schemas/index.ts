@@ -129,8 +129,10 @@ export const WSControlMessageSchema = z.discriminatedUnion('type', [
     rows: z.number().positive(),
   }),
   z.object({ type: z.literal('status'), state: SessionStateSchema }),
-  z.object({ type: z.literal('replay'), state: z.enum(['start', 'end']) }),
+  z.object({ type: z.literal('replay'), state: z.enum(['start', 'end']), reset: z.boolean().optional() }),
   z.object({ type: z.literal('error'), message: z.string().max(2000) }),
+  z.object({ type: z.literal('pause') }),
+  z.object({ type: z.literal('resume') }),
 ])
 
 export type WSControlMessage = z.infer<typeof WSControlMessageSchema>

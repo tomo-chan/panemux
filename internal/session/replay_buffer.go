@@ -21,6 +21,7 @@ type replayBuffer struct {
 	start int // index of the oldest retained byte
 	size  int // number of retained bytes
 	limit int // most bytes ever retained; storage never grows past it
+	head  replayBoundary
 }
 
 func newReplayBuffer(limit int) *replayBuffer {
@@ -39,12 +40,23 @@ func (r *replayBuffer) capacity() int { return len(r.buf) }
 func (r *replayBuffer) reset() {
 	r.start = 0
 	r.size = 0
+	r.head = replayBoundary{}
 }
 
 // append records chunk, dropping the oldest bytes once the limit is reached.
 func (r *replayBuffer) append(chunk []byte) {
 	if len(chunk) == 0 || r.limit == 0 {
 		return
+	}
+
+	// Track only evicted bytes, not terminal screen state.
+	evict := r.size + len(chunk) - r.limit
+	for i := 0; i < evict; i++ {
+		if i < r.size {
+			r.head.consume(r.buf[(r.start+i)%len(r.buf)])
+		} else {
+			r.head.consume(chunk[i-r.size])
+		}
 	}
 
 	// A chunk at least as large as the window makes everything already retained
@@ -146,4 +158,66 @@ func (r *replayBuffer) reserve(n int) {
 	// r.size is unchanged: growth only ever happens when everything retained
 	// still fits, since a chunk large enough to evict it takes append's
 	// oversized-chunk path instead.
+}
+
+// safeSnapshot trims only a leading fragment whose start has been evicted.
+func (r *replayBuffer) safeSnapshot() []byte {
+	out := r.snapshot()
+	boundary := r.head
+	for len(out) > 0 && (boundary.state != 0 || out[0]&0xc0 == 0x80) {
+		boundary.consume(out[0])
+		out = out[1:]
+	}
+	return out
+}
+
+// replayBoundary is a byte lexer at the eviction boundary, never a VT emulator.
+type replayBoundary struct {
+	state       byte // ground, ESC, CSI, OSC, control string, string ESC
+	stringState byte
+}
+
+func (b *replayBoundary) consume(c byte) {
+	if c == 0x18 || c == 0x1a {
+		b.state = 0
+		return
+	}
+	switch b.state {
+	case 0:
+		if c == 0x1b {
+			b.state = 1
+		}
+	case 1:
+		switch c {
+		case '[':
+			b.state = 2
+		case ']':
+			b.state = 3
+		case 'P', 'X', '^', '_':
+			b.state = 4
+		default:
+			if c >= 0x30 && c <= 0x7e {
+				b.state = 0
+			}
+		}
+	case 2:
+		if c >= 0x40 && c <= 0x7e {
+			b.state = 0
+		} else if c == 0x1b {
+			b.state = 1
+		}
+	case 3, 4:
+		if c == 0x1b {
+			b.stringState = b.state
+			b.state = 5
+		} else if c == 0x07 && b.state == 3 {
+			b.state = 0
+		}
+	case 5:
+		if c == '\\' {
+			b.state = 0
+		} else if c != 0x1b {
+			b.state = b.stringState
+		}
+	}
 }

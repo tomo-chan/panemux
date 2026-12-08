@@ -356,9 +356,16 @@ Endpoint: `GET /ws/{sessionID}`
 - `404` if the session ID does not exist (limited to never-created IDs; a failed `/restart` leaves
   the prior session registered).
 - Initial text frame: `{"type":"status","state":"connected"}`.
-- On reconnect with buffered output, backend emits `{"type":"replay","state":"start"}`, sends the
-  recent per-session output buffer as a binary frame, then emits `{"type":"replay","state":"end"}`
-  before live output; with no buffered output, live output starts immediately.
+- Replay is bracketed by `{"type":"replay","state":"start","reset":true}` and
+  `{"type":"replay","state":"end"}`. Reset clears the browser terminal before the binary snapshot;
+  input stays suppressed until all replay writes have drained.
+- `tmux` / `ssh_tmux` require **tmux 3.2 or newer**; older versions are unsupported. On connect,
+  resume, or output queue overflow, a new client attaches to the same exact tmux session, using
+  the existing SSH transport for `ssh_tmux`. Its initial synchronized redraw restores screen,
+  cursor, alternate screen and terminal modes. Only after replay delivery does the old client close.
+  Missing synchronization markers fail within 5 seconds and close the WebSocket for recovery.
+- Plain `local` / `ssh` replay only the latest 256 KiB history, trimming incomplete leading
+  UTF-8 and escape sequences. This is recent history, not complete terminal state restoration.
 - Binary frames carry raw terminal input (browser → server) and output (server → browser).
 - Text frames from browser carry JSON control messages; zero-dimension resizes and invalid JSON
   control frames are ignored rather than terminating the session.
@@ -380,6 +387,19 @@ When the backend session reaches EOF, the handler emits:
 ```json
 { "type": "status", "state": "exited" }
 ```
+
+### Delivery pressure and background panes
+
+The browser sends `{"type":"pause"}` when hidden, covered by another terminal view, or when
+xterm has more than 256 KiB of pending output. It sends `{"type":"resume"}` after returning or
+draining that work. The server acknowledges the same control type; resume is followed by replay.
+Pausing preserves the WebSocket, backend session and running job. Input has an independent reader;
+output batches are bounded by 32 KiB / 4 ms, and each WebSocket write has a 5-second deadline.
+A full 64-chunk subscriber queue requests resynchronization instead of silently dropping bytes.
+Output overload alone does not suppress browser input; replay does, through its final xterm write
+callback. The browser closes a transport when its outgoing buffered data exceeds 2 MiB, allowing
+one valid 1 MiB paste and following keys to remain on the socket. Keys behind that paste still wait
+for transport ordering. Unconfirmed input is never queued for retransmission after disconnect.
 
 ### Replay state machine
 

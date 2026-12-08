@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -22,6 +23,7 @@ func IsValidTmuxSessionName(name string) bool {
 
 // TmuxSSHSession attaches to a tmux session on a remote host via SSH.
 type TmuxSSHSession struct {
+	replacement    *TmuxSSHSession
 	client         *ssh.Client
 	session        *ssh.Session
 	jumpClient     *ssh.Client // non-nil when connected via ProxyJump; closed after client
@@ -35,6 +37,7 @@ type TmuxSSHSession struct {
 	// previewCfg is the connection the session was dialed with.
 	previewCfg SSHConfig
 	mu         sync.RWMutex
+	cols, rows uint16
 }
 
 // NewTmuxSSH creates a session that attaches to a remote tmux session.
@@ -145,10 +148,11 @@ func startTmuxSSHSession(
 	}
 
 	s := &TmuxSSHSession{
-		id:             id,
-		title:          title,
-		tmuxSession:    tmuxSession,
-		state:          StateConnected,
+		id:          id,
+		title:       title,
+		tmuxSession: tmuxSession,
+		state:       StateConnected,
+		cols:        80, rows: 24,
 		client:         client,
 		session:        sess,
 		stdin:          stdin,
@@ -226,6 +230,9 @@ func (s *TmuxSSHSession) Title() string { return s.title }
 func (s *TmuxSSHSession) State() State {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.replacement != nil {
+		return s.replacement.State()
+	}
 	return s.state
 }
 
@@ -234,10 +241,23 @@ func (s *TmuxSSHSession) Read(p []byte) (int, error) {
 }
 
 func (s *TmuxSSHSession) Write(p []byte) (int, error) {
+	s.mu.RLock()
+	next := s.replacement
+	s.mu.RUnlock()
+	if next != nil {
+		return next.Write(p)
+	}
 	return s.stdin.Write(p)
 }
 
 func (s *TmuxSSHSession) Resize(cols, rows uint16) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cols, s.rows = cols, rows
+	next := s.replacement
+	if next != nil {
+		return next.Resize(cols, rows)
+	}
 	return s.session.WindowChange(int(rows), int(cols))
 }
 
@@ -353,15 +373,69 @@ func tmuxSSHActiveWorkdirsFromSessionFactory(
 }
 
 func (s *TmuxSSHSession) Close() error {
-	s.mu.Lock()
-	s.state = StateExited
-	s.mu.Unlock()
-
-	s.stdin.Close()
-	s.session.Close()
+	s.mu.RLock()
+	next := s.replacement
+	s.mu.RUnlock()
+	if next != nil {
+		_ = next.closeAttach()
+	}
+	_ = s.closeAttach()
 	err := s.client.Close()
 	if s.jumpClient != nil {
-		s.jumpClient.Close()
+		_ = s.jumpClient.Close()
 	}
 	return err
+}
+
+func (s *TmuxSSHSession) closeAttach() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state = StateExited
+
+	s.stdin.Close()
+	if reader, ok := s.reader.(io.Closer); ok {
+		_ = reader.Close()
+	}
+	s.session.Close()
+	return nil
+}
+
+func (s *TmuxSSHSession) newAttach(ctx context.Context) (Session, error) {
+	name, err := validateTmuxAttachName(s.tmuxSession)
+	if err != nil {
+		return nil, err
+	}
+	sess, err := openSSHSessionWithContext(ctx, s.client)
+	if err != nil {
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = sess.Close() })
+	defer stop()
+	s.mu.RLock()
+	cols, rows := s.cols, s.rows
+	s.mu.RUnlock()
+	stdin, pr, pw, err := setupSSHPTYSized(sess, cols, rows)
+	if err != nil {
+		_ = sess.Close()
+		return nil, err
+	}
+	if err = sess.Start("tmux -T sync attach-session -t " + shellQuotePath("="+name)); err != nil {
+		_ = pw.Close()
+		_ = sess.Close()
+		return nil, err
+	}
+	next := &TmuxSSHSession{id: s.id, title: s.title, tmuxSession: name, client: s.client,
+		session: sess, stdin: stdin, reader: pr, state: StateConnected, cols: cols, rows: rows}
+	monitorSSHSession(sess, pw, func(state State) { next.mu.Lock(); next.state = state; next.mu.Unlock() })
+	return next, nil
+}
+
+func (s *TmuxSSHSession) useAttach(next Session) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := next.Resize(s.cols, s.rows); err != nil {
+		return err
+	}
+	s.replacement = next.(*TmuxSSHSession)
+	return nil
 }

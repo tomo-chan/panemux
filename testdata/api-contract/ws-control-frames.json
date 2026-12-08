@@ -4,6 +4,22 @@
     "type": "status"
   },
   {
+    "reset": true,
+    "state": "start",
+    "type": "replay"
+  },
+  {
+    "state": "end",
+    "type": "replay"
+  },
+  {
+    "type": "pause"
+  },
+  {
+    "type": "resume"
+  },
+  {
+    "reset": true,
     "state": "start",
     "type": "replay"
   },

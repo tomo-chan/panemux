@@ -50,7 +50,7 @@ export const TaskTerminal: React.FC<TaskTerminalProps> = ({
 }) => {
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
   const [everConnected, setEverConnected] = useState(false)
-  const { connected, sessionState, reconnectFailed, handleResize } = useTerminal({
+  const { connected, sessionState, reconnectFailed, handleResize, synchronizing } = useTerminal({
     sessionId,
     container,
     // /api/sessions/{id}/restart knows only panes; the popup opens the attach again instead.
@@ -62,7 +62,7 @@ export const TaskTerminal: React.FC<TaskTerminalProps> = ({
 
   if (connected && !everConnected) setEverConnected(true)
   const status = taskTerminalStatus({ connected, sessionState, reconnectFailed, everConnected: everConnected || connected })
-  const usable = status === 'connected'
+  const usable = status === 'connected' && !synchronizing
 
   const onStatusRef = useRef(onStatus)
   onStatusRef.current = onStatus
@@ -94,11 +94,14 @@ export const TaskTerminal: React.FC<TaskTerminalProps> = ({
   }, [container, resize])
 
   return (
+    <>
+    {synchronizing && <span role="status">Synchronizing terminal…</span>}
     <div
       ref={setContainer}
       className="td-term-surface"
       data-testid="task-terminal-surface"
       data-input={usable ? 'on' : 'off'}
     />
+    </>
   )
 }

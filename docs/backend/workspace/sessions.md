@@ -213,3 +213,25 @@ Frontend persistence rules live in
   missing its initial Git result once after `500 ms`, then keeps the normal overview cadence.
 - Unchanged Codex/Claude logs reuse the last parsed worktree result by file fingerprint (checking
   remote file metadata first before transferring full `jsonl`).
+
+## Terminal delivery and resynchronization
+
+`tmux` and `ssh_tmux` require **tmux 3.2+**; versions below 3.2 are unsupported. tmux is the
+source of terminal state. Recovery attaches a new client to the same exact session, preserves
+running jobs and the browser WebSocket, and reuses the existing SSH transport. The new client's
+initial synchronized drawing restores screen, cursor, alternate screen, mouse and bracketed-paste
+modes. Attach handover applies the latest dimensions, including resizes received while the new
+client was preparing its drawing. Resize and attach closure are serialized. Replay finishes before
+the old attach closes. Replay network writes do not hold the shared session lock, so a slow viewer
+cannot block other viewers' subscription changes. The old generation stops publishing before
+replay delivery; the new pump starts after that delivery attempt, including a failed send.
+A missing synchronized-update boundary fails within 5 seconds and enters the existing WebSocket retry, automatic recovery and manual
+**Reconnect Session** path. No version fallback or second VT emulator is maintained.
+
+Plain `local` / `ssh` sessions replay only the latest 256 KiB of output, with incomplete leading
+UTF-8 and escape sequences removed. This cannot restore full screen or mode state.
+
+Output publication is bounded and independent of input. Hidden views pause delivery without
+closing their socket or job; returning views resynchronize. Overflow invalidates the queued stream
+and requires replay. Multiple viewers share a generation's snapshot. Replay keeps browser input
+suppressed through the last terminal-write callback, and disconnected input is never retransmitted.

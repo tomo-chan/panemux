@@ -15,6 +15,7 @@ class MockWebSocket {
   onmessage: ((e: { data: unknown }) => void) | null = null
   onclose: (() => void) | null = null
   onerror: (() => void) | null = null
+  bufferedAmount = 0
   readyState = MockWebSocket.OPEN
   binaryType = 'blob'
   url: string
@@ -229,6 +230,73 @@ describe('useWebSocket', () => {
     MockWebSocket.instances[0].readyState = MockWebSocket.CLOSED
     act(() => result.current.send('hello'))
     expect(MockWebSocket.instances[0].sent).toHaveLength(0)
+  })
+
+  it('allows paste-following keys but closes a congested socket without replaying input', () => {
+    const { result } = renderHook(() => useWebSocket('ws://localhost/ws/s1', {
+      onMessage: vi.fn(), reconnectDelay: 10, maxReconnectAttempts: 1,
+    }))
+    const ws = MockWebSocket.instances[0]
+    act(() => ws.simulateOpen())
+    act(() => result.current.send(new Uint8Array(1024 * 1024)))
+    ws.bufferedAmount = 1024 * 1024
+    act(() => { result.current.send(new Uint8Array([13])); result.current.send(new Uint8Array([3])) })
+    expect(result.current.connected).toBe(true)
+    expect(ws.sent.slice(1)).toEqual([new Uint8Array([13]), new Uint8Array([3])])
+    const sentCount = ws.sent.length
+    ws.bufferedAmount = 2 * 1024 * 1024 + 1
+    act(() => result.current.send(new Uint8Array([3])))
+    expect(ws.sent).toHaveLength(sentCount)
+    expect(result.current.connected).toBe(false)
+    act(() => vi.advanceTimersByTime(10))
+    expect(result.current.exhausted).toBe(true)
+    act(() => result.current.reconnect())
+    act(() => MockWebSocket.instances[1].simulateOpen())
+    expect(MockWebSocket.instances[1].sent).toEqual([])
+    expect(result.current.exhausted).toBe(false)
+  })
+
+  it('ignores callbacks from a replaced socket', () => {
+    const onMessage = vi.fn()
+    const { result } = renderHook(() => useWebSocket('ws://localhost/ws/s1', { onMessage }))
+    const old = MockWebSocket.instances[0]
+    act(() => result.current.reconnect())
+    act(() => old.simulateOpen())
+    act(() => old.simulateMessage(JSON.stringify({ type: 'replay', state: 'end' })))
+    expect(result.current.connected).toBe(false)
+    expect(onMessage).not.toHaveBeenCalled()
+  })
+
+  it('exhausts repeated short lived opens instead of resetting the retry budget forever', () => {
+    const { result } = renderHook(() => useWebSocket('ws://localhost/ws/s1', {
+      onMessage: vi.fn(), reconnectDelay: 10, maxReconnectAttempts: 3,
+    }))
+    for (let i = 0; i < 3; i++) {
+      act(() => MockWebSocket.instances[i].simulateOpen())
+      act(() => MockWebSocket.instances[i].simulateClose())
+      act(() => vi.advanceTimersByTime(10 * 2 ** i))
+    }
+    expect(result.current.exhausted).toBe(true)
+    expect(MockWebSocket.instances).toHaveLength(3)
+  })
+
+  it('restores the retry budget after a stable connection', () => {
+    const { result } = renderHook(() => useWebSocket('ws://localhost/ws/s1', {
+      onMessage: vi.fn(), reconnectDelay: 10, maxReconnectAttempts: 3,
+    }))
+    act(() => MockWebSocket.instances[0].simulateClose())
+    act(() => vi.advanceTimersByTime(10))
+    act(() => MockWebSocket.instances[1].simulateOpen())
+    act(() => MockWebSocket.instances[1].simulateClose())
+    act(() => vi.advanceTimersByTime(10))
+    expect(MockWebSocket.instances).toHaveLength(2)
+    act(() => vi.advanceTimersByTime(10))
+    act(() => MockWebSocket.instances[2].simulateOpen())
+    act(() => vi.advanceTimersByTime(30000))
+    act(() => MockWebSocket.instances[2].simulateClose())
+    act(() => vi.advanceTimersByTime(10))
+    expect(MockWebSocket.instances).toHaveLength(4)
+    expect(result.current.exhausted).toBe(false)
   })
 
   it('reconnect creates a new WebSocket connection', () => {

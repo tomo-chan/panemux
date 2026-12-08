@@ -4,6 +4,7 @@ import { TaskTerminal, taskTerminalStatus } from './TaskTerminal'
 
 const { useTerminalMock, terminalState } = vi.hoisted(() => {
   const terminalState = {
+    synchronizing: false,
     connected: false,
     sessionState: 'running' as 'running' | 'disconnected' | 'exited',
     reconnectFailed: false,
@@ -85,6 +86,15 @@ describe('TaskTerminal', () => {
     const { getByTestId } = render(<TaskTerminal sessionId="board-0123456789abcdef" onStatus={onStatus} />)
     expect(getByTestId('task-terminal-surface')).toHaveAttribute('inert')
     expect(onStatus).toHaveBeenLastCalledWith('connecting')
+  })
+
+  it('shows synchronization and blocks popup input while replay drains', () => {
+    terminalState.connected = true
+    terminalState.synchronizing = true
+    const { getByRole, getByTestId } = render(<TaskTerminal sessionId="attach" onStatus={vi.fn()} />)
+    terminalState.synchronizing = false
+    expect(getByRole('status')).toHaveTextContent('Synchronizing terminal…')
+    expect(getByTestId('task-terminal-surface')).toHaveAttribute('inert')
   })
 
   it('takes input once connected, and none again after a disconnect', () => {

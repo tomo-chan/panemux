@@ -238,3 +238,19 @@ Pane movement is a re-layout operation, not a session recreation:
   3. Insert the pane into the active workspace layout.
   4. Persist with `PUT /api/workspaces/{active}/layout`.
 - For cloned `tmux` and `ssh_tmux` panes, `tmux_session` is regenerated to avoid collisions.
+
+## Terminal delivery visibility
+
+PaneHeader shows **Synchronizing terminal…** while connected and resynchronizing;
+TaskTerminal shows it while resynchronizing. This includes waiting for overloaded xterm writes
+to drain, requesting a resumed replay, and parsing replay output through its final write callback.
+
+Delivery pauses when the page is hidden or a pane is covered: other panes while one is maximized,
+workspace terminals while the task layer is open, and inactive task terminal views. Returning views
+resume on the same socket. More than 256 KiB of unparsed output also pauses delivery; live input,
+including Ctrl-C, remains enabled during this output overload. Input is suppressed during replay
+and until replay writes finish. Hidden or disconnected views also suppress input. Suppressed input
+is discarded immediately, without queueing or later retransmission.
+
+The [backend terminal delivery specification](../backend/workspace/sessions.md#terminal-delivery-and-resynchronization)
+defines tmux requirements, attach replacement, shared snapshots, and plain-terminal replay limits.

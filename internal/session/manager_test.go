@@ -10,6 +10,37 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestManager_OverflowRequiresAtomicResync(t *testing.T) {
+	m := NewManager()
+	s := newMock("overflow")
+	m.Add(s)
+	defer m.CloseAll()
+	_, updates, unsubscribe, ok := m.Subscribe(s.ID())
+	require.True(t, ok)
+	defer unsubscribe()
+	entry := m.sessions[s.ID()]
+	for i := 0; i < 65; i++ {
+		entry.publish([]byte("line"))
+	}
+	require.Nil(t, <-updates, "overflow invalidates the entire queue")
+	entry.publish([]byte("latest"))
+	snapshot, ok := m.Resync(s.ID(), updates)
+	require.True(t, ok)
+	require.Equal(t, 65*4+6, len(snapshot))
+	require.Contains(t, string(snapshot), "linelatest")
+	select {
+	case <-updates:
+		t.Fatal("snapshot bytes must not also remain queued")
+	default:
+	}
+	entry.publish([]byte("live"))
+	require.Equal(t, "live", string(<-updates))
+	_, ok = m.Resync("missing", updates)
+	require.False(t, ok)
+	_, ok = m.Resync(s.ID(), make(chan []byte))
+	require.False(t, ok)
+}
+
 func TestManager_AddAndGet(t *testing.T) {
 	m := NewManager()
 	s := newMock("sess1")
