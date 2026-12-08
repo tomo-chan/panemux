@@ -1,0 +1,23 @@
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { HostAgentTool } from './HostAgentTool'
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('shows fallback reasons and sends only the fixed agent stop/remove actions', async () => {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true, json: async () => ({ status: 'installed', version: 'dev', error: 'SSH exec fallback: forwarding refused' }),
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  render(<HostAgentTool host="build" />)
+  await screen.findByText('SSH exec fallback: forwarding refused')
+  fireEvent.click(screen.getByRole('button', { name: 'Stop host agent on build' }))
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/hosts/agent', expect.objectContaining({
+    body: JSON.stringify({ host: 'build', action: 'stop' }),
+  })))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Remove host agent on build' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: 'Remove host agent on build' }))
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/hosts/agent', expect.objectContaining({
+    body: JSON.stringify({ host: 'build', action: 'remove' }),
+  })))
+})

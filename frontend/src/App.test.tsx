@@ -178,7 +178,8 @@ vi.mock('./hooks/usePaneSettings', () => ({
 
 const mockUseTasks = vi.hoisted(() => vi.fn())
 
-vi.mock('./hooks/useTasks', () => ({
+vi.mock('./hooks/useTasks', async importOriginal => ({
+  ...await importOriginal<typeof import('./hooks/useTasks')>(),
   TASKS_POLL_INTERVAL_MS: 10000,
   useTasks: mockUseTasks,
 }))

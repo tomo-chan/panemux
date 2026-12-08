@@ -106,6 +106,9 @@ test('documentation screenshots', async ({ page }) => {
   })
 
   await test.step('agmsg host tool', async () => {
+    await page.route('**/api/hosts/agent?*', route => route.fulfill({ json: {
+      status: 'installed', version: '0.31.0', error: 'SSH exec fallback: streamlocal forwarding disabled',
+    } }))
     await page.route('**/api/tasks/codex-hook?*', route => route.fulfill({ json: { status: 'absent' } }))
     await page.route('**/api/hosts/agmsg?*', route => route.fulfill({
       json: { status: 'outdated', version: '1.1.13', auto_update: true, auto_error: 'Missing node; install it on this host, then retry Update.' },
