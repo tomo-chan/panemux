@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-func unixCommandConn(t *testing.T, accept bool) *CommandConn {
+func unixCommandConn(t *testing.T, accept, stall bool) *CommandConn {
 	t.Helper()
 	signer := testSSHSigner(t)
 	config := &ssh.ServerConfig{NoClientAuth: true}
@@ -42,6 +42,9 @@ func unixCommandConn(t *testing.T, accept bool) *CommandConn {
 				_ = incoming.Reject(ssh.Prohibited, "streamlocal disabled")
 				continue
 			}
+			if stall {
+				continue
+			}
 			channel, requests, channelErr := incoming.Accept()
 			if channelErr != nil {
 				continue
@@ -62,7 +65,7 @@ func unixCommandConn(t *testing.T, accept bool) *CommandConn {
 func TestCommandConnDialUnixUsesStreamlocalAndReportsRefusal(t *testing.T) {
 	for _, allowed := range []bool{true, false} {
 		t.Run(map[bool]string{true: "allowed", false: "refused"}[allowed], func(t *testing.T) {
-			conn := unixCommandConn(t, allowed)
+			conn := unixCommandConn(t, allowed, false)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			stream, err := conn.DialUnix(ctx, "/runtime/demo/agent.sock")
@@ -82,6 +85,15 @@ func TestCommandConnDialUnixUsesStreamlocalAndReportsRefusal(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := unixCommandConn(t, true).DialUnix(ctx, "/runtime/demo/agent.sock")
+	_, err := unixCommandConn(t, true, false).DialUnix(ctx, "/runtime/demo/agent.sock")
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestCommandConnDialUnixTimeoutRetiresPendingChannel(t *testing.T) {
+	conn := unixCommandConn(t, true, true)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	_, err := conn.DialUnix(ctx, "/runtime/demo/agent.sock")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Eventually(t, func() bool { return conn.keepaliveCtx.Err() != nil }, time.Second, time.Millisecond)
 }

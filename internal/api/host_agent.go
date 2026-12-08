@@ -26,6 +26,9 @@ func (h *Handler) dialHostAgent(ctx context.Context, target host.Host, path stri
 	}
 	stream, err := dialer.DialUnix(ctx, path)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			h.execution.Forget(string(target))
+		}
 		return nil, fmt.Errorf("open host agent channel: %w", err)
 	}
 	return stream, nil

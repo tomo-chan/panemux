@@ -60,6 +60,9 @@ func (c *CommandConn) DialUnix(ctx context.Context, path string) (net.Conn, erro
 	case got := <-done:
 		return got.conn, got.err
 	case <-ctx.Done():
+		// An unconfirmed channel has no handle to close. Retire the command
+		// transport so a peer answering keepalives cannot leak pending opens.
+		go func() { _ = c.Close() }()
 		go func() {
 			got := <-done
 			if got.conn != nil {
