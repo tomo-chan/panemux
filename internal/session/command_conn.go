@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,35 @@ type CommandConn struct {
 	keepaliveCtx  context.Context
 	stopKeepalive context.CancelFunc
 	closeOnce     sync.Once
+}
+
+// DialUnix opens only an SSH direct-streamlocal channel on the shared command
+// connection. RPC callers must enforce their own application response deadline.
+func (c *CommandConn) DialUnix(ctx context.Context, path string) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	type result struct {
+		conn net.Conn
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() { conn, err := c.client.Dial("unix", path); done <- result{conn, err} }()
+	select {
+	case got := <-done:
+		return got.conn, got.err
+	case <-ctx.Done():
+		// An unconfirmed channel has no handle to close. Retire the command
+		// transport so a peer answering keepalives cannot leak pending opens.
+		go func() { _ = c.Close() }()
+		go func() {
+			got := <-done
+			if got.conn != nil {
+				_ = got.conn.Close()
+			}
+		}()
+		return nil, ctx.Err()
+	}
 }
 
 // DialCommandConn connects with the same dialer panes use, so ProxyJump,

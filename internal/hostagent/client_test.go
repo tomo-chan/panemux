@@ -1,0 +1,116 @@
+package hostagent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"panemux/internal/host"
+	"panemux/internal/tasks"
+)
+
+func TestClientDetectsRPCStallAndProtocolMismatch(t *testing.T) {
+	for _, test := range []struct {
+		want     error
+		name     string
+		protocol int
+	}{
+		{name: "mismatch", protocol: Protocol + 1, want: ErrProtocol},
+		{name: "stalled", protocol: Protocol, want: context.DeadlineExceeded},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client, server := net.Pipe()
+			defer server.Close()
+			go func() {
+				_ = json.NewEncoder(server).Encode(Message{Op: "hello", Protocol: test.protocol})
+				var req Request
+				_ = json.NewDecoder(server).Decode(&req)
+			}()
+			stream, err := newStream(context.Background(), client, "remote", false)
+			if test.protocol != Protocol {
+				require.ErrorIs(t, err, test.want)
+				return
+			}
+			require.NoError(t, err)
+			defer stream.close()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+			defer cancel()
+			_, err = stream.observe(ctx)
+			require.ErrorIs(t, err, test.want)
+		})
+	}
+}
+
+func TestClientPreservesMetadataAndReusesThenInvalidatesConnection(t *testing.T) {
+	starts := 0
+	tool := NewTool(inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
+		starts++
+		return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}\n"), nil
+	}), Source{})
+	client := NewClient(tool, func(context.Context, host.Host, string) (net.Conn, error) {
+		local, remote := net.Pipe()
+		go serveSyntheticObservation(remote)
+		return local, nil
+	})
+	defer client.Close()
+	for range 2 {
+		result, list, err := client.Observe(context.Background(), "remote", false)
+		require.NoError(t, err)
+		require.Equal(t, "remote", result.Name)
+		require.Equal(t, "state-source", result.UnreadableStateFiles[0].SourceName)
+		require.Len(t, list, 1)
+		require.EqualValues(t, 99, list[0].Log.Size)
+		require.WithinDuration(t, time.Now().Add(-time.Minute), *list[0].StartedAt, time.Second)
+	}
+	require.Equal(t, 1, starts)
+	client.Forget("remote")
+	_, _, err := client.Observe(context.Background(), "remote", false)
+	require.NoError(t, err)
+	require.Equal(t, 2, starts)
+	client.Invalidate("remote")
+	client.Close()
+	_, _, err = client.Observe(context.Background(), "remote", false)
+	require.Error(t, err)
+}
+
+func serveSyntheticObservation(conn net.Conn) {
+	defer conn.Close()
+	enc, dec := json.NewEncoder(conn), json.NewDecoder(conn)
+	serverTime := time.Now().Add(-time.Hour)
+	_ = enc.Encode(Message{Op: opHello, Protocol: Protocol, ServerTime: &serverTime})
+	var req Request
+	if dec.Decode(&req) != nil {
+		return
+	}
+	at := time.Now().Add(-time.Hour)
+	started := at.Add(-time.Minute)
+	_ = enc.Encode(Message{Op: "snapshot", Protocol: Protocol, Host: tasks.HostResult{Name: req.Host,
+		Status: tasks.HostOK, CollectedAt: &at, UnreadableStateFiles: []tasks.UnreadableStateFile{{File: "state.json"}}},
+		UnreadableNames: []string{"state-source"},
+		Tasks:           []tasks.Task{{StartedAt: &started}}, Logs: []*tasks.LogVersion{{Size: 99}}})
+	for dec.Decode(&req) == nil {
+		if req.Op == opPing {
+			_ = enc.Encode(Message{Op: "pong", Protocol: Protocol, ID: req.ID})
+		}
+	}
+}
+
+func TestClientFallsBackWithoutRepeatedStart(t *testing.T) {
+	calls := 0
+	tool := NewTool(inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
+		calls++
+		return nil, errors.New("not installed")
+	}), Source{})
+	client := NewClient(tool, nil)
+	defer client.Close()
+	for range 2 {
+		_, _, err := client.Observe(context.Background(), "remote", false)
+		require.Error(t, err)
+	}
+	require.Equal(t, 1, calls)
+}

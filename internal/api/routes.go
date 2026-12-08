@@ -104,6 +104,8 @@ func (h *Handler) Mount(r chi.Router, boardAuth func(http.Handler) http.Handler)
 }
 
 func (h *Handler) mountAgmsgRoutes(r chi.Router) {
+	r.Get("/hosts/agent", h.GetHostAgent)
+	r.Post("/hosts/agent", h.PostHostAgent)
 	r.Get("/hosts/agmsg", h.GetAgmsgTool)
 	r.Post("/hosts/agmsg", h.PostAgmsgTool)
 	r.Post("/hosts/agmsg/auto-update", h.PostAgmsgAutoUpdate)

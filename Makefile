@@ -457,7 +457,7 @@ test-model-check:
 #           UI components (App, SplitContainer, TerminalPane …) require a real
 #           browser renderer and are covered by integration / E2E tests.
 
-COVERAGE_PKGS := ./internal/agent/...,./internal/config/...,./internal/api/...,./internal/ws/...,./internal/server/...,./internal/board/...,./internal/agmsg/...,./internal/portforward/...,./internal/commandcenter/...,./internal/boardmcp/...,./internal/fileops/...,./internal/host/...,./internal/hostexec/...,./internal/hosttools/...,./internal/codexhook/...,./internal/homedir/...,./internal/cachedir/...,./internal/tasks/...,./internal/taskevents/...,./internal/requestsecurity/...,./internal/preview/...,./internal/testcap/...,./scripts/docsokf/...,.
+COVERAGE_PKGS := ./cmd/panemux-agent/...,./internal/hostagent/...,./internal/agent/...,./internal/config/...,./internal/api/...,./internal/ws/...,./internal/server/...,./internal/board/...,./internal/agmsg/...,./internal/portforward/...,./internal/commandcenter/...,./internal/boardmcp/...,./internal/fileops/...,./internal/host/...,./internal/hostexec/...,./internal/hosttools/...,./internal/codexhook/...,./internal/homedir/...,./internal/cachedir/...,./internal/tasks/...,./internal/taskevents/...,./internal/requestsecurity/...,./internal/preview/...,./internal/testcap/...,./scripts/docsokf/...,.
 
 coverage: coverage-go coverage-frontend
 
@@ -470,6 +470,8 @@ coverage: coverage-go coverage-frontend
 # standalone command DEVELOPMENT.md documents work on its own.
 coverage-go: build-frontend
 	go test \
+	  ./cmd/panemux-agent/... \
+	  ./internal/hostagent/... \
 	  ./internal/agent/... \
 	  ./internal/config/... \
 	  ./internal/api/... \

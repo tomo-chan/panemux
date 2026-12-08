@@ -19,9 +19,30 @@ builds:
       - amd64
       - arm64
     ldflags:
+      - -s -w -X main.version={{.Version}} -X panemux/internal/hostagent.Version={{.Version}}
+  - id: panemux-agent
+    main: ./cmd/panemux-agent
+    binary: panemux-agent
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
       - -s -w -X main.version={{.Version}}
 
 archives:
+  - id: agent
+    ids:
+      - panemux-agent
+    formats:
+      - tar.gz
+    name_template: panemux-agent_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    files:
+      - none*
   - id: default
     ids:
       - panemux

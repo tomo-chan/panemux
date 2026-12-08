@@ -30,6 +30,7 @@ import (
 	"panemux/internal/commandcenter"
 	"panemux/internal/config"
 	"panemux/internal/homedir"
+	"panemux/internal/hostagent"
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
 	"panemux/internal/portforward"
@@ -58,6 +59,7 @@ type Handler struct {
 	hostObserved           func(tasks.HostResult)
 	execution              *hostexec.Pool
 	hostTools              *hosttools.Service
+	hostAgent              *hostagent.Client
 	taskRecords            *tasks.RecordStore
 	// pendingTaskLabels holds the labels of codex tasks started before
 	// their session IDs are known (issue #264).
@@ -206,9 +208,12 @@ func NewHandler(
 	h.taskGitSemaphore()
 	options := taskServiceOptions(h)
 	h.execution = hostexec.New(hostexec.Options{Hosts: options.Hosts, Dial: options.Dial})
+	agentTool := hostagent.NewTool(h.execution, hostagent.Source{})
+	h.hostAgent = hostagent.NewClient(agentTool, h.dialHostAgent)
 	h.hostTools = hosttools.New(hosttools.Options{
 		Hosts: h.taskHostNames,
 		Tools: map[hosttools.ID]hosttools.Tool{
+			hosttools.AgentTool:     agentTool,
 			hosttools.AgmsgTool:     agmsg.NewTool(agmsg.ToolOptions{Execution: h.execution, Input: h.execution}),
 			hosttools.CodexHookTool: codexhook.New(codexhook.Options{Execution: h.execution}),
 		},

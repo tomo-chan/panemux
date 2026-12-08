@@ -15,6 +15,7 @@ import { HostConnectDialog } from './HostConnectDialog'
 import { codexHookTool } from './codexHookTool'
 import { HostTools } from './HostTools'
 import { agmsgTool } from './agmsgTool'
+import { HostAgentTool } from './HostAgentTool'
 import { HostTerminalPopup } from './HostTerminalPopup'
 import { useHostTerminal } from '../hooks/useHostTerminal'
 import { loadTaskTerminalMaximized, saveTaskTerminalMaximized } from '../utils/taskTerminalPrefs'
@@ -852,12 +853,15 @@ const HostChip: React.FC<HostChipProps> = ({ host, running, onReconnect, menu })
             onTypeIn={(type, tmuxSession) => menu.onTypeIn(type, tmuxSession, chipRef.current)}
             terminal={terminal}
             codexHook={
+              <>
               <HostTools
                 host={host.name}
                 label={label}
                 tools={[codexHookTool({ load: menu.codexHook, install: menu.installCodexHook, setAuto: menu.setCodexHookAuto }), ...(menu.agmsgEnabled ? [agmsgTool()] : [])]}
                 alone={!terminal}
               />
+              <HostAgentTool host={host.name} />
+              </>
             }
           />
         )}

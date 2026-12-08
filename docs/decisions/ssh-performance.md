@@ -92,3 +92,57 @@ This keeps tmux as the sole terminal-state owner and rejects duplicate VT emulat
 `local` / `ssh` sessions retain a trimmed 256 KiB recent-history replay with no claim of complete
 state restoration. Independent input reading, bounded/coalesced output and hidden-view pause/resume
 limit frontend work without changing process ownership or retransmitting unconfirmed keystrokes.
+
+## Phase 3A transport and lifecycle (2026-12-08, issue #583)
+
+Use one per-user Unix-socket system and OpenSSH direct-streamlocal channels only. Reject a second
+stdio bridge and any special `/tmp` fallback: streamlocal policy restrictions, unsafe/overlong paths
+and protocol mismatch safely retain the Phase 1/2 exec path and expose the reason in host tools.
+Use complete existing JSON observations on change, rather than inventing a patch language. Reuse
+local tasks/session collectors once per live/full lane across subscribers, rendering host-qualified
+identities from the shared collection. Keep live and full deadlines independent so a full scan
+cannot suspend lightweight observation (issue #415).
+
+On-demand self-daemonization and five-minute idle shutdown avoid a service manager and root
+privileges. Explicit host-tool installation uses matching release assets and SHA256 checksums;
+development cross-builds use the source root. Agent-only stop/remove controls avoid imposing a
+process lifecycle on agmsg or Codex-hook adapters. Per-RPC ping deadlines remain mandatory even
+while the SSH transport is active (issue #400); input execution retains Issue #537's fixed script,
+stdin and diagnostic boundary. Phase 3B terminal delivery remains independent of these choices.
+
+### R1 operational corrections (2026-12-08)
+
+Use a dedicated private cache subdirectory alongside the browser-shim cache. A competing daemon
+launcher uses a distinct temporary-failure exit code and waits for the winning socket instead of
+reporting startup failure. Separate startup, streamlocal, greeting, ping and initial-snapshot
+budgets; preserve a pending subscription so expensive first collection can complete. Protocol 2
+uses the greeting clock for correction and pong's successful collection time for freshness.
+
+Remember absence across lanes until explicit Install/Enable. Keep Enable separate from acquisition,
+change stopped state only after successful Stop, and retain best-effort shutdown warnings during
+update/removal. Retire failed transfers as non-executable `.old` files rather than leaving active
+installation temporaries. Register new packages and routes in the existing coverage and API gates;
+no gate is relaxed.
+
+### R2 observation consistency (2026-12-08)
+
+Keep pong freshness local to each subscription's last processed observation, including an
+unchanged observation that needs no payload. A lane's newer pending state cannot advance the
+clock of an older delivered snapshot. Let a successful version check clear remembered absence
+after external installation, while retaining explicit Stop state. Regression tests exercise both
+transitions and the protocol, timeout, size and idle boundaries reported by mutation testing.
+
+### R3 mutation execution (2026-12-09)
+
+Keep the binary entry point in `cmd/panemux-agent` limited to forwarding its release version and
+exit status. CLI dispatch and lifecycle budgets belong to `internal/hostagent`, beside the daemon.
+Gremlins v0.6.0 resolves mutation test packages using directory/package-name suffixes; nested
+`package main` falls back to the module root and can report survivors without running CLI tests.
+The shared package makes those mutations exercise the same tests as the daemon, without changing
+the mutation runner or adding exemptions.
+
+Freshness tests cover absent and older timestamps, and development-root failures preserve their
+original cause. Collector tests cancel their parent context during cleanup independently of
+unsubscribe behavior, so a broken unsubscribe fails an assertion instead of hanging teardown.
+Validate the default interval before advancing a synthetic clock to avoid an endless zero-delay
+collector under mutation.

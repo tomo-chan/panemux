@@ -220,10 +220,10 @@ func (c *claudeCollected) unreadableStateFiles(b *taskBuilder) []UnreadableState
 			continue
 		}
 		file := UnreadableStateFile{
-			name:   state.name,
-			File:   boundedText(state.name, maxUnreadableFileName),
-			Reason: state.reason,
-			Detail: boundedText(state.detail, maxUnreadableDetail),
+			SourceName: state.name,
+			File:       boundedText(state.name, maxUnreadableFileName),
+			Reason:     state.reason,
+			Detail:     boundedText(state.detail, maxUnreadableDetail),
 		}
 		if pid, ok := stateFilePID(state.name); ok {
 			if !b.isLiveClaude(pid) {
@@ -235,7 +235,7 @@ func (c *claudeCollected) unreadableStateFiles(b *taskBuilder) []UnreadableState
 		files = append(files, file)
 	}
 	//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — names in one directory are unique, so no two compare equal
-	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
+	sort.Slice(files, func(i, j int) bool { return files[i].SourceName < files[j].SourceName })
 	return files
 }
 

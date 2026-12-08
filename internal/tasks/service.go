@@ -43,8 +43,9 @@ const (
 
 // HostResult is one host's outcome in a collection.
 type HostResult struct {
-	BoardAgents []BoardAgent `json:"-"`
-	CollectedAt *time.Time   `json:"collected_at,omitempty"`
+	CollectAvailability map[agent.ID]Availability `json:"-"`
+	BoardAgents         []BoardAgent              `json:"-"`
+	CollectedAt         *time.Time                `json:"collected_at,omitempty"`
 	// Name is the ssh_connections key, or "" for the panemux host.
 	Name   string     `json:"name"`
 	Status HostStatus `json:"status"`
@@ -70,6 +71,8 @@ type Snapshot struct {
 
 // Options configures a Service. Only Hosts and Dial are required.
 type Options struct {
+	// Observe supplies optional host-agent observations; errors transparently use exec.
+	Observe func(context.Context, string, bool) (HostResult, []Task, error)
 	// Execution supplies the shared pool; nil constructs one from the legacy adapter options.
 	Execution *hostexec.Pool
 	// Hosts returns the ssh_connections keys to collect from, read on every
@@ -292,11 +295,17 @@ func (s *Service) Hosts() []string {
 // CollectHostLive is the lightweight running-task view for one host.
 // The shared publisher requests CollectHostSnapshot only for REST reads.
 func (s *Service) CollectHostLive(ctx context.Context, name string) (HostResult, []Task) {
+	if result, list, ok := s.agentObservation(ctx, name, false); ok {
+		return result, list
+	}
 	return s.collectHostAttention(ctx, name)
 }
 
 // CollectHostSnapshot supplies both full dashboard records and live observations.
 func (s *Service) CollectHostSnapshot(ctx context.Context, name string) (HostResult, []Task) {
+	if result, list, ok := s.agentObservation(ctx, name, true); ok {
+		return result, list
+	}
 	return s.collectHostAndProbe(ctx, name)
 }
 
@@ -389,7 +398,7 @@ func (s *Service) logUnreadableStateFiles(host string, files []UnreadableStateFi
 	// share their bounded File.
 	current := make(map[string]UnreadableStateFile, len(files))
 	for _, f := range files {
-		current[f.name] = f
+		current[f.SourceName] = f
 	}
 	s.mu.Lock()
 	if s.unreadableLogged == nil {
@@ -401,7 +410,7 @@ func (s *Service) logUnreadableStateFiles(host string, files []UnreadableStateFi
 
 	where := hostName(host)
 	for _, f := range files {
-		if previous[f.name].Reason != f.Reason {
+		if previous[f.SourceName].Reason != f.Reason {
 			s.opts.Logf("task collection on %s: state file %q cannot be read: %s: %q", where, f.File, f.Reason, f.Detail)
 		}
 	}

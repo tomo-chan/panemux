@@ -137,3 +137,12 @@ before claiming confinement.
 Runner's argv; see [MCP token file](auth.md#mcp-token-file)). `panemux __board-mcp-server`
 (`board_mcp_server.go`) reads them via `os.Getenv` and makes only HTTP calls through
 `HTTPBoardAPIClient`—never `exec.Command`.
+
+## Host observation agent boundary
+
+The optional resident [host agent](process-and-ssh.md#resident-host-agent) supplies task and Board
+process observations using existing local parsers. It never sends agmsg messages, changes roster
+registrations, joins agents or writes to PTYs. Its installer shares `host.InputExecutor`'s fixed
+script/stdin boundary and preserves exit status plus diagnostic output. Agent-specific Stop/Remove
+do not alter agmsg, Codex hooks or their call leases. Observation failures fall back to SSH exec
+independently for live and full collection.
