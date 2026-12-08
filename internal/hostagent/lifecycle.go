@@ -103,7 +103,7 @@ func Start(ctx context.Context) (string, error) {
 	if err = logFile.Truncate(0); err != nil {
 		return "", fmt.Errorf("truncate agent startup log: %w", err)
 	}
-	cmd := exec.Command(executable, "__serve")
+	cmd := exec.Command(executable, serveCommand)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err = cmd.Start(); err != nil {
@@ -166,7 +166,7 @@ func stopConnection(ctx context.Context, conn net.Conn, path string) error {
 	if !scanner.Scan() {
 		return errors.New("agent stop: no greeting")
 	}
-	if err := json.NewEncoder(conn).Encode(Request{Op: "stop"}); err != nil {
+	if err := json.NewEncoder(conn).Encode(Request{Op: stopCommand}); err != nil {
 		return fmt.Errorf("stop agent: %w", err)
 	}
 	if !scanner.Scan() {

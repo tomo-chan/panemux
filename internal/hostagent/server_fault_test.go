@@ -80,6 +80,8 @@ func TestRequestCancellationAndServerWriteFailures(t *testing.T) {
 	}
 	for _, op := range []string{opPing, opSubscribe} {
 		t.Run(op, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			observation := taskObservation(t, true)
 			server := NewServer(ServerOptions{Collect: func(context.Context,
 				bool) tasks.LocalObservation {
@@ -91,7 +93,7 @@ func TestRequestCancellationAndServerWriteFailures(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				server.serveClient(context.Background(), &secondWriteFailure{Conn: local}, func() {})
+				server.serveClient(ctx, &secondWriteFailure{Conn: local}, func() {})
 			}()
 			var hello Message
 			require.NoError(t, json.NewDecoder(peer).Decode(&hello))
@@ -101,21 +103,25 @@ func TestRequestCancellationAndServerWriteFailures(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("failed writer kept serving")
 			}
+			cancel()
 			server.collectors.Wait()
 		})
 	}
 }
 
 func TestSlowSubscriberKeepsOnlyNewestObservation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
 	var calls atomic.Int32
 	server := NewServer(ServerOptions{Interval: time.Millisecond, Collect: func(context.Context,
 		bool) tasks.LocalObservation {
 		calls.Add(1)
 		return tasks.LocalObservation{}
 	}})
-	updates, unsubscribe := server.subscribe(context.Background(), false)
+	defer func() { cancel(); server.collectors.Wait() }()
+	updates, unsubscribe := server.subscribe(ctx, false)
 	require.Eventually(t, func() bool { return calls.Load() >= 3 }, time.Second, time.Millisecond)
 	unsubscribe()
+	cancel()
 	server.collectors.Wait()
 	require.Equal(t, 1, len(updates))
 }

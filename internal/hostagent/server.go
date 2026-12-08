@@ -262,7 +262,7 @@ func (s *Server) serveClient(ctx context.Context, conn net.Conn, stop context.Ca
 				if writeMessage(conn, Message{Op: opPong, ID: req.ID, ObservedAt: observedAt}) != nil {
 					return
 				}
-			case "stop":
+			case stopCommand:
 				_ = writeMessage(conn, Message{Op: "stopped", ID: req.ID})
 				stop()
 				return

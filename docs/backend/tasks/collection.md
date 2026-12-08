@@ -86,6 +86,9 @@ that an external installation now exists. A version check preserves an explicit 
 Host edits/removal detach old subscriptions before new observations can use the changed connection. A dismissed Codex permission
 uses normal exec derivation until that permission disappears, preserving Input given semantics.
 
+The binary entry point forwards its release version and exit status to CLI dispatch in
+`internal/hostagent`, which also owns daemon startup and lifecycle budgets.
+
 Clients close unused observation channels after 20 seconds, checked every five seconds. The daemon
 self-launches on demand, without root, systemd or launchd, and exits five minutes after its final
 client disconnects. A reconnect receives the latest shared state while the daemon remains alive. The

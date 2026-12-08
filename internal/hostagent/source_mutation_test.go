@@ -74,3 +74,12 @@ func TestDevelopmentModuleReadErrorCannotBeIgnored(t *testing.T) {
 	_, err := (Source{Version: "dev", DevRoot: "/workspace/demo"}).Binary(context.Background(), "linux", "arm64")
 	require.ErrorContains(t, err, "requires the panemux source directory")
 }
+
+func TestDevelopmentRootFailurePreservesItsCause(t *testing.T) {
+	isolatedRuntime(t)
+	failure := errors.New("cwd inaccessible")
+	system.getwd = func() (string, error) { return "", failure }
+	_, err := (Source{Version: "dev"}).Binary(context.Background(), "linux", "amd64")
+	require.ErrorIs(t, err, failure)
+	require.ErrorContains(t, err, "agent development root")
+}

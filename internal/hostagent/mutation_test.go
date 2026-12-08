@@ -170,8 +170,10 @@ func TestZeroCollectionIntervalUsesFiveSeconds(t *testing.T) {
 		server := NewServer(ServerOptions{Collect: func(context.Context, bool) tasks.LocalObservation {
 			return tasks.LocalObservation{}
 		}})
-		updates, unsubscribe := server.subscribe(context.Background(), false)
-		defer server.collectors.Wait()
+		require.Positive(t, server.opts.Interval)
+		ctx, cancel := context.WithCancel(context.Background())
+		updates, unsubscribe := server.subscribe(ctx, false)
+		defer func() { cancel(); server.collectors.Wait() }()
 		defer unsubscribe()
 		<-updates
 		time.Sleep(5*time.Second - time.Nanosecond)
@@ -188,4 +190,49 @@ func TestZeroCollectionIntervalUsesFiveSeconds(t *testing.T) {
 			t.Fatal("default collection did not repeat after five seconds")
 		}
 	})
+}
+
+func TestSnapshotFreshnessHandlesMissingAndOlderTimestamps(t *testing.T) {
+	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	recent := old.Add(time.Minute)
+	for _, test := range []struct {
+		collected, observed, want *time.Time
+		name                      string
+	}{
+		{&old, nil, &old, "no pong"},
+		{nil, &recent, &recent, "no timestamp"},
+		{&recent, &old, &recent, "older pong"},
+		{&old, &recent, &recent, "newer pong"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := &stream{latest: &Message{Host: tasks.HostResult{CollectedAt: test.collected}}, observedAt: test.observed}
+			snapshot, err := s.snapshot(context.Background())
+			require.NoError(t, err)
+			require.Equal(t, test.want, snapshot.Host.CollectedAt)
+		})
+	}
+}
+
+func TestFinalUnsubscribeCancelsCollection(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	collecting, canceled := make(chan struct{}), make(chan struct{})
+	server := NewServer(ServerOptions{Collect: func(ctx context.Context, _ bool) tasks.LocalObservation {
+		close(collecting)
+		<-ctx.Done()
+		close(canceled)
+		return tasks.LocalObservation{}
+	}})
+	defer func() { cancel(); server.collectors.Wait() }()
+	_, unsubscribe := server.subscribe(ctx, false)
+	select {
+	case <-collecting:
+	case <-time.After(time.Second):
+		t.Fatal("collection did not start")
+	}
+	unsubscribe()
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("last unsubscribe did not cancel collection")
+	}
 }
