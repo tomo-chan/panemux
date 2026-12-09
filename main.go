@@ -104,9 +104,9 @@ func main() {
 		// The code goes to this terminal only. A program's command line is
 		// readable by every local user (ps), so the browser is opened on the
 		// plain address and its sign-in page takes the printed URL.
+		//coverage:exempt CLI process boundary; opens a real browser
 		base := localBaseURL(cfg)
 		log.Printf("Sign this browser in at %s%s (works once, within %s)", base, loginFragment(code), api.LoginCodeTTL)
-		//coverage:exempt CLI process boundary; opens a real browser
 		go openChrome(base + "/")
 	}
 
