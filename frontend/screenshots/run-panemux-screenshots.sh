@@ -60,6 +60,9 @@ SHOT_AGMSG_DIR=/tmp/panemux-screenshots-agmsg
 shot_lock /tmp/panemux-screenshots.lock $$
 
 export TMUX_TMPDIR="$SHOT_ROOT/tmux"
+# A pager would hold `git log` output on screen instead of returning to the
+# prompt the capture waits for, depending on the developer's own LESS settings.
+export GIT_PAGER=cat
 shot_stop_tmux
 # Every name the run creates in its root; see shot_clear.
 shot_claim_dir "$SHOT_ROOT" home tmux panemux showcase.yml \
