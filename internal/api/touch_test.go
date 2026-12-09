@@ -25,11 +25,32 @@ func TestTouchedTopic(t *testing.T) {
 		{http.MethodPost, "/api/board/broadcast", taskevents.TopicBoard, true},
 		{http.MethodPost, "/api/sessions", taskevents.TopicSessions, true},
 		{http.MethodDelete, "/api/sessions/p1", taskevents.TopicSessions, true},
-		{http.MethodPut, "/api/workspaces/active", taskevents.TopicSessions, true},
+		{http.MethodPost, "/api/sessions/p1/restart", taskevents.TopicSessions, true},
+		{http.MethodPost, "/api/workspaces", taskevents.TopicSessions, true},
+		{http.MethodDelete, "/api/workspaces/w1", taskevents.TopicSessions, true},
+		{http.MethodPut, "/api/workspaces/w1/layout", taskevents.TopicSessions, true},
 		{http.MethodPut, "/api/layout", taskevents.TopicSessions, true},
 		{http.MethodPut, "/api/tasks/records", taskevents.TopicTasks, true},
+		{http.MethodPost, "/api/tasks", taskevents.TopicTasks, true},
+		{http.MethodPost, "/api/tasks/resume", taskevents.TopicTasks, true},
+		{http.MethodPost, "/api/tasks/input-given", taskevents.TopicTasks, true},
+		{http.MethodPost, "/api/tasks/codex-hook/auto-update", taskevents.TopicTasks, true},
+		{http.MethodPost, "/api/tasks/hosts/box/reconnect", taskevents.TopicTasks, true},
 		{http.MethodPost, "/api/hosts/agmsg", taskevents.TopicTasks, true},
+		{http.MethodPost, "/api/hosts/agent", taskevents.TopicTasks, true},
 		{http.MethodPost, "/api/config/ssh-connections", taskevents.TopicTasks, true},
+		{http.MethodDelete, "/api/config/ssh-connections/box", taskevents.TopicTasks, true},
+		{http.MethodPost, "/api/ssh-config/hosts", taskevents.TopicTasks, true},
+		{http.MethodPut, "/api/workspaces/active", "", false},
+		{http.MethodPut, "/api/workspaces/tab-position", "", false},
+		{http.MethodPut, "/api/workspaces/w1", "", false},
+		{http.MethodPost, "/api/sessions/p1/open-url", "", false},
+		{http.MethodPost, "/api/sessions/p1/preview", "", false},
+		{http.MethodPost, "/api/tasks/attach", "", false},
+		{http.MethodDelete, "/api/tasks/attach/a1", "", false},
+		{http.MethodPost, "/api/tasks/summary", "", false},
+		{http.MethodPost, "/api/hosts/terminal", "", false},
+		{http.MethodPost, "/api/hosts/session-name", "", false},
 	} {
 		topic, ok := touchedTopic(httptest.NewRequest(tc.method, tc.path, nil))
 		assert.Equal(t, tc.ok, ok, tc.method+" "+tc.path)
@@ -55,8 +76,8 @@ func TestTouchAfter_AnnouncesSuccessfulChangesOnly(t *testing.T) {
 	assert.Empty(t, got)
 
 	rec = httptest.NewRecorder()
-	body := strings.NewReader(`{"tab_position":"right"}`)
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/workspaces/tab-position", body))
+	body := strings.NewReader(`{"layout":{"direction":"horizontal","children":[]}}`)
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/layout", body))
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, []taskevents.Topic{taskevents.TopicSessions}, got)
 }
@@ -66,7 +87,7 @@ func TestTaskServiceOptions_FinishedSummaryTouchesTasks(t *testing.T) {
 	var got []taskevents.Topic
 	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
 
-	taskServiceOptions(h).SummariesChanged()
+	taskServiceOptions(h).ListChanged()
 
 	assert.Equal(t, []taskevents.Topic{taskevents.TopicTasks}, got)
 }

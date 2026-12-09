@@ -240,6 +240,9 @@ func (s *Service) probeHost(name string, conn Conn, at time.Time) {
 	}
 	s.probes[name] = entry
 	s.mu.Unlock()
+	if s.opts.ListChanged != nil {
+		s.opts.ListChanged()
+	}
 
 	where := hostName(name)
 	switch {

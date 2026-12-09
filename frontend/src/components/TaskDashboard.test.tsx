@@ -1784,4 +1784,18 @@ it('writes each state in the table and on each card with the shared vocabulary',
   expect(state('idle-1')).toHaveTextContent('○ Idle')
   expect(state('run-1')).toHaveTextContent('◎ Running')
   expect(state('stop-1')).toHaveTextContent('■ Stopped')
+// Without the event stream nothing re-reads the list, so it does not claim
+// to be live.
+it('says it is reconnecting rather than live while the stream is down', () => {
+  render(
+    <TaskDashboard
+      tasksState={tasksState()}
+      workspaces={workspaces}
+      onOpenTask={vi.fn()}
+      onShowWorkspaces={vi.fn()}
+      now={() => NOW}
+      live={false}
+    />,
+  )
+  expect(screen.getByText(/Updated just now · reconnecting/)).toBeInTheDocument()
 })

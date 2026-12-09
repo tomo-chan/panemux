@@ -27,9 +27,6 @@ import { applyTaskRecord } from '../utils/taskBoard'
 import { postInputGiven } from '../utils/inputGiven'
 import { apiFetch } from '../utils/auth'
 
-// How often the dashboard re-collects while it is on screen. Collection runs
-// a script on every host, so it happens only while the dashboard is shown and
-// the page is visible — never in the background (issue #252).
 
 /** A new task: where it runs, which agent, and its first instruction and labels. */
 export interface TaskLaunchInput {

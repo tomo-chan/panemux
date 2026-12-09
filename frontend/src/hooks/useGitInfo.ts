@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useSyncExternalStore } from 'react'
 import { GitInfo, GitInfoSchema } from '../schemas'
 import { apiFetch } from '../utils/auth'
 
-// Match the overview interval when deciding whether interaction needs a refresh.
+// An interaction older than this re-reads a pane's Git context.
 const GIT_INFO_STALE_MS = 10000
 const GIT_INFO_RECHECK_THROTTLE_MS = 5000
 const activePanes = new Map<string, number>()

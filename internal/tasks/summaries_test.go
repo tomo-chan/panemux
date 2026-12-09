@@ -739,11 +739,12 @@ func TestSummaries_FinishedRunIsReported(t *testing.T) {
 		RunLocal:         host.run,
 		Summarizers:      map[agent.ID]SummarizeFunc{agent.Claude: (&fakeSummarizer{result: Summary{Text: "x"}}).summarize},
 		Now:              func() time.Time { return collectedAt },
-		SummariesChanged: func() { finished.Add(1) },
+		ListChanged: func() { finished.Add(1) },
 	})
 	t.Cleanup(svc.Close)
 
 	collectAndSummarize(svc)
+	svc.probeRuns.Wait()
 
-	assert.Equal(t, int32(1), finished.Load())
+	assert.Equal(t, int32(2), finished.Load(), "the summary, and the availability probe the collection started")
 }

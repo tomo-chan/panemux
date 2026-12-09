@@ -432,3 +432,25 @@ func TestFrame_TouchMarshalsItsTopicOnly(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"type":"touch","epoch":"e","seq":3,"topic":"sessions"}`, string(out))
 }
+
+// A burst of touches (a relay reading a thousand rows) is one frame per
+// topic, not one per row, so no subscriber falls behind and is closed.
+func TestPublisher_TouchBurstIsOneFramePerTopic(t *testing.T) {
+	p := New(newFakeSource(), Options{Interval: time.Millisecond, Buffer: 4, TouchDelay: 20 * time.Millisecond})
+	t.Cleanup(p.Close)
+	_, frames, cancel := p.Subscribe()
+	defer cancel()
+
+	for range 1000 {
+		p.Touch(TopicBoard)
+	}
+	p.Touch(TopicTasks)
+
+	got := map[Topic]int{}
+	for range 2 {
+		f := nextFrame(t, frames)
+		got[f.Topic]++
+	}
+	assert.Equal(t, map[Topic]int{TopicBoard: 1, TopicTasks: 1}, got)
+	assertNoFrame(t, frames)
+}

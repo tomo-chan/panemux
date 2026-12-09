@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"slices"
+	"sort"
 	"sync"
 	"time"
 
@@ -46,11 +47,14 @@ type Options struct {
 	// Buffer is how many frames a subscriber may fall behind before it is
 	// closed.
 	Buffer int
+	// TouchDelay gathers the touches of one topic into one frame.
+	TouchDelay time.Duration
 }
 
 const (
 	defaultEventInterval = 5 * time.Second
 	defaultEventBuffer   = 256
+	defaultTouchDelay    = 100 * time.Millisecond
 )
 
 // Publisher shares host observations among REST, stream, and Board consumers
@@ -70,6 +74,8 @@ type Publisher struct {
 	updated       chan struct{}
 	wake          map[string]chan struct{}
 	revisions     map[string]uint64
+	// touched is the topics touched since the pending flush was scheduled.
+	touched map[Topic]bool
 	// stop is closed when observation stops.
 	stop chan struct{}
 	// looping is the hosts whose observation loop is running.
@@ -93,6 +99,9 @@ type eventSubscriber struct {
 func New(src Source, opts Options) *Publisher {
 	if opts.Interval <= 0 {
 		opts.Interval = defaultEventInterval
+	}
+	if opts.TouchDelay <= 0 {
+		opts.TouchDelay = defaultTouchDelay
 	}
 	if opts.Buffer <= 0 {
 		opts.Buffer = defaultEventBuffer
@@ -378,15 +387,42 @@ func (p *Publisher) publishLocked(frames []Frame) {
 	}
 }
 
-// Touch tells every subscriber that topic changed. It keeps nothing: a
-// subscriber that arrives later reads the topic anyway.
+// Touch tells every subscriber that topic changed. Touches within
+// TouchDelay of the first are one frame per topic, so a burst (a relay
+// reading many rows) cannot outrun a subscriber's buffer. It keeps nothing
+// for later subscribers, who read the topic anyway.
 func (p *Publisher) Touch(topic Topic) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.subs) == 0 || p.closed {
 		return
 	}
-	p.publishLocked([]Frame{p.model.next(Frame{Type: FrameTouch, Topic: topic})})
+	if p.touched == nil {
+		p.touched = map[Topic]bool{}
+	}
+	if len(p.touched) == 0 {
+		time.AfterFunc(p.opts.TouchDelay, p.flushTouches)
+	}
+	p.touched[topic] = true
+}
+
+func (p *Publisher) flushTouches() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	topics := make([]string, 0, len(p.touched))
+	for t := range p.touched {
+		topics = append(topics, string(t))
+	}
+	clear(p.touched)
+	if len(p.subs) == 0 || p.closed {
+		return
+	}
+	sort.Strings(topics)
+	frames := make([]Frame, 0, len(topics))
+	for _, t := range topics {
+		frames = append(frames, p.model.next(Frame{Type: FrameTouch, Topic: Topic(t)}))
+	}
+	p.publishLocked(frames)
 }
 
 func (p *Publisher) stopIfUnusedLocked() {

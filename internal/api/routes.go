@@ -122,20 +122,30 @@ func (h *Handler) touchAfter(next http.Handler) http.Handler {
 	})
 }
 
-// touchedTopic is the topic a request changes, if it changes one.
+// touchedTopic is the topic a request changes, if it changes one. A change
+// to the task list makes every tab read /api/tasks, which collects from every
+// host, so only the changes that list shows are named here; opening a
+// terminal, a preview or a URL, or moving a tab bar, touches nothing.
 func touchedTopic(r *http.Request) (taskevents.Topic, bool) {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+		return "", false
+	}
 	p := r.URL.Path
 	switch {
-	case r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions,
-		strings.HasPrefix(p, "/api/auth/"):
-		return "", false
 	case strings.HasPrefix(p, BoardRoutePrefix+"/"):
 		return taskevents.TopicBoard, true
-	case strings.HasPrefix(p, "/api/sessions"), strings.HasPrefix(p, "/api/workspaces"),
-		strings.HasPrefix(p, "/api/layout"):
+	case p == "/api/sessions" || p == "/api/layout" || p == "/api/workspaces",
+		r.Method == http.MethodDelete && (strings.HasPrefix(p, "/api/sessions/") || strings.HasPrefix(p, "/api/workspaces/")),
+		strings.HasPrefix(p, "/api/sessions/") && strings.HasSuffix(p, "/restart"),
+		strings.HasPrefix(p, "/api/workspaces/") && strings.HasSuffix(p, "/layout"):
 		return taskevents.TopicSessions, true
-	default:
+	case p == "/api/tasks", p == "/api/tasks/resume", p == "/api/tasks/records", p == "/api/tasks/input-given",
+		strings.HasPrefix(p, "/api/tasks/codex-hook"), strings.HasPrefix(p, "/api/tasks/hosts/"),
+		strings.HasPrefix(p, "/api/hosts/agmsg"), p == "/api/hosts/agent",
+		strings.HasPrefix(p, "/api/config/ssh-connections"), p == "/api/ssh-config/hosts":
 		return taskevents.TopicTasks, true
+	default:
+		return "", false
 	}
 }
 

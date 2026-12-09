@@ -34,14 +34,20 @@ export function useSessionsOverview(enabled = true): Record<string, SessionInfo>
 
     const controller = new AbortController()
     let inFlight = false
+    let again = false
     let retry: ReturnType<typeof setTimeout> | undefined
+    // A touch during a read is kept for one more read after it: the read
+    // may have missed the change.
     const poll = async (retryMissing = false) => {
-      if (inFlight) return
+      if (inFlight) { again = true; return }
       inFlight = true
       try {
         const missing = await fetchSessions(controller.signal)
         if (retryMissing && missing && !controller.signal.aborted) retry = setTimeout(() => { void poll() }, 500)
-      } finally { inFlight = false }
+      } finally {
+        inFlight = false
+        if (again && !controller.signal.aborted) { again = false; void poll() }
+      }
     }
     // Coalesce pane registrations from the same React commit into one request.
     void Promise.resolve().then(() => { if (!controller.signal.aborted) void poll(true) })
