@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.0](https://github.com/tomo-chan/panemux/compare/v0.31.0...v0.32.0) (2026-12-08)
+
+
+### Features
+
+* **ws,ui:** 端末バックプレッシャー・入力優先・背景ペイン配信制御 ([#592](https://github.com/tomo-chan/panemux/issues/592)) ([#593](https://github.com/tomo-chan/panemux/issues/593)) ([7e4ebea](https://github.com/tomo-chan/panemux/commit/7e4ebea4734f6a42ab228282ffe75fcd15ee3fd6))
+* ホスト常駐Goエージェントとhosttools統合を導入 ([#594](https://github.com/tomo-chan/panemux/issues/594)) ([85e50fd](https://github.com/tomo-chan/panemux/commit/85e50fd8bbc09678022ec01599cf5b5ace0ee616))
+
 ## [0.31.0](https://github.com/tomo-chan/panemux/compare/v0.30.0...v0.31.0) (2026-12-05)
 
 
