@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -49,6 +50,10 @@ func New(
 	commandRunner *commandcenter.Runner, frontendFS fs.FS, handlers ...*api.Handler,
 ) *Server {
 	r := chi.NewRouter()
+	// server.host may be "[::1]": the listen address is built by plain concatenation below.
+	if requestsecurity.LoopbackHost(net.JoinHostPort(strings.Trim(cfg.Server.Host, "[]"), "80")) {
+		r.Use(loopbackHostMiddleware)
+	}
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 	r.Use(corsMiddleware)
@@ -215,6 +220,16 @@ func securityHeadersMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func loopbackHostMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !requestsecurity.LoopbackHost(r.Host) {
+			http.Error(w, "loopback Host required", http.StatusForbidden)
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }

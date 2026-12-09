@@ -158,6 +158,8 @@ func routeRequestPath(pattern string) string {
 // hand, so a board route added later is covered by this test the day it is
 // registered — the failure mode being guarded against is a new /api/board/*
 // route registered outside the authenticated sub-router.
+//
+//efficacy:exempt Uses a loopback Host to preserve the existing bearer-auth contract.
 func TestServer_EveryBoardRouteRequiresAuth(t *testing.T) {
 	cache := board.NewBoardCache()
 	srv := New(testConfigWithToken("secret-token"), session.NewManager(), cache, nil, nil, emptyFS)
@@ -172,7 +174,7 @@ func TestServer_EveryBoardRouteRequiresAuth(t *testing.T) {
 
 		t.Run(route, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(method, routeRequestPath(pattern), nil)
+			req := httptest.NewRequest(method, "http://localhost"+routeRequestPath(pattern), nil)
 			srv.httpSrv.Handler.ServeHTTP(rec, req)
 
 			assert.Equal(t, http.StatusUnauthorized, rec.Code,
@@ -207,6 +209,8 @@ func chainMiddleware(mws []func(http.Handler) http.Handler, h http.Handler) http
 // as gating the reads, and would not have failed a single test. Running only
 // the middlewares has no side effects at all, so every method is covered, and
 // nothing here reads the developer's home directory either.
+//
+//efficacy:exempt Uses a loopback Host to preserve the existing bearer-auth contract.
 func TestServer_NonBoardAPIRoutesStayUnauthenticated(t *testing.T) {
 	srv := New(testConfigWithToken("secret-token"), session.NewManager(), nil, nil, nil, emptyFS)
 
@@ -227,7 +231,7 @@ func TestServer_NonBoardAPIRoutesStayUnauthenticated(t *testing.T) {
 			}))
 
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, httptest.NewRequest(method, routeRequestPath(pattern), nil))
+			h.ServeHTTP(rec, httptest.NewRequest(method, "http://localhost"+routeRequestPath(pattern), nil))
 
 			assert.True(t, reached,
 				"widening bearer auth beyond %s would break every existing frontend request", boardRoutePrefix)

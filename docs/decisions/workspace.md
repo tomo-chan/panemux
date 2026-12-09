@@ -9,6 +9,19 @@ description: "Design rationale for browser authority boundaries, layout normaliz
 Current contracts live in [Workspace backend](../backend/workspace/index.md) and
 [Preview security](../security/preview-and-urls.md).
 
+## Restrict Host on loopback listeners (2026-12-09)
+
+Matching Origin and Host cannot distinguish a rebinding page from the dashboard. Loopback binds
+therefore restrict Host at the root router, before CORS and every route family, using the existing
+authority parser. Per-route checks were rejected because static files, previews, new routes, and
+preflight responses must share the restriction. Loopback names and IP literals are accepted with
+any valid port; arbitrary DNS aliases are refused without resolving them.
+
+The same mux needs no alternate Host: file previews use the application's authority, relays and
+callback forwards use separate TCP listeners, and browser shims emit OSC rather than HTTP.
+Wildcard and non-loopback binds keep their existing behavior; bearer scope and token bootstrap
+are independent. See [authentication boundaries](../security/auth.md#host-restriction-on-loopback-listeners).
+
 ## One browser authority boundary for APIs and WebSockets (2026-10-11, issue #360)
 
 Isolated preview pages can run on a different loopback port, so permitting every localhost port

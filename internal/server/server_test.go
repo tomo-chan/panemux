@@ -173,7 +173,7 @@ func TestServer_WorkspaceVerticalBarWidthRouteWiredBeforeWorkspaceIDRoute(t *tes
 func performWorkspaceSettingUpdate(t *testing.T, srv *Server, path string, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPut, path, bytes.NewBufferString(body))
+	req := httptest.NewRequest(http.MethodPut, "http://localhost"+path, bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
 	srv.httpSrv.Handler.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)

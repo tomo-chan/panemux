@@ -135,3 +135,18 @@ func TestAllowedOriginlessBrowserEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestLoopbackHost(t *testing.T) {
+	cases := []struct {
+		authority string
+		want      bool
+	}{
+		{"localhost", true}, {"LOCALHOST:8080", true}, {"example.test", false},
+		{"127.0.0.1", true}, {"127.255.255.255:80", true}, {"192.0.2.1", false},
+		{"[::1]", true}, {"[::1]:8080", true}, {"[2001:db8::1]", false},
+		{"[::ffff:127.0.0.1]", false}, {"::1", false}, {"", false},
+	}
+	for _, c := range cases {
+		assert.Equal(t, c.want, LoopbackHost(c.authority), c.authority)
+	}
+}

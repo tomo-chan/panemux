@@ -118,3 +118,16 @@ func authority(raw string, defaultPort int) (string, int, bool) {
 	}
 	return host, port, true
 }
+
+// LoopbackHost reports whether an authority names localhost or a loopback IP literal.
+func LoopbackHost(raw string) bool {
+	host, _, ok := authority(raw, 80)
+	if !ok {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && (ip.Is4() && ip.IsLoopback() || ip == netip.IPv6Loopback())
+}

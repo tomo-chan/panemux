@@ -51,7 +51,28 @@ Remote dashboards cannot bootstrap here and require out-of-band token provisioni
 implemented). Keep the route outside `/api/board/` (verified against `server.New()` by
 `TestServer_SessionTokenRoute_RemainsUnauthenticated`; see
 [bootstrap decision](../decisions/agent-board.md#browser-token-bootstrap-and-independent-dashboard-capability-2026-08-142026-08-22-prs-170-171)).
-This endpoint's `Host` check does not close DNS rebinding on other unauthenticated routes.
+This endpoint keeps its own bootstrap checks in addition to the listener-wide restriction below.
+
+### Host restriction on loopback listeners
+
+When `server.host` is `localhost` (case-insensitive), an IPv4 literal in `127.0.0.0/8`, or
+the IPv6 loopback written as `[::1]` (the form the listener accepts) or `::1`, the root router refuses every request whose `Host` does not name loopback. Accepted
+hostnames are `localhost` (case-insensitive), IPv4 literals in `127.0.0.0/8`, and bracketed
+IPv6 loopback literals such as `[::1]`, with any valid port or no port. Empty or missing Host,
+unbracketed IPv6, wildcard addresses, and DNS names such as `localhost.example.com` or
+`127.0.0.1.nip.io` receive a short plain-text `403` before CORS, routing, or handler side effects.
+The authority parser is shared with the browser request guard; forwarded headers do not
+substitute for Host.
+
+This restriction covers static files, SPA fallback, `/preview/*`, `/preview-assets/*`, every API,
+and every WebSocket, closing DNS rebinding through non-loopback Host names on loopback listeners.
+Preview relays and callback forwards use separate TCP listeners; the browser shim emits terminal
+OSC sequences and does not require another Host on the application router. A reverse proxy to a
+loopback listener must send a loopback Host.
+
+Wildcard (`0.0.0.0`, `::`) and non-loopback binds retain their existing behavior: no listener-wide
+Host restriction is applied, so DNS rebinding remains outside this protection on those binds.
+Bearer-token scope and the independent `/api/session-token` bootstrap checks remain unchanged.
 
 ### MCP token file
 
@@ -80,7 +101,8 @@ it on subprocess exit, and clean up on every post-creation failure
 - CORS reflects only an `Origin` passing this policy; allowed `OPTIONS` returns `204`. Default
   ports are 80 (`http`) and 443 (`https`). Scheme is not compared against backend TLS so upstream
   TLS termination works (cross-scheme access on identical host and explicit port is an accepted
-  limitation). Forwarded headers never override this guard. This guard is neither client
-  authentication nor DNS rebinding protection.
+  limitation). Forwarded headers never override this guard. This browser-evidence guard is not client
+  authentication and alone cannot reject matching rebinding Host/Origin pairs; loopback listeners
+  additionally enforce the listener-wide Host restriction above.
 - Development proxies must preserve `Host` and `Origin` (Vite sets `changeOrigin: false` on `/api`
   and `/ws`). Fetch Metadata alone is insufficient because Chrome WebSocket upgrades may omit it.

@@ -19,6 +19,7 @@ func testConfigWithToken(token string) *config.Config {
 	return cfg
 }
 
+//efficacy:exempt Uses a loopback Host to preserve the existing bearer-auth contract.
 func TestServer_BoardRoutes_WrongToken_Rejected(t *testing.T) {
 	cfg := testConfigWithToken("secret-token")
 	mgr := session.NewManager()
@@ -26,12 +27,13 @@ func TestServer_BoardRoutes_WrongToken_Rejected(t *testing.T) {
 	srv := New(cfg, mgr, cache, nil, nil, emptyFS)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/board/status", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/api/board/status", nil)
 	req.Header.Set("Authorization", "Bearer wrong-token")
 	srv.httpSrv.Handler.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
+//efficacy:exempt Uses a loopback Host to preserve the existing bearer-auth contract.
 func TestServer_BoardRoutes_CorrectToken_Reaches200(t *testing.T) {
 	cfg := testConfigWithToken("secret-token")
 	mgr := session.NewManager()
@@ -39,7 +41,7 @@ func TestServer_BoardRoutes_CorrectToken_Reaches200(t *testing.T) {
 	srv := New(cfg, mgr, cache, nil, nil, emptyFS)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/board/status", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/api/board/status", nil)
 	req.Header.Set("Authorization", "Bearer secret-token")
 	srv.httpSrv.Handler.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -71,13 +73,14 @@ func TestServer_SessionTokenRoute_RemainsUnauthenticated(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code, "session-token must be reachable with no Authorization header")
 }
 
+//efficacy:exempt Uses a loopback Host to preserve the existing bearer-auth contract.
 func TestServer_WSRoute_RemainsUnauthenticated(t *testing.T) {
 	cfg := testConfigWithToken("secret-token")
 	mgr := session.NewManager()
 	srv := New(cfg, mgr, board.NewBoardCache(), nil, nil, emptyFS)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/ws/nonexistent-session", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/ws/nonexistent-session", nil)
 	srv.httpSrv.Handler.ServeHTTP(rec, req)
 	// 404 (unknown session) proves the request reached ws.Handler at all,
 	// i.e. it was never intercepted by an auth check.

@@ -167,7 +167,7 @@ func (e *apiEnv) do(t *testing.T, method, path, body string) *httptest.ResponseR
 	// httptest.NewRequest defaults Host to example.com and RemoteAddr to a
 	// documentation-range address. GET /api/session-token requires both to be
 	// loopback — see api.GetBoardSessionToken's DNS-rebinding guard — and
-	// every other route is indifferent to them, so the loopback pair a real
+	// all routes on a loopback listener require a loopback Host, so the pair a real
 	// dashboard request carries is the right default here.
 	req.Host = "127.0.0.1:8080"
 	req.RemoteAddr = "127.0.0.1:54321"
