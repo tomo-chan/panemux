@@ -204,6 +204,7 @@ const fixtureless: Record<string, string> = {
   TaskEventStateSchema: 'component of TaskEventFrameSchema, via ws-task-events-frames',
   TaskEventTaskSchema: 'component of TaskEventFrameSchema, via ws-task-events-frames',
   TaskEventHostSchema: 'component of TaskEventFrameSchema, via ws-task-events-frames',
+  EventTopicSchema: 'component of TaskEventFrameSchema, via ws-task-events-frames',
 }
 
 function exportedSchemaNames(): string[] {

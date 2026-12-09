@@ -1,6 +1,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSessionsOverview } from './useSessionsOverview'
+import { touchTopicsFor } from '../utils/eventTopics'
+// The event stream touching a topic, as useTaskEvents does on a frame.
+function touch(topic: 'tasks' | 'board' | 'sessions') {
+  touchTopicsFor({ type: 'touch', epoch: 'e', seq: 1, topic })
+}
+
 
 describe('useSessionsOverview', () => {
   beforeEach(() => {
@@ -75,7 +81,7 @@ describe('useSessionsOverview', () => {
     expect(window.fetch).toHaveBeenCalledTimes(1)
 
     act(() => {
-      vi.advanceTimersByTime(10000)
+      touch('sessions')
     })
 
     await act(async () => {})
@@ -101,7 +107,7 @@ describe('useSessionsOverview', () => {
     })
 
     act(() => {
-      vi.advanceTimersByTime(10000)
+      touch('sessions')
     })
     expect(window.fetch).toHaveBeenCalledTimes(1)
 
@@ -132,7 +138,7 @@ describe('useSessionsOverview', () => {
     expect(result.current.main?.state).toBe('connected')
 
     act(() => {
-      vi.advanceTimersByTime(10000)
+      touch('sessions')
     })
     await act(async () => {})
 

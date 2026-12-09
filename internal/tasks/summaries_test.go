@@ -728,3 +728,22 @@ func TestSummaries_AFailureOnAnOlderLogIsOutdated(t *testing.T) {
 	assert.Equal(t, &SummaryView{State: SummaryFailed, Error: "claude exited with status 1", Outdated: true},
 		views["local:claude:s10"])
 }
+
+// A summary finishing, done or failed, changes what the task list shows, so
+// it is reported once per run.
+func TestSummaries_FinishedRunIsReported(t *testing.T) {
+	host := &summaryHost{}
+	host.set(hostCollection(100, "idle"), conversationLog("Fix the flaky test", "Found the race"))
+	var finished atomic.Int32
+	svc := New(Options{
+		RunLocal:         host.run,
+		Summarizers:      map[agent.ID]SummarizeFunc{agent.Claude: (&fakeSummarizer{result: Summary{Text: "x"}}).summarize},
+		Now:              func() time.Time { return collectedAt },
+		SummariesChanged: func() { finished.Add(1) },
+	})
+	t.Cleanup(svc.Close)
+
+	collectAndSummarize(svc)
+
+	assert.Equal(t, int32(1), finished.Load())
+}

@@ -1488,7 +1488,26 @@ func captureTaskEventFrames(t *testing.T) ([]byte, map[string]string) {
 	require.NotNil(t, second)
 	snapshot := readRawControl(t, second)
 
+	// A change outside observation, made through the API, as a touch frame.
+	body := strings.NewReader(`{"tab_position":"left"}`)
+	req := httptest.NewRequest(http.MethodPut, "/api/workspaces/tab-position", body)
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Authorization", "Bearer "+integrationToken)
+	rr := httptest.NewRecorder()
+	e.srv.httpSrv.Handler.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	var touch json.RawMessage
+	for touch == nil {
+		raw := readRawControl(t, second)
+		var shape struct{ Type string }
+		require.NoError(t, json.Unmarshal(raw, &shape))
+		if shape.Type == "touch" {
+			touch = raw
+		}
+	}
+
 	frames := append([]json.RawMessage{first, snapshot}, picked...)
+	frames = append(frames, touch)
 	return renumberTaskEventFrames(t, frames), map[string]string{epoch: fixtureEpoch}
 }
 

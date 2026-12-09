@@ -276,7 +276,7 @@ describe('TaskDashboard', () => {
   it('says when it was last updated and refreshes on request', () => {
     const state = tasksState()
     const { onShowWorkspaces } = renderDashboard(state)
-    expect(screen.getByText(/Updated just now · every 10s while shown/)).toBeInTheDocument()
+    expect(screen.getByText(/Updated just now · live/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     expect(state.refresh).toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Workspaces' }))

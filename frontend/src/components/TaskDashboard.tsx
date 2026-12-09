@@ -2,7 +2,6 @@ import { AGENT_STATE, agentStateText } from '../utils/agentState'
 import React, { useCallback, useId, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Task, TaskDashboardPrefs, TaskSort, TaskHost, TaskIssueLink, TaskLaunchResponse, Workspace } from '../schemas'
 import type { HostTerminalType, TasksState } from '../hooks/useTasks'
-import { TASKS_POLL_INTERVAL_MS } from '../hooks/useTasks'
 import { TERMINAL_FONT_FAMILY } from '../utils/fonts'
 import { NewTaskDialog } from './NewTaskDialog'
 import { LabelSuggestions } from './LabelSuggestions'
@@ -753,8 +752,7 @@ function updatedLabel(loading: boolean, updatedAt: number | null, nowMs: number)
   if (loading && updatedAt === null) return 'Loading…'
   if (updatedAt === null) return 'Not loaded yet'
   const age = formatElapsed(new Date(updatedAt).toISOString(), nowMs)
-  const interval = `every ${TASKS_POLL_INTERVAL_MS / 1000}s while shown`
-  return `${loading ? 'Updating… · ' : ''}Updated ${age === 'just now' ? 'just now' : `${age} ago`} · ${interval}`
+  return `${loading ? 'Updating… · ' : ''}Updated ${age === 'just now' ? 'just now' : `${age} ago`} · live`
 }
 
 interface HostChipProps {

@@ -404,3 +404,31 @@ func TestPublisher_HostAddedAsTheLastSubscriberIsDroppedIsNotObserved(t *testing
 	time.Sleep(20 * time.Millisecond)
 	assert.Equal(t, 0, src.callCount("gpu-box"), "nobody is left to observe gpu-box for")
 }
+
+// A change panemux makes outside task observation (a record, a summary, a
+// board message, a pane's session) reaches every subscriber as one numbered
+// touch frame naming its topic, so receivers re-read it instead of polling.
+func TestPublisher_TouchNumbersATopicFrameForEverySubscriber(t *testing.T) {
+	p := newTestPublisher(t, newFakeSource())
+	p.Touch(TopicBoard) // no subscriber: nothing is kept or numbered
+
+	snapA, a, cancelA := p.Subscribe()
+	defer cancelA()
+	_, b, cancelB := p.Subscribe()
+	defer cancelB()
+
+	p.Touch(TopicTasks)
+	for _, frames := range []<-chan Frame{a, b} {
+		f := nextFrame(t, frames)
+		assert.Equal(t, FrameTouch, f.Type)
+		assert.Equal(t, TopicTasks, f.Topic)
+		assert.Equal(t, snapA.Seq+1, f.Seq)
+		assert.Equal(t, snapA.Epoch, f.Epoch)
+	}
+}
+
+func TestFrame_TouchMarshalsItsTopicOnly(t *testing.T) {
+	out, err := json.Marshal(Frame{Type: FrameTouch, Epoch: "e", Seq: 3, Topic: TopicSessions})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"type":"touch","epoch":"e","seq":3,"topic":"sessions"}`, string(out))
+}

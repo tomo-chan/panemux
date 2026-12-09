@@ -1,6 +1,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TASKS_POLL_INTERVAL_MS, useTasks } from './useTasks'
+import { useTasks } from './useTasks'
+import { touchTopicsFor } from '../utils/eventTopics'
+// The event stream touching a topic, as useTaskEvents does on a frame.
+function touch(topic: 'tasks' | 'board' | 'sessions') {
+  touchTopicsFor({ type: 'touch', epoch: 'e', seq: 1, topic })
+}
+
 
 const payload = {
   hosts: [{ name: '', status: 'ok', collected_at: '2026-09-25T12:00:00Z' }],
@@ -57,13 +63,13 @@ describe('useTasks', () => {
     expect(window.fetch).toHaveBeenCalledTimes(1)
 
     await act(async () => {
-      vi.advanceTimersByTime(TASKS_POLL_INTERVAL_MS)
+      touch('tasks')
     })
     expect(window.fetch).toHaveBeenCalledTimes(2)
 
     rerender({ enabled: false })
     await act(async () => {
-      vi.advanceTimersByTime(TASKS_POLL_INTERVAL_MS * 3)
+      touch('tasks'); touch('tasks'); touch('tasks')
     })
     expect(window.fetch).toHaveBeenCalledTimes(2)
   })
@@ -79,7 +85,7 @@ describe('useTasks', () => {
       document.dispatchEvent(new Event('visibilitychange'))
     })
     await act(async () => {
-      vi.advanceTimersByTime(TASKS_POLL_INTERVAL_MS * 2)
+      touch('tasks'); touch('tasks')
     })
     expect(window.fetch).toHaveBeenCalledTimes(1)
 
