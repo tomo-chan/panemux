@@ -715,6 +715,10 @@ const taskEventPosition = {
   seq: z.number().int().nonnegative(),
 }
 
+export const EventTopicSchema = z.enum(['tasks', 'board', 'sessions'])
+
+export type EventTopic = z.infer<typeof EventTopicSchema>
+
 export const TaskEventFrameSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('snapshot'),
@@ -736,6 +740,13 @@ export const TaskEventFrameSchema = z.discriminatedUnion('type', [
     ...taskEventPosition,
     op: TaskEventOpSchema,
     host: TaskEventHostSchema,
+  }),
+  // Something changed outside task observation: the receivers of the topic
+  // read it again (docs/backend/tasks/events.md).
+  z.object({
+    type: z.literal('touch'),
+    ...taskEventPosition,
+    topic: EventTopicSchema,
   }),
 ])
 

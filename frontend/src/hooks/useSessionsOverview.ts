@@ -1,10 +1,9 @@
+import { onTopic } from '../utils/eventTopics'
 import { acceptOverviewGitInfo, getGitInfoRevision, useGitInfoSelection } from './useGitInfo'
 import { usePageVisibility } from './usePageVisibility'
 import { useCallback, useEffect, useState } from 'react'
 import { SessionInfo, SessionInfoListSchema } from '../schemas'
 import { apiFetch } from '../utils/auth'
-
-const SESSIONS_POLL_INTERVAL_MS = 10000
 
 export function useSessionsOverview(enabled = true): Record<string, SessionInfo> {
   const [sessionsById, setSessionsById] = useState<Record<string, SessionInfo>>({})
@@ -46,8 +45,9 @@ export function useSessionsOverview(enabled = true): Record<string, SessionInfo>
     }
     // Coalesce pane registrations from the same React commit into one request.
     void Promise.resolve().then(() => { if (!controller.signal.aborted) void poll(true) })
-    const interval = setInterval(() => { void poll() }, SESSIONS_POLL_INTERVAL_MS)
-    return () => { controller.abort(); clearInterval(interval); clearTimeout(retry) }
+    // Read again whenever the event stream touches the panes' sessions.
+    const leave = onTopic('sessions', () => { void poll() })
+    return () => { controller.abort(); leave(); clearTimeout(retry) }
   }, [enabled, fetchSessions, isVisible])
 
   return sessionsById

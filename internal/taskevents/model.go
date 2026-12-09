@@ -32,6 +32,22 @@ const (
 	FrameSnapshot FrameType = "snapshot"
 	FrameTask     FrameType = "task"
 	FrameHost     FrameType = "host"
+	// FrameTouch says a topic changed outside task observation; receivers
+	// read it again rather than polling it.
+	FrameTouch FrameType = "touch"
+)
+
+// Topic is what a touch frame says changed.
+type Topic string
+
+// Topics.
+const (
+	// TopicTasks is the task list's records, summaries, launches and tools.
+	TopicTasks Topic = "tasks"
+	// TopicBoard is the Agent Board's statuses, participation and messages.
+	TopicBoard Topic = "board"
+	// TopicSessions is the panes' sessions and their state.
+	TopicSessions Topic = "sessions"
 )
 
 // FrameOp is a task or host frame's `op`.
@@ -78,6 +94,8 @@ type Frame struct {
 	Epoch     string
 	Op        FrameOp
 	PrevState tasks.State
+	// Topic is a touch frame's.
+	Topic Topic
 	// Hosts and Tasks are a snapshot's.
 	Hosts []HostView
 	Tasks []TaskView
@@ -90,6 +108,13 @@ type snapshotFrameJSON struct {
 	Hosts []HostView `json:"hosts"`
 	Tasks []TaskView `json:"tasks"`
 	Seq   uint64     `json:"seq"`
+}
+
+type touchFrameJSON struct {
+	Type  FrameType `json:"type"`
+	Epoch string    `json:"epoch"`
+	Topic Topic     `json:"topic"`
+	Seq   uint64    `json:"seq"`
 }
 
 type changeFrameJSON struct {
@@ -105,7 +130,10 @@ type changeFrameJSON struct {
 // MarshalJSON writes the fields of the frame's type only.
 func (f Frame) MarshalJSON() ([]byte, error) {
 	var v any
-	if f.Type == FrameSnapshot {
+	switch f.Type {
+	case FrameTouch:
+		v = touchFrameJSON{Type: f.Type, Epoch: f.Epoch, Seq: f.Seq, Topic: f.Topic}
+	case FrameSnapshot:
 		hosts, views := f.Hosts, f.Tasks
 		if hosts == nil {
 			hosts = []HostView{}
@@ -114,7 +142,7 @@ func (f Frame) MarshalJSON() ([]byte, error) {
 			views = []TaskView{}
 		}
 		v = snapshotFrameJSON{Type: f.Type, Epoch: f.Epoch, Seq: f.Seq, Hosts: hosts, Tasks: views}
-	} else {
+	default:
 		v = changeFrameJSON{Type: f.Type, Epoch: f.Epoch, Seq: f.Seq, Op: f.Op,
 			PrevState: f.PrevState, Task: f.Task, Host: f.Host}
 	}

@@ -1,6 +1,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useBoardStatus } from './useBoardStatus'
+import { touchTopicsFor } from '../utils/eventTopics'
+// The event stream touching a topic, as useTaskEvents does on a frame.
+function touch(topic: 'tasks' | 'board' | 'sessions') {
+  touchTopicsFor({ type: 'touch', epoch: 'e', seq: 1, topic })
+}
+
 
 function statusResponse(statuses: Record<string, unknown> = {}) {
   return { ok: true, json: () => Promise.resolve({ identities: {}, participation: {}, statuses }) } as Response
@@ -64,7 +70,7 @@ describe('useBoardStatus', () => {
     expect(window.fetch).toHaveBeenCalledTimes(2)
     expect(second.result.current.messages).toHaveLength(1)
     first.unmount()
-    await act(async () => { vi.advanceTimersByTime(5000) })
+    await act(async () => { touch('board') })
     expect(window.fetch).toHaveBeenCalledTimes(4)
     expect(window.fetch).toHaveBeenLastCalledWith('/api/board/messages?since=1', expect.anything())
     expect(second.result.current.messages).toHaveLength(1)
@@ -145,7 +151,7 @@ describe('useBoardStatus', () => {
     await act(async () => {})
 
     act(() => {
-      vi.advanceTimersByTime(5000)
+      touch('board')
     })
     await act(async () => {})
 
@@ -176,7 +182,7 @@ describe('useBoardStatus', () => {
     expect(result.current.messages).toHaveLength(1)
 
     act(() => {
-      vi.advanceTimersByTime(5000)
+      touch('board')
     })
     await act(async () => {})
     expect(result.current.messages).toHaveLength(2)
@@ -206,7 +212,7 @@ describe('useBoardStatus', () => {
     expect(result.current.messages).toHaveLength(400)
 
     act(() => {
-      vi.advanceTimersByTime(5000)
+      touch('board')
     })
     await act(async () => {})
     expect(result.current.messages).toHaveLength(500)
@@ -272,7 +278,7 @@ describe('useBoardStatus', () => {
     // Re-render is not needed: advance the existing interval instead so the
     // hook's own poll loop (not a fresh mount) performs the failing fetch.
     act(() => {
-      vi.advanceTimersByTime(5000)
+      touch('board')
     })
     await act(async () => {})
 
@@ -296,7 +302,7 @@ describe('useBoardStatus', () => {
     })
 
     act(() => {
-      vi.advanceTimersByTime(20000)
+      touch('board')
     })
     await act(async () => {})
 
@@ -380,7 +386,7 @@ describe('useBoardStatus', () => {
 
     epoch = 'after-restart'
     act(() => {
-      vi.advanceTimersByTime(5000)
+      touch('board')
     })
     await act(async () => {})
 
@@ -411,7 +417,7 @@ describe('useBoardStatus', () => {
     // outstanding. A second concurrent poll would send the same ?since=0 and
     // append the same rows twice.
     act(() => {
-      vi.advanceTimersByTime(15000)
+      touch('board')
     })
     await act(async () => {})
     expect(fetchMock.mock.calls.length).toBe(callsBefore)
@@ -436,7 +442,7 @@ describe('useBoardStatus', () => {
     const { result } = renderHook(() => useBoardStatus({ enabled: true, token: 'tok' }))
     await act(async () => {})
     act(() => {
-      vi.advanceTimersByTime(5000)
+      touch('board')
     })
     await act(async () => {})
 
