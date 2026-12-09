@@ -201,8 +201,9 @@ Frontend persistence rules live in
 - Local/`tmux` panes inspect locally; `ssh`/`ssh_tmux` panes run equivalent remote Git inspection
   (requiring remote **Git 2.31+** for `git rev-parse --path-format=absolute --git-common-dir`; older
   Git degrades to no Git info).
-- One overview request to `/api/sessions` every `10 s` selects Git metadata for visible pane
-  headers with repeated `git_info` parameters. Pane hooks subscribe to the shared cache rather
+- One overview request to `/api/sessions`, made when shown and whenever the event stream touches
+  `sessions` or reports a task change, selects Git metadata for visible pane headers with repeated
+  `git_info` parameters. Pane hooks subscribe to the shared cache rather
   than owning timers or initial HTTP requests. Hidden tabs, background workspace layers, and
   panes behind maximize do not request metadata; restoration triggers one overview refresh.
 - A completed manual refresh takes precedence over any older overview response.

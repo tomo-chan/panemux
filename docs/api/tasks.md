@@ -306,6 +306,8 @@ Subsequent frames report one change each in order:
 { "type": "host", "epoch": "9f2c41d07ab35e88", "seq": 122,
   "op": "changed",
   "host": { "name": "gpu-box", "status": "error", "error": "…" } }
+
+{ "type": "touch", "epoch": "9f2c41d07ab35e88", "seq": 123, "topic": "board" }
 ```
 
 | `type` | `op` | Carries |
@@ -315,6 +317,7 @@ Subsequent frames report one change each in order:
 | `task` | `changed` | `task`: new view; `prev_state`: prior state |
 | `task` | `removed` | `task`: last observed view; `prev_state`: its state |
 | `host` | `added`, `changed`, `removed` | `host` |
+| `touch` | — | `topic`: `tasks`, `board`, or `sessions`; what changed outside task observation ([touch frames](../backend/tasks/events.md#touch-frames)) |
 
 A state transition is a `changed` frame where `prev_state != task.state`; a `changed` frame with the
 same state indicates another view field changed (`wait_id`, `waiting_for`, `cwd`, or `location`). A
