@@ -27,8 +27,9 @@ Each stage is one pull request that can ship on its own and removes something wh
 | 7 | Vendor parsing moves behind one driver boundary, dependency direction is checked by lint, and oversized files are split | Vendor names outside the drivers |
 
 Related issues: requiring the token everywhere (scope B) is stage 1, because it closes an open hole
-and later stages add routes. The collector's CPU cost (#595) is resolved by stage 6 for the local
-host and for hosts running `panemux-agent`; hosts observed only through exec keep the script.
+and later stages add routes. The collector's CPU cost (#595) is cut by stage 6 for the local host
+and for hosts running `panemux-agent` whenever nothing an agent writes changes; while an agent
+works, and on hosts observed only through exec, the script still runs every cycle.
 The intermittent keepalive test (#599) is unrelated and stays outside this plan.
 
 ## Every route authenticated, one-time login URLs (2026-12-09)
