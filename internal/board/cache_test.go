@@ -174,3 +174,27 @@ func TestBoardCache_ConcurrentReadWrite_NoRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// Every change a board reader would see notifies once; a participation
+// record or sync that changes nothing does not.
+func TestBoardCache_OnChangeFollowsVisibleChanges(t *testing.T) {
+	c := NewBoardCache()
+	c.RecordStatus("before", Status{}) // no callback yet
+	n := 0
+	c.OnChange(func() { n++ })
+
+	c.RecordStatus("p1", Status{State: "working"})
+	assert.Equal(t, 1, n)
+	c.AppendMessage(Row{Body: "hi"})
+	assert.Equal(t, 2, n)
+	c.RecordParticipation("p1", "", "claude", false)
+	assert.Equal(t, 3, n)
+	c.RecordParticipation("p1", "", "claude", false)
+	assert.Equal(t, 3, n, "same participation again")
+	c.SyncParticipation(map[string]string{"p1": ""})
+	assert.Equal(t, 3, n, "already in sync")
+	c.SyncParticipation(map[string]string{"p1": "box"})
+	assert.Equal(t, 4, n, "host changed")
+	c.SyncParticipation(map[string]string{})
+	assert.Equal(t, 5, n, "pane left")
+}

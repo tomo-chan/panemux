@@ -37,6 +37,7 @@ import (
 	"panemux/internal/preview"
 	"panemux/internal/session"
 	"panemux/internal/sshconfig"
+	"panemux/internal/taskevents"
 	"panemux/internal/tasks"
 )
 
@@ -50,6 +51,7 @@ type Handler struct {
 	commandHistoryFn       func() ([]commandcenter.HistoryEntry, error)
 	commandCenterAvailable bool
 	login                  *loginCodes
+	touch                  func(taskevents.Topic)
 	boardCache             *board.BoardCache
 	boardTasks             map[string]boardTaskObservation
 	boardTasksMu           sync.RWMutex

@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { __resetGitInfoCacheForTests, acceptOverviewGitInfo, getGitInfoRevision, useGitInfo, useGitInfoSnapshotMap } from './useGitInfo'
 import { useSessionsOverview } from './useSessionsOverview'
+import { touchTopicsFor } from '../utils/eventTopics'
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -27,7 +28,7 @@ it('updates multiple panes from one overview request and excludes background pan
   expect(window.fetch).toHaveBeenCalledWith('/api/sessions?git_info=a', { signal: expect.any(AbortSignal) })
   expect(panes.result.current.a.gitInfo.branch).toBe('topic')
   expect(panes.result.current.b.gitInfo.is_git).toBe(false)
-  await act(async () => { vi.advanceTimersByTime(10000) })
+  await act(async () => { touchTopicsFor({ type: 'touch', epoch: 'e', seq: 1, topic: 'sessions' }) })
   expect(window.fetch).toHaveBeenCalledTimes(2)
   owner.unmount()
 })

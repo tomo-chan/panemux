@@ -48,6 +48,7 @@ export function applyTaskEventFrame(store: TaskEventStore | null, raw: unknown):
   if (frame.seq !== store.seq + 1) return { ok: false, reason: `expected seq ${store.seq + 1}, got ${frame.seq}` }
 
   const next: TaskEventStore = { ...store, seq: frame.seq }
+  if (frame.type === 'touch') return { ok: true, store: next, frame }
   if (frame.type === 'task') {
     const tasks = new Map(store.tasks)
     if (frame.op === 'removed') tasks.delete(frame.task.id)

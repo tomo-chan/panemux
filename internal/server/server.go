@@ -34,7 +34,9 @@ type Server struct {
 	forwards *portforward.Registry
 	// taskEvents publishes the task event stream, /ws/tasks/events.
 	taskEvents *taskevents.Publisher
-	api        *api.Handler
+	// stopWatch ends watchSessionStates, which Start begins.
+	stopWatch context.CancelFunc
+	api       *api.Handler
 }
 
 // taskEventOptions configures the task event publisher New builds. The
@@ -86,6 +88,12 @@ func New(
 	// Board; the server starts Board demand and joins workers on shutdown.
 	taskEvents := taskevents.New(apiHandler.TaskEventSource(), taskEventOptions)
 	apiHandler.SetTaskObservation(taskEvents.Collect)
+	// Changes outside task observation reach every tab as touch frames, so
+	// no screen polls for them. See docs/backend/tasks/events.md.
+	apiHandler.SetTouch(taskEvents.Touch)
+	if boardCache != nil {
+		boardCache.OnChange(func() { taskEvents.Touch(taskevents.TopicBoard) })
+	}
 	taskEventsHandler := ws.NewTaskEventsHandler(taskEvents)
 	registerRoutes(r, apiHandler, wsHandler, taskEventsHandler, commandRunner, frontendFS, cfg.Server.AuthToken)
 
@@ -159,6 +167,9 @@ func (s *Server) Addr() string {
 
 // Start begins listening and serving.
 func (s *Server) Start() error {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.stopWatch = cancel
+	go watchSessionStates(ctx, s.manager, sessionWatchInterval, func() { s.taskEvents.Touch(taskevents.TopicSessions) })
 	if s.cfg.AgentBoard.Enabled {
 		s.taskEvents.Observe()
 	}
@@ -175,6 +186,9 @@ func (s *Server) Start() error {
 // forward it opened on this host and every connection the task dashboard
 // holds open.
 func (s *Server) Shutdown(ctx context.Context) error {
+	if s.stopWatch != nil {
+		s.stopWatch()
+	}
 	s.forwards.Close()
 	s.taskEvents.Close()
 	s.taskEvents.Wait()

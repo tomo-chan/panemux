@@ -378,6 +378,17 @@ func (p *Publisher) publishLocked(frames []Frame) {
 	}
 }
 
+// Touch tells every subscriber that topic changed. It keeps nothing: a
+// subscriber that arrives later reads the topic anyway.
+func (p *Publisher) Touch(topic Topic) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.subs) == 0 || p.closed {
+		return
+	}
+	p.publishLocked([]Frame{p.model.next(Frame{Type: FrameTouch, Topic: topic})})
+}
+
 func (p *Publisher) stopIfUnusedLocked() {
 	if !p.keepAlive && p.readers == 0 && len(p.subs) == 0 && p.observing {
 		p.observing = false
