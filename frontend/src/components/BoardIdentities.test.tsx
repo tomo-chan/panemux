@@ -89,10 +89,9 @@ it('omits the summary toggle when no text is clipped and responds to later size 
 })
 
 it.each([
-  ['busy', 'rgb(78, 201, 176)'], ['wait', 'rgb(226, 184, 107)'],
   ['idle', 'rgb(122, 162, 247)'], ['run', 'rgb(143, 166, 196)'],
   ['unknown', 'rgb(197, 134, 192)'], ['stop', 'rgb(128, 133, 141)'],
-])('uses the shared agent state color for real task state %s', async (state, color) => {
+])('uses the task observation palette for real task state %s', async (state, color) => {
   serve({ 'worker@local': identity({ source: 'task', state }) })
   render(<BoardDashboardPanel isOpen token="tok" boardPanes={[]} onClose={() => {}} />)
   const card = (await screen.findByText('worker@local')).closest('article')!
@@ -137,4 +136,15 @@ it('keeps source host visible even for one host and preserves qualified and lega
   expect(await screen.findByText('worker@ssh:build → orch@local')).toBeDefined()
   expect(screen.getByText('_system → old-pane')).toBeDefined()
   expect(screen.getAllByText(/ssh:build/).length).toBeGreaterThan(1)
+})
+
+// Working and waiting moved from the board's own colors to the shared ones.
+it.each([
+  ['busy', 'rgb(78, 201, 176)'], ['wait', 'rgb(226, 184, 107)'],
+])('uses the shared agent state color for observed state %s', async (state, color) => {
+  serve({ 'worker@local': identity({ source: 'task', state }) })
+  render(<BoardDashboardPanel isOpen token="tok" boardPanes={[]} onClose={() => {}} />)
+  const card = (await screen.findByText('worker@local')).closest('article')!
+  const dot = within(card).getByText('Task observed').previousElementSibling as HTMLElement
+  expect(dot.style.backgroundColor).toBe(color)
 })
