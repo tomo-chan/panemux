@@ -22,7 +22,7 @@ Each stage is one pull request that can ship on its own and removes something wh
 | 2 | The six task states are the only state words and colors in the task board, panes and Agent Board | Free-text board states as a second color scale |
 | 3 | Stale actions are refused and the agent-to-pane binding has one definition; already true, so no code change ([decision](#stale-actions-and-the-pane-binding-2026-12-10)) | Nothing |
 | 4 | The authenticated event stream announces every other change as a `touch` frame, and screens read again on it | The browser's periodic task, board and session reads |
-| 5 | Fleet view with an Attention queue replaces the separate task dashboard | The standalone task dashboard |
+| 5 | The task dashboard gains an Attention queue above its host groups and becomes the fleet view | Nothing (the dashboard is the fleet view) |
 | 6 | `panemux-agent` and the local host detect changes from file notifications and in-process process tables, with heartbeats and a shadow comparison against exec | The 5-second collector script on hosts whose shadow comparison agrees |
 | 7 | Vendor parsing moves behind one driver boundary, dependency direction is checked by lint, and oversized files are split | Vendor names outside the drivers |
 
@@ -108,3 +108,20 @@ now also carries `touch` frames that name what changed outside task observation 
 - **Diagnostics move to stage 6.** Before host-side change detection there is little to report
   beyond what the host status already shows; the propagation timings and shadow comparison are what
   `/api/diagnostics` is for.
+
+## The Attention queue on the existing dashboard (2026-12-10)
+
+The target design drew a new Fleet screen with an Attention queue on top and moved every task
+dashboard feature into it. The task dashboard already is that screen below the queue: one group per
+host with filters, grouping, cards and table, labels, done, resume and summaries. So the queue is
+added to the dashboard instead of rebuilding the dashboard under a new name.
+
+- **No rename to Fleet.** Renaming the layer, its button, its shortcut, its documents and its tests
+  changes a word, not what a person can do.
+- **The queue ignores the filters.** It answers "what waits for me"; hiding a wait because a label
+  filter is on would defeat it.
+- **The queue opens; it does not answer.** Approving from a row would send keys without the prompt
+  in view, and the prompt text never travels in events.
+- **Its height is capped** so many waits never hide the board.
+- **Not measured:** drawing 200 agents within one frame. The queue and the board render from the
+  same task list as before; a benchmark belongs with the observation changes of stage 6.

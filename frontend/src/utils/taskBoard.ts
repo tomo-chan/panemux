@@ -492,6 +492,17 @@ export function runningCount(tasks: Task[], host: string): number {
   return tasks.filter((task) => task.host === host && isLiveState(task.state)).length
 }
 
+/**
+ * The Attention queue: every task waiting for input on a host that answers,
+ * the longest wait first and a wait of unknown age last. A host that does not
+ * answer keeps its tasks as last observed, so their waits may be over.
+ */
+export function attentionQueue(tasks: Task[], hosts: TaskHost[]): Task[] {
+  const down = new Set(hosts.filter((h) => h.status !== 'ok').map((h) => h.name))
+  const since = (t: Task) => (t.status_since ? Date.parse(t.status_since) : Number.POSITIVE_INFINITY)
+  return tasks.filter((t) => t.state === 'wait' && !down.has(t.host)).sort((a, b) => since(a) - since(b) || 0)
+}
+
 export function waitingCount(tasks: Task[]): number {
   return tasks.filter((task) => task.state === 'wait').length
 }

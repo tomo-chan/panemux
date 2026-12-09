@@ -734,3 +734,23 @@ test('notification jumps uncover a card underneath its sticky group band', async
   const afterBand = await band.boundingBox()
   expect(after!.y).toBeGreaterThanOrEqual(afterBand!.y + afterBand!.height - 1)
 })
+
+test('the Attention queue lists waits on answering hosts, longest first, above the board', async ({ page, request }) => {
+  const data = await (await request.get('/api/tasks', { headers: E2E_AUTH_HEADERS })).json()
+  const wait = (i: number, since: string, host = '') => ({ ...data.tasks[0],
+    id: `attention-${i}`, session_id: `sample-attention-${i}`, host,
+    cwd: `/tmp/sample-project/attention-${i}`, state: 'wait', done: false, status_since: since,
+    waiting_for: `Review change ${i}`, location: { kind: 'outside', attachable: false } })
+  const tasks = [wait(1, '2026-12-10T10:05:00Z'), wait(2, '2026-12-10T10:00:00Z'), wait(3, '2026-12-10T09:00:00Z', 'down-box')]
+  const hosts = [...data.hosts, { name: 'down-box', status: 'error', error: 'dial tcp: i/o timeout' }]
+  await page.route(/\/api\/tasks(?:\?.*)?$/, route => route.fulfill({ json: { ...data, tasks, hosts } }))
+  await openDashboard(page)
+
+  const queue = page.getByRole('region', { name: /Attention/ })
+  await expect(queue.getByRole('heading')).toContainText('2 waiting')
+  const rows = queue.getByRole('listitem')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(0)).toContainText('attention-2')
+  await expect(rows.nth(1)).toContainText('attention-1')
+  await expect(rows.nth(0)).toContainText('Review change 2')
+})
