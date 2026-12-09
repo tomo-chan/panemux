@@ -25,8 +25,6 @@ import {
   WorkspacesResponseSchema,
   DirectoryEntrySchema,
   DirectoryBrowserResponseSchema,
-  SessionResponseSchema,
-  AuthExchangeResponseSchema,
   BoardCommandFrameSchema,
   BoardCommandHistoryEntrySchema,
   BoardCommandHistoryResponseSchema,
@@ -1017,32 +1015,9 @@ describe('WSControlMessageSchema error message length limit', () => {
     expect(result.success).toBe(false)
   })
 
-  //efficacy:exempt Unchanged test; it only borders the replaced session schema tests in the diff.
   it('accepts error message at the 2000 character limit', () => {
     const result = WSControlMessageSchema.safeParse({ type: 'error', message: 'x'.repeat(2000) })
     expect(result.success).toBe(true)
-  })
-})
-
-describe('SessionResponseSchema', () => {
-  it('accepts a full response', () => {
-    expect(SessionResponseSchema.safeParse({ command_center_enabled: true, agent_board_enabled: true }).success).toBe(true)
-  })
-
-  it.each([
-    [{ command_center_enabled: true }],
-    [{ agent_board_enabled: true }],
-    [{ command_center_enabled: true, agent_board_enabled: 'true' }],
-  ])('rejects %j', (value) => {
-    expect(SessionResponseSchema.safeParse(value).success).toBe(false)
-  })
-})
-
-describe('AuthExchangeResponseSchema', () => {
-  it('accepts a token and rejects an empty or missing one', () => {
-    expect(AuthExchangeResponseSchema.safeParse({ token: 'abc' }).success).toBe(true)
-    expect(AuthExchangeResponseSchema.safeParse({ token: '' }).success).toBe(false)
-    expect(AuthExchangeResponseSchema.safeParse({}).success).toBe(false)
   })
 })
 
@@ -1623,4 +1598,3 @@ describe('TasksResponseSchema agent capabilities', () => {
     }
   })
 })
-
