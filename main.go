@@ -98,9 +98,10 @@ func main() {
 	//coverage:exempt CLI process boundary; opens a real browser
 	if opts.openBrowser {
 		code, err := srv.IssueLoginCode()
-		if err != nil {
+		if err != nil { //coverage:exempt issuing fails only when crypto/rand does
 			log.Fatalf("Failed to issue a login code: %v", err)
 		}
+		//coverage:exempt CLI process boundary; opens a real browser
 		go openChrome(localBaseURL(cfg) + loginFragment(code))
 	}
 
