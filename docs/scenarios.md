@@ -452,7 +452,7 @@ Stated explicitly, because an absent row reads as an oversight and these are dec
   against an in-process `x/crypto/ssh` server, and the local-tmux lifecycle uses an injected command
   behind a real PTY, so neither needs a reachable host or tmux install in `make check`. What remains
   manual is compatibility with an operator's actual SSH server, shell, tmux binary/server and OS PTY
-  behavior — the environment adapters the `Makefile` records next to `COVERAGE_PKGS`.
+  behavior — the environment adapters recorded in `coverage_scope_test.go` and the `Makefile`.
 - **The task dashboard against a real remote host is manual** (J14), for the same reason as H14:
   the SSH connection and the script are automated against an in-process server and the local host,
   but not against an operator's own SSH server with Claude Code running on it.

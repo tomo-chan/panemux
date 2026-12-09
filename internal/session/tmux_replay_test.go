@@ -30,7 +30,15 @@ func TestTmuxInitialRedrawBoundaries(t *testing.T) {
 	}
 }
 
+func skipRealTmuxInShort(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("skipping real tmux test in -short mode")
+	}
+}
+
 func TestTmuxReplayReplacesAttachAfterDelivery(t *testing.T) {
+	skipRealTmuxInShort(t)
 	socket := "panemux-replay-" + strings.ReplaceAll(t.Name(), "/", "-")
 	previousOutput, previousCommand := tmuxLocalOutputFn, tmuxLocalCommandFn
 	tmuxLocalOutputFn = func(args ...string) ([]byte, error) { return replayTmuxCommand(socket, args...).Output() }
@@ -110,6 +118,7 @@ func assertReplayAllowsSubscription(t *testing.T, mgr *Manager, id string) {
 }
 
 func TestTmuxReplayPreservesResizeDuringPreparation(t *testing.T) {
+	skipRealTmuxInShort(t)
 	socket := "panemux-resize-replay"
 	previousOutput, previousCommand := tmuxLocalOutputFn, tmuxLocalCommandFn
 	tmuxLocalOutputFn = func(args ...string) ([]byte, error) { return replayTmuxCommand(socket, args...).Output() }

@@ -99,6 +99,7 @@ func assertTmuxShimEnvironment(t *testing.T, text, home string) {
 // A stand-in default-command stays alive like Claude and asks to open a URL
 // only after the attached client is ready. No operator tmux server is used.
 func TestTmuxSSHBrowserOpenThroughRealTmux(t *testing.T) {
+	skipRealTmuxInShort(t)
 	testcap.RequirePTY(t)
 	testcap.RequireTmux(t)
 	withBrowserShimEnabled(t, true)
@@ -147,6 +148,7 @@ func TestTmuxSSHBrowserOpenThroughRealTmux(t *testing.T) {
 }
 
 func TestTmuxSSHBrowserDefaultShell(t *testing.T) {
+	skipRealTmuxInShort(t)
 	testcap.RequirePTY(t)
 	testcap.RequireTmux(t)
 	withBrowserShimEnabled(t, true)

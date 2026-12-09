@@ -117,10 +117,15 @@ See [Claude Code sandbox](../engineering/runtime-and-sandbox.md#claude-code-sand
 
 ## D14: Selective pre-push checks and full CI
 
-Recorded 2026-10-09, issue #335. Running the full suite on every push penalized small changes. The
-pre-push hook checks only the pushed range (falling back to `make check` whenever scope cannot be
-narrowed safely), while CI and manual `make check` own the full suite, race detection, and
-importers. See [Pre-push check selection](../engineering/quality-gates.md#pre-push-check-selection).
+Recorded 2026-10-09, issue #335; refined 2026-12-09, issue #597. Running the full suite on every push
+penalized small changes. The pre-push hook checks only the pushed range (falling back to
+`make check` whenever scope cannot be narrowed safely), while CI and manual `make check` own the
+full suite, race detection, and importers. Pre-push runs `go test -short` so slow,
+environment-dependent real-tmux integration tests skip locally during push while still running in
+`make check` and CI. The Go coverage package list lives in `coverage_packages.txt` rather than
+inline in `Makefile`, so adding a package updates that file and triggers the root package's scope
+tests instead of forcing a full `make check` fallback on `Makefile` edits. See
+[Pre-push check selection](../engineering/quality-gates.md#pre-push-check-selection).
 
 ## Benchmark measurements inform allocation tests rather than timing gates (2026-09, issue #193)
 

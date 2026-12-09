@@ -84,13 +84,16 @@ fixture descendants and verify a detached simulated developer session is never l
 
 ## Coverage gates
 
-- `make coverage-go` enforces ≥80% combined statement coverage across `Makefile`'s `COVERAGE_PKGS`
-  (building the frontend first because `main.go` embeds `frontend/dist`), with a 120-second timeout
-  per Go package. `make coverage-frontend` enforces ≥80% across `frontend/src/hooks/`, `schemas/`,
-  and `utils/`.
+- `make coverage-go` enforces ≥80% combined statement coverage across the packages listed in
+  `coverage_packages.txt` (building the frontend first because `main.go` embeds `frontend/dist`),
+  with a 120-second timeout per Go package. `make coverage-frontend` enforces ≥80% across
+  `frontend/src/hooks/`, `schemas/`, and `utils/`.
 - The threshold stays at 80% ([D1](../decisions/quality-gateway.md#d1-do-not-raise-the-coverage-threshold-above-80));
-  `TestCoverageScopeCoversEveryPackage` fails whenever a new Go package is neither gated nor
-  explicitly excluded with a recorded reason beside `COVERAGE_PKGS` in `Makefile`.
+  `TestCoverageScopeCoversEveryPackage` fails whenever a new Go package is neither listed in
+  `coverage_packages.txt` nor explicitly excluded with a recorded reason in
+  `coverage_scope_test.go` (kept in step with the `Makefile` comment above `coverage-go`).
+  `TestCoverageRecipeUsesCoveragePackagesFile` verifies that `Makefile`'s `coverage-go` recipe reads
+  `coverage_packages.txt` as its single source of truth.
 - `COVERAGE_BLOCKS_BASE=origin/main make coverage-blocks` (PR-only, [D8](../decisions/quality-gateway.md#d8-per-block-coverage-gates-the-diff-not-a-baseline))
   re-reads `make coverage-go`'s profile and fails on any unexecuted block covering a changed line.
   Unreachable blocks require `//coverage:exempt <reason>` on the opening line or line above (prefer
@@ -141,7 +144,8 @@ fixture descendants and verify a detached simulated developer session is never l
 
 | Change | Checks |
 |---|---|
-| Go (including package `testdata`) | `gofmt -s`, `vet`, pinned `golangci-lint` (checkout cache), package tests (no `-race`) |
+| Go (including package `testdata`) | `gofmt -s`, `vet`, pinned `golangci-lint` (checkout cache), package tests (`-short`, no `-race`; real-tmux tests skip in `-short` and run in `make check` and CI) |
+| `coverage_packages.txt` | Root package `.` (`vet`, `golangci-lint`, tests including `TestCoverageScopeCoversEveryPackage`, without falling back to `make check`) |
 | Package with fixture-agent files | Also tagged `vet` and `make test-go-fixture-agent` over `FIXTURE_AGENT_PKGS` |
 | `frontend/src` TypeScript | `tsc --noEmit` and `vitest related` |
 | `testdata/api-contract` | Frontend contract test |
