@@ -736,9 +736,9 @@ func TestSummaries_FinishedRunIsReported(t *testing.T) {
 	host.set(hostCollection(100, "idle"), conversationLog("Fix the flaky test", "Found the race"))
 	var finished atomic.Int32
 	svc := New(Options{
-		RunLocal:         host.run,
-		Summarizers:      map[agent.ID]SummarizeFunc{agent.Claude: (&fakeSummarizer{result: Summary{Text: "x"}}).summarize},
-		Now:              func() time.Time { return collectedAt },
+		RunLocal:    host.run,
+		Summarizers: map[agent.ID]SummarizeFunc{agent.Claude: (&fakeSummarizer{result: Summary{Text: "x"}}).summarize},
+		Now:         func() time.Time { return collectedAt },
 		ListChanged: func() { finished.Add(1) },
 	})
 	t.Cleanup(svc.Close)
