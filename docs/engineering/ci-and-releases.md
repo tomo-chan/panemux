@@ -104,6 +104,10 @@ gh workflow run release-please.yml --ref main -f release_tag=v0.27.0
 
 ### release-please handling
 
+- Releases start as drafts (`"draft": true`), and GitHub tags a draft only when it is published,
+  so `release-please-config.json` sets `"force-tag-creation": true` (release-please 17.2.0 or later)
+  to tag at creation. Without it, the run that creates a draft cannot find the previous release and
+  opens a release PR listing the whole history.
 - Never manually close a release-please PR; doing so leaves `release-please--branches--main` stale
   and causes future PRs to include historical commits.
 - Version bumps update `.release-please-manifest.json` plus `extra-files` in
