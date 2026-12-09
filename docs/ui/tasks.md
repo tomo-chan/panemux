@@ -69,7 +69,7 @@ identity.
 
 ### Cards and color tokens
 
-Cards show a state-color left border; host, agent, and state duration; directory basename title and
+Cards show a state-color left border and the state as glyph and label; host, agent, and state duration; directory basename title and
 full path; wait reason with `"open the pane to respond"`, or a two-line summary dimmed when
 outdated. Remaining work adds `Next: <first remaining item> · <n> left`. Repository, branch, and
 PR/issue/reference links open new tabs (`PR #87`, `Issue #252`, `JIRA-123`; cross-repository issues

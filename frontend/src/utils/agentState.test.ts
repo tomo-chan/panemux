@@ -26,11 +26,13 @@ describe('AGENT_STATE', () => {
 })
 
 describe('task board stylesheet', () => {
-  it('declares the same state colors as the table', () => {
+  it('declares each state color it uses as the table does', () => {
     const css = readFileSync(resolve(process.cwd(), 'src', 'styles', 'taskDashboard.css'), 'utf8')
-    const declared = Object.fromEntries([...css.matchAll(/--td-st-(\w+): (#[0-9a-f]{6});/g)].map((m) => [m[1], m[2]]))
-    for (const state of TaskStateSchema.options) {
-      expect(declared[state], state).toBe(AGENT_STATE[state].color)
+    const declared = [...css.matchAll(/--td-st-(\w+): (#[0-9a-f]{6});/g)]
+      .filter((m) => (TaskStateSchema.options as readonly string[]).includes(m[1]))
+    expect(declared.map((m) => m[1]).sort()).toEqual(['busy', 'wait'])
+    for (const [, state, color] of declared) {
+      expect(color, state).toBe(AGENT_STATE[state as keyof typeof AGENT_STATE].color)
     }
   })
 })

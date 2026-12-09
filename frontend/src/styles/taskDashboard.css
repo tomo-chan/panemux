@@ -13,13 +13,10 @@
   --td-muted: #a0a6b0;
   --td-faint: #8a909a;
   --td-accent: #569cd6;
-  /* Agent state colors: must equal utils/agentState.ts (agentState.test.ts checks). */
+  /* Agent state colors this sheet uses: each must equal utils/agentState.ts
+     (agentState.test.ts checks). */
   --td-st-busy: #4ec9b0;
   --td-st-wait: #e2b86b;
-  --td-st-idle: #7aa2f7;
-  --td-st-run: #8fa6c4;
-  --td-st-stop: #80858d;
-  --td-st-unknown: #c586c0;
   --td-st-done: #7fae6a;
   position: absolute;
   inset: 0;
@@ -595,8 +592,16 @@
   white-space: nowrap;
 }
 
-.td-meta-age {
+/* The state in words and glyph, not only the border color. */
+.td-meta-state {
   margin-left: auto;
+  overflow: hidden;
+  color: var(--td-sc);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.td-meta-age {
   white-space: nowrap;
 }
 
@@ -718,13 +723,6 @@
   color: var(--td-sc);
 }
 
-.td-pill::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-}
 
 /* ── Detail panel ────────────────────────────────────────────────────── */
 
@@ -1457,7 +1455,7 @@
   border: 1px solid #2c3a4f;
   border-radius: 4px;
   background: #1a2230;
-  color: var(--td-st-idle);
+  color: #8fa6c4;
   font-size: 11.5px;
 }
 
