@@ -48,8 +48,8 @@ func (f *fakeBoardCommandRunner) Query(ctx context.Context, prompt string) (<-ch
 	return f.queryFn(ctx, prompt)
 }
 
-func setupBoardCommandWSServer(runner boardCommandRunner, token string) *httptest.Server {
-	h := NewBoardCommandHandler(runner, token)
+func setupBoardCommandWSServer(runner boardCommandRunner) *httptest.Server {
+	h := NewBoardCommandHandler(runner)
 	r := chi.NewRouter()
 	r.Get("/ws/board/command", h.ServeHTTP)
 	return httptest.NewServer(r)
@@ -78,28 +78,6 @@ func closedEventsChan(events ...commandcenter.Event) <-chan commandcenter.Event 
 	return ch
 }
 
-func TestBoardCommandWS_MissingToken_Rejected(t *testing.T) {
-	srv := setupBoardCommandWSServer(&fakeBoardCommandRunner{}, "secret")
-	defer srv.Close()
-
-	_, resp, err := dialBoardCommand(t, srv, "")
-
-	require.Error(t, err)
-	require.NotNil(t, resp)
-	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-}
-
-func TestBoardCommandWS_WrongToken_Rejected(t *testing.T) {
-	srv := setupBoardCommandWSServer(&fakeBoardCommandRunner{}, "secret")
-	defer srv.Close()
-
-	_, resp, err := dialBoardCommand(t, srv, "wrong-token")
-
-	require.Error(t, err)
-	require.NotNil(t, resp)
-	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-}
-
 func TestBoardCommandWS_CorrectToken_StreamsLineAndDoneEvents(t *testing.T) {
 	runner := &fakeBoardCommandRunner{queryFn: func(_ context.Context, prompt string) (<-chan commandcenter.Event, error) {
 		assert.Equal(t, "hi", prompt)
@@ -108,7 +86,7 @@ func TestBoardCommandWS_CorrectToken_StreamsLineAndDoneEvents(t *testing.T) {
 			commandcenter.Event{Type: commandcenter.EventDone},
 		), nil
 	}}
-	srv := setupBoardCommandWSServer(runner, "secret")
+	srv := setupBoardCommandWSServer(runner)
 	defer srv.Close()
 
 	conn, resp, err := dialBoardCommand(t, srv, "secret")
@@ -131,7 +109,7 @@ func TestBoardCommandWS_Busy_SendsBusyFrame(t *testing.T) {
 	runner := &fakeBoardCommandRunner{queryFn: func(context.Context, string) (<-chan commandcenter.Event, error) {
 		return nil, commandcenter.ErrBusy
 	}}
-	srv := setupBoardCommandWSServer(runner, "secret")
+	srv := setupBoardCommandWSServer(runner)
 	defer srv.Close()
 
 	conn, _, err := dialBoardCommand(t, srv, "secret")
@@ -149,7 +127,7 @@ func TestBoardCommandWS_RunnerError_SendsErrorFrame(t *testing.T) {
 	runner := &fakeBoardCommandRunner{queryFn: func(context.Context, string) (<-chan commandcenter.Event, error) {
 		return nil, errors.New("mcp config build failed")
 	}}
-	srv := setupBoardCommandWSServer(runner, "secret")
+	srv := setupBoardCommandWSServer(runner)
 	defer srv.Close()
 
 	conn, _, err := dialBoardCommand(t, srv, "secret")
@@ -169,7 +147,7 @@ func TestBoardCommandWS_QueryEventError_ForwardedAsErrorFrame(t *testing.T) {
 		ev := commandcenter.Event{Type: commandcenter.EventError, Err: "claude exited with error: exit status 1"}
 		return closedEventsChan(ev), nil
 	}}
-	srv := setupBoardCommandWSServer(runner, "secret")
+	srv := setupBoardCommandWSServer(runner)
 	defer srv.Close()
 
 	conn, _, err := dialBoardCommand(t, srv, "secret")
@@ -185,7 +163,7 @@ func TestBoardCommandWS_QueryEventError_ForwardedAsErrorFrame(t *testing.T) {
 }
 
 func TestBoardCommandWS_InvalidJSONRequest_SendsErrorFrame(t *testing.T) {
-	srv := setupBoardCommandWSServer(&fakeBoardCommandRunner{}, "secret")
+	srv := setupBoardCommandWSServer(&fakeBoardCommandRunner{})
 	defer srv.Close()
 
 	conn, _, err := dialBoardCommand(t, srv, "secret")
@@ -205,7 +183,7 @@ func TestBoardCommandWS_MultiplePromptsSequentially(t *testing.T) {
 		calls++
 		return closedEventsChan(commandcenter.Event{Type: commandcenter.EventDone}), nil
 	}}
-	srv := setupBoardCommandWSServer(runner, "secret")
+	srv := setupBoardCommandWSServer(runner)
 	defer srv.Close()
 
 	conn, _, err := dialBoardCommand(t, srv, "secret")
@@ -241,7 +219,7 @@ func TestBoardCommandWS_ClientDisconnectMidStream_DrainsEventsWithoutBlocking(t 
 	runner := &fakeBoardCommandRunner{queryFn: func(context.Context, string) (<-chan commandcenter.Event, error) {
 		return ch, nil
 	}}
-	srv := setupBoardCommandWSServer(runner, "secret")
+	srv := setupBoardCommandWSServer(runner)
 	defer srv.Close()
 
 	conn, _, err := dialBoardCommand(t, srv, "secret")

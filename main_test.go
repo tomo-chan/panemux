@@ -428,3 +428,21 @@ func TestBrowserOpenArgv_URLStaysADiscreteArgument(t *testing.T) {
 		}
 	}
 }
+
+// A token read from ~/.config/panemux/token gets the same character check
+// as one in config.yaml: one a WebSocket subprotocol cannot carry would let
+// the server start and every terminal fail.
+func TestLoadConfig_RefusesATokenFileTheBrowserCannotSend(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".config", "panemux"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".config", "panemux", "token"), []byte("two words\n"), 0o600))
+	loader := configLoader{loadOrDefault: func() (*config.Config, error) {
+		return &config.Config{Data: config.Data{Server: config.ServerConfig{Port: 8080, Host: "127.0.0.1"}}}, nil
+	}}
+
+	_, err := loadConfig(cliOptions{}, loader)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "auth token")
+}

@@ -2,7 +2,6 @@ package ws
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log"
@@ -79,22 +78,16 @@ type boardCommandFrame struct {
 }
 
 // BoardCommandHandler serves WS /ws/board/command: the command center chat
-// used by the Spotlight palette. Unlike /ws/{sessionID}, this route
-// requires the bearer token, matching every other /api/board/* endpoint —
-// see docs/security/auth.md. Browsers cannot set an Authorization header on a
-// WebSocket upgrade request, so the token travels as a WebSocket
-// subprotocol (`new WebSocket(url, [token])`) instead of a query string,
-// keeping it out of server access logs, browser history, and same-origin
-// Referer headers.
+// used by the Spotlight palette. Like every WebSocket it is reached only
+// with the instance token, which internal/server's authentication checks
+// before this handler runs (docs/security/auth.md).
 type BoardCommandHandler struct {
 	runner boardCommandRunner
-	token  string
 }
 
-// NewBoardCommandHandler constructs a BoardCommandHandler backed by runner,
-// requiring token on every connection.
-func NewBoardCommandHandler(runner boardCommandRunner, token string) *BoardCommandHandler {
-	return &BoardCommandHandler{runner: runner, token: token}
+// NewBoardCommandHandler constructs a BoardCommandHandler backed by runner.
+func NewBoardCommandHandler(runner boardCommandRunner) *BoardCommandHandler {
+	return &BoardCommandHandler{runner: runner}
 }
 
 // ServeHTTP handles GET /ws/board/command.
@@ -102,15 +95,7 @@ func (h *BoardCommandHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	if requestsecurity.Refuse(w, r) {
 		return
 	}
-	proto := r.Header.Get("Sec-WebSocket-Protocol")
-	if !validSubprotocolToken(proto, h.token) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	responseHeader := http.Header{}
-	responseHeader.Set("Sec-WebSocket-Protocol", proto)
-	conn, err := boardCommandUpgrader.Upgrade(w, r, responseHeader)
+	conn, err := boardCommandUpgrader.Upgrade(w, r, tokenProtocolHeader(r))
 	if err != nil {
 		log.Printf("board command ws upgrade error: %v", err)
 		return
@@ -194,17 +179,4 @@ func writeBoardCommandFrame(conn boardCommandConn, frame boardCommandFrame) bool
 		return false
 	}
 	return conn.WriteMessage(websocket.TextMessage, data) == nil
-}
-
-// validSubprotocolToken reports whether proto (the client's offered
-// Sec-WebSocket-Protocol value) matches token, using a constant-time
-// comparison so response timing cannot be used to guess the token
-// byte-by-byte — mirrors internal/server/auth.go's bearerAuthMiddleware,
-// duplicated here because that check is header-shaped
-// ("Authorization: Bearer <token>") and this one is not.
-func validSubprotocolToken(proto, token string) bool {
-	if token == "" || proto == "" {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(proto), []byte(token)) == 1
 }

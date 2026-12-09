@@ -461,6 +461,19 @@ func TestWSIntegration_BoardCommandRoute_RejectsWrongOrMissingToken(t *testing.T
 	}
 }
 
+// A client that can set Authorization (a CLI) reaches the command center
+// like every other WebSocket, without offering a subprotocol.
+func TestWSIntegration_BoardCommandRoute_AcceptsTheBearerHeader(t *testing.T) {
+	e := newWSEnv(t, newFixtureRunner(t, fixtureClaudeScript(t, "")))
+	dialer := websocket.Dialer{HandshakeTimeout: wsReadTimeout}
+	header := http.Header{"Authorization": {"Bearer " + integrationToken}}
+	conn, resp, err := dialer.Dial(e.wsURL("/ws/board/command"), header)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	assert.Equal(t, http.StatusSwitchingProtocols, resp.StatusCode)
+	assert.Empty(t, resp.Header.Get("Sec-WebSocket-Protocol"), "nothing offered, nothing echoed")
+}
+
 func TestWSIntegration_BoardCommandRoute_AcceptsTheTokenAsASubprotocol(t *testing.T) {
 	e := newWSEnv(t, newFixtureRunner(t, fixtureClaudeScript(t, "")))
 

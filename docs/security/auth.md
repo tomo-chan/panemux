@@ -36,6 +36,11 @@ open. `TestServer_EveryAPIAndWSRouteRequiresAuth` walks the production router an
 without the token on every `/api` and `/ws` route except the exchange; `TestAuthMiddleware_Matrix`
 covers unregistered paths, prefixes, and the subprotocol form.
 
+The token file is checked for the same characters as `server.auth_token` at startup; a token the
+browser cannot send stops startup rather than every terminal. A login URL is printed only to the
+terminal that asked for it; output redirected to a file others can read exposes it for its 60
+seconds.
+
 Requiring the token everywhere closes what the Host restriction alone cannot: a page on another
 site reaching a terminal route through DNS rebinding on a wildcard or non-loopback bind, and any
 other local user or process reaching the API. The token is never returned by a route a browser can
@@ -45,7 +50,9 @@ reach without it.
 
 A browser learns the token once, from a one-time login code:
 
-1. `panemux --open` issues a code in-process and opens `http://<listen address>/#login=<code>`.
+1. `panemux --open` issues a code in-process and prints the URL carrying it to its own terminal; it
+   opens the browser on the plain address, because a program's command line (the browser launcher's
+   included) is readable by every local user. Pasting the printed URL into that tab signs it in.
    `panemux login-url` (accepting the server's own `--config` and `--port`) reads the token the way
    the server does and asks the running server for a code through the token-authenticated
    `POST /api/auth/codes`, then prints the URL and, for a forwarded port or a reverse proxy whose

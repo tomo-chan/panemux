@@ -121,7 +121,7 @@ func registerRoutes(
 	// /ws/board/command is only registered when the command center is
 	// enabled (commandRunner != nil) — see docs/backend/agent-board/command-center.md.
 	if commandRunner != nil {
-		boardCommandHandler := ws.NewBoardCommandHandler(commandRunner, authToken)
+		boardCommandHandler := ws.NewBoardCommandHandler(commandRunner)
 		r.Get("/ws/board/command", boardCommandHandler.ServeHTTP)
 	}
 	registerFrontend(r, frontendFS)

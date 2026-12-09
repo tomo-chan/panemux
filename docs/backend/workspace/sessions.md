@@ -26,7 +26,8 @@ connection resolution, and live pane Git/PR metadata. Wire contracts live in
    inactive workspaces.
 6. Start enabled Agent Board relay/bootstrap and Command Center services.
 7. Schedule enabled global agmsg automatic-update checks across hosts, then start the HTTP server
-   and serve the embedded frontend. With `--open`, open the browser at a one-time login URL.
+   and serve the embedded frontend. With `--open`, print a one-time login URL to the terminal and open the browser on the plain
+   address.
 8. On `SIGINT` or `SIGTERM`, shut down background services, HTTP server, and all sessions.
 
 If a configured session fails to start, panemux logs a warning and continues booting remaining

@@ -42,7 +42,8 @@ path requires the token, enforced once on the root router so a route added later
   any loopback caller, including another OS user on the same machine. A browser now receives the
   token through a 60-second, single-use code in the URL fragment, minted in-process by `--open` or
   by `panemux login-url`, which must already hold the token to ask for a code. The fragment never
-  reaches a server or proxy log.
+  reaches a server or proxy log. `--open` prints that URL rather than handing it to the browser
+  launcher: a command line is readable by every local user, who could trade the code first.
 - **`localStorage`, not a cookie.** Cookies ignore ports, so a cookie would reach every development
   server an agent starts on the same host. Origin storage keeps the token to panemux's own origin.
   The cost is one sign-in per address name (`127.0.0.1` and `localhost` are separate origins).

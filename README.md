@@ -70,8 +70,9 @@ make build          # outputs bin/panemux
 ```
 
 Every API and terminal connection requires the instance token, so a browser signs in once with a
-one-time URL. `--open` does this for you. Otherwise, while panemux runs, print a URL and open it
-within a minute (pass the same `--config` and `--port` as the server):
+one-time URL. With `--open`, panemux opens the browser and prints that URL in its terminal; paste
+it into the sign-in page. Otherwise, while panemux runs, print a URL and open it within a minute
+(pass the same `--config` and `--port` as the server):
 
 ```sh
 ./bin/panemux login-url
