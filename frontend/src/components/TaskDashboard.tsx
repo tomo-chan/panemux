@@ -965,6 +965,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
           </span>
         )}
         {inputMark === 'typing' && <span className="td-typing-badge">Typing</span>}
+        <span className="td-meta-state">{agentStateText(task.state)}</span>
         {age && (
           <span className="td-meta-age" title={`${AGENT_STATE[task.state].label} for ${age}`}>
             {age}
@@ -1022,7 +1023,11 @@ const TaskTableRow: React.FC<TaskCardProps & { agentName?: string }> = ({
         {summary && <div className="td-summary" title={summary} data-outdated={task.state !== 'wait' && (task.summary?.outdated ?? false)}>{summary}</div>}
         {inputMark === 'typing' && <span className="td-typing-badge">Typing</span>}
       </td>
-      <td><span className="td-table-state" style={{ color: COLUMN_COLORS[column] }}>{TASK_COLUMNS.find((item) => item.id === column)?.title}</span></td>
+      <td>
+        <span className="td-table-state" style={{ color: column === 'done' ? COLUMN_COLORS.done : AGENT_STATE[task.state].color }}>
+          {agentStateText(task.state)}{column === 'done' && ' · Done'}
+        </span>
+      </td>
       <td>{formatElapsed(task.status_since, nowMs) || '—'}</td>
       <td>{hostLabel(task.host)}</td>
       <td>{knownAgent ? agentName || task.agent : agentLabel(task.agent, false)}</td>

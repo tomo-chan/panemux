@@ -20,7 +20,7 @@ Each stage is one pull request that can ship on its own and removes something wh
 |---|---|---|
 | 1 | Every API and WebSocket requires the token; browsers sign in through one-time login URLs | Unauthenticated routes and the loopback token bootstrap |
 | 2 | The six task states are the only state words and colors in the task board, panes and Agent Board | Free-text board states as a second color scale |
-| 3 | Stale actions are refused and the agent-to-pane binding has one definition; already true, so no code change ([decision](#stale-actions-and-the-pane-binding-2026-12-10)) | Nothing |
+| 3 | Stale actions are refused by the current state at action time, already true, so no code change ([decision](#stale-actions-and-the-pane-binding-2026-12-10)); the agent-to-pane binding is not yet one definition | Nothing |
 | 4 | One authenticated event stream carries agent state, stopped agents, summaries, availability, Git context and board messages, with timing diagnostics | The browser's periodic task, board and session polls |
 | 5 | Fleet view with an Attention queue replaces the separate task dashboard | The standalone task dashboard |
 | 6 | `panemux-agent` and the local host detect changes from file notifications and in-process process tables, with heartbeats and a shadow comparison against exec | The 5-second collector script on hosts whose shadow comparison agrees |
@@ -80,6 +80,10 @@ Neither was built, because the code already meets both goals in a stronger form:
   again and answers `409` unless the task runs in tmux; Input given names the wait by its signature,
   so a stale screen can only answer the wait it showed. A version number would only approximate
   these checks and would add a field to every task view, event and request.
-- **Task-to-pane matching is one pure function** (`findTaskPane`) that every surface calls, so the
-  screens cannot disagree. Running it on the server would need the event stream to republish on
-  every layout change and would lose the immediate match for a pane the browser has just created.
+- **Task-to-pane matching is not yet one definition.** The browser's `findTaskPane` serves the task
+  board, attention and notifications; the Agent Board matches on the server
+  (`internal/api/board_identities.go`) with the same location predicate but binds a task only when
+  exactly one pane matches, where `findTaskPane` takes the first. When two panes show the same tmux
+  session, the task board opens the first while the Agent Board leaves the task unbound. Making one
+  of them authoritative is open work; moving `findTaskPane` to the server would also need the
+  event stream to republish on every layout change.

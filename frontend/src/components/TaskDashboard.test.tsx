@@ -1769,3 +1769,19 @@ it('keeps Local and the SSH connection Local separate in the table too', () => {
   expect(screen.getByRole('rowheader', { name: 'Local · 1 session' })).toBeInTheDocument()
   expect(screen.getByRole('rowheader', { name: 'Local (SSH) · 1 session' })).toBeInTheDocument()
 })
+
+// The table and the cards write each state with the shared glyph and label,
+// not only a Kanban column's title or a border color.
+it('writes each state in the table and on each card with the shared vocabulary', () => {
+  renderDashboard()
+  const card = (id: string) => within(screen.getByTestId(`task-card-${id}`)).getByText(/^[◆●○◎?■] /)
+  expect(card('run-1')).toHaveTextContent('◎ Running')
+  expect(card('stop-1')).toHaveTextContent('■ Stopped')
+  fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+  const state = (id: string) => within(screen.getByTestId(`task-row-${id}`)).getByText(/^[◆●○◎?■] /)
+  expect(state('wait-1')).toHaveTextContent('◆ Waiting for input')
+  expect(state('busy-1')).toHaveTextContent('● Working')
+  expect(state('idle-1')).toHaveTextContent('○ Idle')
+  expect(state('run-1')).toHaveTextContent('◎ Running')
+  expect(state('stop-1')).toHaveTextContent('■ Stopped')
+})
