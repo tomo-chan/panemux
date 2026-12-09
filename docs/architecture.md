@@ -56,6 +56,16 @@ layout rendering, terminal emulation, interaction state, and presentation.
 | `internal/homedir`, `internal/cachedir` | Centralize OS directory lookups and provide scoped test substitutions. |
 | `internal/fileops` | Centralize atomic persistent writes and injectable filesystem operations. |
 
+## Dependency direction
+
+The transport packages (`internal/server`, `internal/api`, `internal/ws`) turn HTTP and WebSocket
+traffic into calls on the packages below them; nothing below them imports them, and only the process
+entry points import `internal/server`. `internal/agent` (the agent registry) and `internal/host`
+(host identity) import nothing else of panemux. The Go compiler refuses import cycles, and
+`golangci-lint`'s `depguard` rules in `.golangci.yml` enforce the rest, including for packages the
+transport layer does not import. Vendor-specific collection, launch, resume and summary code lives in
+the [capability adapters](backend/agent-registry.md#capability-adapters) of `internal/tasks`.
+
 ## Frontend component map
 
 | Component | Current responsibility |

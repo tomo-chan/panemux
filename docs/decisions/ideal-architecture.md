@@ -24,7 +24,7 @@ Each stage is one pull request that can ship on its own and removes something wh
 | 4 | The authenticated event stream announces every other change as a `touch` frame, and screens read again on it | The browser's periodic task, board and session reads |
 | 5 | The task dashboard gains an Attention queue above its host groups and becomes the fleet view | Nothing (the dashboard is the fleet view) |
 | 6 | The local host and each `panemux-agent` run the collector script only when an agent process or a file it writes changed | The script run every 5 seconds while nothing changes |
-| 7 | Vendor parsing moves behind one driver boundary, dependency direction is checked by lint, and oversized files are split | Vendor names outside the drivers |
+| 7 | Dependency direction is checked by lint | Layering kept only by review |
 
 Related issues: requiring the token everywhere (scope B) is stage 1, because it closes an open hole
 and later stages add routes. The collector's CPU cost (#595) is cut by stage 6 for the local host
@@ -154,3 +154,26 @@ The gate keeps the script and decides only whether to run it (see
   affordable later. `/api/diagnostics` and canary timing wait for that change, since timings of a
   fixed cycle add nothing the cycle does not already state.
 - Hosts observed over SSH without `panemux-agent` still run the script every cycle.
+
+## Package layout, generated schemas and file size (2026-12-10)
+
+The target design moved every package into `transport/`, `app/`, `ports/`, `domain/` and
+`adapters/` directories, generated the Zod schemas from the Go types, gathered vendor code into
+`adapters/drivers`, and capped files at about 500 lines. Only the dependency rule was adopted, as
+[lint](../architecture.md#dependency-direction):
+
+- **Directories stay as they are.** What the layout protects is the direction of imports. The
+  packages already follow it (nothing below the transport packages imports them; the agent registry
+  and host identity import nothing of panemux), so `depguard` checks the direction on the existing
+  packages. Moving every package would rewrite most import lines and the history of every file for
+  no change in what can depend on what.
+- **Vendor code already has one home**: the capability adapters in `internal/tasks`, declared
+  against the agent registry, with a tagged fixture agent proving a third agent is added by
+  registration alone. Other mentions of `claude` are different features (the command center runs
+  Claude Code itself), so a ban on vendor names would be wrong rather than strict.
+- **Schemas stay hand-written in Zod and checked against Go output.** Every contract fixture is
+  captured from the Go server on every test run, and the frontend must parse each one and drop
+  nothing from it ([D10](quality-gateway.md)), which fails a renamed or added Go field in either
+  direction. A generator would add a build step and lose the runtime refinements the schemas carry.
+- **No file-size limit.** `funlen` already bounds functions; a line cap per file would force splits
+  by size rather than by responsibility.

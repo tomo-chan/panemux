@@ -11,6 +11,7 @@ run:
 linters:
   default: standard
   enable:
+    - depguard
     - dupl
     - errcheck
     - errname
@@ -32,6 +33,38 @@ linters:
     - whitespace
     - wrapcheck
   settings:
+    # Dependency direction (docs/architecture.md#dependency-direction). The
+    # transport packages (internal/server, internal/api, internal/ws) turn
+    # HTTP and WebSocket traffic into calls on everything else; nothing below
+    # them may call back up, and the registries at the bottom import nothing
+    # of panemux. The compiler already refuses a cycle; these rules also
+    # cover the packages transport does not import, and the leaves.
+    depguard:
+      rules:
+        below-transport:
+          list-mode: lax
+          files:
+            - "**/internal/**/*.go"
+            - "!**/internal/server/**"
+            - "!**/internal/api/**"
+            - "!**/internal/ws/**"
+            - "!$test"
+          deny:
+            - pkg: panemux/internal/server
+              desc: only the process entry points compose the server
+            - pkg: panemux/internal/api
+              desc: REST handlers are transport; call the package they call instead
+            - pkg: panemux/internal/ws
+              desc: WebSocket handlers are transport; call the package they call instead
+        leaves:
+          list-mode: lax
+          files:
+            - "**/internal/agent/*.go"
+            - "**/internal/host/*.go"
+            - "!$test"
+          deny:
+            - pkg: panemux/internal
+              desc: the agent registry and host identity import nothing else of panemux
     dupl:
       threshold: 100
     forbidigo:
