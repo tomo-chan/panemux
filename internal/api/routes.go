@@ -122,6 +122,13 @@ func (h *Handler) touchAfter(next http.Handler) http.Handler {
 	})
 }
 
+// Request paths touchedTopic names.
+const (
+	apiLayoutPath    = "/api/layout"
+	apiTasksPath     = "/api/tasks"
+	apiHostAgentPath = "/api/hosts/agent"
+)
+
 // touchedTopic is the topic a request changes, if it changes one. A change
 // to the task list makes every tab read /api/tasks, which collects from every
 // host, so only the changes that list shows are named here; opening a
@@ -134,14 +141,14 @@ func touchedTopic(r *http.Request) (taskevents.Topic, bool) {
 	switch {
 	case strings.HasPrefix(p, BoardRoutePrefix+"/"):
 		return taskevents.TopicBoard, true
-	case p == "/api/sessions" || p == "/api/layout" || p == "/api/workspaces",
+	case p == "/api/sessions" || p == apiLayoutPath || p == "/api/workspaces",
 		r.Method == http.MethodDelete && (strings.HasPrefix(p, "/api/sessions/") || strings.HasPrefix(p, "/api/workspaces/")),
 		strings.HasPrefix(p, "/api/sessions/") && strings.HasSuffix(p, "/restart"),
 		strings.HasPrefix(p, "/api/workspaces/") && strings.HasSuffix(p, "/layout"):
 		return taskevents.TopicSessions, true
-	case p == "/api/tasks", p == "/api/tasks/resume", p == "/api/tasks/records", p == "/api/tasks/input-given",
+	case p == apiTasksPath, p == "/api/tasks/resume", p == "/api/tasks/records", p == "/api/tasks/input-given",
 		strings.HasPrefix(p, "/api/tasks/codex-hook"), strings.HasPrefix(p, "/api/tasks/hosts/"),
-		strings.HasPrefix(p, "/api/hosts/agmsg"), p == "/api/hosts/agent",
+		strings.HasPrefix(p, "/api/hosts/agmsg"), p == apiHostAgentPath,
 		strings.HasPrefix(p, "/api/config/ssh-connections"), p == "/api/ssh-config/hosts":
 		return taskevents.TopicTasks, true
 	default:
