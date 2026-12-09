@@ -17,10 +17,13 @@ function touch(topic: EventTopic) {
   for (const listener of [...(listeners.get(topic) ?? [])]) listener()
 }
 
-// A task's change also moves the Agent Board's observed identities and may
-// change a pane's branch, so it touches those topics too.
+// A task frame moves the Agent Board's observed identities and may follow a
+// branch switch in a pane. Only a task arriving or leaving changes the task
+// list beyond what the stream already overlays on it, so only that touches
+// it: reading the list asks every host for a full collection.
 export function touchTopicsFor(frame: TaskEventFrame) {
   if (frame.type === 'touch') touch(frame.topic)
   else if (frame.type === 'host') touch('tasks')
+  else if (frame.type === 'task' && frame.op === 'changed') (['board', 'sessions'] as const).forEach(touch)
   else (['tasks', 'board', 'sessions'] as const).forEach(touch)
 }
