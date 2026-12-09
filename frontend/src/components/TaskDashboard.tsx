@@ -1030,7 +1030,7 @@ const TaskTableRow: React.FC<TaskCardProps & { agentName?: string }> = ({
         {summary && <div className="td-summary" title={summary} data-outdated={task.state !== 'wait' && (task.summary?.outdated ?? false)}>{summary}</div>}
         {inputMark === 'typing' && <span className="td-typing-badge">Typing</span>}
       </td>
-      <td><span className="td-table-state" style={{ color: COLUMN_COLORS[column] }}>{TASK_COLUMNS.find((item) => item.id === column)?.title}</span></td>
+      <td><span className="td-table-state" style={{ color: COLUMN_COLORS[column] }}>{column === 'done' ? 'Done' : agentStateText(task.state)}</span></td>
       <td>{formatElapsed(task.status_since, nowMs) || '—'}</td>
       <td>{hostLabel(task.host)}</td>
       <td>{knownAgent ? agentName || task.agent : agentLabel(task.agent, false)}</td>
