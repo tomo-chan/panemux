@@ -1,7 +1,7 @@
+import { agentStateText } from '../utils/agentState'
 import React, { useRef } from 'react'
 import type { Task } from '../schemas'
 import {
-  TASK_STATE_LABELS,
   hostLabel,
   isPermissionWait,
   taskOpenAction,
@@ -212,7 +212,7 @@ export const TaskInputPopup: React.FC<TaskInputPopupProps> = ({
         >
           <div className="td-input-titlebar">
             <span className="td-pill" style={stateStyle}>
-              {TASK_STATE_LABELS[task.state]}
+              {agentStateText(task.state)}
             </span>
             <h2 className="td-input-title">{title}</h2>
             <span className="td-input-chip" data-status={chip} data-testid="task-input-status" aria-live="polite">

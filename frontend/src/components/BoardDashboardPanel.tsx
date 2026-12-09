@@ -5,7 +5,7 @@ import { useRestoreFocusOnClose } from '../hooks/useRestoreFocusOnClose'
 import type { BoardIdentity, BoardParticipation, BoardMessage, BoardStatusEntry } from '../schemas'
 import { boardText } from '../utils/boardText'
 import { TERMINAL_FONT_FAMILY } from '../utils/fonts'
-import { colorForBoardState, formatRelativeTime, isStaleUpdatedAt } from '../utils/boardStatusColors'
+import { boardStateText, colorForBoardState, formatRelativeTime, isStaleUpdatedAt } from '../utils/boardStatusColors'
 
 // BoardPaneRef is a pane the config put on the board. The title is the
 // operator's own name for it and is what makes a column of them readable;
@@ -113,7 +113,7 @@ const IdentityCard: React.FC<{ address: string; identity: BoardIdentity; title?:
     <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
       <span style={statusDotStyle(identity.state ?? undefined, identity.source)} />
       <span>{task ? 'Task observed' : identity.source === 'self_report' ? 'Self-report' : 'Unreported'}</span>
-      {identity.state && <span style={{ overflowWrap: 'anywhere', minWidth: 0 }}>{boardText(identity.state)}</span>}
+      {identity.state && <span style={{ overflowWrap: 'anywhere', minWidth: 0 }}>{boardText(boardStateText(identity.state, identity.source))}</span>}
       {stale && <span>stale</span>}
     </div>
     {task && <>
