@@ -123,6 +123,8 @@ func TestParseProcArgs2(t *testing.T) {
 	assert.Equal(t, "node /bin/claude --resume", parseProcArgs2(buf))
 	assert.Empty(t, parseProcArgs2([]byte{1, 0}))
 	assert.Empty(t, parseProcArgs2([]byte{2, 0, 0, 0, 'x'}))
+	assert.Equal(t, "node", parseProcArgs2(append([]byte{1, 0, 0, 0}, "\x00\x00node\x00"...)), "an empty executable path")
+	assert.Empty(t, parseProcArgs2(append([]byte{1, 0, 0, 0}, "x\x00\x00"...)), "padding to the end and no arguments")
 }
 
 // The local live collection runs its script only when the gate sees a
@@ -168,4 +170,34 @@ func TestRunCollection_ReusesTheLastLiveOutputWhileNothingChanged(t *testing.T) 
 	fail = false
 	live()
 	assert.Equal(t, 5, calls, "a failed run is not reused, even with nothing changed since")
+}
+
+// A directory the gate may stat but not list still counts by its own time
+// and size, so its entries appearing or leaving remain a change.
+func TestStatLines_UnlistableDirectory(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.json"), nil, 0o600))
+	require.NoError(t, os.Chmod(dir, 0o300))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // G302: restores the temp dir for cleanup
+	lines := statLines(dir)
+	require.Len(t, lines, 1)
+	assert.Contains(t, lines[0], dir)
+}
+
+// Codex writes each day's rollouts under sessions/YYYY/MM/DD, so a session
+// started yesterday is watched as well as today's.
+func TestChangeGate_WatchesTodayAndYesterday(t *testing.T) {
+	clock := time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)
+	f := &fakeProcs{list: map[watchedProc]string{}}
+	g, home := newTestGate(t, f, &clock)
+	g.paths = []string{"sessions/{today}", "sessions/{yesterday}"}
+	g.changed()
+	for _, day := range []string{"2026/12/01", "2026/11/30"} {
+		dir := filepath.Join(home, "sessions", filepath.FromSlash(day))
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		assert.True(t, g.changed(), day)
+		assert.False(t, g.changed(), day)
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "sessions", "2026", "12", "02"), 0o700))
+	assert.False(t, g.changed(), "tomorrow is not watched")
 }

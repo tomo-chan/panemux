@@ -117,6 +117,7 @@ func (g *changeGate) signature() (string, error) {
 // first argument, in lower case.
 func firstTwoFields(command string) string {
 	fields := strings.Fields(command)
+	//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — with exactly two fields, fields[:2] is fields
 	if len(fields) > 2 {
 		fields = fields[:2]
 	}
@@ -150,6 +151,7 @@ func statLines(path string) []string {
 // parseProcArgs2 reads a kern.procargs2 buffer: argc, the executable path
 // and its padding, then argc arguments, each NUL-terminated.
 func parseProcArgs2(buf []byte) string {
+	//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — a 4-byte buffer has no path either way and gives ""
 	if len(buf) < 4 {
 		return ""
 	}
@@ -164,6 +166,7 @@ func parseProcArgs2(buf []byte) string {
 		rest = rest[1:]
 	}
 	args := strings.SplitN(string(rest), "\x00", argc+1)
+	//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — with argc entries, args[:argc] is args
 	if len(args) > argc {
 		args = args[:argc]
 	}

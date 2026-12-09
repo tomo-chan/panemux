@@ -12,7 +12,7 @@ import (
 // listProcs reads the user's processes from the kernel's process table.
 func listProcs() ([]watchedProc, error) {
 	kinfos, err := unix.SysctlKinfoProcSlice("kern.proc.uid", os.Getuid())
-	if err != nil {
+	if err != nil { //coverage:exempt the kernel does not refuse a process's own uid table
 		return nil, fmt.Errorf("read process table: %w", err)
 	}
 	procs := make([]watchedProc, 0, len(kinfos))
