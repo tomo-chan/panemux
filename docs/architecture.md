@@ -68,7 +68,7 @@ layout rendering, terminal emulation, interaction state, and presentation.
 | `usePaneUrlOpen` | Own one URL-opening path for printed links, OSC 8 links and browser-shim requests, with approval, callback forwarding and preview behavior defined in [Opening URLs from a pane](backend/workspace/preview-and-urls.md#clicked-links). |
 | task event store (`useTaskEvents`, `utils/taskEvents`) | Hold one `/ws/tasks/events` connection per tab and the tasks and hosts it reports, validated and in `seq` order; reconnect from a fresh snapshot on any gap or close, 2 to 30 seconds apart with no limit. |
 | attention and notifications (`App`, `utils/taskEvents`) | Project the task event store and visibility changes into pane/workspace indicators, browser notifications and the task dashboard's state column, matching tasks to panes with `utils/taskBoard` and recording the `wait_id`s each tab notified, and those whose attention a person cleared, in its session storage. |
-| Agent Board hooks and panels | Poll status/message APIs, stream command-center output, and present dashboard, palette, and history overlays. |
+| Agent Board hooks and panels | Read status/message APIs when the event stream touches the board, stream command-center output, and present dashboard, palette, and history overlays. |
 | `TaskDashboard` and `useTasks` | Own dashboard collection/presentation, records, launch/resume dialogs, pane matching, temporary task and host terminals, destination selection, and host tool actions. Shared terminal components use `useTerminal`; task reconnect recreates the attach. See [Task navigation](backend/tasks/lifecycle.md#task-navigation-and-temporary-terminals), [task API](api/tasks.md), and [host tools](backend/agent-board/agmsg.md#host-tool-coordination-and-agmsg-management). |
 | Preview Mermaid runtime | A separate classic bundle draws fenced Mermaid blocks inside the preview’s opaque origin, retains source and per-block errors, and sanitizes final SVG after Mermaid measures a temporary drawing in that same preview origin. It is embedded with frontend assets and served by content hash, independently of the dashboard bundle. |
 | Zod schemas | Runtime-validate structured success payloads and control frames for which schemas are defined. Generated TypeScript types derive from these schemas. |
@@ -149,7 +149,8 @@ publishes the difference from what it last observed: tasks added, changed and re
 statuses, each numbered by `seq` within the server's `epoch`. A new subscriber first gets a snapshot.
 A host that fails publishes only its status; its tasks stay as last observed. Observation stops
 when no consumer needs the host, keeping the event model. Board alone observes only hosts referenced
-by configured panes; REST requests full collection through the same host loop. The server publishes every state change and decides
+by configured panes; REST requests full collection through the same host loop. The server publishes every state change, and a `touch` frame for every change made or learned
+outside task observation (records, summaries, board updates, pane sessions), and decides
 nothing about it: each tab's store feeds the task dashboard's states, the pane and workspace
 attention and the browser notifications, and the tab matches tasks to panes itself. Full behavior is
 in [Task events](backend/tasks/events.md).

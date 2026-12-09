@@ -92,6 +92,20 @@ agent files publish as `unknown` or `run` without a wait ID.
   mid-stream; a stalled connection is closed so its tab reconnects from a fresh snapshot. Socket
   writes carry no deadline, so only the stalled connection's handler waits for its socket to close.
 
+## Touch frames
+
+Changes panemux makes or learns outside task observation are announced on the same stream, so no
+screen polls for them. A `touch` frame names a topic and carries nothing else; it is numbered like
+every other frame and is kept nowhere, since a later subscriber reads the topic anyway.
+
+| Topic | Touched when |
+|---|---|
+| `tasks` | A successful mutating request under `/api` other than the session, workspace, layout, board and auth routes (records, launch, resume, Input given, host tools, connection settings), and each finished task summary |
+| `board` | A successful `/api/board/*` mutation, and the Agent Board cache recording a status, a message, or a participation change |
+| `sessions` | A successful session, workspace or layout mutation, and any pane session appearing, leaving or changing state (the server compares the sessions in memory once a second; it runs nothing on a host) |
+
+The mutation rule is one middleware on the API route table, so a route added later is covered.
+
 ## Receiver
 
 Each browser tab owns one `/ws/tasks/events` connection and one store feeding attention, browser
@@ -104,6 +118,15 @@ notifications, and dashboard live states.
 - Every frame is Zod-validated; validation failures trigger reconnect like a `seq` gap.
 - Reconnects after close with `2–30 s` backoff and **no attempt limit** so notifications recover
   across server restarts. Stays open while the tab is hidden.
+- After applying a frame it tells the screens which topics it touched: a `touch` frame its own
+  topic, a `host` frame `tasks`, and a `task` frame `board` (observed identities) and `sessions` (an
+  agent may have switched a pane's branch). Only an `added` or `removed` task also touches `tasks`:
+  the dashboard already overlays a changed task's state from the stream, and reading the task list
+  asks every host for a full collection. A snapshot touches all three, so a
+  reconnect brings every screen up to date. The task list, the Agent Board and the sessions
+  overview read their REST resource again on their topic while shown, and once when they are shown;
+  none of them reads on a timer. A read already in flight absorbs the touches that arrive during it
+  into one more read.
 
 ### Pane and workspace attention
 
