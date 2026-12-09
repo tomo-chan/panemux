@@ -90,12 +90,30 @@ func TestCoverageRecipeUsesCoveragePackagesFile(t *testing.T) {
 		if line != "" && !strings.HasPrefix(line, "\t") && !strings.HasPrefix(line, "#") {
 			break
 		}
-		recipeLines = append(recipeLines, line)
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "\t") || trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		recipeLines = append(recipeLines, trimmed)
 	}
 	recipe := strings.Join(recipeLines, "\n")
 	require.NotEmpty(t, recipe, "coverage-go recipe not found in Makefile")
-	assert.Contains(t, recipe, "$(COVERAGE_PKGS_FILE)",
-		"coverage-go recipe must read its package list from $(COVERAGE_PKGS_FILE)")
+	assert.Contains(t, recipe, "pkgs=$$(awk",
+		"coverage-go recipe must load pkgs from $(COVERAGE_PKGS_FILE)")
+	assert.Contains(t, recipe, "'$(COVERAGE_PKGS_FILE)'",
+		"coverage-go recipe must read $(COVERAGE_PKGS_FILE)")
+	assert.Contains(t, recipe, `coverpkg=$$(printf '%s\n' "$$pkgs" | paste -sd, -)`,
+		"coverage-go recipe must derive coverpkg from $$pkgs")
+	assert.Contains(t, recipe, "go test $$pkgs",
+		"coverage-go recipe must pass $$pkgs to go test")
+	assert.Contains(t, recipe, `-coverpkg="$$coverpkg"`,
+		"coverage-go recipe must pass $$coverpkg to -coverpkg")
+	for _, line := range recipeLines {
+		field := strings.TrimSpace(strings.TrimSuffix(line, "\\"))
+		assert.NotEqual(t, ".", field, "coverage-go recipe must not list hand-written package arguments")
+		assert.False(t, strings.HasPrefix(field, "./"),
+			"coverage-go recipe must not list hand-written package argument %q", field)
+	}
 }
 
 func makefile(t *testing.T) string {
@@ -148,7 +166,7 @@ func modulePackages(t *testing.T) []string {
 	return pkgs
 }
 
-// packagesMatching expands one COVERAGE_PKGS pattern ("." or "./x/...")
+// packagesMatching expands one coverage_packages.txt pattern ("." or "./x/...")
 // against the module's real package list.
 func packagesMatching(t *testing.T, pattern string, all []string) []string {
 	t.Helper()
@@ -160,7 +178,7 @@ func packagesMatching(t *testing.T, pattern string, all []string) []string {
 	}
 
 	require.True(t, strings.HasPrefix(pattern, "./"),
-		"unexpected COVERAGE_PKGS entry %q: expected \".\" or a \"./…\" pattern", pattern)
+		"unexpected coverage_packages.txt entry %q: expected \".\" or a \"./…\" pattern", pattern)
 	prefix := module + "/" + strings.TrimSuffix(strings.TrimPrefix(pattern, "./"), "/...")
 
 	var out []string
@@ -169,6 +187,6 @@ func packagesMatching(t *testing.T, pattern string, all []string) []string {
 			out = append(out, pkg)
 		}
 	}
-	require.NotEmpty(t, out, "COVERAGE_PKGS names %q, which matches no package in this module", pattern)
+	require.NotEmpty(t, out, "coverage_packages.txt names %q, which matches no package in this module", pattern)
 	return out
 }
