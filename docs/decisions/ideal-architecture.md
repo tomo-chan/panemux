@@ -51,3 +51,19 @@ path requires the token, enforced once on the root router so a route added later
   URL already names the address to use.
 - **Token characters are validated** because the browser carries the token as a WebSocket
   subprotocol; a token outside RFC 7230 `tchar` would sign in and then fail every terminal.
+
+## One state vocabulary (2026-12-09)
+
+The task board, the Agent Board and workspace attention each carried their own colors: the board
+colored free-text self-reports (`working`, `waiting`) on a second scale, and `idle` and `run`
+shared one color on the task board. One table now gives each of the six task states a glyph, a label
+and a color ([agent state vocabulary](../ui/tasks.md#agent-state-vocabulary)), and every surface
+writes a state from it.
+
+- **Self-reports are notes, not states.** A report is what an agent says about itself and can lag
+  or disagree with what panemux observes; coloring it as a state put two answers on screen.
+- **The stylesheet stays CSS** and a unit test compares its state variables with the table, instead
+  of generating CSS or moving every rule into inline styles.
+- **The wire enum keeps its values** (`busy`, `wait`, …). Renaming them would change the task API,
+  the event stream, the stored records and the contract fixtures for no gain to a person, who only
+  ever sees the labels.

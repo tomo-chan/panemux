@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { AGENT_STATE } from '../utils/agentState'
 import type { TabPosition, Workspace } from '../types'
 import { TERMINAL_FONT_FAMILY } from '../utils/fonts'
 
@@ -900,7 +901,7 @@ function SummarySection({
                 {pane.title}
               </span>
               {pane.connection && <span style={pillStyle('#2d253f', '#cbb3ff', true)}>{pane.connection}</span>}
-              {pane.attention && <span style={pillStyle('#5a4311', '#f4bf4f', true)}>Input</span>}
+              {pane.attention && <span style={pillStyle('#5a4311', AGENT_STATE.wait.color, true)}>{AGENT_STATE.wait.glyph} Waiting</span>}
             </div>
             <div
               style={{

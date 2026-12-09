@@ -13,9 +13,11 @@
   --td-muted: #a0a6b0;
   --td-faint: #8a909a;
   --td-accent: #569cd6;
+  /* Agent state colors: must equal utils/agentState.ts (agentState.test.ts checks). */
   --td-st-busy: #4ec9b0;
   --td-st-wait: #e2b86b;
-  --td-st-idle: #8fa6c4;
+  --td-st-idle: #7aa2f7;
+  --td-st-run: #8fa6c4;
   --td-st-stop: #80858d;
   --td-st-unknown: #c586c0;
   --td-st-done: #7fae6a;

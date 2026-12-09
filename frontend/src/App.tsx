@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
+import { AGENT_STATE } from './utils/agentState'
 import { SplitContainer, LayoutActionsContext } from './components/SplitContainer'
 import { PaneSettingsDialog } from './components/PaneSettingsDialog'
 import { AddSSHHostDialog } from './components/AddSSHHostDialog'
@@ -86,7 +87,7 @@ const tasksButtonStyle: React.CSSProperties = {
 }
 
 const tasksBadgeStyle: React.CSSProperties = {
-  backgroundColor: '#e2b86b',
+  backgroundColor: AGENT_STATE.wait.color,
   color: '#1b1c1f',
   borderRadius: 999,
   padding: '0 6px',
