@@ -35,7 +35,7 @@ func newLoginCodes(now func() time.Time) *loginCodes {
 // issue returns a new random code and forgets every expired one.
 func (c *loginCodes) issue() (string, error) {
 	buf := make([]byte, 16)
-	if _, err := rand.Read(buf); err != nil {
+	if _, err := rand.Read(buf); err != nil { //coverage:exempt crypto/rand does not fail on supported platforms
 		return "", fmt.Errorf("generating login code: %w", err)
 	}
 	code := hex.EncodeToString(buf)
@@ -78,7 +78,7 @@ type loginCodeResponse struct {
 // the token file or config.
 func (h *Handler) PostAuthCode(w http.ResponseWriter, _ *http.Request) {
 	code, err := h.login.issue()
-	if err != nil {
+	if err != nil { //coverage:exempt issue fails only when crypto/rand does
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

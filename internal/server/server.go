@@ -146,7 +146,7 @@ func registerFrontend(r chi.Router, frontendFS fs.FS) {
 // IssueLoginCode returns a one-time code that signs a browser in.
 func (s *Server) IssueLoginCode() (string, error) {
 	code, err := s.api.IssueLoginCode()
-	if err != nil {
+	if err != nil { //coverage:exempt issuing fails only when crypto/rand does
 		return "", fmt.Errorf("issuing login code: %w", err)
 	}
 	return code, nil

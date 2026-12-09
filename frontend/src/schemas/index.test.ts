@@ -1017,6 +1017,7 @@ describe('WSControlMessageSchema error message length limit', () => {
     expect(result.success).toBe(false)
   })
 
+  //efficacy:exempt Unchanged test; it only borders the replaced session schema tests in the diff.
   it('accepts error message at the 2000 character limit', () => {
     const result = WSControlMessageSchema.safeParse({ type: 'error', message: 'x'.repeat(2000) })
     expect(result.success).toBe(true)

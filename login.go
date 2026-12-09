@@ -52,7 +52,7 @@ func requestLoginCode(client *http.Client, base, token string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/auth/codes", http.NoBody)
-	if err != nil {
+	if err != nil { //coverage:exempt base comes from localBaseURL, always a valid http URL
 		return "", fmt.Errorf("building request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)

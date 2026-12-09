@@ -57,6 +57,7 @@ func main() {
 		return
 	}
 
+	//coverage:exempt process entry point; runLoginURL is tested directly
 	if len(os.Args) > 1 && os.Args[1] == loginURLSubcommand {
 		os.Exit(runLoginURL(os.Args[2:], defaultConfigLoader, http.DefaultClient, os.Stdout, os.Stderr))
 	}
@@ -76,7 +77,7 @@ func main() {
 		log.Fatalf("Failed to load config: %v", err)
 	}
 	// Every API and WebSocket requires the token; without one nothing works.
-	if cfg.Server.AuthToken == "" {
+	if cfg.Server.AuthToken == "" { //coverage:exempt process entry point; exits the process
 		log.Fatalf("No auth token: set server.auth_token or make ~/.config/panemux/token writable")
 	}
 
@@ -94,6 +95,7 @@ func main() {
 	log.Printf("Listening on http://%s", srv.Addr())
 	log.Printf("Sign a browser in with: panemux %s", loginURLSubcommand)
 
+	//coverage:exempt CLI process boundary; opens a real browser
 	if opts.openBrowser {
 		code, err := srv.IssueLoginCode()
 		if err != nil {
