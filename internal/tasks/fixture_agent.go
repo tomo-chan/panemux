@@ -78,6 +78,10 @@ func (fixtureCollect) sections() []collectSection {
 
 func (fixtureCollect) processHints() []string { return []string{fixtureAgentName} }
 
+func (fixtureCollect) watchPaths() []string {
+	return []string{".panemux-fixture-agent/sessions", ".panemux-fixture-agent/logs"}
+}
+
 func (fixtureCollect) newCollected() agentCollected { return &fixtureCollected{} }
 
 func (fixtureCollect) stateNote(task Task) string {

@@ -183,7 +183,8 @@ rules have ceiling 0. To lower a ceiling after a fix:
 ## Performance benchmarks
 
 `make bench` reports indicative timings without a regression gate (container timings vary up to
-~2.9× across identical runs). When a performance issue reflects algorithmic work or allocations
+~2.9× across identical runs), including one look of the task collection's change gate on the machine
+running it. When a performance issue reflects algorithmic work or allocations
 (such as the ring replay buffer), protect it with a deterministic allocation/shape unit test rather
 than a wall-clock threshold.
 

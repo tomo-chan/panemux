@@ -28,6 +28,8 @@ func (claudeCollect) sections() []collectSection {
 
 func (claudeCollect) processHints() []string { return []string{string(agent.Claude)} }
 
+func (claudeCollect) watchPaths() []string { return []string{".claude/sessions"} }
+
 func (claudeCollect) newCollected() agentCollected { return &claudeCollected{} }
 
 func (claudeCollect) stateNote(task Task) string {

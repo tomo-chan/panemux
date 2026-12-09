@@ -23,7 +23,7 @@ Each stage is one pull request that can ship on its own and removes something wh
 | 3 | Stale actions are refused and the agent-to-pane binding has one definition; already true, so no code change ([decision](#stale-actions-and-the-pane-binding-2026-12-10)) | Nothing |
 | 4 | The authenticated event stream announces every other change as a `touch` frame, and screens read again on it | The browser's periodic task, board and session reads |
 | 5 | The task dashboard gains an Attention queue above its host groups and becomes the fleet view | Nothing (the dashboard is the fleet view) |
-| 6 | `panemux-agent` and the local host detect changes from file notifications and in-process process tables, with heartbeats and a shadow comparison against exec | The 5-second collector script on hosts whose shadow comparison agrees |
+| 6 | The local host and each `panemux-agent` run the collector script only when an agent process or a file it writes changed | The script run every 5 seconds while nothing changes |
 | 7 | Vendor parsing moves behind one driver boundary, dependency direction is checked by lint, and oversized files are split | Vendor names outside the drivers |
 
 Related issues: requiring the token everywhere (scope B) is stage 1, because it closes an open hole
@@ -105,9 +105,8 @@ now also carries `touch` frames that name what changed outside task observation 
   implementations for the same result. Nothing runs on a host.
 - **The stream keeps its path** `/ws/tasks/events`. Renaming it to `/ws/events` would change the
   route table, the API, the frontend and every document for a name.
-- **Diagnostics move to stage 6.** Before host-side change detection there is little to report
-  beyond what the host status already shows; the propagation timings and shadow comparison are what
-  `/api/diagnostics` is for.
+- **No diagnostics endpoint yet.** Before host-side change detection there is little to report
+  beyond what the host status already shows ([stage 6](#change-gated-collection-instead-of-a-host-side-re-implementation-2026-12-10)).
 
 ## The Attention queue on the existing dashboard (2026-12-10)
 
@@ -125,3 +124,32 @@ added to the dashboard instead of rebuilding the dashboard under a new name.
 - **Its height is capped** so many waits never hide the board.
 - **Not measured:** drawing 200 agents within one frame. The queue and the board render from the
   same task list as before; a benchmark belongs with the observation changes of stage 6.
+
+## Change-gated collection instead of a host-side re-implementation (2026-12-10)
+
+The target design replaced the 5-second collector script in `panemux-agent` with file-change
+notifications (kqueue, inotify) and in-process readers of every vendor's state files, compared in a
+shadow mode against the script until they agreed. The cost it addressed is real: one live run of the
+script takes about 0.7 s of CPU on a busy macOS host (#595), mostly in starting `lsof`, `sqlite3` and
+other programs per agent.
+
+The gate keeps the script and decides only whether to run it (see
+[change-gated local collection](../backend/tasks/collection.md#change-gated-local-collection)):
+
+- **Same answer by construction.** The output is a function of the agents' processes and the files
+  they write; while those are unchanged the previous output is the answer. A re-implementation
+  would need a shadow comparison precisely because it could disagree; the gate cannot disagree
+  with the script, only be late, and a `30 s` ceiling bounds that.
+- **One look costs about 0.3 ms** of wall time with 1,100 processes on the measuring Mac (a
+  process-table read through `sysctl`, a command-line read only for processes not seen before, and a
+  few `stat` calls), against about 700 ms of CPU for the script it skips.
+- **Vendor knowledge stays in the collect adapters**, which now also name what they read
+  (`watchPaths`), next to the script sections that read it.
+- **No kqueue or inotify.** Polling a few `stat` calls every cycle is cheap enough, needs no
+  per-platform watcher lifecycle, and has none of the missed-event rules the prototype needed
+  (watch before reading, re-watch on rename).
+- **Not done:** pushing a `panemux-agent` observation to the event stream the moment it changes.
+  Hosts still propagate on the publisher's `5 s` cycle; the change gate makes a shorter cycle
+  affordable later. `/api/diagnostics` and canary timing wait for that change, since timings of a
+  fixed cycle add nothing the cycle does not already state.
+- Hosts observed over SSH without `panemux-agent` still run the script every cycle.

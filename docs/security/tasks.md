@@ -17,6 +17,11 @@ every `ssh_connections` host without letting request, config, or host text becom
   adapter fragments (`[a-z0-9-]` process hints only). Periodic attention collection runs with active
   subscribers or Board pane demand, at most once concurrently and 5 seconds after completion per
   host. REST full collection and explicit refresh use the same loop without overlapping scripts.
+- The local live collection's change gate reads the own-user process table and process command
+  lines through the kernel (`sysctl` on macOS, `/proc` on Linux) and stats fixed paths under the
+  local home directory. It starts no program, parses command lines only to match the fixed process
+  hints, and keeps nothing of them but whether each process matched
+  ([change-gated collection](../backend/tasks/collection.md#change-gated-local-collection)).
 - Execution runs `sh -s` with the script on stdin (local `HOME` from `internal/homedir` and
   process-group kill on context cancellation). Hosts are dial data via the guarded
   [SSH connection API](../api/workspace.md#apiconfigssh-connections) (rejecting control

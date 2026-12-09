@@ -37,6 +37,12 @@ type collectAdapter interface {
 	// processHints are words, at least one of which is in the first two
 	// fields of every process the agent's task rule lists.
 	processHints() []string
+	// watchPaths are the files and directories, relative to the home
+	// directory, whose change can change the agent's live sections; the
+	// live collection runs again only when one does (or a process the
+	// prefilter names starts or ends). {today} and {yesterday} stand for
+	// the local date as YYYY/MM/DD.
+	watchPaths() []string
 	// newCollected is an empty part for one host's output.
 	newCollected() agentCollected
 	// stateNote is a fixed text on what the task's state means for the
@@ -114,8 +120,10 @@ type collectPlans struct {
 	// prefilter is the regular expression the cwd and env sections match
 	// a process's first two command fields against.
 	prefilter string
-	full      collectRun
-	live      collectRun
+	// watch is every adapter's watchPaths.
+	watch []string
+	full  collectRun
+	live  collectRun
 }
 
 var (
@@ -137,10 +145,8 @@ func mustComposeCollect(defs []agent.Definition, adapters []registeredCollect) c
 // composeCollect builds the two collection scripts: the preamble, each
 // adapter's live sections, the common sections, and — in the full
 // collection only — each adapter's stopped sections.
-func composeCollect(defs []agent.Definition, adapters []registeredCollect) (collectPlans, error) {
-	if err := validateCollectAdapters(defs, adapters); err != nil {
-		return collectPlans{}, err
-	}
+// processHints are the adapters' process hints and every Board pattern.
+func processHints(defs []agent.Definition, adapters []registeredCollect) []string {
 	var hints []string
 	for _, r := range adapters {
 		hints = append(hints, r.adapter.processHints()...)
@@ -155,7 +161,18 @@ func composeCollect(defs []agent.Definition, adapters []registeredCollect) (coll
 			}
 		}
 	}
-	plans := collectPlans{prefilter: strings.Join(hints, "|")}
+	return hints
+}
+
+func composeCollect(defs []agent.Definition, adapters []registeredCollect) (collectPlans, error) {
+	if err := validateCollectAdapters(defs, adapters); err != nil {
+		return collectPlans{}, err
+	}
+	var watch []string
+	for _, r := range adapters {
+		watch = append(watch, r.adapter.watchPaths()...)
+	}
+	plans := collectPlans{prefilter: strings.Join(processHints(defs, adapters), "|"), watch: watch}
 
 	type part struct {
 		owner   agent.ID

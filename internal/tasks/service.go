@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"panemux/internal/agent"
+	"panemux/internal/homedir"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
 	"panemux/internal/session"
@@ -130,6 +131,10 @@ var ErrUnknownHost = hostexec.ErrUnknownHost
 // Service collects tasks through the shared host execution pool.
 type Service struct {
 	execution *hostexec.Pool
+	// localGate, when set, lets the local live collection reuse lastLive,
+	// its last output, taken at lastLiveAt, while nothing it reads changed.
+	localGate *changeGate
+	lastLive  []byte
 	// resumeLocks makes each (host, session) resume's collection and launch
 	// one step; see Service.Resume.
 	resumeLocks map[string]*resumeLock
@@ -177,16 +182,33 @@ type Service struct {
 	summarySlots   chan struct{}
 	summaryCtx     context.Context
 	summaryCancel  context.CancelFunc
+	lastLiveAt     time.Time
 	opts           Options
 	summaryWG      sync.WaitGroup
 	probeRuns      sync.WaitGroup
 	probeTimeout   time.Duration
 	mu             sync.Mutex
 	summaryMu      sync.Mutex
+	gateMu         sync.Mutex
 	summaryGen     uint64
 	closed         bool
 	ownsExecution  bool
 	summaryLoaded  bool
+}
+
+// localGateFor fills in RunLocal and returns the gate of this machine's own
+// live collection; a RunLocal a caller supplies is a stand-in the gate cannot
+// see into, so it gets none.
+func localGateFor(opts *Options) *changeGate {
+	if opts.RunLocal != nil {
+		return nil
+	}
+	opts.RunLocal = runLocal
+	home, err := homedir.Dir()
+	if err != nil {
+		return nil
+	}
+	return newLocalGate(home, func() time.Time { return opts.Now() })
 }
 
 // New returns a Service. Close it to release its connections.
@@ -194,9 +216,7 @@ func New(opts Options) *Service {
 	if opts.Logf == nil {
 		opts.Logf = log.Printf
 	}
-	if opts.RunLocal == nil {
-		opts.RunLocal = runLocal
-	}
+	gate := localGateFor(&opts)
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -232,6 +252,7 @@ func New(opts Options) *Service {
 		})
 	}
 	return &Service{
+		localGate:            gate,
 		probing:              map[string]bool{},
 		probeCtx:             probeCtx,
 		probeCancel:          probeCancel,
@@ -438,6 +459,30 @@ func (s *Service) collectHostAttention(ctx context.Context, name string) (HostRe
 
 // collectRaw runs run's script on one host within HostTimeout and parses what it
 // printed. ok is false when the host failed, which result then reports.
+// runCollection runs run's script on host name and says when. The local
+// live collection reuses its last output, and the time it was taken, while
+// the change gate sees nothing it reads change (issue #595).
+func (s *Service) runCollection(ctx context.Context, name string, run collectRun) ([]byte, time.Time, error) {
+	gated := name == "" && s.localGate != nil && run.script == collectPlan.live.script
+	if gated {
+		s.gateMu.Lock()
+		defer s.gateMu.Unlock()
+		if !s.localGate.changed() && s.lastLive != nil {
+			return s.lastLive, s.lastLiveAt, nil
+		}
+		s.lastLive = nil
+	}
+	out, err := s.runHostScript(ctx, name, run.script, "task collection")
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	at := s.opts.Now()
+	if gated {
+		s.lastLive, s.lastLiveAt = out, at
+	}
+	return out, at, nil
+}
+
 func (s *Service) collectRaw(
 	ctx context.Context, name string, run collectRun,
 ) (result HostResult, raw rawSnapshot, collectedAt time.Time, ok bool) {
@@ -445,7 +490,7 @@ func (s *Service) collectRaw(
 	defer cancel()
 
 	result = HostResult{Name: name}
-	out, err := s.runHostScript(ctx, name, run.script, "task collection")
+	out, collectedAt, err := s.runCollection(ctx, name, run)
 	if err != nil {
 		result.Status = HostError
 		if errors.Is(err, errConnecting) {
@@ -456,7 +501,6 @@ func (s *Service) collectRaw(
 		return result, rawSnapshot{}, time.Time{}, false
 	}
 
-	collectedAt = s.opts.Now()
 	raw, err = parseCollectOutput(out, run)
 	if err != nil {
 		result.Status = HostError

@@ -48,6 +48,17 @@ func (codexCollect) sections() []collectSection {
 
 func (codexCollect) processHints() []string { return []string{codexProgram} }
 
+// watchPaths: the turn database, the permission hook's records, and the
+// rollouts written today and yesterday. A session older than that is seen
+// through the database and the gate's maximum age.
+func (codexCollect) watchPaths() []string {
+	return []string{
+		".codex/thread_history_1.sqlite", ".codex/thread_history_1.sqlite-wal",
+		".local/state/panemux/codex-permission",
+		".codex/sessions/{today}", ".codex/sessions/{yesterday}",
+	}
+}
+
 func (codexCollect) newCollected() agentCollected { return &codexCollected{} }
 
 func (codexCollect) stateNote(task Task) string {

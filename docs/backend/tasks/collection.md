@@ -167,6 +167,28 @@ dirs, `sqlite3`, compatible `stat`) emit zero rows rather than failing. Codex fi
 `$HOME/.codex`, ignoring custom `CODEX_HOME` (open rollouts still identify live sessions, but
 thread history and stopped sessions outside `$HOME/.codex` are not found).
 
+### Change-gated local collection
+
+The live collection of the machine a collector runs on (the panemux host itself, and each
+`panemux-agent` for its own host) runs its script only when something the script reads may have
+changed. Before each live cycle, a gate reads, in process and without starting a program:
+
+- the user's process table (`kern.proc.uid` on macOS, `/proc` on Linux), reading the command line of
+  each process once and keeping those whose first two fields match the collection's prefilter (the
+  agents' process hints and Board patterns), so an agent process starting or ending is a change;
+- the modification time and size of each file and directory entry the collect adapters name:
+  `~/.claude/sessions`; `~/.codex/thread_history_1.sqlite` and its `-wal`,
+  `~/.local/state/panemux/codex-permission`, and `~/.codex/sessions/<today>` and `<yesterday>`.
+
+When none of these changed, the cycle answers with the previous output and the time it was taken,
+as if the script had just printed it again; answered waits are still removed from it. The script
+runs anyway at least every `30 s`, for inputs the gate cannot see (a tmux layout change, an agent
+changing directory, a Codex session older than yesterday writing only its rollout), whenever the
+gate cannot read the process table, after a failed run, and for every full collection. Collections
+of other hosts over SSH, and a `RunLocal` a caller injects, are not gated. One look costs well under
+a millisecond where the script costs hundreds of milliseconds of CPU; `make bench` reports it
+(`BenchmarkChangeGate_RealHost`).
+
 ## States
 
 | State | Meaning | Derivation |

@@ -59,6 +59,7 @@ type fakeAdapter struct {
 
 func (f fakeAdapter) sections() []collectSection   { return f.secs }
 func (f fakeAdapter) processHints() []string       { return f.hints }
+func (f fakeAdapter) watchPaths() []string         { return nil }
 func (f fakeAdapter) newCollected() agentCollected { return &claudeCollected{} }
 func (f fakeAdapter) stateNote(Task) string        { return "" }
 func (f fakeAdapter) withSections(s ...collectSection) fakeAdapter {

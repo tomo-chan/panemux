@@ -154,6 +154,7 @@ test-screenshots-check:
 BENCH_ARGS ?=
 bench:
 	go test ./internal/session/ ./internal/board/ -run '^$$' -bench . -benchmem $(BENCH_ARGS)
+	go test ./internal/tasks/ -run '^$$' -bench ChangeGate -benchmem $(BENCH_ARGS)
 
 # ── Scenario ledger (gates G0 / G5) ───────────────────────────────────────────
 #
