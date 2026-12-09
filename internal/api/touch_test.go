@@ -76,6 +76,11 @@ func TestTouchAfter_AnnouncesSuccessfulChangesOnly(t *testing.T) {
 	assert.Empty(t, got)
 
 	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/layout", strings.NewReader(`not json`)))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Empty(t, got, "a request refused with 400 changed nothing")
+
+	rec = httptest.NewRecorder()
 	body := strings.NewReader(`{"layout":{"direction":"horizontal","children":[]}}`)
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/layout", body))
 	assert.Equal(t, http.StatusOK, rec.Code)

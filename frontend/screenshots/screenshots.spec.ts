@@ -330,5 +330,9 @@ async function serveTasks(page: Page) {
       },
     }),
   )
-  await page.routeWebSocket(/\/ws\/tasks\/events$/, () => {})
+  // A live stream with nothing of its own, so the board shows the listed
+  // tasks as they are and says it is live.
+  await page.routeWebSocket(/\/ws\/tasks\/events$/, ws => {
+    ws.send(JSON.stringify({ type: 'snapshot', epoch: 'screenshots', seq: 1, hosts: [], tasks: [] }))
+  })
 }

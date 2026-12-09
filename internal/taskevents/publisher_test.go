@@ -454,3 +454,29 @@ func TestPublisher_TouchBurstIsOneFramePerTopic(t *testing.T) {
 	assert.Equal(t, map[Topic]int{TopicBoard: 1, TopicTasks: 1}, got)
 	assertNoFrame(t, frames)
 }
+
+func TestPublisher_TouchDelayDefaultsAndKeepsAGivenOne(t *testing.T) {
+	p := New(newFakeSource(), Options{})
+	t.Cleanup(p.Close)
+	assert.Equal(t, defaultTouchDelay, p.opts.TouchDelay)
+	q := New(newFakeSource(), Options{TouchDelay: time.Second})
+	t.Cleanup(q.Close)
+	assert.Equal(t, time.Second, q.opts.TouchDelay)
+}
+
+// Touches gathered for a subscriber that left before they were sent are
+// dropped, and the next subscriber starts from its snapshot.
+func TestPublisher_TouchesForASubscriberThatLeftAreDropped(t *testing.T) {
+	p := New(newFakeSource(), Options{Interval: time.Millisecond, TouchDelay: 10 * time.Millisecond})
+	t.Cleanup(p.Close)
+	_, _, cancel := p.Subscribe()
+	p.Touch(TopicTasks)
+	cancel()
+	time.Sleep(30 * time.Millisecond)
+	snap, frames, cancel2 := p.Subscribe()
+	defer cancel2()
+	p.Touch(TopicBoard)
+	f := nextFrame(t, frames)
+	assert.Equal(t, TopicBoard, f.Topic)
+	assert.Equal(t, snap.Seq+1, f.Seq, "nothing was numbered for the subscriber that left")
+}
