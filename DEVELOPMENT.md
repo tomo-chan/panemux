@@ -148,7 +148,7 @@ follow [Red-check](docs/engineering/quality-gates.md#red-check-make-efficacy) fo
 ### Push protection
 
 - `make install-deps` configures the repo-local Git hooks path to `.githooks`.
-- The tracked `pre-push` hook runs only the checks the pushed change touches (`scripts/pre_push_check.sh`), and blocks `git push` when one fails. The whole suite is CI's job; run `make check` yourself to run all of it locally.
+- The tracked `pre-push` hook runs only the checks the pushed change touches (`scripts/pre_push_check.sh`, using `go test -short` for changed Go packages so slow real-tmux integration tests stay in `make check` and CI), and blocks `git push` when one fails. The whole suite is CI's job; run `make check` yourself to run all of it locally.
 - See [Pre-push check selection](docs/engineering/quality-gates.md#pre-push-check-selection) for diff bases, selected checks, and full-suite fallback.
 - Do not bypass the hook for ordinary development. Fix the failing checks instead.
 

@@ -250,6 +250,9 @@ expect "the root package is tested, after building the embedded frontend" \
 
 func main() { _ = 1 }')" "go-test ./." "build-frontend"
 
+expect "coverage_packages.txt selects the root package without falling back to make check" \
+	"$(planfor coverage_packages.txt './a/...')" "go-test ./." "go-vet ./." "golangci-lint ./." "build-frontend" "!full"
+
 expect "a path with a space is not split" \
 	"$(planfor 'a/my file.go' 'package a')" "gofmt a/my file.go" "go-test ./a"
 
@@ -378,6 +381,27 @@ func B() int {
 		pass "an unformatted Go file blocks the push"
 	else
 		fail "an unformatted Go file blocks the push: blocked for another reason" "$(cat "$work/run.out")"
+	fi
+
+	# pre-push runs go test -short so slow environment-dependent tests (such as
+	# real tmux suites) are left to `make check` and CI.
+	r=$(fixture) || exit 1
+	git -C "$r" switch -q -c feature
+	commit "$r" short-test a/short_test.go 'package a
+
+import "testing"
+
+func TestSlowSkippedInShort(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping slow test in -short mode")
+	}
+	t.Fatal("slow test ran during pre-push")
+}'
+	checks=$((checks + 1))
+	if run_push "$r" "refs/heads/feature $(sha "$r" HEAD) refs/heads/feature $zero"; then
+		pass "go test runs with -short during pre-push"
+	else
+		fail "go test runs with -short during pre-push" "$(cat "$work/run.out")"
 	fi
 
 	# golangci-lint runs on the changed packages: an unchecked error is

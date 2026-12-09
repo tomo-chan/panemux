@@ -457,7 +457,7 @@ test-model-check:
 #           UI components (App, SplitContainer, TerminalPane …) require a real
 #           browser renderer and are covered by integration / E2E tests.
 
-COVERAGE_PKGS := ./cmd/panemux-agent/...,./internal/hostagent/...,./internal/agent/...,./internal/config/...,./internal/api/...,./internal/ws/...,./internal/server/...,./internal/board/...,./internal/agmsg/...,./internal/portforward/...,./internal/commandcenter/...,./internal/boardmcp/...,./internal/fileops/...,./internal/host/...,./internal/hostexec/...,./internal/hosttools/...,./internal/codexhook/...,./internal/homedir/...,./internal/cachedir/...,./internal/tasks/...,./internal/taskevents/...,./internal/requestsecurity/...,./internal/preview/...,./internal/testcap/...,./scripts/docsokf/...,.
+COVERAGE_PKGS_FILE := coverage_packages.txt
 
 coverage: coverage-go coverage-frontend
 
@@ -469,35 +469,12 @@ coverage: coverage-go coverage-frontend
 # CI already build it, so this costs them nothing and only makes the
 # standalone command DEVELOPMENT.md documents work on its own.
 coverage-go: build-frontend
-	go test \
-	  ./cmd/panemux-agent/... \
-	  ./internal/hostagent/... \
-	  ./internal/agent/... \
-	  ./internal/config/... \
-	  ./internal/api/... \
-	  ./internal/ws/... \
-	  ./internal/server/... \
-	  ./internal/board/... \
-	  ./internal/agmsg/... \
-	  ./internal/portforward/... \
-	  ./internal/commandcenter/... \
-	  ./internal/boardmcp/... \
-	  ./internal/fileops/... \
-	  ./internal/host/... \
-	  ./internal/hostexec/... \
-	  ./internal/hosttools/... \
-	  ./internal/codexhook/... \
-	  ./internal/homedir/... \
-	  ./internal/cachedir/... \
-	  ./internal/tasks/... \
-	  ./internal/taskevents/... \
-	  ./internal/requestsecurity/... \
-	  ./internal/preview/... \
-	  ./internal/testcap/... \
-	  ./scripts/docsokf/... \
-	  . \
+	@pkgs=$$(awk '!/^[ \t]*(#|$$)/ { print $$1 }' '$(COVERAGE_PKGS_FILE)'); \
+	coverpkg=$$(printf '%s\n' "$$pkgs" | paste -sd, -); \
+	[ -n "$$pkgs" ] || { echo "FAIL: $(COVERAGE_PKGS_FILE) has no packages" >&2; exit 1; }; \
+	go test $$pkgs \
 	  -coverprofile=coverage.out \
-	  -coverpkg=$(COVERAGE_PKGS) \
+	  -coverpkg="$$coverpkg" \
 	  -count=1 -timeout 120s
 	@pct=$$(go tool cover -func=coverage.out | grep "^total:" | awk '{gsub(/%/,""); print $$3}'); \
 	  printf "Go coverage (gated packages): %s%%\n" "$$pct"; \

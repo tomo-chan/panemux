@@ -109,6 +109,7 @@ func serveRealTmuxSSH(channel ssh.Channel, requests <-chan *ssh.Request, socket 
 }
 
 func TestTmuxSSHReplayReusesConnectionAndRetiresAttach(t *testing.T) {
+	skipRealTmuxInShort(t)
 	socket := fmt.Sprintf("panemux-ssh-replay-%d", time.Now().UnixNano())
 	tmux := func(args ...string) ([]byte, error) {
 		return replayTmuxCommand(socket, args...).Output()
@@ -152,6 +153,7 @@ func TestTmuxSSHReplayReusesConnectionAndRetiresAttach(t *testing.T) {
 }
 
 func TestTmuxSSHReplayPreservesResizeDuringPreparation(t *testing.T) {
+	skipRealTmuxInShort(t)
 	socket := fmt.Sprintf("panemux-ssh-resize-%d", time.Now().UnixNano())
 	tmux := func(args ...string) ([]byte, error) { return replayTmuxCommand(socket, args...).Output() }
 	t.Cleanup(func() { _, _ = tmux("kill-server") })
