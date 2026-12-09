@@ -40,6 +40,7 @@ import {
   taskTitle,
   visibleColumns,
   waitingCount,
+  attentionQueue,
 } from './taskBoard'
 
 function task(overrides: Partial<Task> = {}): Task {
@@ -829,5 +830,27 @@ describe('shortcuts', () => {
   it('labels the shortcut for the platform', () => {
     expect(formatShortcut('S', true)).toBe('⌘⇧S')
     expect(formatShortcut('s', false)).toBe('Ctrl+Shift+S')
+  })
+})
+
+describe('attentionQueue', () => {
+  const host = (name: string, status: TaskHost['status']): TaskHost => ({ name, status })
+
+  it('lists waiting tasks on answering hosts, the longest wait first', () => {
+    const tasks = [
+      task({ id: 'new', state: 'wait', status_since: '2026-12-10T10:05:00Z' }),
+      task({ id: 'busy', state: 'busy', status_since: '2026-12-10T09:00:00Z' }),
+      task({ id: 'old', state: 'wait', status_since: '2026-12-10T10:00:00Z' }),
+      task({ id: 'nosince', state: 'wait' }),
+      task({ id: 'remote', host: 'box', state: 'wait', status_since: '2026-12-10T08:00:00Z' }),
+      task({ id: 'down', host: 'down', state: 'wait', status_since: '2026-12-10T07:00:00Z' }),
+    ]
+    const hosts = [host('', 'ok'), host('box', 'ok'), host('down', 'error')]
+
+    expect(attentionQueue(tasks, hosts).map((t) => t.id)).toEqual(['remote', 'old', 'new', 'nosince'])
+  })
+
+  it('takes a host it has not heard of as answering', () => {
+    expect(attentionQueue([task({ state: 'wait', host: 'later' })], []).length).toBe(1)
   })
 })

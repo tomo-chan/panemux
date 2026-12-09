@@ -1698,3 +1698,93 @@
 .td-table-pr { display: block; color: var(--td-link, #8dbbfa); white-space: nowrap; }
 .td-table-actions { display: flex; gap: 5px; flex-wrap: wrap; min-width: 150px; }
 .td-table-group th { background: var(--td-col); color: var(--td-muted); font-weight: 500; }
+
+/* Attention queue: what waits for the person, above every group. */
+.td-attention {
+  margin: 8px 12px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--td-st-wait);
+  border-radius: 6px;
+}
+
+.td-attention[data-empty='true'] {
+  border-color: var(--td-line);
+}
+
+.td-attention-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.td-attention-count {
+  margin-left: 8px;
+  color: var(--td-muted);
+  font-weight: 400;
+}
+
+/* Many waits must not push the board below out of view. */
+.td-attention-list {
+  max-height: 30vh;
+  overflow-y: auto;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+
+.td-attention-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.td-attention-open {
+  flex: 1 1 24rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--td-line-2);
+  border-radius: 4px;
+  background: var(--td-surface);
+  color: var(--td-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.td-attention-open:disabled {
+  cursor: default;
+}
+
+.td-attention-open:focus-visible {
+  outline: 2px solid var(--td-accent);
+  outline-offset: 1px;
+}
+
+.td-attention-state {
+  color: var(--td-st-wait);
+  font-weight: 700;
+}
+
+.td-attention-name {
+  font-weight: 600;
+}
+
+.td-attention-meta,
+.td-attention-why {
+  color: var(--td-muted);
+}
+
+.td-attention-why {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
+.td-attention-error {
+  color: #f08b8b;
+}

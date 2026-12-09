@@ -31,7 +31,26 @@ terminal keeps its connection and scrollback. While the dashboard is shown, the 
   stream touches it ([touch frames](../backend/tasks/events.md#touch-frames)), never on a timer.
   Those reads reuse full observations until a live observation makes them stale.
 
-## Lists, filters, and cards
+## Attention queue
+
+The first thing below the top bar is the Attention queue: every task waiting for input on a host
+whose status is `ok`, the longest wait first (a wait of unknown age last), whatever the filters,
+grouping or view below show. A host that does not answer keeps its tasks as last observed, so their
+waits may be over and are left out. The heading reads `Attention` with `n waiting` or
+`nothing waiting`, announced politely when it changes.
+
+Each row is one button that opens the task the way its card's open action does (going to the pane
+that shows it, or opening a pane on its tmux session), written with the shared
+[state vocabulary](#agent-state-vocabulary), the task title, host, agent and wait time, and the
+agent's wait reason. A task that cannot be opened from here is shown disabled with the reason.
+`Type in pane` appears for a task the board can attach to, and `Input given` for a Codex permission
+wait ([Codex permission requests](../backend/tasks/collection.md#codex-permission-requests)); its
+failure is shown on the row. Answering happens in the agent's terminal: the queue only takes the
+person there.
+
+While the list has focus, `j` and `k` move between rows (a single-key shortcut active only while its
+component has focus). The list scrolls within `30vh` so many waits never push the board out of view.
+
 
 [Task navigation](../backend/tasks/lifecycle.md#opening-a-task-view-state-and-temporary-attaches) owns view-state lifetime, browser
 storage, filter restoration, grouping, sorting, notification focus/scroll, and selection across list

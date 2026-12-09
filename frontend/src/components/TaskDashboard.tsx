@@ -4,6 +4,7 @@ import type { Task, TaskDashboardPrefs, TaskSort, TaskHost, TaskIssueLink, TaskL
 import type { HostTerminalType, TasksState } from '../hooks/useTasks'
 import { TERMINAL_FONT_FAMILY } from '../utils/fonts'
 import { NewTaskDialog } from './NewTaskDialog'
+import { AttentionQueue } from './AttentionQueue'
 import { LabelSuggestions } from './LabelSuggestions'
 import { DashboardHostsDialog } from './DashboardHostsDialog'
 import { useSSHConnections } from '../hooks/useSSHConnections'
@@ -523,6 +524,15 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
           {actionError}
         </div>
       )}
+      <AttentionQueue
+        tasks={tasks}
+        hosts={hosts}
+        panes={panes}
+        nowMs={nowMs}
+        onOpen={open}
+        onTypeIn={(task, element) => typeIn(task, 'card', element)}
+        onInputGiven={inputGiven}
+      />
       {pendingLaunch && (
         <div role="status" className="td-notice">
           {pendingLaunch.message}
