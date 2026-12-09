@@ -97,13 +97,13 @@ func setupRouterWithHandler(h *Handler) *chi.Mux {
 	// whether the bearer token is enforced is internal/server's contract,
 	// covered by its own tests against the router the binary really serves.
 	// See docs/engineering/quality-gates.md's gate G3, and issue #178.
-	h.Mount(r, nil)
+	h.Mount(r)
 	return r
 }
 
 func defaultTestConfig() *config.Config {
 	return &config.Config{Data: config.Data{
-		Server: config.ServerConfig{Port: 8080, Host: loopbackIPv4},
+		Server: config.ServerConfig{Port: 8080, Host: "127.0.0.1"},
 		Layout: config.LayoutNode{
 			Direction: "horizontal",
 			Children: []config.LayoutChild{
@@ -115,7 +115,7 @@ func defaultTestConfig() *config.Config {
 
 func workspaceTestConfig() *config.Config {
 	return &config.Config{Data: config.Data{
-		Server: config.ServerConfig{Port: 8080, Host: loopbackIPv4},
+		Server: config.ServerConfig{Port: 8080, Host: "127.0.0.1"},
 		Workspaces: config.WorkspacesConfig{
 			Active:           "one",
 			TabPosition:      "top",
@@ -847,7 +847,7 @@ func TestPostSession_DuplicateID_409(t *testing.T) {
 
 func TestRestartSession_Found_200(t *testing.T) {
 	cfg := &config.Config{Data: config.Data{
-		Server: config.ServerConfig{Port: 8080, Host: loopbackIPv4},
+		Server: config.ServerConfig{Port: 8080, Host: "127.0.0.1"},
 		Layout: config.LayoutNode{
 			Direction: "horizontal",
 			Children: []config.LayoutChild{
@@ -876,7 +876,7 @@ func TestRestartSession_Found_200(t *testing.T) {
 
 func TestRestartSession_ClearsPreferredCWD(t *testing.T) {
 	cfg := &config.Config{Data: config.Data{
-		Server: config.ServerConfig{Port: 8080, Host: loopbackIPv4},
+		Server: config.ServerConfig{Port: 8080, Host: "127.0.0.1"},
 		Layout: config.LayoutNode{
 			Direction: "horizontal",
 			Children: []config.LayoutChild{
@@ -908,7 +908,7 @@ func TestRestartSession_ClearsPreferredCWD(t *testing.T) {
 
 func TestRestartSession_ClearsGitInfoCache(t *testing.T) {
 	cfg := &config.Config{Data: config.Data{
-		Server: config.ServerConfig{Port: 8080, Host: loopbackIPv4},
+		Server: config.ServerConfig{Port: 8080, Host: "127.0.0.1"},
 		Layout: config.LayoutNode{
 			Direction: "horizontal",
 			Children: []config.LayoutChild{
@@ -944,7 +944,7 @@ func TestRestartSession_NotFound_404(t *testing.T) {
 
 func TestRestartSession_CreateFails_OldSessionStaysRegistered(t *testing.T) {
 	cfg := &config.Config{Data: config.Data{
-		Server: config.ServerConfig{Port: 8080, Host: loopbackIPv4},
+		Server: config.ServerConfig{Port: 8080, Host: "127.0.0.1"},
 		Layout: config.LayoutNode{
 			Direction: "horizontal",
 			Children: []config.LayoutChild{
@@ -976,7 +976,7 @@ func TestRestartSession_CreateFails_OldSessionStaysRegistered(t *testing.T) {
 
 func TestRestartSession_CreateFails_PreservesPreferredCWD(t *testing.T) {
 	cfg := &config.Config{Data: config.Data{
-		Server: config.ServerConfig{Port: 8080, Host: loopbackIPv4},
+		Server: config.ServerConfig{Port: 8080, Host: "127.0.0.1"},
 		Layout: config.LayoutNode{
 			Direction: "horizontal",
 			Children: []config.LayoutChild{
@@ -1008,7 +1008,7 @@ func TestRestartSession_CreateFails_PreservesPreferredCWD(t *testing.T) {
 
 func TestRestartSession_CreateFails_500Body(t *testing.T) {
 	cfg := &config.Config{Data: config.Data{
-		Server: config.ServerConfig{Port: 8080, Host: loopbackIPv4},
+		Server: config.ServerConfig{Port: 8080, Host: "127.0.0.1"},
 		Layout: config.LayoutNode{
 			Direction: "horizontal",
 			Children: []config.LayoutChild{
@@ -1035,7 +1035,7 @@ func TestRestartSession_CreateFails_500Body(t *testing.T) {
 
 func TestRestartSession_CreateFails_NoPanicWhenNoPriorSession(t *testing.T) {
 	cfg := &config.Config{Data: config.Data{
-		Server: config.ServerConfig{Port: 8080, Host: loopbackIPv4},
+		Server: config.ServerConfig{Port: 8080, Host: "127.0.0.1"},
 		Layout: config.LayoutNode{
 			Direction: "horizontal",
 			Children: []config.LayoutChild{
@@ -1071,7 +1071,7 @@ func TestRestartSession_CreateFails_NoPanicWhenNoPriorSession(t *testing.T) {
 // concurrent call instead.
 func TestRestartSession_ConcurrentRequests_SecondReturns409(t *testing.T) {
 	cfg := &config.Config{Data: config.Data{
-		Server: config.ServerConfig{Port: 8080, Host: loopbackIPv4},
+		Server: config.ServerConfig{Port: 8080, Host: "127.0.0.1"},
 		Layout: config.LayoutNode{
 			Direction: "horizontal",
 			Children: []config.LayoutChild{
@@ -1130,7 +1130,7 @@ func TestRestartSession_ConcurrentRequests_SecondReturns409(t *testing.T) {
 // so it never permanently locks a pane out of future restarts.
 func TestRestartSession_GuardReleasedAfterCompletion(t *testing.T) {
 	cfg := &config.Config{Data: config.Data{
-		Server: config.ServerConfig{Port: 8080, Host: loopbackIPv4},
+		Server: config.ServerConfig{Port: 8080, Host: "127.0.0.1"},
 		Layout: config.LayoutNode{
 			Direction: "horizontal",
 			Children: []config.LayoutChild{

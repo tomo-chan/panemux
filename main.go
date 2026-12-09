@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -56,6 +57,10 @@ func main() {
 		return
 	}
 
+	if len(os.Args) > 1 && os.Args[1] == loginURLSubcommand {
+		os.Exit(runLoginURL(os.Args[2:], defaultConfigLoader, http.DefaultClient, os.Stdout, os.Stderr))
+	}
+
 	opts, err := parseOptions(os.Args[1:])
 	if err != nil {
 		os.Exit(parseExitCode(err))
@@ -70,6 +75,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
 	}
+	// Every API and WebSocket requires the token; without one nothing works.
+	if cfg.Server.AuthToken == "" {
+		log.Fatalf("No auth token: set server.auth_token or make ~/.config/panemux/token writable")
+	}
 
 	// Must be set before any session is created: the factory reads it when
 	// it builds a pane's environment (see internal/session/browseropen.go).
@@ -82,11 +91,15 @@ func main() {
 
 	//coverage:exempt CLI process boundary; buildServerServices tests the wiring without the OS signal loop
 	srv, boardRelay, boardBootstrap := buildServerServices(cfg, manager)
-	addr := "http://" + srv.Addr()
-	log.Printf("Listening on %s", addr)
+	log.Printf("Listening on http://%s", srv.Addr())
+	log.Printf("Sign a browser in with: panemux %s", loginURLSubcommand)
 
 	if opts.openBrowser {
-		go openChrome(addr)
+		code, err := srv.IssueLoginCode()
+		if err != nil {
+			log.Fatalf("Failed to issue a login code: %v", err)
+		}
+		go openChrome(browserBase(cfg.Server.Host, cfg.Server.Port) + loginFragment(code))
 	}
 
 	runServer(srv, manager, boardRelay, boardBootstrap)

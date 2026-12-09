@@ -42,7 +42,7 @@ func (h *TaskEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if requestsecurity.Refuse(w, r) {
 		return
 	}
-	conn, err := taskEventsUpgrader.Upgrade(w, r, nil)
+	conn, err := taskEventsUpgrader.Upgrade(w, r, tokenProtocolHeader(r))
 	if err != nil {
 		// Upgrade has already answered: 403 for a refused Origin.
 		return

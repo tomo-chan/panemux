@@ -23,7 +23,7 @@ func TestServer_MermaidUsesOnlyTheBundledRuntime(t *testing.T) {
 	homedir.SetForTest(t, home)
 	cachedir.SetForTest(t, filepath.Join(home, ".cache"))
 	manager := session.NewManager()
-	srv := New(testConfig(), manager, nil, nil, nil, fstest.MapFS{
+	srv := New(testConfigWithToken(integrationToken), manager, nil, nil, nil, fstest.MapFS{
 		"frontend/dist/preview-assets/mermaid.js": {Data: []byte("/* product script */")},
 	})
 	t.Cleanup(func() { _ = srv.Shutdown(t.Context()) })
@@ -34,6 +34,7 @@ func TestServer_MermaidUsesOnlyTheBundledRuntime(t *testing.T) {
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/sessions/mermaid-pane/preview",
 		strings.NewReader(`{"path":"diagram.md"}`))
+	req.Header.Set("Authorization", "Bearer "+integrationToken)
 	srv.httpSrv.Handler.ServeHTTP(rr, req)
 	require.Equal(t, 200, rr.Code)
 	var result struct{ URL string }

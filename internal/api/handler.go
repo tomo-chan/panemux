@@ -49,6 +49,7 @@ type Handler struct {
 	boardBroadcastFn       func(ctx context.Context, to []string, body string) ([]string, error)
 	commandHistoryFn       func() ([]commandcenter.HistoryEntry, error)
 	commandCenterAvailable bool
+	login                  *loginCodes
 	boardCache             *board.BoardCache
 	boardTasks             map[string]boardTaskObservation
 	boardTasksMu           sync.RWMutex
@@ -222,6 +223,7 @@ func NewHandler(
 	})
 	h.tasks = newTaskService(h)
 	h.taskRecords = tasks.NewRecordStore("")
+	h.login = newLoginCodes(func() time.Time { return h.nowFn() })
 	h.pendingTaskLabels = tasks.NewPendingLabels(func() time.Time { return h.nowFn() }, log.Printf)
 	h.createSession = session.CreateFromConfig
 	h.createTmuxAttach = session.CreateTmuxAttach

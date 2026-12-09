@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useSyncExternalStore } from 'react'
 import { GitInfo, GitInfoSchema } from '../schemas'
+import { apiFetch } from '../utils/auth'
 
 // Match the overview interval when deciding whether interaction needs a refresh.
 const GIT_INFO_STALE_MS = 10000
@@ -63,7 +64,7 @@ export function useGitInfo(sessionId: string, enabled = true): UseGitInfoResult 
     cacheEntry.lastCheckedAt = Date.now()
     const request = (async () => {
       try {
-        const res = await fetch(`/api/sessions/${sessionId}/git-info`)
+        const res = await apiFetch(`/api/sessions/${sessionId}/git-info`)
         if (!res.ok) return
         const data = GitInfoSchema.parse(await res.json())
         cacheEntry.gitInfo = data

@@ -4,27 +4,24 @@ import (
 	"crypto/subtle"
 	"net/http"
 	"strings"
+
+	"panemux/internal/api"
 )
 
 const bearerPrefix = "Bearer "
 
-// bearerAuthMiddleware rejects any request whose Authorization header does
-// not carry exactly "Bearer <token>" for the given token, using a
-// constant-time comparison so response timing cannot be used to guess the
-// token byte-by-byte. It runs before next.ServeHTTP is ever called, so
-// wrapping a WebSocket upgrade handler with it rejects the handshake before
-// any upgrade attempt — no separate WS-specific logic is needed.
+// authMiddleware requires the instance token on every /api and /ws path,
+// registered or not, except api.AuthExchangePath. Static files, the SPA and
+// /preview/* stay outside: previews authenticate by the token in their URL.
 //
-// It is wired into registerRoutes onto the /api/board/* sub-route only
-// (see internal/server/server.go) — not onto any pre-existing /api/* route
-// or /ws/{sessionID}, since those would require every existing, currently-
-// unauthenticated frontend request to start sending a token it doesn't
-// have. Widening it to those routes is a separate, larger change — see
-// docs/api/agent-board.md's Authorization and endpoint summary section.
-func bearerAuthMiddleware(token string) func(http.Handler) http.Handler {
+// REST clients send "Authorization: Bearer <token>". Browsers cannot set
+// headers on a WebSocket upgrade, so an upgrade may instead offer the token
+// as its only Sec-WebSocket-Protocol value; the WebSocket handlers echo it.
+// See docs/security/auth.md.
+func authMiddleware(token string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !validBearerToken(r.Header.Get("Authorization"), token) {
+			if requiresToken(r) && !requestHasToken(r, token) {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
@@ -33,13 +30,28 @@ func bearerAuthMiddleware(token string) func(http.Handler) http.Handler {
 	}
 }
 
-// validBearerToken reports whether header is exactly "Bearer <token>" for a
-// non-empty token, so a config with no token configured always rejects
-// (fail closed) rather than accepting any request.
-func validBearerToken(header, token string) bool {
-	if token == "" || !strings.HasPrefix(header, bearerPrefix) {
+func requiresToken(r *http.Request) bool {
+	p := r.URL.Path
+	if p == api.AuthExchangePath {
 		return false
 	}
-	provided := strings.TrimPrefix(header, bearerPrefix)
-	return subtle.ConstantTimeCompare([]byte(provided), []byte(token)) == 1
+	return p == "/api" || strings.HasPrefix(p, "/api/") || p == "/ws" || strings.HasPrefix(p, "/ws/")
+}
+
+func requestHasToken(r *http.Request, token string) bool {
+	if validBearerToken(r.Header.Get("Authorization"), token) {
+		return true
+	}
+	return r.Method == http.MethodGet && validToken(r.Header.Get("Sec-WebSocket-Protocol"), token)
+}
+
+// validBearerToken reports whether header is exactly "Bearer <token>".
+func validBearerToken(header, token string) bool {
+	return strings.HasPrefix(header, bearerPrefix) && validToken(strings.TrimPrefix(header, bearerPrefix), token)
+}
+
+// validToken compares in constant time; an empty token never validates, so
+// an instance with no token rejects everything (fail closed).
+func validToken(provided, token string) bool {
+	return token != "" && subtle.ConstantTimeCompare([]byte(provided), []byte(token)) == 1
 }

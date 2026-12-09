@@ -64,7 +64,7 @@ names prove neither registration, liveness, nor delivery.
 
 ## Authorization, history capture, and scope
 
-- **Authorization**: shares the bearer-token boundary of `/api/board/*` with no separate per-pane
+- **Authorization**: shares the instance-token boundary of every API route with no separate per-pane
   role tier (authenticated callers already have full terminal access). Messages sent by the Command
   Center remain ordinary agent instructions subject to the receiving agent's own confirmation
   policy.

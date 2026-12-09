@@ -1,6 +1,7 @@
 server:
     host: 127.0.0.1
     port: 4174
+    auth_token: panemux-e2e-token
 agent_board:
     enabled: true
     mode: monitor

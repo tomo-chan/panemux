@@ -51,6 +51,11 @@ func (c *Data) validate(sshConfigPath string) error {
 		))
 	}
 
+	if !isHTTPToken(c.Server.AuthToken) {
+		errs = append(errs, "server.auth_token may contain only letters, digits and !#$%&'*+-.^_`|~ "+
+			"(the browser sends it as a WebSocket subprotocol)")
+	}
+
 	errs = append(errs, validateAgentBoard(c.AgentBoard)...)
 	errs = append(errs, validateDisplay(c.Display)...)
 	errs = append(errs, validateTaskDashboard(c.TaskDashboard)...)
@@ -296,6 +301,18 @@ func validateAgentBoard(ab AgentBoardConfig) []string {
 // as not requiring an auth token. An empty host is treated as loopback
 // since Default()/normalizeWorkspaces() fill in the loopback default before
 // Validate ever runs against a config that omitted server.host entirely.
+// isHTTPToken reports whether s is empty or an RFC 7230 token.
+func isHTTPToken(s string) bool {
+	for _, r := range s {
+		ok := r < 0x80 && (r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' ||
+			strings.ContainsRune("!#$%&'*+-.^_`|~", r))
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func isLoopbackHost(host string) bool {
 	if host == "" || host == "localhost" {
 		return true

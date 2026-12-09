@@ -1,6 +1,7 @@
 server:
     host: 127.0.0.1
     port: 4173
+    auth_token: panemux-e2e-token
 workspaces:
     active: default
     tab_position: top

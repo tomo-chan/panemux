@@ -39,11 +39,10 @@ See [State-machine model checking](../engineering/testing.md#state-machine-model
 
 ## Browser token bootstrap and independent dashboard capability (2026-08-14–2026-08-22, PRs #170, #171)
 
-`GET /api/session-token` sits deliberately outside the authenticated `/api/board/*` subtree so the
-bundled frontend can learn the random bearer token under the loopback/trusted deployment model
-([loopback token bootstrap](../security/auth.md#loopback-token-bootstrap)). It returns both
-`agent_board_enabled` and `command_center_enabled` so the read-only dashboard and command center
-can be enabled independently.
+The board and command center are reported as two independent flags so the read-only dashboard and
+the command center can be enabled separately; `GET /api/session` keeps that shape. The original
+unauthenticated loopback bootstrap route that also returned the token was replaced by one-time
+login URLs ([all routes authenticated](ideal-architecture.md#every-route-authenticated-one-time-login-urls-2026-12-09)).
 
 ## Command center API boundary, argument separation, and context isolation (2026-08, PRs #162, #170, #171)
 

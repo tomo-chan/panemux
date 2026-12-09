@@ -25,7 +25,8 @@ import {
   WorkspacesResponseSchema,
   DirectoryEntrySchema,
   DirectoryBrowserResponseSchema,
-  BoardSessionTokenResponseSchema,
+  SessionResponseSchema,
+  AuthExchangeResponseSchema,
   BoardCommandFrameSchema,
   BoardCommandHistoryEntrySchema,
   BoardCommandHistoryResponseSchema,
@@ -1022,47 +1023,25 @@ describe('WSControlMessageSchema error message length limit', () => {
   })
 })
 
-describe('BoardSessionTokenResponseSchema', () => {
+describe('SessionResponseSchema', () => {
   it('accepts a full response', () => {
-    const result = BoardSessionTokenResponseSchema.safeParse({
-      token: 'sekret',
-      command_center_enabled: true,
-      agent_board_enabled: true,
-    })
-    expect(result.success).toBe(true)
+    expect(SessionResponseSchema.safeParse({ command_center_enabled: true, agent_board_enabled: true }).success).toBe(true)
   })
 
-  it('rejects a response missing agent_board_enabled', () => {
-    const result = BoardSessionTokenResponseSchema.safeParse({
-      token: 'sekret',
-      command_center_enabled: true,
-    })
-    expect(result.success).toBe(false)
+  it.each([
+    [{ command_center_enabled: true }],
+    [{ agent_board_enabled: true }],
+    [{ command_center_enabled: true, agent_board_enabled: 'true' }],
+  ])('rejects %j', (value) => {
+    expect(SessionResponseSchema.safeParse(value).success).toBe(false)
   })
+})
 
-  it('rejects a response missing command_center_enabled', () => {
-    const result = BoardSessionTokenResponseSchema.safeParse({
-      token: 'sekret',
-      agent_board_enabled: true,
-    })
-    expect(result.success).toBe(false)
-  })
-
-  it('rejects a response missing token', () => {
-    const result = BoardSessionTokenResponseSchema.safeParse({
-      command_center_enabled: true,
-      agent_board_enabled: true,
-    })
-    expect(result.success).toBe(false)
-  })
-
-  it('rejects non-boolean agent_board_enabled', () => {
-    const result = BoardSessionTokenResponseSchema.safeParse({
-      token: 'sekret',
-      command_center_enabled: true,
-      agent_board_enabled: 'true',
-    })
-    expect(result.success).toBe(false)
+describe('AuthExchangeResponseSchema', () => {
+  it('accepts a token and rejects an empty or missing one', () => {
+    expect(AuthExchangeResponseSchema.safeParse({ token: 'abc' }).success).toBe(true)
+    expect(AuthExchangeResponseSchema.safeParse({ token: '' }).success).toBe(false)
+    expect(AuthExchangeResponseSchema.safeParse({}).success).toBe(false)
   })
 })
 

@@ -112,6 +112,7 @@ func TestServer_PreviewOpenRefusesCrossSite(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/api/sessions/pane-preview/preview",
 			strings.NewReader(`{"path":"index.html"}`))
 		req.Header.Set("Origin", origin)
+		req.Header.Set("Authorization", "Bearer "+integrationToken)
 		rr := httptest.NewRecorder()
 		e.srv.httpSrv.Handler.ServeHTTP(rr, req)
 		return rr.Code

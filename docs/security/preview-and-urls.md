@@ -138,7 +138,7 @@ panemux host are framed, after operator approval for terminal-emitted requests.
   against concurrent removal).
 - **No command execution**: Uses `(*ssh.Client).DialContext` directly with no shell. Any local
   process on the panemux host can reach the forwarded port while open. `POST /api/sessions/{id}/open-url`
-  follows the core unauthenticated route posture ([Authentication](auth.md#route-ownership-and-bearer-authentication)).
+  requires the token like every API route ([Authentication](auth.md#every-api-and-websocket-requires-the-token)).
 
 ### Browser-open interception
 

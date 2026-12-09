@@ -98,15 +98,28 @@ func newWSEnvIn(t *testing.T, home string, runner *commandcenter.Runner) *wsEnv 
 	return &wsEnv{srv: srv, http: ts, mgr: mgr, home: home}
 }
 
+// get issues a plain GET with the token, as an authenticated client would.
+func (e *wsEnv) get(t *testing.T, path string) (*http.Response, error) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, e.http.URL+path, http.NoBody)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+integrationToken)
+	return http.DefaultClient.Do(req) //nolint:gosec // G704: httptest server URL
+}
+
 func (e *wsEnv) wsURL(path string) string {
 	return "ws" + strings.TrimPrefix(e.http.URL, "http") + path
 }
 
 // dial completes a real handshake against the real router. It returns the
 // handshake response alongside the connection so a rejected upgrade can be
-// asserted on its status code; conn is nil in that case.
+// asserted on its status code; conn is nil in that case. With no
+// subprotocols it offers the token, as the browser does.
 func (e *wsEnv) dial(t *testing.T, path string, subprotocols ...string) (*websocket.Conn, *http.Response) {
 	t.Helper()
+	if len(subprotocols) == 0 {
+		subprotocols = []string{integrationToken}
+	}
 
 	dialer := websocket.Dialer{
 		HandshakeTimeout: wsReadTimeout,
@@ -264,7 +277,7 @@ func (e *wsEnv) waitForBufferedOutput(t *testing.T, id string) {
 func TestWSIntegration_TerminalRoute_UnknownPane_404(t *testing.T) {
 	e := newWSEnv(t, nil)
 
-	resp, err := http.Get(e.http.URL + "/ws/missing") //nolint:noctx // httptest server, test-local
+	resp, err := e.get(t, "/ws/missing")
 	require.NoError(t, err)
 	defer resp.Body.Close() //nolint:errcheck
 
@@ -419,7 +432,7 @@ func TestWSIntegration_BoardCommandPane_DoesNotCollide(t *testing.T) {
 func TestWSIntegration_BoardCommandRoute_AbsentWhenCommandCenterDisabled(t *testing.T) {
 	e := newWSEnv(t, nil)
 
-	resp, err := http.Get(e.http.URL + "/ws/board/command") //nolint:noctx // httptest server, test-local
+	resp, err := e.get(t, "/ws/board/command")
 	require.NoError(t, err)
 	defer resp.Body.Close() //nolint:errcheck
 
@@ -437,9 +450,8 @@ func TestWSIntegration_BoardCommandRoute_RejectsWrongOrMissingToken(t *testing.T
 	e := newWSEnv(t, newFixtureRunner(t, fixtureClaudeScript(t, "")))
 
 	for name, subprotocols := range map[string][]string{
-		"no subprotocol at all": nil,
-		"wrong token":           {"not-the-token"},
-		"empty token":           {""},
+		"wrong token": {"not-the-token"},
+		"empty token": {""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			conn, resp := e.dial(t, "/ws/board/command", subprotocols...)

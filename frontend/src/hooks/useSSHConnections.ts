@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { SSHConfigHostsResponseSchema, SSHConnectionEntriesResponseSchema } from '../schemas'
 import type { SSHConnectionEntry, SSHConnectionRequest } from '../schemas'
+import { apiFetch } from '../utils/auth'
 
 // The task dashboard's hosts: config.yaml's ssh_connections (issue #272),
 // managed through /api/config/ssh-connections. This is not ~/.ssh/config,
@@ -50,7 +51,7 @@ export function useSSHConnections(): SSHConnectionsState {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const [entries, hosts] = await Promise.all([fetch(BASE), fetch('/api/ssh-config/hosts')])
+      const [entries, hosts] = await Promise.all([apiFetch(BASE), apiFetch('/api/ssh-config/hosts')])
       if (!entries.ok) {
         setError(await failureReason(entries))
       } else {
@@ -74,7 +75,7 @@ export function useSSHConnections(): SSHConnectionsState {
   const send = useCallback(
     async (method: string, path: string, body?: SSHConnectionRequest): Promise<string | null> => {
       try {
-        const res = await fetch(path, {
+        const res = await apiFetch(path, {
           method,
           ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
         })

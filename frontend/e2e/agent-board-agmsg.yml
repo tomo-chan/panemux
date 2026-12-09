@@ -1,7 +1,7 @@
 server:
     host: 127.0.0.1
     port: 4175
-    auth_token: e2e-agent-board-token
+    auth_token: panemux-e2e-token
 command_center:
     enabled: true
 agent_board:

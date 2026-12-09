@@ -18,7 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agent"
-	"panemux/internal/api"
 	"panemux/internal/board"
 	"panemux/internal/cachedir"
 	"panemux/internal/commandcenter"
@@ -158,25 +157,19 @@ func isolateEmptyTaskProcesses(t *testing.T) {
 }
 
 // do issues a request against the real router, including its middleware
-// stack. Board routes need the bearer token; nothing else does, and that
-// asymmetry is itself asserted by route_table_test.go.
+// stack, with the token every /api route requires.
 func (e *apiEnv) do(t *testing.T, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
-	// httptest.NewRequest defaults Host to example.com and RemoteAddr to a
-	// documentation-range address. GET /api/session-token requires both to be
-	// loopback — see api.GetBoardSessionToken's DNS-rebinding guard — and
-	// all routes on a loopback listener require a loopback Host, so the pair a real
-	// dashboard request carries is the right default here.
+	// httptest.NewRequest defaults Host to example.com; all routes on a
+	// loopback listener require a loopback Host.
 	req.Host = "127.0.0.1:8080"
 	req.RemoteAddr = "127.0.0.1:54321"
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if strings.HasPrefix(path, api.BoardRoutePrefix+"/") {
-		req.Header.Set("Authorization", "Bearer "+integrationToken)
-	}
+	req.Header.Set("Authorization", "Bearer "+integrationToken)
 
 	rr := httptest.NewRecorder()
 	e.srv.httpSrv.Handler.ServeHTTP(rr, req)
@@ -734,31 +727,41 @@ var apiCases = map[string]apiCase{
 		assert.Equal(t, http.StatusNotFound, rr.Code)
 	}},
 
-	"GET /api/session-token": {run: func(t *testing.T, e *apiEnv) {
-		// do() gives every request a loopback RemoteAddr and Host — NOT
-		// httptest's own defaults, which are 192.0.2.1:1234 and example.com,
-		// neither of them loopback. This route is the reason do() overrides
-		// them: api.GetBoardSessionToken's DNS-rebinding guard answers 403
-		// otherwise, and that guard is the only thing between this token and
-		// any LAN client (docs/security/auth.md).
-		rr := e.do(t, http.MethodGet, "/api/session-token", "")
+	"GET /api/session": {run: func(t *testing.T, e *apiEnv) {
+		rr := e.do(t, http.MethodGet, "/api/session", "")
 		assert.Equal(t, http.StatusOK, rr.Code)
-		assert.Contains(t, rr.Body.String(), integrationToken)
-		// This route also reports whether /ws/board/command is actually
-		// registered, which only New() knows — it calls
-		// SetCommandCenterAvailable(commandRunner != nil). Driving both
-		// states is what makes that a wiring assertion rather than a
-		// restatement of the zero value: an api-package handler test sets the
-		// flag itself, so it cannot see New() dropping the call.
+		assert.NotContains(t, rr.Body.String(), integrationToken)
+		// Whether /ws/board/command is registered is known only to New(),
+		// which calls SetCommandCenterAvailable(commandRunner != nil); both
+		// states make this a wiring assertion.
 		assert.Contains(t, rr.Body.String(), `"command_center_enabled":false`)
 
 		enabled := &apiEnv{srv: New(
 			testConfigWithToken(integrationToken), session.NewManager(), e.cache, nil,
 			commandcenter.NewRunner(commandcenter.RunnerConfig{}), emptyFS,
 		)}
-		rr = enabled.do(t, http.MethodGet, "/api/session-token", "")
+		rr = enabled.do(t, http.MethodGet, "/api/session", "")
 		assert.Equal(t, http.StatusOK, rr.Code)
 		assert.Contains(t, rr.Body.String(), `"command_center_enabled":true`)
+	}},
+
+	"POST /api/auth/codes": {run: func(t *testing.T, e *apiEnv) {
+		rr := e.do(t, http.MethodPost, "/api/auth/codes", "")
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.Contains(t, rr.Body.String(), `"code":"`)
+	}},
+
+	"POST /api/auth/exchange": {run: func(t *testing.T, e *apiEnv) {
+		code, err := e.srv.IssueLoginCode()
+		require.NoError(t, err)
+		// The one route a browser reaches before it has the token.
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/exchange", strings.NewReader(`{"code":"`+code+`"}`))
+		req.Host = "127.0.0.1:8080"
+		rr := httptest.NewRecorder()
+		e.srv.httpSrv.Handler.ServeHTTP(rr, req)
+		e.statuses = append(e.statuses, rr.Code)
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.Contains(t, rr.Body.String(), integrationToken)
 	}},
 
 	"GET /api/board/status": {run: func(t *testing.T, e *apiEnv) {

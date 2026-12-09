@@ -1,0 +1,53 @@
+---
+type: Decision
+title: "Agent-centered architecture migration decisions"
+description: "The staged plan that moves panemux toward one Agent model, one state vocabulary, one event stream and host-side change detection, and the decisions taken along the way."
+---
+
+# Agent-centered architecture migration decisions
+
+## Goal and plan (2026-12-09)
+
+Operators run many coding agents across several hosts. The target architecture makes the agent
+session (today's task: host, agent and session ID) the one subject of the UI, gives its state one
+vocabulary and one delivery path, detects changes on the host instead of polling it, and keeps
+vendor-specific parsing in one place. It builds on the decisions in
+[SSH throughput and the host-side agent](ssh-performance.md), not on a rewrite.
+
+Each stage is one pull request that can ship on its own and removes something when it lands:
+
+| Stage | Change | Removes |
+|---|---|---|
+| 1 | Every API and WebSocket requires the token; browsers sign in through one-time login URLs | Unauthenticated routes and the loopback token bootstrap |
+| 2 | The six task states are the only state words and colors in the task board, panes and Agent Board | Free-text board states as a second color scale |
+| 3 | The server owns the Agent: a per-agent version, server-side binding of tasks to panes and board names, and state-dependent actions that refuse a stale version with `409` | Task-to-pane matching in the browser |
+| 4 | One authenticated event stream carries agent state, stopped agents, summaries, availability, Git context and board messages, with timing diagnostics | The browser's periodic task, board and session polls |
+| 5 | Fleet view with an Attention queue replaces the separate task dashboard | The standalone task dashboard |
+| 6 | `panemux-agent` and the local host detect changes from file notifications and in-process process tables, with heartbeats and a shadow comparison against exec | The 5-second collector script on hosts whose shadow comparison agrees |
+| 7 | Vendor parsing moves behind one driver boundary, dependency direction is checked by lint, and oversized files are split | Vendor names outside the drivers |
+
+Related issues: requiring the token everywhere (scope B) is stage 1, because it closes an open hole
+and later stages add routes. The collector's CPU cost (#595) is resolved by stage 6 for the local
+host and for hosts running `panemux-agent`; hosts observed only through exec keep the script.
+The intermittent keepalive test (#599) is unrelated and stays outside this plan.
+
+## Every route authenticated, one-time login URLs (2026-12-09)
+
+The loopback Host restriction stops DNS rebinding only on loopback binds and stops nothing from
+another local user or process; the terminal routes were unauthenticated. Now every `/api` and `/ws`
+path requires the token, enforced once on the root router so a route added later cannot be missed
+([authentication](../security/auth.md#every-api-and-websocket-requires-the-token)).
+
+- **A login URL, not a bootstrap route.** The former `GET /api/session-token` handed the token to
+  any loopback caller, including another OS user on the same machine. A browser now receives the
+  token through a 60-second, single-use code in the URL fragment, minted in-process by `--open` or
+  by `panemux login-url`, which must already hold the token to ask for a code. The fragment never
+  reaches a server or proxy log.
+- **`localStorage`, not a cookie.** Cookies ignore ports, so a cookie would reach every development
+  server an agent starts on the same host. Origin storage keeps the token to panemux's own origin.
+  The cost is one sign-in per address name (`127.0.0.1` and `localhost` are separate origins).
+- **Rejected: redirecting other loopback names to one canonical name**, and a configurable list of
+  extra allowed Host names. With the token required everywhere neither adds protection; the login
+  URL already names the address to use.
+- **Token characters are validated** because the browser carries the token as a WebSocket
+  subprotocol; a token outside RFC 7230 `tchar` would sign in and then fail every terminal.

@@ -14,16 +14,19 @@ connection resolution, and live pane Git/PR metadata. Wire contracts live in
 
 ## Startup sequence
 
-1. Parse `--config`, `--open`, and `--port`.
+1. Parse `--config`, `--open`, and `--port`. The `login-url` subcommand takes the same options,
+   prints a one-time login URL from the running server, and exits
+   ([signing a browser in](../../security/auth.md#signing-a-browser-in)).
 2. Load config: `--config` if given, otherwise `~/.config/panemux/config.yaml`; if absent, use the
    built-in default config with `~/.config/panemux/config.yaml` as the save path.
-3. Override configured port when `--port` is set.
+3. Override configured port when `--port` is set, then read or create the auth token; startup stops
+   without one.
 4. Create the in-memory session manager.
 5. Traverse every configured workspace layout and start each pane session, including panes in
    inactive workspaces.
 6. Start enabled Agent Board relay/bootstrap and Command Center services.
 7. Schedule enabled global agmsg automatic-update checks across hosts, then start the HTTP server
-   and serve the embedded frontend.
+   and serve the embedded frontend. With `--open`, open the browser at a one-time login URL.
 8. On `SIGINT` or `SIGTERM`, shut down background services, HTTP server, and all sessions.
 
 If a configured session fails to start, panemux logs a warning and continues booting remaining
