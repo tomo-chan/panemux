@@ -45,7 +45,7 @@ it('merges pane details once, separates equal host names and keeps reports suppl
   render(<BoardDashboardPanel isOpen token="tok" boardPanes={[{ id: 'worker', title: 'Main worker' }]} onClose={() => {}} />)
   const local = (await screen.findByText('worker@local')).closest('article')!
   expect(within(local).getByText('Task observed')).toBeDefined()
-  expect(within(local).getByText('busy')).toBeDefined()
+  expect(within(local).getByText('● Working')).toBeDefined()
   expect(within(local).getByText('Waiting for: approval')).toBeDefined()
   expect(within(local).getByText(/^Self-report/)).toBeDefined()
   expect(screen.getAllByText('Main worker')).toHaveLength(1)
@@ -89,10 +89,10 @@ it('omits the summary toggle when no text is clipped and responds to later size 
 })
 
 it.each([
-  ['busy', 'rgb(123, 216, 143)'], ['wait', 'rgb(244, 191, 79)'],
+  ['busy', 'rgb(78, 201, 176)'], ['wait', 'rgb(226, 184, 107)'],
   ['idle', 'rgb(122, 162, 247)'], ['run', 'rgb(143, 166, 196)'],
   ['unknown', 'rgb(197, 134, 192)'], ['stop', 'rgb(128, 133, 141)'],
-])('uses the task observation palette for real task state %s', async (state, color) => {
+])('uses the shared agent state color for real task state %s', async (state, color) => {
   serve({ 'worker@local': identity({ source: 'task', state }) })
   render(<BoardDashboardPanel isOpen token="tok" boardPanes={[]} onClose={() => {}} />)
   const card = (await screen.findByText('worker@local')).closest('article')!

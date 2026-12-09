@@ -39,15 +39,6 @@ export const TASK_COLUMNS: TaskColumn[] = [
   { id: 'done', title: 'Done', states: [], hint: 'Marked done' },
 ]
 
-export const TASK_STATE_LABELS: Record<TaskState, string> = {
-  wait: 'Waiting for input',
-  busy: 'Working',
-  idle: 'Idle',
-  run: 'Running',
-  unknown: 'Unknown',
-  stop: 'Stopped',
-}
-
 export function columnForState(state: TaskState): TaskColumnId {
   return TASK_COLUMNS.find((column) => column.states.includes(state))?.id ?? 'other'
 }

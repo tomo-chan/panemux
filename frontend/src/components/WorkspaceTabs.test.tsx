@@ -84,7 +84,7 @@ describe('WorkspaceTabs', () => {
     expect(screen.getByText('Main')).toBeInTheDocument()
     expect(screen.getByText('PR #12')).toBeInTheDocument()
     expect(screen.getByText('prod')).toBeInTheDocument()
-    expect(screen.getByText('Input')).toBeInTheDocument()
+    expect(screen.getByText('◆ Waiting')).toBeInTheDocument()
     expect(screen.getByTestId('workspace-pane-group-dev')).toHaveStyle({
       marginLeft: '10px',
       paddingLeft: '12px',
