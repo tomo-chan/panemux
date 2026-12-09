@@ -102,7 +102,7 @@ every other frame and is kept nowhere, since a later subscriber reads the topic 
 |---|---|
 | `tasks` | A successful mutating request under `/api` other than the session, workspace, layout, board and auth routes (records, launch, resume, Input given, host tools, connection settings), and each finished task summary |
 | `board` | A successful `/api/board/*` mutation, and the Agent Board cache recording a status, a message, or a participation change |
-| `sessions` | A successful session, workspace or layout mutation, and any pane session appearing, leaving or changing state (the server compares the sessions in memory once a second; it runs nothing on a host) |
+| `sessions` | A successful session, workspace or layout mutation, any pane session appearing, leaving or changing state (the server compares the sessions in memory once a second; it runs nothing on a host), and a pane's Git context changing in the server's cache, including a refresh that finished after the read that started it |
 
 The mutation rule is one middleware on the API route table, so a route added later is covered.
 
@@ -120,13 +120,14 @@ notifications, and dashboard live states.
   across server restarts. Stays open while the tab is hidden.
 - After applying a frame it tells the screens which topics it touched: a `touch` frame its own
   topic, a `host` frame `tasks`, and a `task` frame `board` (observed identities) and `sessions` (an
-  agent may have switched a pane's branch). Only an `added` or `removed` task also touches `tasks`:
-  the dashboard already overlays a changed task's state from the stream, and reading the task list
-  asks every host for a full collection. A snapshot touches all three, so a
+  agent may have switched a pane's branch). A task that is `added`, `removed`, or `changed` to
+  another state also touches `tasks`: the list read is what starts automatic summaries and answers
+  which actions the new state allows. A change within one state (its wait reason, its directory) is
+  only overlaid, since reading the task list asks every host for a full collection. A snapshot touches all three, so a
   reconnect brings every screen up to date. The task list, the Agent Board and the sessions
   overview read their REST resource again on their topic while shown, and once when they are shown;
-  none of them reads on a timer. A read already in flight absorbs the touches that arrive during it
-  into one more read.
+  none of them reads on a timer. A touch that arrives while a read is in flight is kept for one
+  more read after it, since that read may have missed the change.
 
 ### Pane and workspace attention
 

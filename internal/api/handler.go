@@ -207,6 +207,9 @@ func NewHandler(
 	}
 	now := func() time.Time { return h.nowFn() }
 	h.gitInfoCache = newSWRCache[string, gitInfoResponse](gitInfoCacheTTL, now)
+	// A pane's Git context computed in the background reaches the sessions
+	// overview through a touch, since no reader waits for it.
+	h.gitInfoCache.onChange = func(string) { h.touched(taskevents.TopicSessions) }
 	h.taskGitCache = newSWRCache[string, taskGitCacheEntry](gitInfoCacheTTL, now)
 	h.taskGitSemaphore()
 	options := taskServiceOptions(h)

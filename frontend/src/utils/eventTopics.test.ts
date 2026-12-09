@@ -26,7 +26,8 @@ describe('event topics', () => {
     ['snapshot', { type: 'snapshot', ...at, hosts: [], tasks: [] }, ['tasks', 'board', 'sessions']],
     ['task added', { type: 'task', ...at, op: 'added', task }, ['tasks', 'board', 'sessions']],
     ['task removed', { type: 'task', ...at, op: 'removed', task }, ['tasks', 'board', 'sessions']],
-    ['task changed', { type: 'task', ...at, op: 'changed', task }, ['board', 'sessions']],
+    ['task state changed', { type: 'task', ...at, op: 'changed', prev_state: 'wait', task }, ['tasks', 'board', 'sessions']],
+    ['task changed in its state', { type: 'task', ...at, op: 'changed', prev_state: 'busy', task }, ['board', 'sessions']],
     ['host', { type: 'host', ...at, op: 'changed', host: { name: '', status: 'ok' } }, ['tasks']],
     ['touch', { type: 'touch', ...at, topic: 'sessions' }, ['sessions']],
   ])('a %s frame touches what it can change', (_name, frame, topics) => {

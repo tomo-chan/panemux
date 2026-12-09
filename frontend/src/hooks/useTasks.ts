@@ -368,8 +368,9 @@ export function useTasks(enabled: boolean): TasksState {
   useEffect(() => {
     if (!enabled || !isVisible) return
     void refresh()
-    return onTopic('tasks', () => { void refresh() })
-  }, [enabled, isVisible, refresh])
+    // A touch during a read is kept for one more read after it.
+    return onTopic('tasks', () => { void refreshAfterAction() })
+  }, [enabled, isVisible, refresh, refreshAfterAction])
 
   return {
     data,

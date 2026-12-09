@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"reflect"
 	"sync"
 	"time"
 )
@@ -19,7 +20,11 @@ import (
 //
 // See docs/decisions/ssh-performance.md (issue #538).
 type swrCache[K comparable, V any] struct {
-	nowFn    func() time.Time
+	nowFn func() time.Time
+	// onChange, when set, runs after a load stores a value different from
+	// the one it replaces, outside the lock: a refresh that finishes after
+	// the read that started it is otherwise never seen.
+	onChange func(key K)
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
 	entries  map[K]swrEntry[V]
@@ -162,14 +167,21 @@ func (c *swrCache[K, V]) startLoadLocked(
 func (c *swrCache[K, V]) finishCall(key K, call *swrCall[V], val V, ok, canceled bool) {
 	c.mu.Lock()
 	call.val, call.ok, call.canceled = val, ok, canceled
+	changed := false
 	if ok && !call.invalidated && !c.closed {
+		prev, had := c.entries[key]
+		changed = !had || !reflect.DeepEqual(prev.val, val)
 		c.entries[key] = swrEntry[V]{val: val, expiresAt: c.nowFn().Add(c.ttl)}
 	}
 	if c.inFlight[key] == call {
 		delete(c.inFlight, key)
 	}
+	onChange := c.onChange
 	c.mu.Unlock()
 	close(call.done)
+	if changed && onChange != nil {
+		onChange(key)
+	}
 }
 
 func (c *swrCache[K, V]) Set(key K, val V) {

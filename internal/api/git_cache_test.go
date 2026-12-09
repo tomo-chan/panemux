@@ -9,6 +9,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"panemux/internal/session"
+	"panemux/internal/taskevents"
 )
 
 func waitSignal(t *testing.T, ch <-chan struct{}, msg string) {
@@ -301,4 +304,40 @@ func TestSWRCacheClosedCanceledAndSetInvalidatesInFlight(t *testing.T) {
 		return "", false
 	})
 	assert.False(t, ok)
+}
+
+// A load that stores a different value tells its readers, so an answer a
+// background refresh computed after the read that started it is not lost;
+// a load that finds the same value, or fails, says nothing.
+func TestSWRCacheReportsAStoredChange(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	cache := newSWRCache[string, []string](30*time.Second, func() time.Time { return now })
+	t.Cleanup(cache.Close)
+	var changed []string
+	cache.onChange = func(key string) { changed = append(changed, key) }
+	refresh := func(val []string, ok bool) {
+		now = now.Add(31 * time.Second)
+		cache.ReadOrRefresh("k", func(context.Context, []string, bool) ([]string, bool) { return val, ok })
+		cache.Wait()
+	}
+
+	refresh([]string{"main"}, true)
+	assert.Equal(t, []string{"k"}, changed, "a first value is a change")
+	refresh([]string{"main"}, true)
+	assert.Equal(t, []string{"k"}, changed, "the same value again is not")
+	refresh(nil, false)
+	assert.Equal(t, []string{"k"}, changed, "a failed load stores nothing")
+	refresh([]string{"topic"}, true)
+	assert.Equal(t, []string{"k", "k"}, changed)
+}
+
+func TestGitInfoCacheChangeTouchesSessions(t *testing.T) {
+	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	var got []taskevents.Topic
+	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
+	h.gitInfoCache.ReadOrRefresh("pane", func(context.Context, gitInfoResponse, bool) (gitInfoResponse, bool) {
+		return gitInfoResponse{IsGit: true, Branch: "topic"}, true
+	})
+	h.gitInfoCache.Wait()
+	assert.Equal(t, []taskevents.Topic{taskevents.TopicSessions}, got)
 }

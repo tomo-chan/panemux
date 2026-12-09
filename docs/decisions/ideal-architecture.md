@@ -102,9 +102,10 @@ now also carries `touch` frames that name what changed outside task observation 
   the change does.
 - **Mutations are announced by one middleware on the route table**, from the request path, after a
   successful response. A per-handler call would be missed by the next route.
-- **A changed task does not re-read the task list.** The dashboard already overlays live state from
-  the stream, and a list read asks every host for a full collection; only tasks arriving or leaving
-  touch the list.
+- **Only a state change re-reads the task list.** The dashboard already overlays live state from the
+  stream, and a list read asks every host for a full collection, so a change within one state is
+  only overlaid. A state change still re-reads it: the list read starts automatic summaries and
+  answers which actions the new state allows.
 - **Pane session state is compared in memory once a second** on the server. Sessions report state
   only when asked, and adding a change callback to every session type would touch all four
   implementations for the same result. Nothing runs on a host.

@@ -74,6 +74,24 @@ describe('useTasks', () => {
     expect(window.fetch).toHaveBeenCalledTimes(2)
   })
 
+  // A record saved or a summary finished while a read is out may not be in
+  // its answer, so a touch during the read is kept for one more read after it.
+  it('reads once more after a touch that arrived during a read', async () => {
+    let release: ((value: Response) => void) | undefined
+    window.fetch = vi.fn()
+      .mockResolvedValueOnce(ok(payload))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { release = resolve }))
+      .mockResolvedValue(ok(payload))
+    renderHook(() => useTasks(true))
+    await act(async () => {})
+    await act(async () => { touch('tasks') })
+    expect(window.fetch).toHaveBeenCalledTimes(2)
+    await act(async () => { touch('tasks'); touch('tasks') })
+    expect(window.fetch).toHaveBeenCalledTimes(2)
+    await act(async () => { release?.(ok(payload)) })
+    await waitFor(() => expect(window.fetch).toHaveBeenCalledTimes(3))
+  })
+
   it('pauses while the page is hidden', async () => {
     vi.useFakeTimers()
     window.fetch = vi.fn().mockResolvedValue(ok(payload))
