@@ -96,15 +96,18 @@ agent files publish as `unknown` or `run` without a wait ID.
 
 Changes panemux makes or learns outside task observation are announced on the same stream, so no
 screen polls for them. A `touch` frame names a topic and carries nothing else; it is numbered like
-every other frame and is kept nowhere, since a later subscriber reads the topic anyway.
+every other frame and is kept nowhere, since a later subscriber reads the topic anyway. Touches of
+one topic within `100 ms` of the first are one frame, so a burst (a relay reading a thousand rows)
+cannot outrun a subscriber's buffer.
 
 | Topic | Touched when |
 |---|---|
-| `tasks` | A successful mutating request under `/api` other than the session, workspace, layout, board and auth routes (records, launch, resume, Input given, host tools, connection settings), and each finished task summary |
+| `tasks` | A successful launch, resume, record, Input given, host reconnect, Codex hook, agmsg or `panemux-agent` change, or connection setting change; each finished task summary; and each finished availability probe. Attaching a terminal, asking for a summary, and opening a host terminal do not touch it, since every tab answers a touch by asking every host for a full collection |
 | `board` | A successful `/api/board/*` mutation, and the Agent Board cache recording a status, a message, or a participation change |
-| `sessions` | A successful session, workspace or layout mutation, any pane session appearing, leaving or changing state (the server compares the sessions in memory once a second; it runs nothing on a host), and a pane's Git context changing in the server's cache, including a refresh that finished after the read that started it |
+| `sessions` | A successful session creation, deletion or restart, workspace creation or deletion, or layout change (not a URL, preview or tab-bar change), any pane session appearing, leaving or changing state (the server compares the sessions in memory once a second; it runs nothing on a host), and a pane's Git context changing in the server's cache, including a refresh that finished after the read that started it |
 
-The mutation rule is one middleware on the API route table, so a route added later is covered.
+The mutation rule is one middleware on the API route table with an explicit list of the requests
+that touch each topic; a request it does not name touches nothing.
 
 ## Receiver
 

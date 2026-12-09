@@ -100,12 +100,17 @@ now also carries `touch` frames that name what changed outside task observation 
   context and board messages keep their REST shapes, schemas and contract fixtures. Moving each into
   the stream would duplicate those contracts for no fresher data, since a touch arrives as soon as
   the change does.
-- **Mutations are announced by one middleware on the route table**, from the request path, after a
-  successful response. A per-handler call would be missed by the next route.
+- **Mutations are announced by one middleware on the route table**, from an explicit list of request
+  paths, after a successful response. The list is explicit rather than "every change", because a
+  task-list touch makes every tab collect from every host; opening a terminal or a preview must not.
+- **Background results announce themselves**: a finished summary, a finished availability probe,
+  and a pane's Git context computed after the read that asked for it. Without the browser timers,
+  anything computed after a read would otherwise stay invisible.
 - **Only a state change re-reads the task list.** The dashboard already overlays live state from the
   stream, and a list read asks every host for a full collection, so a change within one state is
   only overlaid. A state change still re-reads it: the list read starts automatic summaries and
   answers which actions the new state allows.
+- **Touches are gathered per topic for `100 ms`** so a burst cannot close subscribers.
 - **Pane session state is compared in memory once a second** on the server. Sessions report state
   only when asked, and adding a change callback to every session type would touch all four
   implementations for the same result. Nothing runs on a host.

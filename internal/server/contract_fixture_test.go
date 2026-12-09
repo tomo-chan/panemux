@@ -1489,8 +1489,8 @@ func captureTaskEventFrames(t *testing.T) ([]byte, map[string]string) {
 	snapshot := readRawControl(t, second)
 
 	// A change outside observation, made through the API, as a touch frame.
-	body := strings.NewReader(`{"tab_position":"left"}`)
-	req := httptest.NewRequest(http.MethodPut, "/api/workspaces/tab-position", body)
+	body := strings.NewReader(`{"layout":{"direction":"horizontal","children":[]}}`)
+	req := httptest.NewRequest(http.MethodPut, "/api/layout", body)
 	req.Host = "127.0.0.1:8080"
 	req.Header.Set("Authorization", "Bearer "+integrationToken)
 	rr := httptest.NewRecorder()
