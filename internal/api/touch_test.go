@@ -60,3 +60,13 @@ func TestTouchAfter_AnnouncesSuccessfulChangesOnly(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, []taskevents.Topic{taskevents.TopicSessions}, got)
 }
+
+func TestTaskServiceOptions_FinishedSummaryTouchesTasks(t *testing.T) {
+	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	var got []taskevents.Topic
+	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
+
+	taskServiceOptions(h).SummariesChanged()
+
+	assert.Equal(t, []taskevents.Topic{taskevents.TopicTasks}, got)
+}

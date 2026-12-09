@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/session"
+	"panemux/internal/taskevents"
 )
 
 // A pane appearing, changing state or going away is announced once each;
@@ -55,4 +56,20 @@ func TestSessionStates_ListsIDAndStateInOrder(t *testing.T) {
 	m.Add(newWSFakeSession("b"))
 	m.Add(newWSFakeSession("a"))
 	assert.Equal(t, "a\x00connected\nb\x00connected", sessionStates(m))
+}
+
+func TestServer_TouchSessionsReachesSubscribers(t *testing.T) {
+	srv := New(testConfigWithToken(integrationToken), session.NewManager(), nil, nil, nil, emptyFS)
+	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
+	_, frames, cancel := srv.taskEvents.Subscribe()
+	defer cancel()
+
+	srv.touchSessions()
+
+	select {
+	case f := <-frames:
+		assert.Equal(t, taskevents.TopicSessions, f.Topic)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no touch frame")
+	}
 }

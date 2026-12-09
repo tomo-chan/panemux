@@ -34,7 +34,9 @@ type Server struct {
 	forwards *portforward.Registry
 	// taskEvents publishes the task event stream, /ws/tasks/events.
 	taskEvents *taskevents.Publisher
-	// stopWatch ends watchSessionStates, which Start begins.
+	// watchCtx scopes watchSessionStates, which Start begins; stopWatch
+	// ends it. Both are set in New, before any goroutine reads them.
+	watchCtx  context.Context
 	stopWatch context.CancelFunc
 	api       *api.Handler
 }
@@ -97,6 +99,7 @@ func New(
 	taskEventsHandler := ws.NewTaskEventsHandler(taskEvents)
 	registerRoutes(r, apiHandler, wsHandler, taskEventsHandler, commandRunner, frontendFS, cfg.Server.AuthToken)
 
+	watchCtx, stopWatch := context.WithCancel(context.Background())
 	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
 	return &Server{
 		cfg:        cfg,
@@ -104,6 +107,8 @@ func New(
 		forwards:   forwards,
 		taskEvents: taskEvents,
 		api:        apiHandler,
+		watchCtx:   watchCtx,
+		stopWatch:  stopWatch,
 		httpSrv: &http.Server{
 			Addr:           addr,
 			Handler:        r,
@@ -160,6 +165,11 @@ func (s *Server) IssueLoginCode() (string, error) {
 	return code, nil
 }
 
+// touchSessions tells event subscribers the panes' sessions changed.
+func (s *Server) touchSessions() {
+	s.taskEvents.Touch(taskevents.TopicSessions)
+}
+
 // Addr returns the server address.
 func (s *Server) Addr() string {
 	return s.httpSrv.Addr
@@ -167,9 +177,7 @@ func (s *Server) Addr() string {
 
 // Start begins listening and serving.
 func (s *Server) Start() error {
-	ctx, cancel := context.WithCancel(context.Background())
-	s.stopWatch = cancel
-	go watchSessionStates(ctx, s.manager, sessionWatchInterval, func() { s.taskEvents.Touch(taskevents.TopicSessions) })
+	go watchSessionStates(s.watchCtx, s.manager, sessionWatchInterval, s.touchSessions)
 	if s.cfg.AgentBoard.Enabled {
 		s.taskEvents.Observe()
 	}
@@ -186,9 +194,7 @@ func (s *Server) Start() error {
 // forward it opened on this host and every connection the task dashboard
 // holds open.
 func (s *Server) Shutdown(ctx context.Context) error {
-	if s.stopWatch != nil {
-		s.stopWatch()
-	}
+	s.stopWatch()
 	s.forwards.Close()
 	s.taskEvents.Close()
 	s.taskEvents.Wait()
