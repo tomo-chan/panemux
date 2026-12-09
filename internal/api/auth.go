@@ -23,9 +23,9 @@ const AuthExchangePath = "/api/auth/exchange"
 // browser. Each code is single-use and expires after LoginCodeTTL. See
 // docs/security/auth.md.
 type loginCodes struct {
-	mu    sync.Mutex
 	codes map[string]time.Time // code -> expiry
 	now   func() time.Time
+	mu    sync.Mutex
 }
 
 func newLoginCodes(now func() time.Time) *loginCodes {

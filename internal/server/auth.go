@@ -31,10 +31,11 @@ func authMiddleware(token string) func(http.Handler) http.Handler {
 }
 
 func requiresToken(r *http.Request) bool {
-	p := r.URL.Path
-	if p == api.AuthExchangePath {
-		return false
-	}
+	return apiOrWSPath(r.URL.Path) && r.URL.Path != api.AuthExchangePath
+}
+
+// apiOrWSPath reports whether p is /api, /ws or below either.
+func apiOrWSPath(p string) bool {
 	return p == "/api" || strings.HasPrefix(p, "/api/") || p == "/ws" || strings.HasPrefix(p, "/ws/")
 }
 

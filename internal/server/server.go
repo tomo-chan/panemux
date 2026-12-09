@@ -189,9 +189,7 @@ func corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Guard the entire protected path before CORS/preflight or route dispatch,
 		// including unsupported methods and routes not yet registered.
-		protected := r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") ||
-			r.URL.Path == "/ws" || strings.HasPrefix(r.URL.Path, "/ws/")
-		if protected && requestsecurity.Refuse(w, r) {
+		if apiOrWSPath(r.URL.Path) && requestsecurity.Refuse(w, r) {
 			return
 		}
 		origin := r.Header.Get("Origin")

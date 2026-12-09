@@ -60,9 +60,9 @@ func TestAuthCodeThenExchange_ReturnsTokenOnce(t *testing.T) {
 	require.NotEmpty(t, issued.Code)
 
 	exchange := func(body string) *httptest.ResponseRecorder {
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, AuthExchangePath, strings.NewReader(body)))
-		return rec
+		out := httptest.NewRecorder()
+		r.ServeHTTP(out, httptest.NewRequest(http.MethodPost, AuthExchangePath, strings.NewReader(body)))
+		return out
 	}
 	rec = exchange(`{"code":"` + issued.Code + `"}`)
 	require.Equal(t, http.StatusOK, rec.Code)

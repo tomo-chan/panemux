@@ -52,7 +52,7 @@ func setupCommandCenter(cfg *config.Config) *commandcenter.Runner {
 		contextDir = ""
 	}
 
-	baseURL := commandCenterBaseURL(cfg)
+	baseURL := localBaseURL(cfg)
 	token := cfg.Server.AuthToken
 
 	return commandcenter.NewRunner(commandcenter.RunnerConfig{
@@ -70,8 +70,9 @@ func setupCommandCenter(cfg *config.Config) *commandcenter.Runner {
 	})
 }
 
-// commandCenterBaseURL returns the URL the command center's own claude -p
-// subprocess should call to reach panemux's own REST API. 127.0.0.1 (or its
+// localBaseURL returns the URL a client on this machine uses to reach
+// panemux: the command center's own claude -p subprocess, and the login URL
+// that `panemux --open` opens and `panemux login-url` prints. 127.0.0.1 (or its
 // IPv6 equivalent) is substituted only for a wildcard bind (empty,
 // "0.0.0.0", or "::") — a specific non-wildcard, non-loopback bind (e.g.
 // "192.168.1.50") is NOT reachable via 127.0.0.1, since binding to a
@@ -81,7 +82,7 @@ func setupCommandCenter(cfg *config.Config) *commandcenter.Runner {
 // wildcard server.host bind.
 const loopbackIPv4 = "127.0.0.1"
 
-func commandCenterBaseURL(cfg *config.Config) string {
+func localBaseURL(cfg *config.Config) string {
 	host := cfg.Server.Host
 	// net.Listen requires the wildcard IPv6 bind bracketed ("[::]") — a bare
 	// "::" is not itself a form it accepts — so a config value may arrive

@@ -56,7 +56,7 @@ A browser learns the token once, from a one-time login code:
    and history whether or not the exchange worked, and keeps the token in this origin's
    `localStorage`. A browser without a valid token sees how to sign in instead of the app.
 
-A wildcard listener (`0.0.0.0`, `::`) is named `127.0.0.1` in these URLs. Storage is per origin, so a
+A wildcard listener is named `127.0.0.1` (`0.0.0.0`) or `[::1]` (`::`) in these URLs. Storage is per origin, so a
 browser signed in at `127.0.0.1` is not signed in at `localhost`; run `panemux login-url` again for
 another name.
 

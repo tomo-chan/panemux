@@ -5,10 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"panemux/internal/api"
@@ -17,18 +14,6 @@ import (
 // loginURLSubcommand prints a one-time URL that signs a browser in. See
 // docs/security/auth.md.
 const loginURLSubcommand = "login-url"
-
-// browserBase is the http origin a browser on this machine uses to reach a
-// server listening on host:port. A wildcard listener is reached at
-// 127.0.0.1, the address `panemux --open` and `panemux login-url` both name,
-// so the token a browser stores (per origin) is found again.
-func browserBase(host string, port int) string {
-	h := strings.Trim(host, "[]")
-	if h == "" || h == "0.0.0.0" || h == "::" {
-		h = "127.0.0.1"
-	}
-	return "http://" + net.JoinHostPort(h, strconv.Itoa(port))
-}
 
 // loginFragment is the path and fragment that carry a one-time login code.
 // The code sits in the fragment so it never reaches a server or proxy log.
@@ -51,7 +36,7 @@ func runLoginURL(args []string, loader configLoader, client *http.Client, stdout
 		_, _ = fmt.Fprintf(stderr, "panemux login-url: %v\n", err)
 		return 1
 	}
-	base := browserBase(cfg.Server.Host, cfg.Server.Port)
+	base := localBaseURL(cfg)
 	code, err := requestLoginCode(client, base, cfg.Server.AuthToken)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "panemux login-url: %v\n", err)

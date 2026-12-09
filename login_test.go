@@ -17,22 +17,6 @@ import (
 	"panemux/internal/homedir"
 )
 
-func TestBrowserBase(t *testing.T) {
-	for _, tc := range []struct{ host, want string }{
-		{"127.0.0.1", "http://127.0.0.1:8080"},
-		{"localhost", "http://localhost:8080"},
-		{"", "http://127.0.0.1:8080"},
-		{"0.0.0.0", "http://127.0.0.1:8080"},
-		{"::", "http://127.0.0.1:8080"},
-		{"[::]", "http://127.0.0.1:8080"},
-		{"::1", "http://[::1]:8080"},
-		{"[::1]", "http://[::1]:8080"},
-		{"192.0.2.5", "http://192.0.2.5:8080"},
-	} {
-		assert.Equal(t, tc.want, browserBase(tc.host, 8080), tc.host)
-	}
-}
-
 func TestLoginFragment(t *testing.T) {
 	assert.Equal(t, "/#login=abc", loginFragment("abc"))
 }
@@ -42,7 +26,8 @@ func TestLoginFragment(t *testing.T) {
 func loginServer(t *testing.T, token string, status int, body string) (host string, port int) {
 	t.Helper()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/auth/codes" || r.Header.Get("Authorization") != "Bearer "+token {
+		authorized := r.Header.Get("Authorization") == "Bearer "+token
+		if r.Method != http.MethodPost || r.URL.Path != "/api/auth/codes" || !authorized {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -115,6 +100,7 @@ func TestRunLoginURL_Failures(t *testing.T) {
 	})
 	t.Run("bad flag", func(t *testing.T) {
 		var out, errOut bytes.Buffer
-		assert.Equal(t, 2, runLoginURL([]string{"--nope"}, loaderFor("127.0.0.1", 1, "tok"), http.DefaultClient, &out, &errOut))
+		loader := loaderFor("127.0.0.1", 1, "tok")
+		assert.Equal(t, 2, runLoginURL([]string{"--nope"}, loader, http.DefaultClient, &out, &errOut))
 	})
 }

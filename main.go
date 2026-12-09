@@ -99,7 +99,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("Failed to issue a login code: %v", err)
 		}
-		go openChrome(browserBase(cfg.Server.Host, cfg.Server.Port) + loginFragment(code))
+		go openChrome(localBaseURL(cfg) + loginFragment(code))
 	}
 
 	runServer(srv, manager, boardRelay, boardBootstrap)
