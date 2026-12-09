@@ -499,7 +499,10 @@ export function runningCount(tasks: Task[], host: string): number {
  */
 export function attentionQueue(tasks: Task[], hosts: TaskHost[]): Task[] {
   const down = new Set(hosts.filter((h) => h.status !== 'ok').map((h) => h.name))
-  const since = (t: Task) => (t.status_since ? Date.parse(t.status_since) : Number.POSITIVE_INFINITY)
+  const since = (t: Task) => {
+    const at = t.status_since ? Date.parse(t.status_since) : Number.NaN
+    return Number.isNaN(at) ? Number.POSITIVE_INFINITY : at
+  }
   return tasks.filter((t) => t.state === 'wait' && !down.has(t.host)).sort((a, b) => since(a) - since(b) || 0)
 }
 

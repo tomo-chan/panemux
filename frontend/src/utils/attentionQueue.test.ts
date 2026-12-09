@@ -36,3 +36,13 @@ describe('attentionQueue', () => {
     expect(attentionQueue([task({ state: 'wait', host: 'later' })], []).length).toBe(1)
   })
 })
+
+describe('attentionQueue with unreadable times', () => {
+  it('puts a wait whose time cannot be read last, consistently', () => {
+    const tasks = [
+      task({ id: 'bad', state: 'wait', status_since: 'not a time' }),
+      task({ id: 'ok', state: 'wait', status_since: '2026-12-10T10:00:00Z' }),
+    ]
+    expect(attentionQueue(tasks, []).map((t) => t.id)).toEqual(['ok', 'bad'])
+  })
+})

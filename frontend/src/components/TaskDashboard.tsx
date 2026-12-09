@@ -33,6 +33,7 @@ import {
   filterTasks,
   listedTasks,
   findLaunchedTask,
+  attentionQueue,
   findTaskPane,
   isPermissionWait,
   formatElapsed,
@@ -223,6 +224,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
   const tasks = useMemo(() => data?.tasks ?? [], [data])
   const summariesEnabled = data?.summaries_enabled ?? false
   const hosts = data?.hosts ?? []
+  const queued = useMemo(() => attentionQueue(tasks, data?.hosts ?? []), [tasks, data])
   const agents = data?.agents
   const unreadableCount = unreadableRows(hosts).length
 
@@ -263,8 +265,9 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
   )
   useEffect(() => {
     if (!onListedTasksChange) return
-    onListedTasksChange(new Set(visible.map((task) => task.id)))
-  }, [onListedTasksChange, visible])
+    // A wait the Attention queue shows is seen even when a filter hides it.
+    onListedTasksChange(new Set([...visible, ...queued].map((task) => task.id)))
+  }, [onListedTasksChange, visible, queued])
   useEffect(() => () => onListedTasksChange?.(new Set()), [onListedTasksChange])
   const panes = useMemo(() => {
     const byTask = new Map<string, TaskPaneRef | null>()
@@ -530,7 +533,11 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
         panes={panes}
         nowMs={nowMs}
         onOpen={open}
-        onTypeIn={(task, element) => typeIn(task, 'card', element)}
+        loaded={data !== null}
+        typeInButton={(task) => (
+          <TypeInButton task={task} action={taskInputAction(task, panes.get(task.id) ?? null)} mark={inputMark(task)}
+            origin="card" onTypeIn={typeIn} small />
+        )}
         onInputGiven={inputGiven}
       />
       {pendingLaunch && (

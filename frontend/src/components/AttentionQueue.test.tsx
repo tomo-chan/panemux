@@ -20,15 +20,29 @@ const hosts: TaskHost[] = [{ name: '', status: 'ok' }, { name: 'down', status: '
 const now = Date.parse('2026-12-10T10:10:00Z')
 
 function renderQueue(tasks: Task[], props: Partial<React.ComponentProps<typeof AttentionQueue>> = {}) {
-  const handlers = { onOpen: vi.fn(), onTypeIn: vi.fn(), onInputGiven: vi.fn(async () => null as string | null) }
-  render(<AttentionQueue tasks={tasks} hosts={hosts} panes={new Map()} nowMs={now} {...handlers} {...props} />)
-  return handlers
+  const handlers = { onOpen: vi.fn(), onInputGiven: vi.fn(async () => null as string | null) }
+  const view = (t: Task[], p: Partial<React.ComponentProps<typeof AttentionQueue>> = props) => (
+    <AttentionQueue
+      tasks={t} hosts={hosts} loaded panes={new Map()} nowMs={now}
+      typeInButton={(row) => <button type="button" aria-label={`Type in pane: ${row.id}`}>Type in pane</button>}
+      {...handlers} {...p}
+    />
+  )
+  const result = render(view(tasks))
+  return { ...handlers, rerender: (t: Task[], p?: Partial<React.ComponentProps<typeof AttentionQueue>>) => result.rerender(view(t, p)) }
 }
 
+const heading = () => screen.getByRole('heading', { name: /Attention/ })
+
 describe('AttentionQueue', () => {
-  it('says nothing is waiting and lists nothing', () => {
-    renderQueue([task({ state: 'busy' })])
-    expect(screen.getByRole('heading', { name: /Attention/ })).toHaveTextContent('nothing waiting')
+  it('says nothing is waiting only once it knows, and names hosts that do not answer', () => {
+    const { rerender } = renderQueue([task({ state: 'busy' })], { loaded: false })
+    expect(heading()).toHaveTextContent('loading…')
+    rerender([task({ state: 'busy' })], { loaded: true, hosts: [{ name: '', status: 'ok' }] })
+    expect(heading()).toHaveTextContent('nothing waiting')
+    expect(heading()).not.toHaveTextContent('not answering')
+    rerender([task({ state: 'busy' })], { loaded: true })
+    expect(heading()).toHaveTextContent('nothing waiting · 1 host not answering')
     expect(screen.queryByRole('list')).toBeNull()
   })
 
@@ -38,7 +52,7 @@ describe('AttentionQueue', () => {
       task({ id: 'a', cwd: '/w/alpha', status_since: '2026-12-10T10:00:00Z' }),
       task({ id: 'x', cwd: '/w/gone', host: 'down' }),
     ])
-    expect(screen.getByRole('heading', { name: /Attention/ })).toHaveTextContent('2 waiting')
+    expect(heading()).toHaveTextContent('2 waiting')
     const rows = screen.getAllByRole('listitem')
     expect(rows.map((row) => within(row).getByText(/^(alpha|beta)$/).textContent)).toEqual(['alpha', 'beta'])
     expect(within(rows[0]).getByText('◆ Waiting for input')).toBeInTheDocument()
@@ -48,38 +62,54 @@ describe('AttentionQueue', () => {
     expect(handlers.onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }))
   })
 
-  it('says why a wait cannot be opened from here', () => {
-    renderQueue([task({ location: { kind: 'outside', attachable: false } })])
+  it('keeps a row it cannot open focusable, says why, and does not open it', () => {
+    const handlers = renderQueue([task({ location: { kind: 'outside', attachable: false } })])
     const open = screen.getAllByRole('button')[0]
-    expect(open).toBeDisabled()
+    expect(open).toHaveAttribute('aria-disabled', 'true')
     expect(open).toHaveTextContent('Cannot open from here: running outside tmux, not in a panemux pane')
+    fireEvent.click(open)
+    expect(handlers.onOpen).not.toHaveBeenCalled()
   })
 
-  it('types into a tmux task and marks a codex permission wait answered, showing a failure', async () => {
-    const onInputGiven = vi.fn(async () => 'host refused')
-    const handlers = renderQueue(
-      [task({ agent: 'codex', wait_signature: 'w1-x', waiting_for: 'a permission request from codex' })],
-      { onInputGiven },
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Type in pane' }))
-    expect(handlers.onTypeIn).toHaveBeenCalledWith(expect.objectContaining({ id: 'local:claude:a' }), expect.any(HTMLElement))
-    fireEvent.click(screen.getByRole('button', { name: 'Input given' }))
+  it('marks a codex permission wait answered once at a time, and shows a failure only for that wait', async () => {
+    let answer: ((failure: string | null) => void) | undefined
+    const onInputGiven = vi.fn(() => new Promise<string | null>((resolve) => { answer = resolve }))
+    const wait = task({ agent: 'codex', wait_signature: 'w1-x', waiting_for: 'a permission request from codex' })
+    const { rerender } = renderQueue([wait], { onInputGiven })
+    const give = screen.getByRole('button', { name: 'Input given: alpha' })
+    fireEvent.click(give)
+    expect(give).toBeDisabled()
+    fireEvent.click(give)
+    expect(onInputGiven).toHaveBeenCalledTimes(1)
+    answer?.('host refused')
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('host refused'))
+    expect(give).toBeEnabled()
+
+    rerender([{ ...wait, wait_signature: 'w1-y' }], { onInputGiven })
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('moves between rows with j and k only while the list has focus', () => {
-    renderQueue([task({ id: 'a', cwd: '/w/alpha' }), task({ id: 'b', cwd: '/w/beta' })])
-    const [first, second] = screen.getAllByRole('listitem').map((row) => within(row).getAllByRole('button')[0])
-    first.focus()
-    fireEvent.keyDown(first, { key: 'j' })
-    expect(second).toHaveFocus()
-    fireEvent.keyDown(second, { key: 'j' })
-    expect(second).toHaveFocus()
-    fireEvent.keyDown(second, { key: 'k' })
-    expect(first).toHaveFocus()
-    fireEvent.keyDown(first, { key: 'j', metaKey: true })
-    expect(first).toHaveFocus()
-    fireEvent.keyDown(first, { key: 'x' })
-    expect(first).toHaveFocus()
+  it('moves between rows with j and k from any control of a row, past rows it cannot open', () => {
+    renderQueue([
+      task({ id: 'a', cwd: '/w/alpha', agent: 'codex', wait_signature: 'w1-a', waiting_for: 'a permission request from codex' }),
+      task({ id: 'b', cwd: '/w/beta', location: { kind: 'outside', attachable: false } }),
+      task({ id: 'c', cwd: '/w/gamma' }),
+    ])
+    const rows = screen.getAllByRole('listitem')
+    const opens = rows.map((row) => within(row).getAllByRole('button')[0])
+    const give = within(rows[0]).getByRole('button', { name: 'Input given: alpha' })
+    give.focus()
+    fireEvent.keyDown(give, { key: 'j' })
+    expect(opens[1]).toHaveFocus()
+    fireEvent.keyDown(opens[1], { key: 'j' })
+    expect(opens[2]).toHaveFocus()
+    fireEvent.keyDown(opens[2], { key: 'j' })
+    expect(opens[2]).toHaveFocus()
+    fireEvent.keyDown(opens[2], { key: 'k' })
+    expect(opens[1]).toHaveFocus()
+    fireEvent.keyDown(opens[1], { key: 'j', metaKey: true })
+    expect(opens[1]).toHaveFocus()
+    fireEvent.keyDown(opens[1], { key: 'x' })
+    expect(opens[1]).toHaveFocus()
   })
 })

@@ -775,3 +775,17 @@ test('the Attention queue lists waits on answering hosts, longest first, above t
   await expect(rows.nth(1)).toContainText('attention-1')
   await expect(rows.nth(0)).toContainText('Review change 2')
 })
+
+test('an Attention queue row opens its task onto the pane that shows it', async ({ page, request }) => {
+  const data = await (await request.get('/api/tasks', { headers: E2E_AUTH_HEADERS })).json()
+  const wait = { ...data.tasks[0], id: 'attention-open', session_id: 'sample-attention-open', host: '',
+    cwd: '/tmp/sample-project/attention-open', state: 'wait', done: false, status_since: '2026-12-10T10:00:00Z',
+    waiting_for: 'Review the change', location: { kind: 'outside', pane_id: 'task-dashboard-main', attachable: false } }
+  await page.route(/\/api\/tasks(?:\?.*)?$/, route => route.fulfill({ json: { ...data, tasks: [wait] } }))
+  await openDashboard(page)
+
+  const row = page.getByRole('region', { name: /Attention/ }).getByRole('listitem').first()
+  await row.getByRole('button').first().click()
+  await expect(page.getByRole('region', { name: 'Task dashboard' })).toBeHidden()
+  await expect(page.locator('[data-pane-id="task-dashboard-main"]')).toBeVisible()
+})
