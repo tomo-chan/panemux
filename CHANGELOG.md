@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.32.1](https://github.com/tomo-chan/panemux/compare/v0.32.0...v0.32.1) (2026-12-09)
+
+
+### Continuous Integration
+
+* **release:** tag draft releases at creation ([#598](https://github.com/tomo-chan/panemux/issues/598)) ([b93db9f](https://github.com/tomo-chan/panemux/commit/b93db9f0b8b6aca82c03d83d89335d5b86c535ad))
+
 ## [0.32.0](https://github.com/tomo-chan/panemux/compare/v0.31.0...v0.32.0) (2026-12-08)
 
 
