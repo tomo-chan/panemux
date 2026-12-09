@@ -20,7 +20,7 @@ Each stage is one pull request that can ship on its own and removes something wh
 |---|---|---|
 | 1 | Every API and WebSocket requires the token; browsers sign in through one-time login URLs | Unauthenticated routes and the loopback token bootstrap |
 | 2 | The six task states are the only state words and colors in the task board, panes and Agent Board | Free-text board states as a second color scale |
-| 3 | The server owns the Agent: a per-agent version, server-side binding of tasks to panes and board names, and state-dependent actions that refuse a stale version with `409` | Task-to-pane matching in the browser |
+| 3 | Stale actions are refused and the agent-to-pane binding has one definition; already true, so no code change ([decision](#stale-actions-and-the-pane-binding-2026-12-10)) | Nothing |
 | 4 | One authenticated event stream carries agent state, stopped agents, summaries, availability, Git context and board messages, with timing diagnostics | The browser's periodic task, board and session polls |
 | 5 | Fleet view with an Attention queue replaces the separate task dashboard | The standalone task dashboard |
 | 6 | `panemux-agent` and the local host detect changes from file notifications and in-process process tables, with heartbeats and a shadow comparison against exec | The 5-second collector script on hosts whose shadow comparison agrees |
@@ -67,3 +67,18 @@ writes a state from it.
 - **The wire enum keeps its values** (`busy`, `wait`, …). Renaming them would change the task API,
   the event stream, the stored records and the contract fixtures for no gain to a person, who only
   ever sees the labels.
+
+## Stale actions and the pane binding (2026-12-10)
+
+The target design proposed a version number on each agent, sent with every state-dependent action
+and checked by the server (`409` on mismatch), and moving task-to-pane matching to the server.
+Neither was built, because the code already meets both goals in a stronger form:
+
+- **State-dependent actions check the current state, not a counter.** Resume collects the host
+  under a per-session lock and answers `409` unless the session is stopped; Type in pane collects
+  again and answers `409` unless the task runs in tmux; Input given names the wait by its signature,
+  so a stale screen can only answer the wait it showed. A version number would only approximate
+  these checks and would add a field to every task view, event and request.
+- **Task-to-pane matching is one pure function** (`findTaskPane`) that every surface calls, so the
+  screens cannot disagree. Running it on the server would need the event stream to republish on
+  every layout change and would lose the immediate match for a pane the browser has just created.
