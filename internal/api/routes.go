@@ -124,9 +124,10 @@ func (h *Handler) touchAfter(next http.Handler) http.Handler {
 
 // Request paths touchedTopic names.
 const (
-	apiLayoutPath    = "/api/layout"
-	apiTasksPath     = "/api/tasks"
-	apiHostAgentPath = "/api/hosts/agent"
+	apiLayoutPath     = "/api/layout"
+	apiTasksPath      = "/api/tasks"
+	apiHostAgentPath  = "/api/hosts/agent"
+	apiWorkspacesPath = "/api/workspaces"
 )
 
 // touchedTopic is the topic a request changes, if it changes one. A change
@@ -141,7 +142,7 @@ func touchedTopic(r *http.Request) (taskevents.Topic, bool) {
 	switch {
 	case strings.HasPrefix(p, BoardRoutePrefix+"/"):
 		return taskevents.TopicBoard, true
-	case p == "/api/sessions" || p == apiLayoutPath || p == "/api/workspaces",
+	case p == "/api/sessions" || p == apiLayoutPath || p == apiWorkspacesPath,
 		r.Method == http.MethodDelete && (strings.HasPrefix(p, "/api/sessions/") || strings.HasPrefix(p, "/api/workspaces/")),
 		strings.HasPrefix(p, "/api/sessions/") && strings.HasSuffix(p, "/restart"),
 		strings.HasPrefix(p, "/api/workspaces/") && strings.HasSuffix(p, "/layout"):
