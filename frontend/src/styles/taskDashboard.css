@@ -577,6 +577,7 @@
 
 .td-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
@@ -589,14 +590,11 @@
   border: 1px solid #3a3d43;
   border-radius: 3px;
   color: var(--td-muted);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
-/* The agent name gives way first, so the state is never cut short. */
+/* A narrow card wraps the row rather than cutting any part of it short. */
 .td-meta-agent {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
