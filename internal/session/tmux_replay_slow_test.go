@@ -20,6 +20,10 @@ func TestTmuxSSHReplayOverSlowLinkKeepsThePaneLive(t *testing.T) {
 	t.Cleanup(func() { _, _ = tmux("kill-server") })
 	_, err := tmux("new-session", "-d", "-s", "replay", "printf SLOW_SCREEN; cat")
 	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		out, _ := tmux("capture-pane", "-p", "-t", "replay")
+		return strings.Contains(string(out), "SLOW_SCREEN")
+	}, 5*time.Second, time.Millisecond)
 	var latency atomic.Int64
 	client := realTmuxSSHClientWithLatency(t, socket, nil, &latency)
 	s, err := newTmuxSSHAttachFromClient("ssh-slow", "slow", "replay", SSHConfig{}, client, nil)
@@ -30,9 +34,12 @@ func TestTmuxSSHReplayOverSlowLinkKeepsThePaneLive(t *testing.T) {
 	_, updates, off, _ := mgr.Subscribe(s.ID())
 	defer off()
 	// A fast replay installs a new attach; its redraw is the only copy of SLOW_SCREEN.
-	require.True(t, mgr.Replay(s.ID(), updates, func([]byte) bool { return true }))
+	var installed []byte
+	require.True(t, mgr.Replay(s.ID(), updates, func(data []byte) bool { installed = data; return true }))
+	require.Contains(t, string(installed), "SLOW_SCREEN")
 	recorded, _ := mgr.Resync(s.ID(), updates)
-	require.Contains(t, string(recorded), "SLOW_SCREEN", "the installed redraw seeds the recorded output")
+	require.True(t, strings.HasPrefix(string(recorded), string(installed)),
+		"the installed redraw seeds the recorded output")
 
 	latency.Store(int64(2 * time.Second))
 	var replayed []byte
