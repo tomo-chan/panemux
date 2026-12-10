@@ -26,9 +26,13 @@ name: scenarios
 # STORED payload — in which the label is still absent — so the exemption could
 # never actually be applied to the pull request it was written for. The only way
 # out would have been an empty commit to fire `synchronize`.
+# `edited` is here for one change only: a pull request whose base branch
+# changed, as a stacked one's does when the one below it merges. Its diff is
+# then a different diff, and a result computed against the old base must not
+# stay on the head commit. Every other edit is skipped by the jobs' `if:`.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
@@ -39,6 +43,7 @@ permissions:
 
 jobs:
   ledger:
+    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -100,6 +105,7 @@ jobs:
   # OTHER end of it moves, so a check scoped to the changed files would miss
   # exactly the case a documentation split creates.
   links:
+    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

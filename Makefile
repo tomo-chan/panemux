@@ -461,6 +461,14 @@ COVERAGE_PKGS_FILE := coverage_packages.txt
 
 coverage: coverage-go coverage-frontend
 
+# COVERAGE_PKGS_SH sets $$pkgs to coverage_packages.txt's patterns and
+# $$coverpkg to the same list comma-joined, and fails on an empty file. It is
+# the one place both coverage recipes below take their package list from;
+# TestCoverageRecipeUsesCoveragePackagesFile checks that each of them does.
+COVERAGE_PKGS_SH = pkgs=$$(awk '!/^[ \t]*(\#|$$)/ { print $$1 }' '$(COVERAGE_PKGS_FILE)'); \
+	coverpkg=$$(printf '%s\n' "$$pkgs" | paste -sd, -); \
+	[ -n "$$pkgs" ] || { echo "FAIL: $(COVERAGE_PKGS_FILE) has no packages" >&2; exit 1; }
+
 # build-frontend is a real prerequisite, not tidiness: the root package joined
 # the gate above, and main.go carries `//go:embed frontend/dist`, so compiling
 # it needs that directory to exist. Without this, `make coverage-go` on a clean
@@ -469,9 +477,7 @@ coverage: coverage-go coverage-frontend
 # CI already build it, so this costs them nothing and only makes the
 # standalone command DEVELOPMENT.md documents work on its own.
 coverage-go: build-frontend
-	@pkgs=$$(awk '!/^[ \t]*(#|$$)/ { print $$1 }' '$(COVERAGE_PKGS_FILE)'); \
-	coverpkg=$$(printf '%s\n' "$$pkgs" | paste -sd, -); \
-	[ -n "$$pkgs" ] || { echo "FAIL: $(COVERAGE_PKGS_FILE) has no packages" >&2; exit 1; }; \
+	@$(COVERAGE_PKGS_SH); \
 	go test $$pkgs \
 	  -coverprofile=coverage.out \
 	  -coverpkg="$$coverpkg" \
@@ -489,16 +495,19 @@ coverage-go-report:
 
 # CI's one Go test run: every package with -race and -v, the gated packages
 # with the same -coverprofile and -coverpkg as coverage-go, so CI need not run
-# them a second time for coverage. Output goes to stdout for go-junit-report.
-test-go-ci: build-frontend
-	@pkgs=$$(awk '!/^[ \t]*(#|$$)/ { print $$1 }' '$(COVERAGE_PKGS_FILE)'); \
-	coverpkg=$$(printf '%s\n' "$$pkgs" | paste -sd, -); \
-	[ -n "$$pkgs" ] || { echo "FAIL: $(COVERAGE_PKGS_FILE) has no packages" >&2; exit 1; }; \
+# them a second time for coverage. Its output goes to go-junit-report, so it
+# has no prerequisites that print: build the frontend first (main.go embeds
+# frontend/dist). -race makes the coverage mode atomic, and slows each package,
+# so the timeout is 5 minutes rather than coverage-go's 120 s.
+test-go-ci:
+	@$(COVERAGE_PKGS_SH); \
 	gated=$$(go list $$pkgs) || exit 1; \
 	rest=$$(go list ./... | grep -vxF "$$gated"); \
 	rc=0; \
-	go test -v -race -count=1 $$pkgs -coverprofile=coverage.out -coverpkg="$$coverpkg" || rc=1; \
-	if [ -n "$$rest" ]; then go test -v -race -count=1 $$rest || rc=1; fi; \
+	go test -v -race -count=1 -timeout 5m $$pkgs \
+	  -coverprofile=coverage.out \
+	  -coverpkg="$$coverpkg" || rc=1; \
+	if [ -n "$$rest" ]; then go test -v -race -count=1 -timeout 5m $$rest || rc=1; fi; \
 	exit $$rc
 
 coverage-frontend:

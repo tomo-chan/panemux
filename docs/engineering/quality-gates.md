@@ -86,7 +86,11 @@ fixture descendants and verify a detached simulated developer session is never l
 
 - `make coverage-go` enforces ≥80% combined statement coverage across the packages listed in
   `coverage_packages.txt` (building the frontend first because `main.go` embeds `frontend/dist`),
-  with a 120-second timeout per Go package. `make coverage-frontend` enforces ≥80% across
+  with a 120-second timeout per Go package. CI applies the same threshold to the profile its one
+  Go test run writes (`make test-go-ci`, then `make coverage-go-report`): the same packages and
+  `-coverpkg`, but under `-race`, so the coverage mode is `atomic` and the timeout is 5 minutes
+  per package. Both recipes take the package list from the Makefile's `COVERAGE_PKGS_SH`, which
+  `TestCoverageRecipeUsesCoveragePackagesFile` checks. `make coverage-frontend` enforces ≥80% across
   `frontend/src/hooks/`, `schemas/`, and `utils/`.
 - The threshold stays at 80% ([D1](../decisions/quality-gateway.md#d1-do-not-raise-the-coverage-threshold-above-80));
   `TestCoverageScopeCoversEveryPackage` fails whenever a new Go package is neither listed in

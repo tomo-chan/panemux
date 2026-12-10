@@ -67,20 +67,52 @@ func TestCoverageScopeCoversEveryPackage(t *testing.T) {
 			"should not be gated, add it to ungatedPackages above with the reason.")
 }
 
-// The coverage-go recipe in the Makefile must derive both its `go test` package
-// arguments and its `-coverpkg` list from coverage_packages.txt, never from a
-// second hand-written list that could drift.
+// Both coverage recipes in the Makefile — coverage-go, run by hand and by
+// coverage-blocks, and test-go-ci, which CI's gate reads — must derive their
+// `go test` package arguments and their `-coverpkg` list from
+// coverage_packages.txt through the one COVERAGE_PKGS_SH fragment, never from
+// a second hand-written list or a copy of the fragment that could drift.
 func TestCoverageRecipeUsesCoveragePackagesFile(t *testing.T) {
 	raw := makefile(t)
 	assert.Contains(t, raw, "COVERAGE_PKGS_FILE := coverage_packages.txt",
 		"Makefile must point COVERAGE_PKGS_FILE at coverage_packages.txt")
 
+	fragment := makeVariable(raw, "COVERAGE_PKGS_SH")
+	require.NotEmpty(t, fragment, "COVERAGE_PKGS_SH not found in Makefile")
+	assert.Contains(t, fragment, "pkgs=$$(awk", "COVERAGE_PKGS_SH must load pkgs with awk")
+	assert.Contains(t, fragment, "'$(COVERAGE_PKGS_FILE)'", "COVERAGE_PKGS_SH must read $(COVERAGE_PKGS_FILE)")
+	assert.Contains(t, fragment, `coverpkg=$$(printf '%s\n' "$$pkgs" | paste -sd, -)`,
+		"COVERAGE_PKGS_SH must derive coverpkg from $$pkgs")
+	assert.Equal(t, 1, strings.Count(raw, "pkgs=$$(awk"),
+		"the package list must be built in COVERAGE_PKGS_SH alone, not copied into a recipe")
+
+	for _, target := range []string{"coverage-go", "test-go-ci"} {
+		recipeLines := makeRecipe(raw, target)
+		recipe := strings.Join(recipeLines, "\n")
+		require.NotEmpty(t, recipe, "%s recipe not found in Makefile", target)
+		assert.Contains(t, recipe, "$(COVERAGE_PKGS_SH)", "%s must take its packages from COVERAGE_PKGS_SH", target)
+		assert.Regexp(t, `go test [^
+]*\$\$pkgs`, recipe, "%s must pass $$pkgs to go test", target)
+		assert.Contains(t, recipe, `-coverpkg="$$coverpkg"`, "%s must pass $$coverpkg to -coverpkg", target)
+		assert.Contains(t, recipe, "-coverprofile=coverage.out", "%s must write coverage.out", target)
+		assert.Contains(t, recipe, "-timeout", "%s must bound a hanging package", target)
+		for _, line := range recipeLines {
+			field := strings.TrimSpace(strings.TrimSuffix(line, "\\"))
+			assert.NotEqual(t, ".", field, "%s recipe must not list hand-written package arguments", target)
+			assert.False(t, strings.HasPrefix(field, "./"),
+				"%s recipe must not list hand-written package argument %q", target, field)
+		}
+	}
+}
+
+// makeRecipe returns the trimmed, non-comment recipe lines of target.
+func makeRecipe(raw, target string) []string {
 	var (
-		recipeLines []string
-		inRecipe    bool
+		lines    []string
+		inRecipe bool
 	)
 	for _, line := range strings.Split(raw, "\n") {
-		if strings.HasPrefix(line, "coverage-go:") {
+		if strings.HasPrefix(line, target+":") {
 			inRecipe = true
 			continue
 		}
@@ -94,26 +126,30 @@ func TestCoverageRecipeUsesCoveragePackagesFile(t *testing.T) {
 		if !strings.HasPrefix(line, "\t") || trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		recipeLines = append(recipeLines, trimmed)
+		lines = append(lines, trimmed)
 	}
-	recipe := strings.Join(recipeLines, "\n")
-	require.NotEmpty(t, recipe, "coverage-go recipe not found in Makefile")
-	assert.Contains(t, recipe, "pkgs=$$(awk",
-		"coverage-go recipe must load pkgs from $(COVERAGE_PKGS_FILE)")
-	assert.Contains(t, recipe, "'$(COVERAGE_PKGS_FILE)'",
-		"coverage-go recipe must read $(COVERAGE_PKGS_FILE)")
-	assert.Contains(t, recipe, `coverpkg=$$(printf '%s\n' "$$pkgs" | paste -sd, -)`,
-		"coverage-go recipe must derive coverpkg from $$pkgs")
-	assert.Contains(t, recipe, "go test $$pkgs",
-		"coverage-go recipe must pass $$pkgs to go test")
-	assert.Contains(t, recipe, `-coverpkg="$$coverpkg"`,
-		"coverage-go recipe must pass $$coverpkg to -coverpkg")
-	for _, line := range recipeLines {
-		field := strings.TrimSpace(strings.TrimSuffix(line, "\\"))
-		assert.NotEqual(t, ".", field, "coverage-go recipe must not list hand-written package arguments")
-		assert.False(t, strings.HasPrefix(field, "./"),
-			"coverage-go recipe must not list hand-written package argument %q", field)
+	return lines
+}
+
+// makeVariable returns a recursively expanded variable's value, joining its
+// backslash-continued lines.
+func makeVariable(raw, name string) string {
+	var value []string
+	in := false
+	for _, line := range strings.Split(raw, "\n") {
+		if !in {
+			if !strings.HasPrefix(line, name+" = ") {
+				continue
+			}
+			in = true
+			line = strings.TrimPrefix(line, name+" = ")
+		}
+		value = append(value, strings.TrimSpace(strings.TrimSuffix(line, "\\")))
+		if !strings.HasSuffix(line, "\\") {
+			break
+		}
 	}
+	return strings.Join(value, " ")
 }
 
 func makefile(t *testing.T) string {

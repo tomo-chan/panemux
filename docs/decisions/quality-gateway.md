@@ -132,11 +132,14 @@ tests instead of forcing a full `make check` fallback on `Makefile` edits. See
 Recorded 2026-12-10. The workflows ran on `pull_request` only for pull requests based on `main`,
 so in a stack of pull requests every one after the first got no gate run, and the gates first saw
 its change after the lower ones merged. The branch filter is gone from every `pull_request`
-trigger; the diff-scoped gates already compared against the pull request's own `base.ref`. In the
-same change `ci` runs each suite once: the Go tests with `-race` also write the coverage profile,
-and Vitest measures coverage in its one run. The coverage packages, `-coverpkg`, and thresholds are
-unchanged, so the gate means what it meant before; the cost removed was a second full run of both
-suites in every `ci` job. See
+trigger; the diff-scoped gates already compared against the pull request's own `base.ref`, and
+they rerun on the `edited` event a base change sends, so a result against the old base does not
+stay on the head commit. In the same change `ci` runs each suite once: the Go tests with `-race`
+also write the coverage profile, and Vitest measures coverage in its one run. The coverage
+packages, `-coverpkg`, and thresholds are unchanged. Two things differ from `make coverage-go`:
+`-race` makes the coverage mode `atomic` rather than `set`, which records the same statements as
+executed, and the per-package timeout is 5 minutes for the slower race build. The cost removed was
+a second full run of both suites in every `ci` job. See
 [CI workflows and verification wiring](../engineering/ci-and-releases.md#ci-workflows-and-verification-wiring).
 
 ## Benchmark measurements inform allocation tests rather than timing gates (2026-09, issue #193)
