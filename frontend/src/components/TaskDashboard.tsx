@@ -957,7 +957,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
     >
       <div className="td-meta">
         <span className="td-meta-host">{hostLabel(task.host)}</span>
-        <span>{agentLabel(task.agent, knownAgent)}</span>
+        <span className="td-meta-agent">{agentLabel(task.agent, knownAgent)}</span>
         {task.done && <span className="td-done-badge">Done</span>}
         {!task.done && task.summary?.done_candidate && (
           <span className="td-candidate-badge" title="The summary finds no work left">
