@@ -46,6 +46,12 @@ describe('AttentionQueue', () => {
     expect(screen.queryByRole('list')).toBeNull()
   })
 
+  it('says the queue is unknown when the first list could not be read', () => {
+    renderQueue([], { loaded: false, failed: true })
+    expect(heading()).toHaveTextContent('unknown: tasks could not be read')
+    expect(heading()).not.toHaveTextContent('loading…')
+  })
+
   it('lists waits on answering hosts, longest first, and opens one', () => {
     const handlers = renderQueue([
       task({ id: 'b', cwd: '/w/beta', status_since: '2026-12-10T10:08:00Z', waiting_for: 'approve Bash' }),

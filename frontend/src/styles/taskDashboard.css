@@ -1757,7 +1757,9 @@
   cursor: pointer;
 }
 
-.td-attention-open:disabled {
+.td-attention-open[aria-disabled='true'] {
+  border-style: dashed;
+  color: var(--td-muted);
   cursor: default;
 }
 

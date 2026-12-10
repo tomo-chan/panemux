@@ -16,6 +16,8 @@ export interface AttentionQueueProps {
   hosts: TaskHost[]
   /** False until the first list has arrived: nothing is known yet. */
   loaded: boolean
+  /** True when the first list could not be read: it is not still coming. */
+  failed?: boolean
   panes: ReadonlyMap<string, TaskPaneRef | null>
   nowMs: number
   onOpen: (task: Task) => void
@@ -36,7 +38,7 @@ const waitKey = (task: Task) => `${task.id}\u0000${task.wait_signature ?? ''}`
  * docs/ui/tasks.md#attention-queue.
  */
 export const AttentionQueue: React.FC<AttentionQueueProps> = ({
-  tasks, hosts, loaded, panes, nowMs, onOpen, typeInButton, onInputGiven,
+  tasks, hosts, loaded, failed = false, panes, nowMs, onOpen, typeInButton, onInputGiven,
 }) => {
   const queue = attentionQueue(tasks, hosts)
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map())
@@ -76,7 +78,7 @@ export const AttentionQueue: React.FC<AttentionQueueProps> = ({
   }
 
   const status = !loaded
-    ? 'loading…'
+    ? (failed ? 'unknown: tasks could not be read' : 'loading…')
     : `${queue.length === 0 ? 'nothing waiting' : `${queue.length} waiting`}${
       silent > 0 ? ` · ${silent} host${silent === 1 ? '' : 's'} not answering` : ''}`
 

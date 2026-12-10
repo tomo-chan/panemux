@@ -37,7 +37,7 @@ The first thing below the top bar is the Attention queue: every task waiting for
 whose status is `ok`, the longest wait first (a wait of unknown age last), whatever the filters,
 grouping or view below show. A host that does not answer keeps its tasks as last observed, so their
 waits may be over and are left out. The heading reads `Attention` with `loading…` until the first
-list arrives, then `n waiting` or `nothing waiting`, followed by `· n hosts not answering` while any
+list arrives (`unknown: tasks could not be read` when that read fails), then `n waiting` or `nothing waiting`, followed by `· n hosts not answering` while any
 host is not `ok` (so an empty queue never claims more than panemux knows); it is announced politely
 when it changes. A wait the queue shows counts as seen for browser notifications even when a filter
 hides its card.
@@ -57,7 +57,6 @@ While the list has focus, `j` and `k` move between rows from whichever control o
 so many waits never push the board out of view.
 
 ## Lists, filters, and cards
-
 
 [Task navigation](../backend/tasks/lifecycle.md#opening-a-task-view-state-and-temporary-attaches) owns view-state lifetime, browser
 storage, filter restoration, grouping, sorting, notification focus/scroll, and selection across list

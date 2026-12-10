@@ -534,6 +534,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
         nowMs={nowMs}
         onOpen={open}
         loaded={data !== null}
+        failed={data === null && Boolean(error)}
         typeInButton={(task) => (
           <TypeInButton task={task} action={taskInputAction(task, panes.get(task.id) ?? null)} mark={inputMark(task)}
             origin="card" onTypeIn={typeIn} small />
