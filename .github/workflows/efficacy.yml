@@ -35,9 +35,15 @@ name: efficacy
 # STORED payload — in which the label is still absent — so the exemption could
 # never actually be applied to the pull request it was written for. The only
 # way out would have been an empty commit to fire `synchronize`.
+#
+# Bug fixes only (decision D16): a `fix:` pull request claims a test that
+# failed before it, which is exactly what this gate checks. Elsewhere a test
+# changed with a refactor or a feature is held by coverage-blocks and by
+# mutation inside mutation_scope.txt. `edited` reruns it when a title changes
+# to or from `fix`; a skipped job satisfies a required check.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
@@ -48,6 +54,7 @@ permissions:
 
 jobs:
   efficacy:
+    if: startsWith(github.event.pull_request.title, 'fix')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

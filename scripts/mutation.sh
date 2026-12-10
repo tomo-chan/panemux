@@ -290,6 +290,30 @@ done
 if [ -n "$outside" ]; then
 	echo "mutation: left out, as panemux_fixture_agent files the default build does not compile:$outside"
 fi
+
+# mutation_scope.txt, when the repository has one, lists the directories this
+# gate measures, one per line (# comments and blank lines ignored): the domain,
+# the use cases and the security boundaries, whose behavior a surviving mutant
+# would leave unpinned. Elsewhere a survivor is far more often a constant or an
+# adapter's error path than a missing assertion (decision D16). Without the
+# file every directory is in scope.
+scope_file="$repo_root/mutation_scope.txt"
+if [ -f "$scope_file" ]; then
+	scopes=$(awk '!/^[ \t]*(#|$)/ { sub(/\/+$/, "", $1); print $1 }' "$scope_file")
+	in_scope=""
+	out_of_scope=""
+	for f in $changed; do
+		hit=""
+		for d in $scopes; do
+			case $f in "$d"/*) hit=1 ;; esac
+		done
+		if [ -n "$hit" ]; then in_scope="$in_scope $f"; else out_of_scope="$out_of_scope $f"; fi
+	done
+	if [ -n "$out_of_scope" ]; then
+		echo "mutation: left out, as outside mutation_scope.txt:$out_of_scope"
+	fi
+	changed=$in_scope
+fi
 if [ -z "$changed" ]; then
 	echo "mutation: no Go implementation changed against $base — nothing to check."
 	exit 0

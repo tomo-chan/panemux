@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: "Quality gateway decisions"
-description: "Design rationale for quality gateway decisions D1–D15, checkout-local lint caches, and worktree-aware agent hooks."
+description: "Design rationale for quality gateway decisions D1–D16, checkout-local lint caches, and worktree-aware agent hooks."
 ---
 
 # Quality gateway decisions
@@ -145,6 +145,20 @@ the coverage mode `atomic` rather than `set`, which records the same statements 
 the per-package timeout is 5 minutes for the slower race build. The cost removed was a second full
 run of both suites in every `ci` job. See
 [CI workflows and verification wiring](../engineering/ci-and-releases.md#ci-workflows-and-verification-wiring).
+
+## D16: Mutation and red-check cover where a miss costs most
+
+Recorded 2026-12-10. A refactoring that moves code onto new layers changes many lines without
+changing behavior. Run over every changed line, mutation reports each moved adapter's constants
+and error paths again (D9 measured a third of survivors as ones nobody should fix), and the
+red-check asks moved tests to fail without an implementation that only moved. Both gates stay,
+narrowed to where they answer a real question. Mutation measures the directories listed in
+`mutation_scope.txt`: the domain and use-case layers as they are created, and the security
+boundaries (`internal/requestsecurity` first). The red-check runs on `fix` pull requests, where a
+test that failed before the change is the claim being made. Elsewhere `coverage-blocks` still
+requires every changed block to run, and the unit and E2E suites still run in full. See
+[Red-check](../engineering/quality-gates.md#red-check-make-efficacy) and
+[Mutation testing](../engineering/quality-gates.md#mutation-testing-make-mutation).
 
 ## Benchmark measurements inform allocation tests rather than timing gates (2026-09, issue #193)
 

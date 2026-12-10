@@ -1,0 +1,4 @@
+# Directories the mutation gate (scripts/mutation.sh) measures, one per line.
+# Decision D16: the domain, the use cases and the security boundaries.
+# Add internal/domain and internal/app here as they are created.
+internal/requestsecurity
