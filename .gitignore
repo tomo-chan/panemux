@@ -21,3 +21,6 @@ test-results/
 
 # Local browser investigation configs.
 frontend/.cache/
+
+# `go build` in the repository root writes the binary here.
+/panemux
