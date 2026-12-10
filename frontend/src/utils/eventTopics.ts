@@ -21,8 +21,9 @@ function touch(topic: EventTopic) {
 // branch switch in a pane. A task arriving, leaving or changing state also
 // changes the task list beyond what the stream overlays on it: the list read
 // is what starts summaries and answers which actions the new state allows.
-// A change within one state (its wait reason, its directory) is overlaid and
-// does not ask every host for a full collection.
+// A change within one state (its wait reason, its directory) is overlaid, so
+// it skips the list read and the per-task Git lookups and summary joins that
+// read costs.
 export function touchTopicsFor(frame: TaskEventFrame) {
   if (frame.type === 'touch') touch(frame.topic)
   else if (frame.type === 'host') touch('tasks')
