@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"sync"
+	"time"
 )
 
 const sessionReplayLimitBytes = 256 * 1024
@@ -37,6 +38,10 @@ type managedSession struct {
 	generation     uint64
 	activeAttach   tmuxAttach
 	pendingReplays map[<-chan []byte][]byte
+	// lastRedraw is the installed attach's redraw; history holds what followed it.
+	lastRedraw []byte
+	// replayRetryAt, under replayMu, defers new attaches after a failed redraw.
+	replayRetryAt time.Time
 }
 
 // NewManager creates a new session manager.
@@ -107,17 +112,24 @@ func (m *Manager) Resync(id string, updates <-chan []byte) ([]byte, bool) {
 func (m *managedSession) resync(updates <-chan []byte) ([]byte, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !m.owns(updates) {
+		return nil, false
+	}
+	drainUpdates(updates)
+	return m.replay().safeSnapshot(), true
+}
+
+// owns reports whether updates may still be resynchronized. Callers hold m.mu.
+func (m *managedSession) owns(updates <-chan []byte) bool {
 	if m.closed {
-		drainUpdates(updates)
-		return m.replay().safeSnapshot(), true
+		return true
 	}
 	for _, subscriber := range m.subscribers {
 		if subscriber == updates {
-			drainUpdates(subscriber)
-			return m.replay().safeSnapshot(), true
+			return true
 		}
 	}
-	return nil, false
+	return false
 }
 
 func drainUpdates(ch <-chan []byte) {

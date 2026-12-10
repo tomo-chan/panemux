@@ -91,9 +91,17 @@ rather than leaving browser input suppressed.
 Issue #607 changed what a missed deadline does. Closing the WebSocket for the reconnect policy
 looped on slow SSH links: every reconnect opened a new attach whose channel setup and redraw again
 outlasted the 5-second deadline, so the view received no output while typed keys and tmux wheel
-scrolls went unechoed. A missed deadline now replays the old attach's recorded output, which is
-seeded with the last installed redraw. Raising the deadline was rejected because the observed
-latency reached tens of seconds, and no fixed bound covers that.
+scrolls went unechoed. A missed deadline now replays the old attach's recorded output: the last
+installed redraw, kept apart from the 256 KiB output window, then the window. Raising the deadline
+was rejected because the observed latency reached tens of seconds, and no fixed bound covers that.
+
+On such a link the attach is never replaced, so the window soon overflows. The browser's replay
+reset (RIS) would then drop the alternate screen and mouse tracking, and wheel scrolls would stop
+reaching tmux, the original symptom. The window therefore folds the DEC private and keypad modes
+that evicted output changed and replays their final state ahead of the retained bytes. This is a
+lexer for those sequences only, not a VT emulator; other evicted state is accepted as lost.
+A failure also defers new attaches for 60 seconds, because paying the 5-second deadline and an
+unused SSH channel on every resume was unacceptable for daily use on a slow link.
 
 This keeps tmux as the sole terminal-state owner and rejects duplicate VT emulation. Plain
 `local` / `ssh` sessions retain a trimmed 256 KiB recent-history replay with no claim of complete

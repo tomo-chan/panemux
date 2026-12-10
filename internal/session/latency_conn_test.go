@@ -25,11 +25,15 @@ type latencyConn struct {
 func newLatencyConn(conn net.Conn, delay *atomic.Int64) net.Conn {
 	c := &latencyConn{Conn: conn, queue: make(chan delayedChunk, 4096), delay: delay}
 	go func() {
+		// After a failed write keep draining, so Write never blocks holding mu, which Close needs.
+		failed := false
 		for chunk := range c.queue {
-			time.Sleep(time.Until(chunk.due))
-			if _, err := conn.Write(chunk.data); err != nil {
-				return
+			if failed {
+				continue
 			}
+			time.Sleep(time.Until(chunk.due))
+			_, err := conn.Write(chunk.data)
+			failed = err != nil
 		}
 	}()
 	return c

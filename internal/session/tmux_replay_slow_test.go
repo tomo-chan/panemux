@@ -37,9 +37,6 @@ func TestTmuxSSHReplayOverSlowLinkKeepsThePaneLive(t *testing.T) {
 	var installed []byte
 	require.True(t, mgr.Replay(s.ID(), updates, func(data []byte) bool { installed = data; return true }))
 	require.Contains(t, string(installed), "SLOW_SCREEN")
-	recorded, _ := mgr.Resync(s.ID(), updates)
-	require.True(t, strings.HasPrefix(string(recorded), string(installed)),
-		"the installed redraw seeds the recorded output")
 
 	latency.Store(int64(2 * time.Second))
 	var replayed []byte

@@ -18,9 +18,10 @@ const replayBufferInitialBytes = 4096
 // every call.
 type replayBuffer struct {
 	buf   []byte
-	start int // index of the oldest retained byte
-	size  int // number of retained bytes
-	limit int // most bytes ever retained; storage never grows past it
+	modes terminalModes // DEC private and keypad modes changed by evicted bytes
+	start int           // index of the oldest retained byte
+	size  int           // number of retained bytes
+	limit int           // most bytes ever retained; storage never grows past it
 	head  replayBoundary
 }
 
@@ -41,7 +42,11 @@ func (r *replayBuffer) reset() {
 	r.start = 0
 	r.size = 0
 	r.head = replayBoundary{}
+	r.modes = terminalModes{}
 }
+
+// evictedModes reapplies the terminal modes that evicted output changed.
+func (r *replayBuffer) evictedModes() []byte { return r.modes.sequence() }
 
 // append records chunk, dropping the oldest bytes once the limit is reached.
 func (r *replayBuffer) append(chunk []byte) {
@@ -52,11 +57,14 @@ func (r *replayBuffer) append(chunk []byte) {
 	// Track only evicted bytes, not terminal screen state.
 	evict := r.size + len(chunk) - r.limit
 	for i := 0; i < evict; i++ {
+		var c byte
 		if i < r.size {
-			r.head.consume(r.buf[(r.start+i)%len(r.buf)])
+			c = r.buf[(r.start+i)%len(r.buf)]
 		} else {
-			r.head.consume(chunk[i-r.size])
+			c = chunk[i-r.size]
 		}
+		r.head.consume(c)
+		r.modes.consume(c)
 	}
 
 	// A chunk at least as large as the window makes everything already retained
