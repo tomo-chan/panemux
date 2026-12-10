@@ -1444,8 +1444,9 @@ describe('TaskDashboard listed tasks (issue #279)', () => {
     const listed = onListedTasksChange.mock.lastCall?.[0] as ReadonlySet<string>
     expect(listed.has('wait-1')).toBe(true)
 
+    // A filter hides the cards, but the Attention queue still shows the wait.
     fireEvent.change(screen.getByRole('searchbox', { name: 'Filter tasks' }), { target: { value: 'no task matches this' } })
-    expect((onListedTasksChange.mock.lastCall?.[0] as ReadonlySet<string>).size).toBe(0)
+    expect([...(onListedTasksChange.mock.lastCall?.[0] as ReadonlySet<string>)]).toEqual(['wait-1'])
   })
 })
 
