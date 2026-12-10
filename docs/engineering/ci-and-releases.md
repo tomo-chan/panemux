@@ -12,6 +12,16 @@ For runtime version pins and local toolchain behavior, see
 
 ## CI workflows and verification wiring
 
+- **Stacked pull requests**: The `pull_request` triggers have no branch filter, so a pull request
+  whose base is another feature branch runs `ci`, `sshd`, `mutation`, `efficacy`, `coverage-blocks`,
+  `scenarios`, `screenshots`, `model-check`, and `agmsg-contract` like one based on `main`. The
+  diff-scoped gates compare against `origin/<base.ref>` (the pull request's own base) from a
+  full-history checkout, so a stacked pull request is judged on its own diff.
+- **One test run per suite in `ci`**: `make test-go-ci` runs every Go package once with `-race`,
+  and the packages in `coverage_packages.txt` with the same `-coverprofile`/`-coverpkg` as
+  `make coverage-go`; the `Coverage (Go)` step then only applies the threshold with
+  `make coverage-go-report`. The frontend's `test:ci` script measures coverage in the same Vitest
+  run and fails below the thresholds `make coverage-frontend` enforces.
 - **Explicit script and OKF jobs**: Because `ci.yml` and `scenarios.yml` do not invoke `make test`
   or `make check`, CI runs `make test-verify`, `make test-go-toolchain`, `make test-node-toolchain`,
   `make check-docs-okf`, and `make test-docs-okf` explicitly. `scripts/docsokf` is included in

@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: "Quality gateway decisions"
-description: "Design rationale for quality gateway decisions D1–D14, checkout-local lint caches, and worktree-aware agent hooks."
+description: "Design rationale for quality gateway decisions D1–D15, checkout-local lint caches, and worktree-aware agent hooks."
 ---
 
 # Quality gateway decisions
@@ -126,6 +126,18 @@ environment-dependent real-tmux integration tests skip locally during push while
 inline in `Makefile`, so adding a package updates that file and triggers the root package's scope
 tests instead of forcing a full `make check` fallback on `Makefile` edits. See
 [Pre-push check selection](../engineering/quality-gates.md#pre-push-check-selection).
+
+## D15: Every pull request runs CI, stacked ones included
+
+Recorded 2026-12-10. The workflows ran on `pull_request` only for pull requests based on `main`,
+so in a stack of pull requests every one after the first got no gate run, and the gates first saw
+its change after the lower ones merged. The branch filter is gone from every `pull_request`
+trigger; the diff-scoped gates already compared against the pull request's own `base.ref`. In the
+same change `ci` runs each suite once: the Go tests with `-race` also write the coverage profile,
+and Vitest measures coverage in its one run. The coverage packages, `-coverpkg`, and thresholds are
+unchanged, so the gate means what it meant before; the cost removed was a second full run of both
+suites in every `ci` job. See
+[CI workflows and verification wiring](../engineering/ci-and-releases.md#ci-workflows-and-verification-wiring).
 
 ## Benchmark measurements inform allocation tests rather than timing gates (2026-09, issue #193)
 

@@ -9,7 +9,7 @@ description: "Quality model, testability principles, verification gates, coverag
 This guide defines panemux's quality model, verification gates, and enforcement rules. Use
 [DEVELOPMENT.md](../../DEVELOPMENT.md) for daily commands, [Scenario coverage](../scenarios.md) for
 the user-facing acceptance ledger, and [Quality gateway decisions](../decisions/quality-gateway.md)
-for the rationale behind decisions D1–D14.
+for the rationale behind decisions D1–D15.
 
 ## Quality model and principles
 
