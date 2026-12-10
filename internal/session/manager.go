@@ -101,16 +101,20 @@ func (m *Manager) Resync(id string, updates <-chan []byte) ([]byte, bool) {
 	if !ok {
 		return nil, false
 	}
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
-	if entry.closed {
+	return entry.resync(updates)
+}
+
+func (m *managedSession) resync(updates <-chan []byte) ([]byte, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
 		drainUpdates(updates)
-		return entry.replay().safeSnapshot(), true
+		return m.replay().safeSnapshot(), true
 	}
-	for _, subscriber := range entry.subscribers {
+	for _, subscriber := range m.subscribers {
 		if subscriber == updates {
 			drainUpdates(subscriber)
-			return entry.replay().safeSnapshot(), true
+			return m.replay().safeSnapshot(), true
 		}
 	}
 	return nil, false

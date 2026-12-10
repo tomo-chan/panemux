@@ -85,8 +85,15 @@ socket and tmux job while replacing the attach client on resynchronization. A fr
 caches cause a complete initial redraw; refreshing an existing client cannot guarantee mode
 retransmission. tmux 3.2+ is mandatory, with client-local `sync` explicitly enabled. Its initial
 synchronized-update pair identifies this generation's redraw even though DEC 2026 has no request
-ID. Both the DCS (3.2/3.3) and CSI forms are recognized. Missing completion fails within a bounded
-time and follows the existing reconnect policy rather than leaving browser input suppressed.
+ID. Both the DCS (3.2/3.3) and CSI forms are recognized. Missing completion is bounded in time
+rather than leaving browser input suppressed.
+
+Issue #607 changed what a missed deadline does. Closing the WebSocket for the reconnect policy
+looped on slow SSH links: every reconnect opened a new attach whose channel setup and redraw again
+outlasted the 5-second deadline, so the view received no output while typed keys and tmux wheel
+scrolls went unechoed. A missed deadline now replays the old attach's recorded output, which is
+seeded with the last installed redraw. Raising the deadline was rejected because the observed
+latency reached tens of seconds, and no fixed bound covers that.
 
 This keeps tmux as the sole terminal-state owner and rejects duplicate VT emulation. Plain
 `local` / `ssh` sessions retain a trimmed 256 KiB recent-history replay with no claim of complete

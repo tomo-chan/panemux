@@ -363,7 +363,10 @@ Endpoint: `GET /ws/{sessionID}`
   resume, or output queue overflow, a new client attaches to the same exact tmux session, using
   the existing SSH transport for `ssh_tmux`. Its initial synchronized redraw restores screen,
   cursor, alternate screen and terminal modes. Only after replay delivery does the old client close.
-  Missing synchronization markers fail within 5 seconds and close the WebSocket for recovery.
+  If the new client cannot finish its redraw within 5 seconds (missing synchronization markers, or
+  an SSH link too slow to open the channel and redraw in time), it is closed and the old client's
+  recorded output is replayed instead, starting from the last completed redraw. The WebSocket and
+  the old client stay in use.
 - Plain `local` / `ssh` replay only the latest 256 KiB history, trimming incomplete leading
   UTF-8 and escape sequences. This is recent history, not complete terminal state restoration.
 - Binary frames carry raw terminal input (browser → server) and output (server → browser).

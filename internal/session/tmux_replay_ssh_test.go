@@ -20,6 +20,12 @@ import (
 // neither the SSH channel nor tmux's initial drawing is replaced by a mock.
 func realTmuxSSHClient(t *testing.T, socket string, beforeExec func()) *ssh.Client {
 	t.Helper()
+	return realTmuxSSHClientWithLatency(t, socket, beforeExec, nil)
+}
+
+// latency, when set, delays every server-to-client byte to model a slow link's round trip.
+func realTmuxSSHClientWithLatency(t *testing.T, socket string, beforeExec func(), latency *atomic.Int64) *ssh.Client {
+	t.Helper()
 	cfg := &ssh.ServerConfig{NoClientAuth: true}
 	cfg.AddHostKey(testSSHSigner(t))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -29,6 +35,9 @@ func realTmuxSSHClient(t *testing.T, socket string, beforeExec func()) *ssh.Clie
 		raw, acceptErr := listener.Accept()
 		if acceptErr != nil {
 			return
+		}
+		if latency != nil {
+			raw = newLatencyConn(raw, latency)
 		}
 		conn, channels, requests, handshakeErr := ssh.NewServerConn(raw, cfg)
 		if handshakeErr != nil {

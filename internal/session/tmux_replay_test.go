@@ -166,30 +166,50 @@ func TestTmuxReplayPreservesResizeDuringPreparation(t *testing.T) {
 	}
 }
 
-func TestTmuxReplayMissingSyncFailsWithoutRetiringOldAttach(t *testing.T) {
-	previousCommand := tmuxLocalCommandFn
-	// A PTY process with no synchronization capability must not complete replay.
-	tmuxLocalCommandFn = func(args []string) *exec.Cmd {
-		return exec.Command("/bin/sh", "-c", "printf no-sync; sleep 30")
+func TestTmuxReplayMissingSyncFallsBackWithoutRetiringOldAttach(t *testing.T) {
+	for _, tc := range []struct {
+		replay *exec.Cmd
+		name   string
+	}{
+		// A PTY process with no synchronization capability must not complete replay.
+		{replay: exec.Command("/bin/sh", "-c", "printf no-sync; sleep 30"), name: "redraw never completes"},
+		{replay: exec.Command("/bin/sh", "-c", "printf no-sync"), name: "redraw ends without completing"},
+		{replay: exec.Command("/nonexistent/panemux-tmux"), name: "attach cannot start"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previousCommand := tmuxLocalCommandFn
+			attaches := 0
+			tmuxLocalCommandFn = func(args []string) *exec.Cmd {
+				attaches++
+				if attaches > 1 {
+					return tc.replay
+				}
+				return exec.Command("/bin/sh", "-c", "printf no-sync; sleep 30")
+			}
+			previousOutput := tmuxLocalOutputFn
+			tmuxLocalOutputFn = func(args ...string) ([]byte, error) { return nil, nil }
+			t.Cleanup(func() { tmuxLocalCommandFn, tmuxLocalOutputFn = previousCommand, previousOutput })
+			s, err := NewTmuxLocalAttach("timeout", "timeout", "timeout")
+			require.NoError(t, err)
+			mgr := NewManager()
+			mgr.Add(s)
+			defer mgr.CloseAll()
+			_, updates, off, _ := mgr.Subscribe(s.ID())
+			defer off()
+			require.Eventually(t, func() bool {
+				recorded, _ := mgr.Resync(s.ID(), updates)
+				return string(recorded) == "no-sync"
+			}, 5*time.Second, time.Millisecond)
+			started := time.Now()
+			var sent []byte
+			require.True(t, mgr.Replay(s.ID(), updates, func(data []byte) bool { sent = data; return true }))
+			require.Equal(t, "no-sync", string(sent), "the current attach's recorded output is replayed instead")
+			require.Less(t, time.Since(started), 7*time.Second)
+			require.Equal(t, StateConnected, s.State())
+			_, err = s.Write([]byte("\x03"))
+			require.NoError(t, err)
+		})
 	}
-	previousOutput := tmuxLocalOutputFn
-	tmuxLocalOutputFn = func(args ...string) ([]byte, error) { return nil, nil }
-	t.Cleanup(func() { tmuxLocalCommandFn, tmuxLocalOutputFn = previousCommand, previousOutput })
-	s, err := NewTmuxLocalAttach("timeout", "timeout", "timeout")
-	require.NoError(t, err)
-	mgr := NewManager()
-	mgr.Add(s)
-	defer mgr.CloseAll()
-	_, updates, off, _ := mgr.Subscribe(s.ID())
-	defer off()
-	started := time.Now()
-	sent := false
-	require.False(t, mgr.Replay(s.ID(), updates, func([]byte) bool { sent = true; return true }))
-	require.False(t, sent)
-	require.Less(t, time.Since(started), 7*time.Second)
-	require.Equal(t, StateConnected, s.State())
-	_, err = s.Write([]byte("\x03"))
-	require.NoError(t, err)
 }
 
 func replayTmuxCommand(socket string, args ...string) *exec.Cmd {

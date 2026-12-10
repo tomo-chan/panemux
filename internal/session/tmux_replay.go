@@ -20,8 +20,9 @@ const tmuxReplayTimeout = 5 * time.Second
 const tmuxReplayLimit = 4 * 1024 * 1024
 
 // Replay delivers a consistent snapshot before retiring the previous attach.
-// A failed redraw closes only the candidate client; callers close the WebSocket
-// to enter the existing reconnect policy. Input keeps using the old attach.
+// A failed redraw closes only the candidate client and replays the recorded
+// output of the attach still in use, so a slow link keeps streaming instead of
+// reconnecting into the same deadline. Input keeps using the old attach.
 func (m *Manager) Replay(id string, updates <-chan []byte, send func([]byte) bool) bool {
 	m.mu.RLock()
 	entry, ok := m.sessions[id]
@@ -49,12 +50,16 @@ func (m *managedSession) replayTmux(attach tmuxAttach, updates <-chan []byte, se
 		return send(snapshot)
 	}
 	m.mu.Unlock()
+	fallback := func() bool {
+		snapshot, ok := m.resync(updates)
+		return ok && send(snapshot)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxReplayTimeout)
 	defer cancel()
 	next, err := attach.newAttach(ctx)
 	if err != nil {
-		return false
+		return fallback()
 	}
 	candidate := next.(tmuxAttach)
 	committed := false
@@ -73,11 +78,11 @@ func (m *managedSession) replayTmux(attach tmuxAttach, updates <-chan []byte, se
 	select {
 	case result := <-ready:
 		if result.err != nil {
-			return false
+			return fallback()
 		}
 		snapshot = result.data
 	case <-ctx.Done():
-		return false
+		return fallback()
 	}
 	var sent bool
 	committed, sent = m.installAttach(attach, candidate, next, snapshot, updates, send)
@@ -108,6 +113,8 @@ func (m *managedSession) installAttach(
 	//mutation:exempt[INCREMENT_DECREMENT] equivalent: tags use equality only; either direction has the same wrap period
 	m.generation++
 	m.history = newReplayBuffer(sessionReplayLimitBytes)
+	// Seed with the redraw so a later fallback replay starts from a full screen.
+	m.history.append(snapshot)
 
 	if m.pendingReplays == nil {
 		m.pendingReplays = make(map[<-chan []byte][]byte)
