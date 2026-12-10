@@ -592,12 +592,19 @@
   white-space: nowrap;
 }
 
+/* The agent name gives way first, so the state is never cut short. */
+.td-meta-agent {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The state in words and glyph, not only the border color. */
 .td-meta-state {
+  flex-shrink: 0;
   margin-left: auto;
-  overflow: hidden;
   color: var(--td-sc);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -722,7 +729,6 @@
   white-space: nowrap;
   color: var(--td-sc);
 }
-
 
 /* ── Detail panel ────────────────────────────────────────────────────── */
 
