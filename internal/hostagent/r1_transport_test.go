@@ -69,9 +69,10 @@ func delayedObservationClient(t *testing.T, release <-chan struct{}) (*Client, *
 }
 
 func TestSlowInitialSnapshotDoesNotConsumePingBudget(t *testing.T) {
+	shortenPing(t, 300*time.Millisecond)
 	release := make(chan struct{})
 	client, starts := delayedObservationClient(t, release)
-	go func() { time.Sleep(RPCTimeout + 100*time.Millisecond); close(release) }()
+	go func() { time.Sleep(pingTimeout + 100*time.Millisecond); close(release) }()
 	result, _, err := client.Observe(context.Background(), "remote", true)
 	require.NoError(t, err)
 	require.Equal(t, tasks.HostOK, result.Status)
@@ -115,4 +116,11 @@ func TestPendingSnapshotKeepsSubscriptionForNextObservation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, tasks.HostOK, result.Status)
 	require.EqualValues(t, 1, starts.Load())
+}
+
+func shortenPing(t *testing.T, d time.Duration) {
+	t.Helper()
+	saved := pingTimeout
+	pingTimeout = d
+	t.Cleanup(func() { pingTimeout = saved })
 }

@@ -139,7 +139,10 @@ func TestPreviewConnPingAnswersWhileTheHostDoes(t *testing.T) {
 
 	transport.closeConnections()
 	<-conn.Done()
-	require.Error(t, conn.Ping(ctx))
+	// A closed connection may never answer: the error can be the deadline.
+	closedCtx, cancelClosed := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancelClosed()
+	require.Error(t, conn.Ping(closedCtx))
 
 	canceled, stop := context.WithCancel(context.Background())
 	stop()

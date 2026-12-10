@@ -119,6 +119,9 @@ func (c trackedCloseConn) Close() error {
 }
 
 func TestIdleExpiryClosesOnlyIdleAdmittedStreams(t *testing.T) {
+	saved := idleSweepEvery
+	idleSweepEvery = 50 * time.Millisecond
+	t.Cleanup(func() { idleSweepEvery = saved })
 	client := NewClient(fixedStartTool(), nil)
 	defer client.Close()
 	lane, err := client.lane(clientKey{host: "idle"})

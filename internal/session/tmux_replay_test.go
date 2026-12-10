@@ -167,6 +167,9 @@ func TestTmuxReplayPreservesResizeDuringPreparation(t *testing.T) {
 }
 
 func TestTmuxReplayMissingSyncFailsWithoutRetiringOldAttach(t *testing.T) {
+	previousTimeout := tmuxReplayTimeout
+	tmuxReplayTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { tmuxReplayTimeout = previousTimeout })
 	previousCommand := tmuxLocalCommandFn
 	// A PTY process with no synchronization capability must not complete replay.
 	tmuxLocalCommandFn = func(args []string) *exec.Cmd {
@@ -186,7 +189,7 @@ func TestTmuxReplayMissingSyncFailsWithoutRetiringOldAttach(t *testing.T) {
 	sent := false
 	require.False(t, mgr.Replay(s.ID(), updates, func([]byte) bool { sent = true; return true }))
 	require.False(t, sent)
-	require.Less(t, time.Since(started), 7*time.Second)
+	require.Less(t, time.Since(started), tmuxReplayTimeout+2*time.Second)
 	require.Equal(t, StateConnected, s.State())
 	_, err = s.Write([]byte("\x03"))
 	require.NoError(t, err)

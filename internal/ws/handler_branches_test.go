@@ -224,6 +224,9 @@ func TestHandleControlLogsAFailedResize(t *testing.T) {
 // duration quickly would need it injectable. The done arm is the half that
 // is verified fast, and it is the one an ordinary disconnect takes.
 func TestWaitForTerminalPipeReturnsOnWhicheverComesFirst(t *testing.T) {
+	saved := terminalPipeGrace
+	terminalPipeGrace = 200 * time.Millisecond
+	t.Cleanup(func() { terminalPipeGrace = saved })
 	closed := make(chan struct{})
 	close(closed)
 
@@ -235,7 +238,7 @@ func TestWaitForTerminalPipeReturnsOnWhicheverComesFirst(t *testing.T) {
 	start = time.Now()
 	waitForTerminalPipe(make(chan struct{}))
 	elapsed := time.Since(start)
-	assert.GreaterOrEqual(t, elapsed, 2*time.Second,
+	assert.GreaterOrEqual(t, elapsed, terminalPipeGrace,
 		"a goroutine that never finishes must be given up on rather than waited for forever")
 	assert.Less(t, elapsed, 10*time.Second, "and given up on promptly, not eventually")
 }

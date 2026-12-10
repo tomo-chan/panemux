@@ -16,7 +16,9 @@ type tmuxAttach interface {
 	closeAttach() error
 }
 
-const tmuxReplayTimeout = 5 * time.Second
+// tmuxReplayTimeout is a variable only so tests can shorten it.
+var tmuxReplayTimeout = 5 * time.Second
+
 const tmuxReplayLimit = 4 * 1024 * 1024
 
 // Replay delivers a consistent snapshot before retiring the previous attach.
