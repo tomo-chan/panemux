@@ -5,6 +5,13 @@ import { useCallback, useEffect, useState } from 'react'
 import { SessionInfo, SessionInfoListSchema } from '../schemas'
 import { apiFetch } from '../utils/auth'
 
+// A plain shell pane gets no event-stream touch when its branch changes, and a
+// read made while `git checkout` was still running leaves the old branch in the
+// server's 30 s cache. Reading again on this slow timer while a header is shown
+// lets the server's stale-while-revalidate refresh run; its change touches
+// `sessions`, which reads once more. Most of these reads are cache hits.
+const GIT_INFO_FALLBACK_MS = 10000
+
 export function useSessionsOverview(enabled = true): Record<string, SessionInfo> {
   const [sessionsById, setSessionsById] = useState<Record<string, SessionInfo>>({})
   const selection = useGitInfoSelection()
@@ -53,8 +60,9 @@ export function useSessionsOverview(enabled = true): Record<string, SessionInfo>
     void Promise.resolve().then(() => { if (!controller.signal.aborted) void poll(true) })
     // Read again whenever the event stream touches the panes' sessions.
     const leave = onTopic('sessions', () => { void poll() })
-    return () => { controller.abort(); leave(); clearTimeout(retry) }
-  }, [enabled, fetchSessions, isVisible])
+    const fallback = selection ? setInterval(() => { void poll() }, GIT_INFO_FALLBACK_MS) : undefined
+    return () => { controller.abort(); leave(); clearTimeout(retry); clearInterval(fallback) }
+  }, [enabled, fetchSessions, isVisible, selection])
 
   return sessionsById
 }

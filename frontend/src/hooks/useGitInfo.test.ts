@@ -49,6 +49,25 @@ it('pauses all metadata polling when hidden and refreshes once on return', async
   })
   expect(window.fetch).toHaveBeenCalledTimes(2)
 })
+it('reads the overview again on a slow fallback timer while a pane header is shown', async () => {
+  // A plain shell pane gets no touch when its branch changes, so without this
+  // a branch read before `git checkout` finished would stay on the header.
+  window.fetch = vi.fn(async () => overview())
+  renderHook(() => { useGitInfo('a'); useSessionsOverview() })
+  await act(async () => {})
+  expect(window.fetch).toHaveBeenCalledTimes(1)
+  await act(async () => { vi.advanceTimersByTime(9999) })
+  expect(window.fetch).toHaveBeenCalledTimes(1)
+  await act(async () => { vi.advanceTimersByTime(1) })
+  expect(window.fetch).toHaveBeenCalledTimes(2)
+})
+it('runs no fallback timer when no pane header is shown', async () => {
+  window.fetch = vi.fn(async () => overview())
+  renderHook(() => { useGitInfo('a', false); useSessionsOverview() })
+  await act(async () => {})
+  await act(async () => { vi.advanceTimersByTime(30000) })
+  expect(window.fetch).toHaveBeenCalledTimes(1)
+})
 it('keeps the individual endpoint for explicit refresh and shares its result', async () => {
   let resolve!: (value: unknown) => void
   window.fetch = vi.fn(() => new Promise<Response>((done) => { resolve = done as typeof resolve }))
