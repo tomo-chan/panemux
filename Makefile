@@ -9,7 +9,7 @@ override SHELL := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/scripts/runtime
         model-check model-check-write test-model-check \
         fmt fmt-go fmt-check-go \
         lint lint-go lint-go-deps lint-frontend \
-        coverage coverage-go coverage-frontend \
+        coverage coverage-go coverage-go-report test-go-ci coverage-frontend \
         check release-snapshot package
 
 GOLANGCI_LINT_VERSION := v2.12.2
@@ -461,6 +461,14 @@ COVERAGE_PKGS_FILE := coverage_packages.txt
 
 coverage: coverage-go coverage-frontend
 
+# COVERAGE_PKGS_SH sets $$pkgs to coverage_packages.txt's patterns and
+# $$coverpkg to the same list comma-joined, and fails on an empty file. It is
+# the one place both coverage recipes below take their package list from;
+# TestCoverageRecipeUsesCoveragePackagesFile checks that each of them does.
+COVERAGE_PKGS_SH = pkgs=$$(awk '!/^[ \t]*(\#|$$)/ { print $$1 }' '$(COVERAGE_PKGS_FILE)'); \
+	coverpkg=$$(printf '%s\n' "$$pkgs" | paste -sd, -); \
+	[ -n "$$pkgs" ] || { echo "FAIL: $(COVERAGE_PKGS_FILE) has no packages" >&2; exit 1; }
+
 # build-frontend is a real prerequisite, not tidiness: the root package joined
 # the gate above, and main.go carries `//go:embed frontend/dist`, so compiling
 # it needs that directory to exist. Without this, `make coverage-go` on a clean
@@ -469,17 +477,38 @@ coverage: coverage-go coverage-frontend
 # CI already build it, so this costs them nothing and only makes the
 # standalone command DEVELOPMENT.md documents work on its own.
 coverage-go: build-frontend
-	@pkgs=$$(awk '!/^[ \t]*(#|$$)/ { print $$1 }' '$(COVERAGE_PKGS_FILE)'); \
-	coverpkg=$$(printf '%s\n' "$$pkgs" | paste -sd, -); \
-	[ -n "$$pkgs" ] || { echo "FAIL: $(COVERAGE_PKGS_FILE) has no packages" >&2; exit 1; }; \
+	@$(COVERAGE_PKGS_SH); \
 	go test $$pkgs \
 	  -coverprofile=coverage.out \
 	  -coverpkg="$$coverpkg" \
 	  -count=1 -timeout 120s
+	@$(MAKE) --no-print-directory coverage-go-report
+
+# The gate over a coverage.out already written: by coverage-go above, or by
+# test-go-ci, which writes it from the same packages and -coverpkg while
+# running every Go test once with -race.
+coverage-go-report:
 	@pct=$$(go tool cover -func=coverage.out | grep "^total:" | awk '{gsub(/%/,""); print $$3}'); \
 	  printf "Go coverage (gated packages): %s%%\n" "$$pct"; \
 	  awk -v p="$$pct" 'BEGIN { if (p+0 < 80) { print "FAIL: coverage "p"% is below 80%"; exit 1 } }'
 	@sh scripts/coverage_blocks.sh --summary
+
+# CI's one Go test run: every package with -race and -v, the gated packages
+# with the same -coverprofile and -coverpkg as coverage-go, so CI need not run
+# them a second time for coverage. Its output goes to go-junit-report, so it
+# has no prerequisites that print: build the frontend first (main.go embeds
+# frontend/dist). -race makes the coverage mode atomic, and slows each package,
+# so the timeout is 5 minutes rather than coverage-go's 120 s.
+test-go-ci:
+	@$(COVERAGE_PKGS_SH); \
+	gated=$$(go list $$pkgs) || exit 1; \
+	rest=$$(go list ./... | grep -vxF "$$gated"); \
+	rc=0; \
+	go test -v -race -count=1 -timeout 5m $$pkgs \
+	  -coverprofile=coverage.out \
+	  -coverpkg="$$coverpkg" || rc=1; \
+	if [ -n "$$rest" ]; then go test -v -race -count=1 -timeout 5m $$rest || rc=1; fi; \
+	exit $$rc
 
 coverage-frontend:
 	cd frontend && npm run coverage

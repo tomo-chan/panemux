@@ -9,7 +9,7 @@
     "preview": "../scripts/runtime-shell.sh --run vite preview",
     "test": "../scripts/runtime-shell.sh --run vitest run",
     "test:watch": "../scripts/runtime-shell.sh --run vitest",
-    "test:ci": "../scripts/runtime-shell.sh --run vitest run --reporter=default --reporter=junit --outputFile=../test-results/vitest.xml",
+    "test:ci": "../scripts/runtime-shell.sh --run vitest run --coverage --reporter=default --reporter=junit --outputFile=../test-results/vitest.xml",
     "coverage": "../scripts/runtime-shell.sh --run vitest run --coverage",
     "test:e2e": "../scripts/runtime-shell.sh --run playwright test",
     "screenshots": "../scripts/runtime-shell.sh --run playwright test -c screenshots/playwright.config.ts",

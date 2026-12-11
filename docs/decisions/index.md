@@ -11,7 +11,7 @@ repeating them.
 * [Task dashboard decisions](tasks.md) - Session observation, launch/resume, records, summaries, notifications, and host management tradeoffs.
 * [Agent Board decisions](agent-board.md) - Transport boundaries, agmsg installation and updates, pane-independent relay, identities, and command-center isolation.
 * [Agent Registry decisions](agent-registry.md) - Static declarations, capability adapters, process rules, and tagged-build extensibility verification.
-* [Quality gateway decisions](quality-gateway.md) - Decisions D1–D14, verification ownership, mutation verdicts, and worktree-aware hooks.
+* [Quality gateway decisions](quality-gateway.md) - Decisions D1–D15, verification ownership, mutation verdicts, and worktree-aware hooks.
 * [Engineering and maintenance decisions](engineering.md) - Documentation structure, screenshot capture tradeoffs, Codex hook management, agmsg pin proposals, and release recovery.
 * [SSH throughput, stalls, and host-side agent decisions](ssh-performance.md) - Root-cause inventory, architecture comparison (current SSH hardening vs host-side resident agent), and phased rollout for issue #538.
 * [Agent-centered architecture migration decisions](ideal-architecture.md) - The staged plan toward one Agent model, state vocabulary, event stream and host-side change detection, and the decisions taken in each stage.
