@@ -259,13 +259,19 @@ export const DirectoryBrowserResponseSchema = z.object({
 
 export type DirectoryBrowserResponse = z.infer<typeof DirectoryBrowserResponseSchema>
 
-export const BoardSessionTokenResponseSchema = z.object({
-  token: z.string(),
+// GET /api/session: which optional features this instance runs. The token
+// itself never appears in it; see docs/security/auth.md.
+export const SessionResponseSchema = z.object({
   command_center_enabled: z.boolean(),
   agent_board_enabled: z.boolean(),
 })
 
-export type BoardSessionTokenResponse = z.infer<typeof BoardSessionTokenResponseSchema>
+export type SessionResponse = z.infer<typeof SessionResponseSchema>
+
+// POST /api/auth/exchange trades a one-time login code for the token.
+export const AuthExchangeResponseSchema = z.object({
+  token: z.string().min(1),
+})
 
 // `warnings` carries what went wrong *around* a query rather than to it —
 // today only a failed history write. It is optional because the server omits

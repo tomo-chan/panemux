@@ -1,3 +1,4 @@
+import { apiFetch } from './auth'
 import { PreviewResponseSchema, type PreviewResponse } from '../schemas'
 import { isLoopbackUrl, isOpenableUrl } from './paneUrlOpen'
 
@@ -152,7 +153,7 @@ export type PreviewTarget = { path: string } | { url: string }
  * localhost URL of a pane on an SSH host (issue #387).
  */
 export async function requestPreview(sessionId: string, target: PreviewTarget): Promise<PreviewResponse> {
-  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/preview`, {
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/preview`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(target),

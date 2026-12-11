@@ -238,7 +238,7 @@ async function writeToSession(page: Page, sessionID: string, data: string) {
     async ({ sessionID, data }) => {
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
       await new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(`${protocol}//${location.host}/ws/${sessionID}`)
+        const ws = new WebSocket(`${protocol}//${location.host}/ws/${sessionID}`, [localStorage.getItem('panemux.token') ?? ''])
         ws.binaryType = 'arraybuffer'
         ws.onerror = () => reject(new Error(`failed to open websocket for ${sessionID}`))
         ws.onopen = () => {

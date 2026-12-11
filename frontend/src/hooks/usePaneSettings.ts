@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { SSHConnectionsResponseSchema, DetectShellResponseSchema, DirectoryBrowserResponseSchema } from '../schemas'
 import type { LayoutNode, PaneConfig, SSHConfigHost } from '../schemas'
 import { replacePaneInTree } from '../utils/layoutTree'
+import { apiFetch } from '../utils/auth'
 
 // sessionFields are the PaneConfig fields the running session is built from.
 // A change to any of them means the session has to be recreated to take
@@ -26,7 +27,7 @@ export function usePaneSettings(
   // Read on mount and again whenever the settings open, so a connection
   // added since — from the task dashboard's Hosts… dialog, say — is offered.
   const loadConnectionNames = useCallback(() => {
-    fetch('/api/ssh-connections')
+    apiFetch('/api/ssh-connections')
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((data) => setSshConnectionNames(SSHConnectionsResponseSchema.parse(data).names))
       .catch(() => {
@@ -57,7 +58,7 @@ export function usePaneSettings(
       const newLayout = replacePaneInTree(layout, updated)
       setIsSaving(true)
       try {
-        const r = await fetch('/api/layout', {
+        const r = await apiFetch('/api/layout', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(newLayout),
@@ -80,7 +81,7 @@ export function usePaneSettings(
         // instruction into the pane.
         if (needsRestart(currentPane, updated)) {
           // Best-effort; failure is non-fatal.
-          fetch(`/api/sessions/${updated.id}/restart`, { method: 'POST' }).catch(() => {})
+          apiFetch(`/api/sessions/${updated.id}/restart`, { method: 'POST' }).catch(() => {})
         }
       } finally {
         setIsSaving(false)
@@ -90,7 +91,7 @@ export function usePaneSettings(
   )
 
   const addSSHConfigHost = useCallback(async (host: SSHConfigHost): Promise<string> => {
-    const r = await fetch('/api/ssh-config/hosts', {
+    const r = await apiFetch('/api/ssh-config/hosts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(host),
@@ -100,7 +101,7 @@ export function usePaneSettings(
       throw new Error((body as { error?: string }).error ?? `HTTP ${r.status}`)
     }
     // Refresh the ssh connection names list
-    const data = await fetch('/api/ssh-connections').then((res) => res.json())
+    const data = await apiFetch('/api/ssh-connections').then((res) => res.json())
     setSshConnectionNames(SSHConnectionsResponseSchema.parse(data).names)
     return host.name
   }, [])
@@ -110,7 +111,7 @@ export function usePaneSettings(
       const url = type === 'local' || !connection
         ? '/api/detect-shell'
         : `/api/detect-shell?connection=${encodeURIComponent(connection)}`
-      const r = await fetch(url)
+      const r = await apiFetch(url)
       if (!r.ok) {
         const body = await r.json().catch(() => ({}))
         throw new Error((body as { error?: string }).error ?? `HTTP ${r.status}`)
@@ -134,7 +135,7 @@ export function usePaneSettings(
       if ((type === 'ssh' || type === 'ssh_tmux') && connection) {
         params.set('connection', connection)
       }
-      const r = await fetch(`/api/directories?${params.toString()}`)
+      const r = await apiFetch(`/api/directories?${params.toString()}`)
       if (!r.ok) {
         const body = await r.json().catch(() => ({}))
         throw new Error((body as { error?: string }).error ?? `HTTP ${r.status}`)

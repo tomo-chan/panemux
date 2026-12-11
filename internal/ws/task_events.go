@@ -34,15 +34,15 @@ func NewTaskEventsHandler(publisher *taskevents.Publisher) *TaskEventsHandler {
 	return &TaskEventsHandler{publisher: publisher}
 }
 
-// ServeHTTP is not authenticated, like /ws/{sessionID} and GET /api/tasks,
-// and like GET /api/tasks refuses a cross-site request before anything is
-// collected: subscribing starts observing every host. The upgrade then makes
+// ServeHTTP is reached only with the instance token, which internal/server
+// checks first, and like GET /api/tasks refuses a cross-site request before
+// anything is collected: subscribing starts observing every host. The upgrade then makes
 // the same Origin check as /ws/{sessionID}.
 func (h *TaskEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if requestsecurity.Refuse(w, r) {
 		return
 	}
-	conn, err := taskEventsUpgrader.Upgrade(w, r, nil)
+	conn, err := taskEventsUpgrader.Upgrade(w, r, tokenProtocolHeader(r))
 	if err != nil {
 		// Upgrade has already answered: 403 for a refused Origin.
 		return

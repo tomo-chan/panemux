@@ -11,7 +11,7 @@ Agent Board reuses the shared modal, overlay-panel, color, status, and focus-res
 
 ## Dashboard
 
-All enabled consumers with the same bearer token share one status/message poll, message cursor,
+All enabled consumers with the same token share one status/message poll, message cursor,
 epoch, error state, and bounded feed. Opening a message form beside the dashboard does not add
 requests. Polling stops while hidden or after the final consumer leaves, and visibility restoration
 starts one update. Different tokens never share data.

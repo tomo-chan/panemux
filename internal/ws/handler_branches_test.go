@@ -239,3 +239,13 @@ func TestWaitForTerminalPipeReturnsOnWhicheverComesFirst(t *testing.T) {
 		"a goroutine that never finishes must be given up on rather than waited for forever")
 	assert.Less(t, elapsed, 10*time.Second, "and given up on promptly, not eventually")
 }
+
+// A browser offers the token as its subprotocol and fails the handshake
+// unless the server echoes it; a client that offered none gets none back.
+func TestTokenProtocolHeader(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/ws/pane", nil)
+	assert.Nil(t, tokenProtocolHeader(req))
+
+	req.Header.Set("Sec-WebSocket-Protocol", "tok")
+	assert.Equal(t, "tok", tokenProtocolHeader(req).Get("Sec-WebSocket-Protocol"))
+}

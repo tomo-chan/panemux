@@ -24,6 +24,7 @@ import {
 import { mergeKnownLabels } from '../utils/labelSuggestions'
 import { applyTaskRecord } from '../utils/taskBoard'
 import { postInputGiven } from '../utils/inputGiven'
+import { apiFetch } from '../utils/auth'
 
 // How often the dashboard re-collects while it is on screen. Collection runs
 // a script on every host, so it happens only while the dashboard is shown and
@@ -138,7 +139,7 @@ export async function requestTaskAction<T>(
   schema: ResponseSchema<T>,
 ): Promise<TaskActionResult<T>> {
   try {
-    const res = await fetch(path, init)
+    const res = await apiFetch(path, init)
     if (!res.ok) {
       const reason = (await res.text()).trim()
       return { ok: false, error: reason || `HTTP ${res.status}` }
@@ -173,7 +174,7 @@ export function useTasks(enabled: boolean): TasksState {
     setLoading(true)
     const savesAtStart = recordSaves.current
     try {
-      const res = await fetch('/api/tasks' + (force ? '?refresh=1' : ''))
+      const res = await apiFetch('/api/tasks' + (force ? '?refresh=1' : ''))
       if (!res.ok) {
         setError(`HTTP ${res.status}`)
         return
@@ -210,7 +211,7 @@ export function useTasks(enabled: boolean): TasksState {
 
   const reconnect = useCallback(async (host: string) => {
     try {
-      const res = await fetch(`/api/tasks/hosts/${encodeURIComponent(host)}/reconnect`, { method: 'POST' })
+      const res = await apiFetch(`/api/tasks/hosts/${encodeURIComponent(host)}/reconnect`, { method: 'POST' })
       if (!res.ok) {
         setError(`Reconnect ${host} failed: HTTP ${res.status}`)
         return
@@ -225,7 +226,7 @@ export function useTasks(enabled: boolean): TasksState {
   const saveRecord = useCallback(async (task: Task, record: { done: boolean; labels: string[] }) => {
     if (!task.session_id) return 'This task has no session ID to record against'
     try {
-      const res = await fetch('/api/tasks/records', {
+      const res = await apiFetch('/api/tasks/records', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -314,7 +315,7 @@ export function useTasks(enabled: boolean): TasksState {
 
   const detach = useCallback(async (sessionId: string) => {
     try {
-      await fetch(`/api/tasks/attach/${encodeURIComponent(sessionId)}`, { method: 'DELETE', keepalive: true })
+      await apiFetch(`/api/tasks/attach/${encodeURIComponent(sessionId)}`, { method: 'DELETE', keepalive: true })
     } catch {
       // See TasksState.detach.
     }
@@ -354,7 +355,7 @@ export function useTasks(enabled: boolean): TasksState {
 
   const closeHostTerminal = useCallback(async (sessionId: string) => {
     try {
-      await fetch(`/api/hosts/terminal/${encodeURIComponent(sessionId)}`, { method: 'DELETE', keepalive: true })
+      await apiFetch(`/api/hosts/terminal/${encodeURIComponent(sessionId)}`, { method: 'DELETE', keepalive: true })
     } catch {
       // See TasksState.closeHostTerminal.
     }

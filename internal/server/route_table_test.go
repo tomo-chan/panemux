@@ -69,7 +69,7 @@ var expectedRoutes = []string{
 	"GET /api/hosts/agent",
 	"GET /api/hosts/agmsg",
 	"GET /api/layout",
-	"GET /api/session-token",
+	"GET /api/session",
 	"GET /api/sessions",
 	"GET /api/sessions/{id}/git-info",
 	"GET /api/ssh-config/hosts",
@@ -81,6 +81,8 @@ var expectedRoutes = []string{
 	"GET /preview/{token}/*",
 	"GET /ws/tasks/events",
 	"GET /ws/{sessionID}",
+	"POST /api/auth/codes",
+	"POST /api/auth/exchange",
 	"POST /api/board/broadcast",
 	"POST /api/config/ssh-connections",
 	"POST /api/hosts/agent",
@@ -132,16 +134,7 @@ func TestServer_RouteTable_CommandCenterEnabled_AddsOnlyBoardCommandWS(t *testin
 	assert.Equal(t, want, walkRoutes(t, srv))
 }
 
-// boardRoutePrefix is the path prefix chi mounts behind the bearer-token
-// middleware. Everything under it must be authenticated; nothing outside it
-// is, today. It is derived from api.BoardRoutePrefix rather than restated,
-// so renaming the prefix moves these tests with it instead of silently
-// leaving them looking for a prefix nothing is mounted at.
-var boardRoutePrefix = api.BoardRoutePrefix + "/"
-
-// routeRequestPath turns a chi pattern into a concrete request path. Board
-// routes carry no URL parameters today, but substituting rather than skipping
-// keeps the test working if one gains a parameter later.
+// routeRequestPath turns a chi pattern into a concrete request path.
 func routeRequestPath(pattern string) string {
 	var out []string
 	for _, seg := range strings.Split(pattern, "/") {
@@ -154,35 +147,32 @@ func routeRequestPath(pattern string) string {
 	return strings.Join(out, "/")
 }
 
-// Every board route is derived from the router itself rather than listed by
-// hand, so a board route added later is covered by this test the day it is
-// registered — the failure mode being guarded against is a new /api/board/*
-// route registered outside the authenticated sub-router.
-//
-//efficacy:exempt Uses a loopback Host to preserve the existing bearer-auth contract.
-func TestServer_EveryBoardRouteRequiresAuth(t *testing.T) {
-	cache := board.NewBoardCache()
-	srv := New(testConfigWithToken("secret-token"), session.NewManager(), cache, nil, nil, emptyFS)
+// Every /api and /ws route is derived from the router itself, so a route
+// registered later is covered the day it appears: without the token each is
+// refused before its handler, and only the login-code exchange is reachable.
+func TestServer_EveryAPIAndWSRouteRequiresAuth(t *testing.T) {
+	runner := commandcenter.NewRunner(commandcenter.RunnerConfig{})
+	srv := New(testConfigWithToken("secret-token"), session.NewManager(), board.NewBoardCache(), nil, runner, emptyFS)
 
 	var checked int
 	for _, route := range walkRoutes(t, srv) {
 		method, pattern, _ := strings.Cut(route, " ")
-		if !strings.HasPrefix(pattern, boardRoutePrefix) {
+		if !strings.HasPrefix(pattern, "/api/") && !strings.HasPrefix(pattern, "/ws/") {
 			continue
 		}
 		checked++
-
 		t.Run(route, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(method, "http://localhost"+routeRequestPath(pattern), nil)
 			srv.httpSrv.Handler.ServeHTTP(rec, req)
-
-			assert.Equal(t, http.StatusUnauthorized, rec.Code,
-				"a route under %s must reject a request carrying no bearer token", boardRoutePrefix)
+			if pattern == api.AuthExchangePath {
+				assert.Equal(t, http.StatusBadRequest, rec.Code, "the exchange route is reached without a token")
+				return
+			}
+			assert.Equal(t, http.StatusUnauthorized, rec.Code)
 		})
 	}
-
-	require.Positive(t, checked, "no board routes were found — the prefix or the router changed")
+	require.Greater(t, checked, 50, "the router lost its /api and /ws routes")
 }
 
 // chainMiddleware wraps h in mws in the order chi itself would apply them:
@@ -192,55 +182,4 @@ func chainMiddleware(mws []func(http.Handler) http.Handler, h http.Handler) http
 		h = mws[i](h)
 	}
 	return h
-}
-
-// The complement of the test above: no route outside /api/board/ is behind
-// the bearer-token middleware, which is the unauthenticated posture the
-// frontend still depends on.
-//
-// The probe runs the route's own middleware chain — chi.Walk hands it to the
-// callback alongside the pattern — against a sentinel handler, instead of
-// dispatching a real request at the real handler. That matters for coverage,
-// not just tidiness: an earlier revision issued real requests and therefore
-// had to restrict itself to GET so it could not start a session or rewrite
-// config as a side effect, which left every POST/PUT/DELETE route — the
-// session, workspace and layout writes the frontend makes constantly —
-// unguarded. Gating those behind the token would break the app just as badly
-// as gating the reads, and would not have failed a single test. Running only
-// the middlewares has no side effects at all, so every method is covered, and
-// nothing here reads the developer's home directory either.
-//
-//efficacy:exempt Uses a loopback Host to preserve the existing bearer-auth contract.
-func TestServer_NonBoardAPIRoutesStayUnauthenticated(t *testing.T) {
-	srv := New(testConfigWithToken("secret-token"), session.NewManager(), nil, nil, nil, emptyFS)
-
-	mux, ok := srv.httpSrv.Handler.(*chi.Mux)
-	require.True(t, ok, "the server's handler must be the chi router itself")
-
-	var checked int
-	err := chi.Walk(mux, func(method, pattern string, _ http.Handler, mws ...func(http.Handler) http.Handler) error {
-		if !strings.HasPrefix(pattern, "/api/") || strings.HasPrefix(pattern, boardRoutePrefix) {
-			return nil
-		}
-		checked++
-
-		t.Run(method+" "+pattern, func(t *testing.T) {
-			reached := false
-			h := chainMiddleware(mws, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-				reached = true
-			}))
-
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, httptest.NewRequest(method, "http://localhost"+routeRequestPath(pattern), nil))
-
-			assert.True(t, reached,
-				"widening bearer auth beyond %s would break every existing frontend request", boardRoutePrefix)
-			assert.NotEqual(t, http.StatusUnauthorized, rec.Code,
-				"widening bearer auth beyond %s would break every existing frontend request", boardRoutePrefix)
-		})
-		return nil
-	})
-	require.NoError(t, err)
-
-	require.Positive(t, checked, "no unauthenticated routes were found — the router changed")
 }

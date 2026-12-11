@@ -19,8 +19,8 @@ any valid port; arbitrary DNS aliases are refused without resolving them.
 
 The same mux needs no alternate Host: file previews use the application's authority, relays and
 callback forwards use separate TCP listeners, and browser shims emit OSC rather than HTTP.
-Wildcard and non-loopback binds keep their existing behavior; bearer scope and token bootstrap
-are independent. See [authentication boundaries](../security/auth.md#host-restriction-on-loopback-listeners).
+Wildcard and non-loopback binds apply no Host restriction; the token every route requires keeps a
+rebound page out there. See [authentication boundaries](../security/auth.md#host-restriction-on-loopback-listeners).
 
 ## One browser authority boundary for APIs and WebSockets (2026-10-11, issue #360)
 

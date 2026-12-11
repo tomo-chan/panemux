@@ -149,7 +149,7 @@ func TestSecurityHeadersMiddleware_SetsHeaders(t *testing.T) {
 // set can see that — both routes exist either way — so these stay as named
 // tests. See issue #180's roadmap item 1.
 func TestServer_WorkspaceTabPositionRouteWiredBeforeWorkspaceIDRoute(t *testing.T) {
-	cfg := testConfig()
+	cfg := testConfigWithToken(integrationToken)
 	mgr := session.NewManager()
 	srv := New(cfg, mgr, nil, nil, nil, emptyFS)
 	require.NotNil(t, srv)
@@ -160,7 +160,7 @@ func TestServer_WorkspaceTabPositionRouteWiredBeforeWorkspaceIDRoute(t *testing.
 }
 
 func TestServer_WorkspaceVerticalBarWidthRouteWiredBeforeWorkspaceIDRoute(t *testing.T) {
-	cfg := testConfig()
+	cfg := testConfigWithToken(integrationToken)
 	mgr := session.NewManager()
 	srv := New(cfg, mgr, nil, nil, nil, emptyFS)
 	require.NotNil(t, srv)
@@ -175,6 +175,7 @@ func performWorkspaceSettingUpdate(t *testing.T, srv *Server, path string, body 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPut, "http://localhost"+path, bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+integrationToken)
 	srv.httpSrv.Handler.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	return rec

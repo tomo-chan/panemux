@@ -1,3 +1,4 @@
+import { apiFetch } from './auth'
 import { OpenUrlResponseSchema, type OpenUrlResponse } from '../schemas'
 
 // BROWSER_OPEN_OSC_IDENT is the private OSC identifier the browser shim
@@ -52,7 +53,7 @@ function parseUrl(raw: string): URL | null {
  * waiting for it inside the pane.
  */
 export async function requestPortForward(sessionId: string, url: string): Promise<OpenUrlResponse> {
-  const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/open-url`, {
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/open-url`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url }),

@@ -7,7 +7,7 @@
 server:
     host: 127.0.0.1
     port: 4180
-    auth_token: screenshot-board-token
+    auth_token: panemux-e2e-token
 command_center:
     enabled: true
 agent_board:

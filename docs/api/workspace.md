@@ -12,6 +12,22 @@ previews, and pane URL opening. Startup, configuration, and operational assumpti
 [Authentication](../security/auth.md) and
 [Split preview and URL-open security](../security/preview-and-urls.md).
 
+## Authentication
+
+Every `/api` and `/ws` route except `POST /api/auth/exchange` requires the instance token:
+`Authorization: Bearer <token>` on REST, or the token as the only offered WebSocket subprotocol,
+which the server echoes. Missing or wrong credentials return `401` before routing
+([authentication](../security/auth.md#every-api-and-websocket-requires-the-token)).
+
+| Endpoint | Contract |
+|---|---|
+| `POST /api/auth/codes` | Token required. Returns `{"code": "<32 hex>"}`, a one-time login code valid for 60 seconds. `panemux login-url` calls it. |
+| `POST /api/auth/exchange` | No token. Body `{"code": "..."}`. Returns `{"token": "..."}` once per code; `400` without a code, `401` for an unknown, used, or expired one. |
+| `GET /api/session` | Returns `{"command_center_enabled": bool, "agent_board_enabled": bool}` (`command_center.enabled` once its runner started, `agent_board.enabled`); the frontend shows the two surfaces independently. It never contains the token. |
+
+How a browser obtains and keeps the token is in
+[Signing a browser in](../security/auth.md#signing-a-browser-in).
+
 ## Request guard and mutation atomicity
 
 Every API route applies the
@@ -328,8 +344,7 @@ block.
 ## Related endpoint groups
 
 - Task and host terminal REST routes plus `/ws/tasks/events`: [Task API](tasks.md).
-- Agent Board REST routes, `/api/session-token`, and `/ws/board/command`:
-  [Agent Board API](agent-board.md).
+- Agent Board REST routes and `/ws/board/command`: [Agent Board API](agent-board.md).
 - Manual and global automatic agmsg host tool routes (`GET`/`POST /api/hosts/agmsg`,
   `POST /api/hosts/agmsg/auto-update`): [Host tool coordination](../backend/agent-board/agmsg.md#host-tool-coordination-and-agmsg-management).
 
@@ -353,6 +368,8 @@ Endpoint: `GET /ws/{sessionID}`
 
 ### Connection and frames
 
+- `401` without the token offered as the subprotocol ([authentication](#authentication)); the
+  server echoes it on success.
 - `404` if the session ID does not exist (limited to never-created IDs; a failed `/restart` leaves
   the prior session registered).
 - Initial text frame: `{"type":"status","state":"connected"}`.

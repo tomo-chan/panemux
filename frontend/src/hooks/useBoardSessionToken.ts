@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { BoardSessionTokenResponseSchema } from '../schemas'
+import { SessionResponseSchema } from '../schemas'
+import { apiFetch, authToken } from '../utils/auth'
 
 export interface BoardSession {
   token: string
@@ -9,11 +10,9 @@ export interface BoardSession {
 
 const DEFAULT_BOARD_SESSION: BoardSession = { token: '', commandCenterEnabled: false, agentBoardEnabled: false }
 
-// useBoardSessionToken fetches the bearer token panemux generated or was
-// configured with, so the dashboard can authenticate its own
-// /api/board/* requests and the /ws/board/command connection. See
-// GetBoardSessionToken's own doc comment (internal/api/board.go) for why
-// this endpoint exists and is deliberately unauthenticated itself.
+// useBoardSessionToken reports the stored token (see utils/auth) and which
+// optional features this instance runs (GET /api/session), so the Agent
+// Board and the command center know whether to show themselves.
 export function useBoardSessionToken(): BoardSession {
   const [session, setSession] = useState<BoardSession>(DEFAULT_BOARD_SESSION)
 
@@ -21,18 +20,18 @@ export function useBoardSessionToken(): BoardSession {
     let cancelled = false
     void (async () => {
       try {
-        const res = await fetch('/api/session-token')
+        const res = await apiFetch('/api/session')
         if (!res.ok) return
-        const data = BoardSessionTokenResponseSchema.parse(await res.json())
+        const data = SessionResponseSchema.parse(await res.json())
         if (!cancelled) {
           setSession({
-            token: data.token,
+            token: authToken(),
             commandCenterEnabled: data.command_center_enabled,
             agentBoardEnabled: data.agent_board_enabled,
           })
         }
       } catch {
-        // Best-effort: the command center simply stays unavailable.
+        // Best-effort: the board and command center simply stay unavailable.
       }
     })()
     return () => {

@@ -1,3 +1,4 @@
+import { wsProtocols } from '../utils/auth'
 import { useEffect, useRef, useState } from 'react'
 import type { TaskEventFrame } from '../schemas'
 import { applyTaskEventFrame, type TaskEventStore } from '../utils/taskEvents'
@@ -69,7 +70,7 @@ export function useTaskEvents(onChange: (change: TaskEventChange) => void): Task
 
     const connect = () => {
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-      const opened = new WebSocket(`${protocol}//${location.host}/ws/tasks/events`)
+      const opened = new WebSocket(`${protocol}//${location.host}/ws/tasks/events`, wsProtocols())
       socket = opened
       setState((current) => (current.status === 'connecting' ? current : { ...current, status: 'connecting' }))
 

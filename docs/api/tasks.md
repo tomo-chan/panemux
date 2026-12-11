@@ -69,7 +69,7 @@ not fail the request (`200` even if all fail).
 - `known_labels`: deduplicated labels in the record file in case-insensitive alphabetical order
   ([Done and labels](../backend/tasks/lifecycle.md#done-and-labels)), omitted when empty or when
   `records_error` is present.
-- No bearer token required ([current boundaries](../overview.md#current-boundaries)). The
+- Requires the token like every API route ([authentication](workspace.md#authentication)). The
   [shared browser request guard](../security/auth.md#shared-browser-request-guard) rejects
   cross-authority requests with `403` before dialing hosts while preserving header-free CLI access;
   the same guard applies to every mutation below.
@@ -258,8 +258,8 @@ The live stream of running agent task state changes. The server sends JSON text 
 the client sends is ignored. Observation lifecycle and browser receiver rules live in
 [Task events](../backend/tasks/events.md).
 
-- **Unauthenticated**, like [`/ws/{sessionID}`](workspace.md#terminal-websocket-protocol) and
-  [`GET /api/tasks`](#get-apitasks) (no bearer token).
+- **Requires the token** as its WebSocket subprotocol, like every WebSocket
+  ([authentication](workspace.md#authentication)).
 - **Cross-authority requests return `403` before upgrading or collecting**, under the
   [WebSocket browser connection policy](workspace.md#websocket-browser-connection-policy)
   (protecting host dialing while preserving header-free CLI compatibility).

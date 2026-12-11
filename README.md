@@ -65,11 +65,22 @@ make build          # outputs bin/panemux
 # Load a specific config file
 ./bin/panemux --config config.yaml
 
-# Override port and open Chrome automatically
+# Override port and open Chrome automatically, already signed in
 ./bin/panemux --port 9090 --open
 ```
 
-Then open [http://localhost:8080](http://localhost:8080) in your browser.
+Every API and terminal connection requires the instance token, so a browser signs in once with a
+one-time URL. With `--open`, panemux opens the browser and prints that URL in its terminal; paste
+it into the sign-in page. Otherwise, while panemux runs, print a URL and open it within a minute
+(pass the same `--config` and `--port` as the server):
+
+```sh
+./bin/panemux login-url
+```
+
+The browser keeps the token for that address (`127.0.0.1` and `localhost` count as different
+addresses). Through `ssh -L` or a reverse proxy, append the printed path and fragment to the address
+you use.
 
 ---
 

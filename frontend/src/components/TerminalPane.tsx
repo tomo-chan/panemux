@@ -12,6 +12,7 @@ import { PaneApprovalNotice } from './PaneApprovalNotice'
 import { PaneUrlOpenNotice } from './PaneUrlOpenNotice'
 import { PreviewSplit } from './PreviewSplit'
 import { LayoutActionsContext } from './SplitContainer'
+import { apiFetch } from '../utils/auth'
 
 const DEFAULT_DISPLAY: DisplayConfig = { show_header: true, show_status_bar: true }
 export const PANE_DROP_ZONE_RATIO = 0.5
@@ -90,7 +91,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({ pane }) => {
 
   const handleOpenVSCode = useCallback(() => {
     void refreshNow()
-    fetch(`/api/sessions/${pane.id}/open-vscode`, { method: 'POST' })
+    apiFetch(`/api/sessions/${pane.id}/open-vscode`, { method: 'POST' })
       .catch((err) => console.error('open-vscode failed:', err))
   }, [pane.id, refreshNow])
 

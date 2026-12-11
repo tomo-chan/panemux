@@ -1,3 +1,4 @@
+import { wsProtocols } from '../utils/auth'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { WSControlMessageSchema } from '../schemas'
 
@@ -48,7 +49,7 @@ export function useWebSocket(url: string, options: UseWebSocketOptions) {
     }
 
     let openedAt: number | null = null
-    const ws = new WebSocket(url)
+    const ws = new WebSocket(url, wsProtocols())
     ws.binaryType = 'arraybuffer'
     wsRef.current = ws
 

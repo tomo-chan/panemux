@@ -14,18 +14,17 @@ import (
 	"panemux/internal/commandcenter"
 )
 
-// This socket is the command palette's only transport, and it is the one
-// route in panemux that requires the bearer token. The arms below are what
+// This socket is the command palette's only transport. The arms below are what
 // stands between a malformed or unexpected client and a palette that stops
 // answering — or, worse, one that answers with nothing at all.
 
-// A GET that carries the right subprotocol but not the upgrade headers gets
-// past the token check and fails at the upgrade. It has to be logged: the
+// A GET that carries a subprotocol but not the upgrade headers fails at the
+// upgrade. It has to be logged: the
 // dashboard shows a palette that never connects, and without this line there
 // is nothing on the server side saying why.
 func TestBoardCommandServeHTTPLogsAFailedUpgrade(t *testing.T) {
 	logs := captureWSLog(t)
-	srv := setupBoardCommandWSServer(&fakeBoardCommandRunner{}, "sample-token")
+	srv := setupBoardCommandWSServer(&fakeBoardCommandRunner{})
 	defer srv.Close()
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/ws/board/command", nil)
@@ -37,7 +36,7 @@ func TestBoardCommandServeHTTPLogsAFailedUpgrade(t *testing.T) {
 	defer resp.Body.Close() //nolint:errcheck
 
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode,
-		"the token was accepted — this is the upgrade failing, not auth")
+		"this is the upgrade failing")
 	assert.Contains(t, logs.String(), "board command ws upgrade error")
 }
 
@@ -51,7 +50,7 @@ func TestBoardCommandIgnoresBinaryFramesAndKeepsTheConnection(t *testing.T) {
 			return closedEventsChan(commandcenter.Event{Type: commandcenter.EventDone}), nil
 		},
 	}
-	srv := setupBoardCommandWSServer(runner, "sample-token")
+	srv := setupBoardCommandWSServer(runner)
 	defer srv.Close()
 
 	conn, _, err := dialBoardCommand(t, srv, "sample-token")

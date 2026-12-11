@@ -126,9 +126,9 @@ REST handlers and are persisted atomically when a save path is available.
 ### Agent Board flow
 
 Board-enabled agents report through agmsg. `internal/board` polls configured hosts, validates and
-relays rows, and updates `BoardCache`. The browser obtains the token from the loopback-only
-bootstrap endpoint and sends it to the board REST and command-center WebSocket routes; the
-command-center MCP client also uses bearer-authenticated board REST APIs. Only `internal/agmsg`
+relays rows, and updates `BoardCache`. The browser sends the instance token to the board REST and
+command-center WebSocket routes as to every other route; the command-center MCP client also uses
+token-authenticated board REST APIs. Only `internal/agmsg`
 invokes agmsg scripts, through `host.Runner`; board logic uses its message ports. Full detail is in
 [Agent Board architecture](backend/agent-board/relay.md#architecture-and-ownership).
 
@@ -191,17 +191,15 @@ Their lifetime is independent of terminal sessions. See [Split preview](backend/
 
 ## Trust boundaries
 
-- Core terminal routes assume a trusted deployment and are not an authenticated multi-user surface.
+- Every `/api` and `/ws` route except the login-code exchange requires the instance token
+  ([authentication](security/auth.md#every-api-and-websocket-requires-the-token)). A browser
+  receives it once through a one-time login URL and keeps it in its origin's storage. It is a
+  single-user credential, not a multi-user surface; non-loopback use also requires transport
+  encryption.
 - Every API and WebSocket uses the [shared browser request guard](security/auth.md#shared-browser-request-guard)
   before handler side effects. Another loopback port is refused; browser requests without Origin
   require a matching Referer and consistent Fetch Metadata. CLI requests without browser headers
   remain supported. CORS and development proxies use this same authority boundary.
-- `/ws/tasks/events` is unauthenticated like `/ws/{sessionID}`. Because opening it makes every host
-  be dialed, it refuses cross-site requests before upgrading, as the task routes under `/api/tasks` do.
-- `/api/board/*` and `/ws/board/command` are bearer-authenticated. The unauthenticated
-  `GET /api/session-token` bootstrap route sits outside that subtree because it returns the bearer
-  token itself; it accepts only requests whose remote address and `Host` are loopback. Non-loopback
-  use of the authenticated routes also requires transport encryption.
 - User-controlled values never select an arbitrary executable. Shell paths, tmux names, remote
   paths, and subprocess operands follow the per-sink rules in [Security overview](security/overview.md).
 - Optional `panemux-agent` runs local observation collectors on a remote host, using a private

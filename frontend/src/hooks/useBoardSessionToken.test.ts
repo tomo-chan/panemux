@@ -5,10 +5,12 @@ import { useBoardSessionToken } from './useBoardSessionToken'
 describe('useBoardSessionToken', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn())
+    localStorage.setItem('panemux.token', 'sekret')
   })
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    localStorage.clear()
   })
 
   it('returns default (empty token, disabled) before the fetch resolves', () => {
@@ -22,7 +24,7 @@ describe('useBoardSessionToken', () => {
   it('populates token, commandCenterEnabled, and agentBoardEnabled from a successful response', async () => {
     vi.mocked(fetch).mockResolvedValue({
       ok: true,
-      json: async () => ({ token: 'sekret', command_center_enabled: true, agent_board_enabled: true }),
+      json: async () => ({ command_center_enabled: true, agent_board_enabled: true }),
     } as Response)
 
     const { result } = renderHook(() => useBoardSessionToken())
@@ -35,7 +37,7 @@ describe('useBoardSessionToken', () => {
   it('reports agentBoardEnabled false when the server says so independently of commandCenterEnabled', async () => {
     vi.mocked(fetch).mockResolvedValue({
       ok: true,
-      json: async () => ({ token: 'sekret', command_center_enabled: true, agent_board_enabled: false }),
+      json: async () => ({ command_center_enabled: true, agent_board_enabled: false }),
     } as Response)
 
     const { result } = renderHook(() => useBoardSessionToken())
@@ -51,8 +53,10 @@ describe('useBoardSessionToken', () => {
     const { result } = renderHook(() => useBoardSessionToken())
 
     await waitFor(() => {
-      expect(fetch).toHaveBeenCalledWith('/api/session-token')
+      expect(fetch).toHaveBeenCalledWith('/api/session', expect.anything())
     })
+    const init = vi.mocked(fetch).mock.calls[0][1] as RequestInit
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer sekret')
     expect(result.current).toEqual({ token: '', commandCenterEnabled: false, agentBoardEnabled: false })
   })
 

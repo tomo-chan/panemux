@@ -57,6 +57,7 @@ func New(
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 	r.Use(corsMiddleware)
+	r.Use(authMiddleware(cfg.Server.AuthToken))
 	r.Use(securityHeadersMiddleware)
 
 	var apiHandler *api.Handler
@@ -110,33 +111,17 @@ func registerRoutes(
 	r chi.Router, apiHandler *api.Handler, wsHandler *ws.Handler, taskEventsHandler *ws.TaskEventsHandler,
 	commandRunner *commandcenter.Runner, frontendFS fs.FS, authToken string,
 ) {
-	// The route table itself lives in internal/api (api.Handler.Mount), so
-	// this wiring and the api package's own handler tests cannot describe
-	// different routes. What stays here is the decision this package owns:
-	// which part of the table is authenticated.
-	//
-	// api.BoardRoutePrefix is the only part of the API gated behind bearer-
-	// token auth today: unlike every other /api/* route and /ws/{sessionID},
-	// these endpoints were gated from day one, before the frontend called
-	// any of them — GetBoardStatus/GetBoardMessages are now polled by the
-	// dashboard's useBoardStatus hook and GetBoardCommandHistory by the
-	// command palette/history panel (see docs/api/agent-board.md), but the
-	// auth gate itself was never contingent on that. Retrofitting auth
-	// onto the rest of the table, which the frontend already relies on
-	// being unauthenticated, is a separate, larger change. See
-	// docs/security/auth.md.
-	apiHandler.Mount(r, bearerAuthMiddleware(authToken))
+	// The route table lives in internal/api (api.Handler.Mount); New's
+	// authMiddleware already requires the token on every /api and /ws path.
+	apiHandler.Mount(r)
 	r.Get("/ws/{sessionID}", wsHandler.ServeHTTP)
-	// The task event stream is unauthenticated like /ws/{sessionID} and
-	// GET /api/tasks, and refuses a cross-site request itself. Its two
-	// segments cannot be taken by a pane id, which /ws/{sessionID} matches
-	// as one segment. See docs/api/tasks.md and docs/backend/tasks/events.md.
+	// The task event stream's two segments cannot be taken by a pane id,
+	// which /ws/{sessionID} matches as one segment. See docs/api/tasks.md.
 	r.Get("/ws/tasks/events", taskEventsHandler.ServeHTTP)
 	// /ws/board/command is only registered when the command center is
 	// enabled (commandRunner != nil) — see docs/backend/agent-board/command-center.md.
-	// Unlike /ws/{sessionID}, this route requires the bearer token, mirroring /api/board/*.
 	if commandRunner != nil {
-		boardCommandHandler := ws.NewBoardCommandHandler(commandRunner, authToken)
+		boardCommandHandler := ws.NewBoardCommandHandler(commandRunner)
 		r.Get("/ws/board/command", boardCommandHandler.ServeHTTP)
 	}
 	registerFrontend(r, frontendFS)
@@ -156,6 +141,15 @@ func registerFrontend(r chi.Router, frontendFS fs.FS) {
 		}
 		fileServer.ServeHTTP(w, req)
 	})
+}
+
+// IssueLoginCode returns a one-time code that signs a browser in.
+func (s *Server) IssueLoginCode() (string, error) {
+	code, err := s.api.IssueLoginCode()
+	if err != nil { //coverage:exempt issuing fails only when crypto/rand does
+		return "", fmt.Errorf("issuing login code: %w", err)
+	}
+	return code, nil
 }
 
 // Addr returns the server address.
@@ -195,9 +189,7 @@ func corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Guard the entire protected path before CORS/preflight or route dispatch,
 		// including unsupported methods and routes not yet registered.
-		protected := r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") ||
-			r.URL.Path == "/ws" || strings.HasPrefix(r.URL.Path, "/ws/")
-		if protected && requestsecurity.Refuse(w, r) {
+		if apiOrWSPath(r.URL.Path) && requestsecurity.Refuse(w, r) {
 			return
 		}
 		origin := r.Header.Get("Origin")

@@ -5,25 +5,29 @@ import { expect, type Page } from '@playwright/test'
 // file from another spec file would re-register its tests under the
 // importing file.
 
+import { E2E_AUTH_TOKEN } from './fixture-servers'
+
 export interface SessionTokenResponse {
   token: string
   command_center_enabled: boolean
   agent_board_enabled: boolean
 }
 
-// gotoAndReadSessionToken loads the dashboard and returns the
-// /api/session-token payload the frontend itself used to decide whether the
-// Agent Board UI is available at all. Reading the real response (rather than
-// only asserting on rendered output) is what keeps an "is not rendered"
-// assertion from being vacuous: it proves the gating fetch already resolved
-// before anything was asserted about its absence.
+// gotoAndReadSessionToken loads the dashboard and returns the GET
+// /api/session payload the frontend itself used to decide whether the Agent
+// Board UI is available at all, with the token the fixture signed this
+// browser in with. Reading the real response (rather than only asserting on
+// rendered output) is what keeps an "is not rendered" assertion from being
+// vacuous: it proves the gating fetch already resolved.
 export async function gotoAndReadSessionToken(page: Page): Promise<SessionTokenResponse> {
+  // main.tsx asks for /api/session before rendering, and App asks again.
   const response = page.waitForResponse(
-    (candidate) => new URL(candidate.url()).pathname === '/api/session-token',
+    (candidate) => new URL(candidate.url()).pathname === '/api/session',
   )
   await page.goto('/')
   await expect(page.locator('[data-pane-id]').first()).toBeVisible()
-  return (await (await response).json()) as SessionTokenResponse
+  const session = (await (await response).json()) as Omit<SessionTokenResponse, 'token'>
+  return { ...session, token: E2E_AUTH_TOKEN }
 }
 
 export function boardDialog(page: Page) {

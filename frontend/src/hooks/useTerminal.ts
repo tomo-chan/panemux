@@ -9,6 +9,7 @@ import { BROWSER_OPEN_OSC_IDENT, isOpenableUrl, openUrlTab, parseBrowserOpenOsc 
 import type { UrlOpenSource } from './usePaneUrlOpen'
 import { PREVIEW_PATH_REGEX } from '../utils/preview'
 import type { SessionState } from '../schemas'
+import { apiFetch } from '../utils/auth'
 
 const REPAINT_SETTLE_DELAYS_MS = [50, 250]
 
@@ -276,7 +277,7 @@ export function useTerminal({
     setReconnectFailed(false)
 
     try {
-      const res = await fetch(`/api/sessions/${sessionId}/restart`, { method: 'POST' })
+      const res = await apiFetch(`/api/sessions/${sessionId}/restart`, { method: 'POST' })
       if (!res.ok) {
         setReconnectFailed(true)
         return
@@ -452,7 +453,7 @@ export function useTerminal({
 
   const restartSession = useCallback(async () => {
     try {
-      const res = await fetch(`/api/sessions/${sessionId}/restart`, { method: 'POST' })
+      const res = await apiFetch(`/api/sessions/${sessionId}/restart`, { method: 'POST' })
       if (res.ok) {
         setReconnectFailed(false)
         reconnect()
