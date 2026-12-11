@@ -371,9 +371,13 @@ Endpoint: `GET /ws/{sessionID}`
 - The recorded replay is the last completed redraw, then the output that followed it. That output
   is kept up to 256 KiB. When more has followed, only the newest 256 KiB is replayed, preceded by
   the final state of the DEC private modes (`CSI ? Pm h/l`, such as the alternate screen, mouse
-  tracking, cursor-key mode and bracketed paste) and keypad mode that the dropped output changed.
-  Other state the dropped output set (screen contents, cursor position, scroll region, character
-  sets, colors) is not restored, so the screen can be partly stale until tmux next redraws it.
+  tracking, cursor-key mode and bracketed paste) and keypad mode that the dropped output changed;
+  a reset (RIS or DECSTR) in the dropped output discards the changes before it. Only `tmux` and
+  `ssh_tmux` histories track these modes. Other state the dropped output set is not restored:
+  screen contents, cursor position, cursor shape (DECSCUSR), scroll region, character sets and
+  colors (SGR). tmux remembers that state and sends only differences, so later output can be
+  drawn at the wrong place or in the wrong colors; the view is misdrawn until tmux's next full
+  redraw.
 - Plain `local` / `ssh` replay only the latest 256 KiB history, trimming incomplete leading
   UTF-8 and escape sequences. This is recent history, not complete terminal state restoration.
 - Binary frames carry raw terminal input (browser → server) and output (server → browser).

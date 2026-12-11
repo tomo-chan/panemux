@@ -99,7 +99,9 @@ On such a link the attach is never replaced, so the window soon overflows. The b
 reset (RIS) would then drop the alternate screen and mouse tracking, and wheel scrolls would stop
 reaching tmux, the original symptom. The window therefore folds the DEC private and keypad modes
 that evicted output changed and replays their final state ahead of the retained bytes. This is a
-lexer for those sequences only, not a VT emulator; other evicted state is accepted as lost.
+lexer for those sequences only, not a VT emulator; other evicted state is accepted as lost, and
+the view is misdrawn until tmux's next full redraw. The lexer bounds a sequence's parameters and
+runs only for tmux histories, so output from a plain session cannot grow its memory.
 A failure also defers new attaches for 60 seconds, because paying the 5-second deadline and an
 unused SSH channel on every resume was unacceptable for daily use on a slow link.
 

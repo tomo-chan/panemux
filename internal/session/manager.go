@@ -240,9 +240,17 @@ func (m *managedSession) pump(source Session, generation uint64) {
 // Session behind them. Callers must already hold m.mu.
 func (m *managedSession) replay() *replayBuffer {
 	if m.history == nil {
-		m.history = newReplayBuffer(sessionReplayLimitBytes)
+		m.history = m.newHistory()
 	}
 	return m.history
+}
+
+// newHistory folds terminal modes only for tmux attaches: their recorded
+// replay is the one that reapplies them, and plain sessions pay nothing.
+func (m *managedSession) newHistory() *replayBuffer {
+	history := newReplayBuffer(sessionReplayLimitBytes)
+	_, history.foldModes = m.session.(tmuxAttach)
+	return history
 }
 
 func (m *managedSession) publish(chunk []byte) {

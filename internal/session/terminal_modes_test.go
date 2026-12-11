@@ -28,9 +28,20 @@ func TestReplayBuffer_EvictedModesFoldTheFinalStateOfDroppedModeChanges(t *testi
 		{name: "ESC restarts inside CSI", chunks: []string{"\x1b[?10\x1b[?2004h", filler}, want: "\x1b[?2004h"},
 		{name: "intermediate byte voids a private sequence", chunks: []string{"\x1b[?1$h\x1b[5$p", filler}, want: ""},
 		{name: "oversized parameter is ignored", chunks: []string{"\x1b[?99999999h", filler}, want: ""},
+		{name: "RIS forgets earlier modes", chunks: []string{"\x1b[?1049h\x1b=\x1bc\x1b[?1000h", filler},
+			want: "\x1b[?1000h"},
+		{name: "DECSTR forgets earlier modes", chunks: []string{"\x1b[?1049h\x1b=\x1b[!p\x1b[?2004h", filler},
+			want: "\x1b[?2004h"},
+		{name: "other CSI ! sequences keep modes", chunks: []string{"\x1b[?1049h\x1b[!q", filler}, want: "\x1b[?1049h"},
+		{name: "most parameters a sequence may carry",
+			chunks: []string{"\x1b[?" + strings.Repeat("1;", terminalModeParamsMax-1) + "2h", filler},
+			want:   "\x1b[?1h\x1b[?2h"},
+		{name: "too many parameters drop the sequence",
+			chunks: []string{"\x1b[?" + strings.Repeat("1;", terminalModeParamsMax) + "2h", filler}, want: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newReplayBuffer(64)
+			r.foldModes = true
 			for _, chunk := range tc.chunks {
 				r.append([]byte(chunk))
 			}
@@ -41,6 +52,7 @@ func TestReplayBuffer_EvictedModesFoldTheFinalStateOfDroppedModeChanges(t *testi
 
 func TestReplayBuffer_EvictedModesAreBoundedAndReset(t *testing.T) {
 	r := newReplayBuffer(8)
+	r.foldModes = true
 	var modes strings.Builder
 	for i := range terminalModesMax + 10 {
 		fmt.Fprintf(&modes, "\x1b[?%dh", 100+i)
@@ -50,4 +62,33 @@ func TestReplayBuffer_EvictedModesAreBoundedAndReset(t *testing.T) {
 	require.Equal(t, terminalModesMax, strings.Count(string(r.evictedModes()), "h"))
 	r.reset()
 	require.Empty(t, r.evictedModes())
+}
+
+func TestReplayBuffer_EndlessParametersStayBounded(t *testing.T) {
+	r := newReplayBuffer(8)
+	r.foldModes = true
+	r.append([]byte("\x1b[?" + strings.Repeat("1;", 100_000)))
+	r.append([]byte("12345678"))
+	require.LessOrEqual(t, cap(r.modes.params), 2*terminalModeParamsMax)
+	require.Empty(t, r.evictedModes())
+}
+
+func TestManagedSession_FoldsModesOnlyForTmuxHistories(t *testing.T) {
+	for _, tc := range []struct {
+		session Session
+		name    string
+		folds   bool
+	}{
+		{session: &TmuxLocalSession{}, name: "tmux", folds: true},
+		{session: &TmuxSSHSession{}, name: "ssh_tmux", folds: true},
+		{session: &LocalSession{}, name: "local"},
+		{name: "none"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &managedSession{session: tc.session}
+			m.replay().append([]byte("\x1b[?1049h" + strings.Repeat("x", sessionReplayLimitBytes)))
+			require.Equal(t, tc.folds, m.replay().foldModes)
+			require.Equal(t, tc.folds, len(m.replay().evictedModes()) > 0)
+		})
+	}
 }

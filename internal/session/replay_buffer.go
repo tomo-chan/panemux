@@ -23,6 +23,8 @@ type replayBuffer struct {
 	size  int           // number of retained bytes
 	limit int           // most bytes ever retained; storage never grows past it
 	head  replayBoundary
+	// foldModes feeds evicted bytes to modes; only tmux histories set it.
+	foldModes bool
 }
 
 func newReplayBuffer(limit int) *replayBuffer {
@@ -64,7 +66,9 @@ func (r *replayBuffer) append(chunk []byte) {
 			c = chunk[i-r.size]
 		}
 		r.head.consume(c)
-		r.modes.consume(c)
+		if r.foldModes {
+			r.modes.consume(c)
+		}
 	}
 
 	// A chunk at least as large as the window makes everything already retained

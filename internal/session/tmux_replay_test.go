@@ -256,35 +256,54 @@ func TestTmuxReplayMissingSyncFallsBackWithoutRetiringOldAttach(t *testing.T) {
 // Issue #607: on a slow link the attach is never replaced, so a long-running
 // pane's output soon exceeds the recorded window. The fallback must still
 // restore the modes the browser's reset clears, or wheel scrolls stop
-// reaching tmux.
+// reaching tmux. The modes are set only in output the window has dropped.
 func TestTmuxReplayRecordedOutputKeepsModesPastTheHistoryLimit(t *testing.T) {
-	installFakeTmuxAttaches(t,
-		"sleep 30",
-		"printf '\\033[?1049h\\033[?1000h\\033[?2026hSCREEN\\033[?2026l'; sleep 0.5; "+
-			"printf '\\033[?1006h'; head -c 300000 /dev/zero | tr '\\0' x; sleep 30",
-	)
-	s, err := NewTmuxLocalAttach("modes", "modes", "modes")
-	require.NoError(t, err)
-	mgr := NewManager()
-	mgr.Add(s)
-	defer mgr.CloseAll()
-	_, updates, off, _ := mgr.Subscribe(s.ID())
-	defer off()
-	var installed []byte
-	require.True(t, mgr.Replay(s.ID(), updates, func(data []byte) bool { installed = data; return true }))
-	require.NotContains(t, string(installed), "\x1b[?1006h")
-	require.Eventually(t, func() bool {
-		recorded, _ := mgr.Resync(s.ID(), updates)
-		return len(recorded) == sessionReplayLimitBytes
-	}, 5*time.Second, time.Millisecond)
+	const flood = "head -c 300000 /dev/zero | tr '\\0' x; sleep 30"
+	for _, tc := range []struct {
+		name     string
+		attaches []string
+		install  bool
+	}{
+		{
+			// The reported state: no replacement has ever succeeded.
+			name:     "generation 0 without a redraw",
+			attaches: []string{"printf '\\033[?1006h\\033[?2004h'; " + flood},
+		},
+		{
+			name: "after an installed redraw",
+			attaches: []string{"sleep 30",
+				"printf '\\033[?1049h\\033[?1000h\\033[?2026hSCREEN\\033[?2026l'; sleep 0.5; " +
+					"printf '\\033[?1006h\\033[?2004h'; " + flood},
+			install: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installFakeTmuxAttaches(t, tc.attaches...)
+			s, err := NewTmuxLocalAttach("modes", "modes", "modes")
+			require.NoError(t, err)
+			mgr := NewManager()
+			mgr.Add(s)
+			defer mgr.CloseAll()
+			_, updates, off, _ := mgr.Subscribe(s.ID())
+			defer off()
+			var installed []byte
+			if tc.install {
+				require.True(t, mgr.Replay(s.ID(), updates, func(data []byte) bool { installed = data; return true }))
+				require.NotContains(t, string(installed), "\x1b[?1006h")
+			}
+			require.Eventually(t, func() bool {
+				recorded, _ := mgr.Resync(s.ID(), updates)
+				return len(recorded) == sessionReplayLimitBytes && !strings.Contains(string(recorded), "\x1b")
+			}, 5*time.Second, time.Millisecond)
 
-	var sent []byte
-	require.True(t, mgr.Replay(s.ID(), updates, func(data []byte) bool { sent = data; return true }))
-	require.True(t, strings.HasPrefix(string(sent), string(installed)), "the last redraw comes first")
-	for _, mode := range []string{"\x1b[?1049h", "\x1b[?1000h", "\x1b[?1006h"} {
-		require.Contains(t, string(sent), mode)
+			var sent []byte
+			require.True(t, mgr.Replay(s.ID(), updates, func(data []byte) bool { sent = data; return true }))
+			require.Equal(t, string(installed)+"\x1b[?1006h\x1b[?2004h",
+				string(sent[:len(sent)-sessionReplayLimitBytes]),
+				"the last redraw, then the modes the dropped output set, precede the window")
+			require.Equal(t, strings.Repeat("x", sessionReplayLimitBytes), string(sent[len(sent)-sessionReplayLimitBytes:]))
+		})
 	}
-	require.True(t, strings.HasSuffix(string(sent), "xxxx"), "the newest output follows")
 }
 
 func replayTmuxCommand(socket string, args ...string) *exec.Cmd {

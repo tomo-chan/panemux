@@ -7,6 +7,9 @@ const terminalModesMax = 64
 
 const terminalModeParamMax = 99999
 
+// terminalModeParamsMax bounds one sequence's parameters; longer ones are dropped.
+const terminalModeParamsMax = 16
+
 // terminalModes folds the DEC private modes (CSI ? Pm h/l) and keypad mode
 // (ESC = / ESC >) that evicted output changed. A replay that has lost those
 // bytes reapplies their final state, so the browser keeps the alternate
@@ -17,7 +20,7 @@ type terminalModes struct {
 	set    map[int]bool
 	params []int
 	param  int
-	state  byte // ground, ESC, CSI start, private CSI, other CSI
+	state  byte // ground, ESC, CSI start, private CSI, other CSI, CSI !
 	keypad byte // 0 when unchanged, otherwise '=' or '>'
 }
 
@@ -27,6 +30,7 @@ const (
 	modesCSIStart
 	modesPrivate
 	modesOtherCSI
+	modesSoftReset
 )
 
 func (t *terminalModes) consume(c byte) {
@@ -46,12 +50,16 @@ func (t *terminalModes) consume(c byte) {
 			t.state = modesCSIStart
 		case '=', '>':
 			t.keypad = c
+		case 'c': // RIS
+			t.clear()
 		}
 	case modesCSIStart:
 		t.params, t.param = t.params[:0], 0
 		switch {
 		case c == '?':
 			t.state = modesPrivate
+		case c == '!':
+			t.state = modesSoftReset
 		case isCSIFinal(c):
 			t.state = modesGround
 		default:
@@ -59,11 +67,26 @@ func (t *terminalModes) consume(c byte) {
 		}
 	case modesPrivate:
 		t.consumePrivate(c)
+	case modesSoftReset:
+		t.state = modesOtherCSI
+		if c == 'p' { // DECSTR
+			t.clear()
+			t.state = modesGround
+		} else if isCSIFinal(c) {
+			t.state = modesGround
+		}
 	case modesOtherCSI:
 		if isCSIFinal(c) {
 			t.state = modesGround
 		}
 	}
+}
+
+// clear forgets modes set before a reset, which returns them to defaults.
+func (t *terminalModes) clear() {
+	t.order = t.order[:0]
+	clear(t.set)
+	t.keypad = 0
 }
 
 func (t *terminalModes) consumePrivate(c byte) {
@@ -73,6 +96,10 @@ func (t *terminalModes) consumePrivate(c byte) {
 			t.param = t.param*10 + int(c-'0')
 		}
 	case c == ';':
+		if len(t.params) == terminalModeParamsMax-1 {
+			t.state = modesOtherCSI
+			return
+		}
 		t.params = append(t.params, t.param)
 		t.param = 0
 	case c == 'h' || c == 'l':
