@@ -108,9 +108,10 @@ fixture descendants and verify a detached simulated developer session is never l
 
 - Changed tests must pass at `HEAD` and fail when the branch's implementation diff for their stack
   is reverted ([D4](../decisions/quality-gateway.md#d4-verify-the-test-came-first-after-the-fact-red-check)).
-- CI runs it only on pull requests whose title starts with `fix`
+- CI runs it only on pull requests whose title is a `fix` type (`fix:`, `fix(scope):`, `fix!:`),
+  read when the run starts
   ([D16](../decisions/quality-gateway.md#d16-mutation-and-red-check-cover-where-a-miss-costs-most)):
-  a bug fix claims a test that failed before it. Run locally with `make efficacy` (defaults to
+  a bug fix claims a test that failed before it. Retitling reruns nothing; the next push does. Run locally with `make efficacy` (defaults to
   `origin/main`; override with `EFFICACY_BASE`). Not in `make check` because it requires a base
   branch and second run.
 - Branches changing no implementation, or changing implementation with no tests (including
@@ -128,10 +129,12 @@ fixture descendants and verify a detached simulated developer session is never l
   building `frontend/dist` first and pinning `--timeout-coefficient` and `--workers` to avoid
   contention hiding survivors. `make test-mutation` (in `make check`) tests the script offline with
   fixture reports.
-- **Scope**: only changed files under a directory listed in `mutation_scope.txt` are mutated
-  (the domain, the use cases, and the security boundaries;
+- **Scope**: only changed files under a directory, or equal to a file, listed in
+  `mutation_scope.txt` are reported (the domain, the use cases, and the security boundaries;
   [D16](../decisions/quality-gateway.md#d16-mutation-and-red-check-cover-where-a-miss-costs-most));
-  files outside it are named and left out. Without that file every directory is in scope.
+  files outside it are named and left out. An entry that names no existing path fails the gate.
+  gremlins still mutates every changed file, so the scope cuts noise, not run time. Without that
+  file every directory is in scope.
 - **Verdict handling**: `LIVED` fails; `KILLED` counts decided coverage; `NOT COVERED` and
   `NOT VIABLE` are silent individually; `SKIPPED` (gremlins diff-window approximation) is reported
   without failing individually; `TIMED OUT`, `RUNNABLE`, and any unknown status are **undecided**

@@ -149,13 +149,21 @@ run of both suites in every `ci` job. See
 ## D16: Mutation and red-check cover where a miss costs most
 
 Recorded 2026-12-10. A refactoring that moves code onto new layers changes many lines without
-changing behavior. Run over every changed line, mutation reports each moved adapter's constants
-and error paths again (D9 measured a third of survivors as ones nobody should fix), and the
-red-check asks moved tests to fail without an implementation that only moved. Both gates stay,
-narrowed to where they answer a real question. Mutation measures the directories listed in
+changing behavior. Run over every changed line, mutation reports each moved adapter's constants and
+error paths again (D9 measured a third of survivors as ones nobody should fix), and the red-check
+asks moved tests to fail without an implementation that only moved. Both gates stay, narrowed to
+where they answer a real question. Mutation reports on the directories and files listed in
 `mutation_scope.txt`: the domain and use-case layers as they are created, and the security
-boundaries (`internal/requestsecurity` first). The red-check runs on `fix` pull requests, where a
-test that failed before the change is the claim being made. Elsewhere `coverage-blocks` still
+boundaries `docs/security/overview.md` maps (request guard and bearer auth, configuration
+validation, shell, tmux, SSH path and `known_hosts` handling, URL opening, task launch, the Codex
+hook, and preview serving). An entry that names no existing path fails the gate, so a rename cannot
+quietly empty it. This narrows what is reported, not what gremlins runs: gremlins still mutates
+every changed Go file, so the time a run takes does not fall. The red-check runs on pull requests
+whose title is a `fix` type (`fix:`, `fix(scope):`, `fix!:`), where a test that failed before the
+change is the claim being made. The title is read when a run starts; following D15, no `edited`
+event starts one, so retitling a pull request reruns nothing and a failed red-check stays until the
+next push. A title that is no longer `fix` at that push is a declaration about the change, as heavy
+as the `efficacy-exempt` label, and reviewed the same way. Elsewhere `coverage-blocks` still
 requires every changed block to run, and the unit and E2E suites still run in full. See
 [Red-check](../engineering/quality-gates.md#red-check-make-efficacy) and
 [Mutation testing](../engineering/quality-gates.md#mutation-testing-make-mutation).

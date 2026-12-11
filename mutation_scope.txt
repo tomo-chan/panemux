@@ -1,4 +1,26 @@
-# Directories the mutation gate (scripts/mutation.sh) measures, one per line.
-# Decision D16: the domain, the use cases and the security boundaries.
-# Add internal/domain and internal/app here as they are created.
+# Directories and files the mutation gate (scripts/mutation.sh) measures, one
+# per line; an entry must exist. Decision D16: the domain, the use cases, and
+# the security boundaries docs/security/overview.md maps. Add internal/domain
+# and internal/app here as they are created.
+
+# Bearer auth and the shared browser request guard (docs/security/auth.md).
 internal/requestsecurity
+internal/server/auth.go
+
+# Configured values reaching a process, an SSH path or a URL are validated here.
+internal/config/validate.go
+
+# Shell paths, tmux names, SSH remote paths and known_hosts, the --open and
+# pane URL-open path (docs/security/process-and-ssh.md, preview-and-urls.md).
+internal/session/local.go
+internal/session/tmux_local.go
+internal/session/ssh.go
+internal/session/browseropen.go
+
+# Task launch and resume, and the Codex permission hook (docs/security/tasks.md).
+internal/tasks/launch.go
+internal/codexhook
+
+# Split preview: local and SSH file serving, relays, Mermaid isolation
+# (docs/security/preview-and-urls.md).
+internal/preview
