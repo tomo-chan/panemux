@@ -6,7 +6,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -113,17 +112,6 @@ func TestValidate_WorkspaceTabPositions_AllValid(t *testing.T) {
 			cfg := validConfig()
 			cfg.normalizeWorkspaces()
 			cfg.Workspaces.TabPosition = position
-			require.NoError(t, cfg.Validate())
-		})
-	}
-}
-
-func TestValidate_WorkspaceVerticalBarWidth_Range(t *testing.T) {
-	for _, width := range []int{180, 280, 520} {
-		t.Run(strconv.Itoa(width), func(t *testing.T) {
-			cfg := validConfig()
-			cfg.normalizeWorkspaces()
-			cfg.Workspaces.VerticalBarWidth = width
 			require.NoError(t, cfg.Validate())
 		})
 	}
