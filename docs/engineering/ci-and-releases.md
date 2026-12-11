@@ -16,10 +16,14 @@ For runtime version pins and local toolchain behavior, see
   whose base is another feature branch runs `ci`, `sshd`, `mutation`, `efficacy`, `coverage-blocks`,
   `scenarios`, `screenshots`, `model-check`, and `agmsg-contract` like one based on `main`. The
   diff-scoped gates compare against `origin/<base.ref>` (the pull request's own base) from a
-  full-history checkout, so a stacked pull request is judged on its own diff. When its base
-  changes (the pull request below merges and GitHub retargets it to `main`), the `edited` event
-  runs those workflows again; their jobs skip every other `edited` event
-  (`if: github.event.action != 'edited' || github.event.changes.base`).
+  full-history checkout, so a stacked pull request is judged on its own diff.
+- **When the pull request below merges**: GitHub retargets the next one to `main`, which sends only
+  an `edited` event, and no workflow reruns on it; the results on its head commit were computed
+  against the old base. Rebase it onto `main` and push, so `synchronize` reruns every gate against
+  `main`, and merge on that run's results. The workflows do not listen to `edited`: every
+  workflow shares one cancel-in-progress group per pull request, so an `edited` run started by a
+  description or title change would cancel the real gates, and a job skipped on it would count as
+  a passing required check on the same head commit.
 - **One test run per suite in `ci`**: `make test-go-ci` runs every Go package once with `-race`,
   and the packages in `coverage_packages.txt` with the same `-coverprofile`/`-coverpkg` as
   `make coverage-go`; the `Coverage (Go)` step then only applies the threshold with

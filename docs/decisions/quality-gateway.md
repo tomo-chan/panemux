@@ -132,9 +132,12 @@ tests instead of forcing a full `make check` fallback on `Makefile` edits. See
 Recorded 2026-12-10. The workflows ran on `pull_request` only for pull requests based on `main`,
 so in a stack of pull requests every one after the first got no gate run, and the gates first saw
 its change after the lower ones merged. The branch filter is gone from every `pull_request`
-trigger; the diff-scoped gates already compared against the pull request's own `base.ref`, and
-they rerun on the `edited` event a base change sends, so a result against the old base does not
-stay on the head commit. In the same change `ci` runs each suite once: the Go tests with `-race`
+trigger; the diff-scoped gates already compared against the pull request's own `base.ref`. A
+base change (the pull request below merging) sends only `edited`, and the workflows deliberately
+do not listen to it: with one cancel-in-progress group per pull request, an `edited` run from a
+description edit would cancel the real gates or leave a skipped job that counts as a passing
+required check, turning a failing gate green. Instead, a retargeted pull request is rebased onto
+`main` and pushed before it merges, and merges on that run. In the same change `ci` runs each suite once: the Go tests with `-race`
 also write the coverage profile, and Vitest measures coverage in its one run. The coverage
 packages, `-coverpkg`, and thresholds are unchanged. Two things differ from `make coverage-go`:
 `-race` makes the coverage mode `atomic` rather than `set`, which records the same statements as

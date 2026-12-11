@@ -1,9 +1,5 @@
 name: model-check
 
-# `edited` is here for one change only: a pull request whose base branch
-# changed, as a stacked one's does when the one below it merges. Its diff is
-# then a different diff, and a result computed against the old base must not
-# stay on the head commit. Every other edit is skipped by the jobs' `if:`.
 on:
   push:
     branches:
@@ -20,7 +16,6 @@ on:
       - 'Makefile'
       - '.github/workflows/model-check.yml'
   pull_request:
-    types: [opened, edited, synchronize, reopened]
     paths:
       - 'docs/models/**'
       - 'spec/**'
@@ -42,7 +37,6 @@ permissions:
 
 jobs:
   alloy:
-    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-latest
     env:
       ALLOY_JAR_SHA256: 6b8c1cb5bc93bedfc7c61435c4e1ab6e688a242dc702a394628d9a9801edb78d
@@ -133,7 +127,6 @@ jobs:
   # contract job is: it needs an external toolchain, and `make check` stays
   # hermetic.
   tlc:
-    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-latest
     env:
       # Pinned and checksummed for the same reason the Alloy jar above is: a

@@ -1,9 +1,5 @@
 name: ci
 
-# `edited` is here for one change only: a pull request whose base branch
-# changed, as a stacked one's does when the one below it merges. Its diff is
-# then a different diff, and a result computed against the old base must not
-# stay on the head commit. Every other edit is skipped by the jobs' `if:`.
 on:
   push:
     branches:
@@ -28,7 +24,6 @@ on:
       - 'scripts/**'
       - '.githooks/**'
   pull_request:
-    types: [opened, edited, synchronize, reopened]
     paths:
       - '.claude/**'
       - '**/*.go'
@@ -63,7 +58,6 @@ permissions:
 
 jobs:
   sshd:
-    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -79,7 +73,6 @@ jobs:
         run: make test-sshd
 
   ci:
-    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout

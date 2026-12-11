@@ -13,13 +13,9 @@ name: screenshots
 # `labeled`/`unlabeled` are in the type list because the `screenshots-exempt`
 # escape hatch below is read from the event payload; scenarios.yml explains
 # why a re-run alone would never see a newly applied label.
-# `edited` is here for one change only: a pull request whose base branch
-# changed, as a stacked one's does when the one below it merges. Its diff is
-# then a different diff, and a result computed against the old base must not
-# stay on the head commit. Every other edit is skipped by the jobs' `if:`.
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
@@ -30,7 +26,6 @@ permissions:
 
 jobs:
   retaken:
-    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
