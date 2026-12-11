@@ -219,20 +219,21 @@ func TestHandleControlLogsAFailedResize(t *testing.T) {
 // done arm every single disconnect costs two seconds.
 //
 // The production grace is pinned at two seconds below; the test then shortens
-// it, so it checks that the timeout arm waits the configured grace and no
-// longer, and that the done arm (the one an ordinary disconnect takes)
-// returns at once.
+// it. The done arm (the one an ordinary disconnect takes) must return in under
+// half the grace, so dropping that arm, which would wait the whole grace,
+// fails. The timeout arm must wait at least the grace and give up within a
+// second of it.
 func TestWaitForTerminalPipeReturnsOnWhicheverComesFirst(t *testing.T) {
 	require.Equal(t, 2*time.Second, terminalPipeGrace, "the production grace")
 	saved := terminalPipeGrace
-	terminalPipeGrace = 200 * time.Millisecond
+	terminalPipeGrace = 500 * time.Millisecond
 	t.Cleanup(func() { terminalPipeGrace = saved })
 	closed := make(chan struct{})
 	close(closed)
 
 	start := time.Now()
 	waitForTerminalPipe(closed)
-	assert.Less(t, time.Since(start), time.Second,
+	assert.Less(t, time.Since(start), terminalPipeGrace/2,
 		"a goroutine that has already finished must not cost the timeout")
 
 	start = time.Now()
@@ -240,7 +241,7 @@ func TestWaitForTerminalPipeReturnsOnWhicheverComesFirst(t *testing.T) {
 	elapsed := time.Since(start)
 	assert.GreaterOrEqual(t, elapsed, terminalPipeGrace,
 		"a goroutine that never finishes must be given up on rather than waited for forever")
-	assert.Less(t, elapsed, 10*time.Second, "and given up on promptly, not eventually")
+	assert.Less(t, elapsed, terminalPipeGrace+time.Second, "and given up on promptly, not eventually")
 }
 
 // A browser offers the token as its subprotocol and fails the handshake
