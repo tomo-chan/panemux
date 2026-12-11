@@ -40,7 +40,9 @@ name: efficacy
 # failed before it, which is exactly what this gate checks. Elsewhere a test
 # changed with a refactor or a feature is held by coverage-blocks and by
 # mutation inside mutation_scope.txt. `edited` reruns it when a title changes
-# to or from `fix`; a skipped job satisfies a required check.
+# to or from `fix`. The job's `if:` reads the title alone, never the event's
+# action, so an edit of a `fix` pull request's description reruns the whole
+# gate rather than leaving a skipped run that would read as a pass (D15).
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened, labeled, unlabeled]
