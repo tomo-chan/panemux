@@ -40,12 +40,12 @@ name: efficacy
 # (`fix:`, `fix(scope):` or `fix!:`) claims a test that failed before it, which
 # is exactly what this gate checks. Elsewhere a test changed with a refactor or
 # a feature is held by coverage-blocks and by mutation inside
-# mutation_scope.txt. The title is read when the run starts, and no `edited`
-# event starts one (D15): changing the title alone reruns nothing, so a failed
-# red-check stays on the head commit until the next push. A pull request whose
-# title is no longer `fix` at that push is out of scope. That is a declaration
-# about the change, as heavy as the `efficacy-exempt` label, and the reviewer
-# checks it the same way.
+# mutation_scope.txt. The title is read when a run starts. An `edited` event
+# starts none (D15), so the title takes effect at the next run, whatever starts
+# it: a push, adding or removing a label, or reopening. A title that is not
+# `fix` at that run takes the pull request out of scope, so a failed red-check
+# can turn green without a push. That is a declaration about the change, as
+# heavy as the `efficacy-exempt` label, and the reviewer checks it the same way.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]

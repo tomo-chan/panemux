@@ -111,9 +111,11 @@ fixture descendants and verify a detached simulated developer session is never l
 - CI runs it only on pull requests whose title is a `fix` type (`fix:`, `fix(scope):`, `fix!:`),
   read when the run starts
   ([D16](../decisions/quality-gateway.md#d16-mutation-and-red-check-cover-where-a-miss-costs-most)):
-  a bug fix claims a test that failed before it. Retitling reruns nothing; the next push does. Run locally with `make efficacy` (defaults to
-  `origin/main`; override with `EFFICACY_BASE`). Not in `make check` because it requires a base
-  branch and second run.
+  a bug fix claims a test that failed before it. A new title takes effect at the next run (a push,
+  a label change, or a reopen), not when it is edited; a title that is no longer `fix` is a
+  declaration about the change, reviewed like the `efficacy-exempt` label. Run locally with
+  `make efficacy` (defaults to `origin/main`; override with `EFFICACY_BASE`). Not in `make check`
+  because it requires a base branch and second run.
 - Branches changing no implementation, or changing implementation with no tests (including
   benchmark-only changes), warn/skip rather than failing.
 - Legitimate non-red tests (pure refactors, renames, tests pinning unchanged behavior) use
