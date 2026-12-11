@@ -20,10 +20,11 @@ For runtime version pins and local toolchain behavior, see
 - **When the pull request below merges**: GitHub retargets the next one to `main`, which sends only
   an `edited` event, and no workflow reruns on it; the results on its head commit were computed
   against the old base. Rebase it onto `main` and push, so `synchronize` reruns every gate against
-  `main`, and merge on that run's results. The workflows do not listen to `edited`: every
-  workflow shares one cancel-in-progress group per pull request, so an `edited` run started by a
-  description or title change would cancel the real gates, and a job skipped on it would count as
-  a passing required check on the same head commit.
+  `main`, and merge on that run's results. The workflows do not listen to `edited`: each workflow
+  cancels its own runs in progress for the same pull request (its concurrency group is the workflow
+  name and the pull request number), so an `edited` run started by a description or title change
+  would cancel the real gates, and a job skipped on it would count as a passing required check on
+  the same head commit.
 - **One test run per suite in `ci`**: `make test-go-ci` runs every Go package once with `-race`,
   and the packages in `coverage_packages.txt` with the same `-coverprofile`/`-coverpkg` as
   `make coverage-go`; the `Coverage (Go)` step then only applies the threshold with
