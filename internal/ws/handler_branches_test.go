@@ -218,12 +218,12 @@ func TestHandleControlLogsAFailedResize(t *testing.T) {
 // holds the HTTP handler open for the life of the process, and without the
 // done arm every single disconnect costs two seconds.
 //
-// The bound below pins that a timeout exists, not what it is. A perturbation
-// that lengthens the two seconds is caught only by the suite's own timeout
-// rather than promptly, because the test has to wait it out — pinning the
-// duration quickly would need it injectable. The done arm is the half that
-// is verified fast, and it is the one an ordinary disconnect takes.
+// The production grace is pinned at two seconds below; the test then shortens
+// it, so it checks that the timeout arm waits the configured grace and no
+// longer, and that the done arm (the one an ordinary disconnect takes)
+// returns at once.
 func TestWaitForTerminalPipeReturnsOnWhicheverComesFirst(t *testing.T) {
+	require.Equal(t, 2*time.Second, terminalPipeGrace, "the production grace")
 	saved := terminalPipeGrace
 	terminalPipeGrace = 200 * time.Millisecond
 	t.Cleanup(func() { terminalPipeGrace = saved })

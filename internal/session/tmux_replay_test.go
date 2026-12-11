@@ -167,6 +167,7 @@ func TestTmuxReplayPreservesResizeDuringPreparation(t *testing.T) {
 }
 
 func TestTmuxReplayMissingSyncFailsWithoutRetiringOldAttach(t *testing.T) {
+	require.Equal(t, 5*time.Second, tmuxReplayTimeout, "the production replay timeout")
 	previousTimeout := tmuxReplayTimeout
 	tmuxReplayTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { tmuxReplayTimeout = previousTimeout })

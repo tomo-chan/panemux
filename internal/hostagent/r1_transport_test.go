@@ -120,6 +120,7 @@ func TestPendingSnapshotKeepsSubscriptionForNextObservation(t *testing.T) {
 
 func shortenPing(t *testing.T, d time.Duration) {
 	t.Helper()
+	require.Equal(t, 5*time.Second, pingTimeout, "the production ping budget")
 	saved := pingTimeout
 	pingTimeout = d
 	t.Cleanup(func() { pingTimeout = saved })

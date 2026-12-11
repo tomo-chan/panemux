@@ -119,6 +119,7 @@ func (c trackedCloseConn) Close() error {
 }
 
 func TestIdleExpiryClosesOnlyIdleAdmittedStreams(t *testing.T) {
+	require.Equal(t, 5*time.Second, idleSweepEvery, "the production sweep interval")
 	saved := idleSweepEvery
 	idleSweepEvery = 50 * time.Millisecond
 	t.Cleanup(func() { idleSweepEvery = saved })
