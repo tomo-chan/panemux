@@ -111,7 +111,8 @@ for scope, justified exclusions, and required exemption reasons.
 
 ### Mutation (`make mutation`)
 
-Run `MUTATION_BASE=origin/main make mutation` for PRs. Follow [Mutation testing](docs/engineering/quality-gates.md#mutation-testing-make-mutation)
+Run `MUTATION_BASE=origin/main make mutation` for PRs; it measures the directories in
+`mutation_scope.txt`. Follow [Mutation testing](docs/engineering/quality-gates.md#mutation-testing-make-mutation)
 for gremlins setup, failing outcomes, and typed, justified exemptions.
 
 ### Model checking (`make model-check`, issue #168)
@@ -121,7 +122,7 @@ Never hand-edit transition JSON: update .tla/.cfg, run `make model-check-write`,
 
 ### Red-check (`make efficacy`)
 
-Changed tests must fail without their implementation diff. Run the PR-only `make efficacy`;
+Changed tests must fail without their implementation diff. Run `make efficacy` for `fix` PRs;
 follow [Red-check](docs/engineering/quality-gates.md#red-check-make-efficacy) for justified exemptions and scope.
 
 ### Quality gate

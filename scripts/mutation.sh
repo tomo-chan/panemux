@@ -26,6 +26,9 @@
 # The cause is the same in all three places — the tests use 65536, one past the
 # boundary, and never 65535, the boundary itself. `make coverage-blocks` lists
 # none of those lines, correctly: the blocks execute.
+# internal/config/validate.go, the first of the three, is in mutation_scope.txt
+# (configured values are validated there before they reach a process or a
+# URL), so this gate still reports that mutant there.
 #
 # THIS IS A GATE: A SURVIVING MUTANT ON A CHANGED LINE EXITS 1. That is stage 4
 # of item 6's four, and it was deliberately not the starting position. Stages 1
@@ -289,6 +292,39 @@ done
 
 if [ -n "$outside" ]; then
 	echo "mutation: left out, as panemux_fixture_agent files the default build does not compile:$outside"
+fi
+
+# mutation_scope.txt, when the repository has one, lists the directories and
+# files this gate measures, one per line (# comments and blank lines ignored):
+# the domain, the use cases and the security boundaries, whose behavior a
+# surviving mutant would leave unpinned. Elsewhere a survivor is far more often
+# a constant or an adapter's error path than a missing assertion (decision
+# D16). Without the file every directory is in scope. An entry is normalized
+# (a carriage return, a leading ./ and trailing slashes dropped) and must name
+# a path that exists: an entry that matches nothing because it was mistyped or
+# its directory renamed would otherwise quietly shrink the gate to nothing.
+scope_file="$repo_root/mutation_scope.txt"
+if [ -f "$scope_file" ]; then
+	scopes=$(awk '{ sub(/\r$/, "") } !/^[ \t]*(#|$)/ { p = $1; sub(/^(\.\/)+/, "", p); sub(/\/+$/, "", p); print p }' "$scope_file")
+	for d in $scopes; do
+		if [ ! -e "$repo_root/$d" ]; then
+			echo "mutation: ERROR: mutation_scope.txt names $d, which does not exist"
+			exit 1
+		fi
+	done
+	in_scope=""
+	out_of_scope=""
+	for f in $changed; do
+		hit=""
+		for d in $scopes; do
+			case $f in "$d" | "$d"/*) hit=1 ;; esac
+		done
+		if [ -n "$hit" ]; then in_scope="$in_scope $f"; else out_of_scope="$out_of_scope $f"; fi
+	done
+	if [ -n "$out_of_scope" ]; then
+		echo "mutation: left out, as outside mutation_scope.txt:$out_of_scope"
+	fi
+	changed=$in_scope
 fi
 if [ -z "$changed" ]; then
 	echo "mutation: no Go implementation changed against $base — nothing to check."

@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: "Quality gateway decisions"
-description: "Design rationale for quality gateway decisions D1–D15, checkout-local lint caches, and worktree-aware agent hooks."
+description: "Design rationale for quality gateway decisions D1–D16, checkout-local lint caches, and worktree-aware agent hooks."
 ---
 
 # Quality gateway decisions
@@ -145,6 +145,32 @@ the coverage mode `atomic` rather than `set`, which records the same statements 
 the per-package timeout is 5 minutes for the slower race build. The cost removed was a second full
 run of both suites in every `ci` job. See
 [CI workflows and verification wiring](../engineering/ci-and-releases.md#ci-workflows-and-verification-wiring).
+
+## D16: Mutation and red-check cover where a miss costs most
+
+Recorded 2026-12-10. A refactoring that moves code onto new layers changes many lines without
+changing behavior. Run over every changed line, mutation reports each moved adapter's constants and
+error paths again (D9 measured a third of survivors as ones nobody should fix), and the red-check
+asks moved tests to fail without an implementation that only moved. Both gates stay, narrowed to
+where they answer a real question. Mutation reports on the directories and files listed in
+`mutation_scope.txt`: the domain and use-case layers as they are created, and the security
+boundaries `docs/security/overview.md` maps (request guard and bearer auth, configuration
+validation, shell and tmux handling, SSH paths, `known_hosts`, `ssh_config` and host execution,
+loopback forwarding, URL opening, task launch, the Codex hook, preview serving, and the Agent
+Board's relay and agmsg writes). `internal/commandcenter`, also on that map, is left out: stage 1.5
+of the architecture plan removes it whole, so a survivor there would be fixed in code about to be
+deleted. An entry that names no existing path fails the gate, so a rename cannot quietly empty it.
+This narrows what is reported, not what gremlins runs: gremlins still mutates every changed Go
+file, so the time a run takes does not fall. The red-check runs on pull requests whose title is a
+`fix` type (`fix:`, `fix(scope):`, `fix!:`), where a test that failed before the change is the
+claim being made. The title is read when a run starts. Following D15 no `edited` event starts one,
+so a new title takes effect at the next run, whatever starts it: a push, a label change, or a
+reopen. A title that is not `fix` at that run takes the pull request out of scope, so a failed
+red-check can turn green without a push; that is a declaration about the change, as heavy as the
+`efficacy-exempt` label, and reviewed the same way. Elsewhere `coverage-blocks` still requires
+every changed block to run, and the unit and E2E suites still run in full. See
+[Red-check](../engineering/quality-gates.md#red-check-make-efficacy) and
+[Mutation testing](../engineering/quality-gates.md#mutation-testing-make-mutation).
 
 ## Benchmark measurements inform allocation tests rather than timing gates (2026-09, issue #193)
 
