@@ -28,6 +28,7 @@ func TestReplayBuffer_EvictedModesFoldTheFinalStateOfDroppedModeChanges(t *testi
 		{name: "ESC restarts inside CSI", chunks: []string{"\x1b[?10\x1b[?2004h", filler}, want: "\x1b[?2004h"},
 		{name: "intermediate byte voids a private sequence", chunks: []string{"\x1b[?1$h\x1b[5$p", filler}, want: ""},
 		{name: "oversized parameter is ignored", chunks: []string{"\x1b[?99999999h", filler}, want: ""},
+		{name: "largest parameter is kept", chunks: []string{"\x1b[?99999h\x1b[?100000h", filler}, want: "\x1b[?99999h"},
 		{name: "RIS forgets earlier modes", chunks: []string{"\x1b[?1049h\x1b=\x1bc\x1b[?1000h", filler},
 			want: "\x1b[?1000h"},
 		{name: "DECSTR forgets earlier modes", chunks: []string{"\x1b[?1049h\x1b=\x1b[!p\x1b[?2004h", filler},

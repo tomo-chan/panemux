@@ -20,64 +20,51 @@ type terminalModes struct {
 	set    map[int]bool
 	params []int
 	param  int
-	state  byte // ground, ESC, CSI start, private CSI, other CSI, CSI !
+	state  byte // ground, ESC, CSI start, private CSI, CSI !
 	keypad byte // 0 when unchanged, otherwise '=' or '>'
 }
 
+// Any byte a state does not expect returns to ground, abandoning the
+// sequence: ground ignores everything but ESC, and ESC restarts from any
+// state, so skipping the rest of an unwanted sequence changes nothing.
 const (
 	modesGround byte = iota
 	modesEscape
 	modesCSIStart
 	modesPrivate
-	modesOtherCSI
 	modesSoftReset
 )
 
 func (t *terminalModes) consume(c byte) {
-	if c == 0x18 || c == 0x1a {
-		t.state = modesGround
-		return
-	}
 	if c == 0x1b {
 		t.state = modesEscape
 		return
 	}
-	switch t.state {
+	state := t.state
+	t.state = modesGround
+	switch state {
 	case modesEscape:
-		t.state = modesGround
 		switch c {
 		case '[':
 			t.state = modesCSIStart
+			t.params, t.param = t.params[:0], 0
 		case '=', '>':
 			t.keypad = c
 		case 'c': // RIS
 			t.clear()
 		}
 	case modesCSIStart:
-		t.params, t.param = t.params[:0], 0
-		switch {
-		case c == '?':
+		switch c {
+		case '?':
 			t.state = modesPrivate
-		case c == '!':
+		case '!':
 			t.state = modesSoftReset
-		case isCSIFinal(c):
-			t.state = modesGround
-		default:
-			t.state = modesOtherCSI
 		}
 	case modesPrivate:
 		t.consumePrivate(c)
 	case modesSoftReset:
-		t.state = modesOtherCSI
 		if c == 'p' { // DECSTR
 			t.clear()
-			t.state = modesGround
-		} else if isCSIFinal(c) {
-			t.state = modesGround
-		}
-	case modesOtherCSI:
-		if isCSIFinal(c) {
-			t.state = modesGround
 		}
 	}
 }
@@ -92,29 +79,22 @@ func (t *terminalModes) clear() {
 func (t *terminalModes) consumePrivate(c byte) {
 	switch {
 	case c >= '0' && c <= '9':
+		t.state = modesPrivate
 		if t.param <= terminalModeParamMax {
 			t.param = t.param*10 + int(c-'0')
 		}
 	case c == ';':
-		if len(t.params) == terminalModeParamsMax-1 {
-			t.state = modesOtherCSI
-			return
+		if len(t.params) < terminalModeParamsMax-1 {
+			t.state = modesPrivate
+			t.params = append(t.params, t.param)
+			t.param = 0
 		}
-		t.params = append(t.params, t.param)
-		t.param = 0
 	case c == 'h' || c == 'l':
-		t.state = modesGround
 		for _, mode := range append(t.params, t.param) {
 			t.record(mode, c == 'h')
 		}
-	case isCSIFinal(c):
-		t.state = modesGround
-	default:
-		t.state = modesOtherCSI
 	}
 }
-
-func isCSIFinal(c byte) bool { return c >= 0x40 && c <= 0x7e }
 
 func (t *terminalModes) record(mode int, on bool) {
 	if mode > terminalModeParamMax {
