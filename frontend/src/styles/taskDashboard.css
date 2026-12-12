@@ -13,11 +13,10 @@
   --td-muted: #a0a6b0;
   --td-faint: #8a909a;
   --td-accent: #569cd6;
+  /* Agent state colors this sheet uses: each must equal utils/agentState.ts
+     (agentState.test.ts checks). */
   --td-st-busy: #4ec9b0;
   --td-st-wait: #e2b86b;
-  --td-st-idle: #8fa6c4;
-  --td-st-stop: #80858d;
-  --td-st-unknown: #c586c0;
   --td-st-done: #7fae6a;
   position: absolute;
   inset: 0;
@@ -578,6 +577,7 @@
 
 .td-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
@@ -590,11 +590,23 @@
   border: 1px solid #3a3d43;
   border-radius: 3px;
   color: var(--td-muted);
+  overflow-wrap: anywhere;
+}
+
+/* A narrow card wraps the row rather than cutting any part of it short. */
+.td-meta-agent {
+  white-space: nowrap;
+}
+
+/* The state in words and glyph, not only the border color. */
+.td-meta-state {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--td-sc);
   white-space: nowrap;
 }
 
 .td-meta-age {
-  margin-left: auto;
   white-space: nowrap;
 }
 
@@ -714,14 +726,6 @@
   line-height: 1.7;
   white-space: nowrap;
   color: var(--td-sc);
-}
-
-.td-pill::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
 }
 
 /* ── Detail panel ────────────────────────────────────────────────────── */
@@ -1455,7 +1459,7 @@
   border: 1px solid #2c3a4f;
   border-radius: 4px;
   background: #1a2230;
-  color: var(--td-st-idle);
+  color: #8fa6c4;
   font-size: 11.5px;
 }
 

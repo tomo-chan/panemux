@@ -734,3 +734,24 @@ test('notification jumps uncover a card underneath its sticky group band', async
   const afterBand = await band.boundingBox()
   expect(after!.y).toBeGreaterThanOrEqual(afterBand!.y + afterBand!.height - 1)
 })
+
+test('keeps every part of a card meta row whole and inside its card at narrow widths', async ({ page }) => {
+  for (const width of [1600, 1100, 760]) {
+    await page.setViewportSize({ width, height: 900 })
+    await openDashboard(page)
+    const rows = page.locator('.td-card .td-meta')
+    await expect(rows.first()).toBeVisible()
+    const problems = await rows.evaluateAll((metas) => metas.flatMap((meta) => {
+      const box = meta.getBoundingClientRect()
+      return [...meta.children].flatMap((child) => {
+        const el = child as HTMLElement
+        const r = el.getBoundingClientRect()
+        const out = r.left < box.left - 0.5 || r.right > box.right + 0.5
+        const cut = el.scrollWidth > el.clientWidth + 0.5
+        return out || cut ? [`${el.className} "${el.textContent}" out=${out} cut=${cut}`] : []
+      })
+    }))
+    expect(problems, `at ${width}px`).toEqual([])
+    await page.goto('about:blank')
+  }
+})

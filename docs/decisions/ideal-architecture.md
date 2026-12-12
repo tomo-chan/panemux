@@ -20,7 +20,7 @@ Each stage is one pull request that can ship on its own and removes something wh
 |---|---|---|
 | 1 | Every API and WebSocket requires the token; browsers sign in through one-time login URLs | Unauthenticated routes and the loopback token bootstrap |
 | 2 | The six task states are the only state words and colors in the task board, panes and Agent Board | Free-text board states as a second color scale |
-| 3 | The server owns the Agent: a per-agent version, server-side binding of tasks to panes and board names, and state-dependent actions that refuse a stale version with `409` | Task-to-pane matching in the browser |
+| 3 | Stale actions are refused by the current state at action time, already true, so no code change ([decision](#stale-actions-and-the-pane-binding-2026-12-10)); the agent-to-pane binding is not yet one definition | Nothing |
 | 4 | One authenticated event stream carries agent state, stopped agents, summaries, availability, Git context and board messages, with timing diagnostics | The browser's periodic task, board and session polls |
 | 5 | Fleet view with an Attention queue replaces the separate task dashboard | The standalone task dashboard |
 | 6 | `panemux-agent` and the local host detect changes from file notifications and in-process process tables, with heartbeats and a shadow comparison against exec | The 5-second collector script on hosts whose shadow comparison agrees |
@@ -52,3 +52,38 @@ path requires the token, enforced once on the root router so a route added later
   URL already names the address to use.
 - **Token characters are validated** because the browser carries the token as a WebSocket
   subprotocol; a token outside RFC 7230 `tchar` would sign in and then fail every terminal.
+
+## One state vocabulary (2026-12-09)
+
+The task board, the Agent Board and workspace attention each carried their own colors: the board
+colored free-text self-reports (`working`, `waiting`) on a second scale, and `idle` and `run`
+shared one color on the task board. One table now gives each of the six task states a glyph, a label
+and a color ([agent state vocabulary](../ui/tasks.md#agent-state-vocabulary)), and every surface
+writes a state from it.
+
+- **Self-reports are notes, not states.** A report is what an agent says about itself and can lag
+  or disagree with what panemux observes; coloring it as a state put two answers on screen.
+- **The stylesheet stays CSS** and a unit test compares its state variables with the table, instead
+  of generating CSS or moving every rule into inline styles.
+- **The wire enum keeps its values** (`busy`, `wait`, …). Renaming them would change the task API,
+  the event stream, the stored records and the contract fixtures for no gain to a person, who only
+  ever sees the labels.
+
+## Stale actions and the pane binding (2026-12-10)
+
+The target design proposed a version number on each agent, sent with every state-dependent action
+and checked by the server (`409` on mismatch), and moving task-to-pane matching to the server.
+Neither was built, because the code already meets both goals in a stronger form:
+
+- **State-dependent actions check the current state, not a counter.** Resume collects the host
+  under a per-session lock and answers `409` unless the session is stopped; Type in pane collects
+  again and answers `409` unless the task runs in tmux; Input given names the wait by its signature,
+  so a stale screen can only answer the wait it showed. A version number would only approximate
+  these checks and would add a field to every task view, event and request.
+- **Task-to-pane matching is not yet one definition.** The browser's `findTaskPane` serves the task
+  board, attention and notifications; the Agent Board matches on the server
+  (`internal/api/board_identities.go`) with the same location predicate but binds a task only when
+  exactly one pane matches, where `findTaskPane` takes the first. When two panes show the same tmux
+  session, the task board opens the first while the Agent Board leaves the task unbound. Making one
+  of them authoritative is open work; moving `findTaskPane` to the server would also need the
+  event stream to republish on every layout change.
