@@ -262,7 +262,6 @@ export type DirectoryBrowserResponse = z.infer<typeof DirectoryBrowserResponseSc
 // GET /api/session: which optional features this instance runs. The token
 // itself never appears in it; see docs/security/auth.md.
 export const SessionResponseSchema = z.object({
-  command_center_enabled: z.boolean(),
   agent_board_enabled: z.boolean(),
 })
 
@@ -272,36 +271,6 @@ export type SessionResponse = z.infer<typeof SessionResponseSchema>
 export const AuthExchangeResponseSchema = z.object({
   token: z.string().min(1),
 })
-
-// `warnings` carries what went wrong *around* a query rather than to it —
-// today only a failed history write. It is optional because the server omits
-// the key entirely when there is none, and it rides whichever terminal frame
-// ends the query rather than getting a frame of its own, so that exactly one
-// frame still ends it: see docs/api/agent-board.md's command center WS protocol, and
-// #214. It is on `error` as well as `done` because a turn that failed for its
-// own reasons can also have lost its history record, and reporting it only on
-// the successful path hides it from precisely the operator who needs it.
-export const BoardCommandFrameSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('line'), raw: z.unknown() }),
-  z.object({ type: z.literal('error'), message: z.string(), warnings: z.array(z.string()).optional() }),
-  z.object({ type: z.literal('done'), warnings: z.array(z.string()).optional() }),
-  z.object({ type: z.literal('busy') }),
-])
-
-export type BoardCommandFrame = z.infer<typeof BoardCommandFrameSchema>
-
-export const BoardCommandHistoryEntrySchema = z.object({
-  at: z.string(),
-  raw: z.unknown(),
-})
-
-export type BoardCommandHistoryEntry = z.infer<typeof BoardCommandHistoryEntrySchema>
-
-export const BoardCommandHistoryResponseSchema = z.object({
-  entries: z.array(BoardCommandHistoryEntrySchema),
-})
-
-export type BoardCommandHistoryResponse = z.infer<typeof BoardCommandHistoryResponseSchema>
 
 // Response from POST /api/sessions/{id}/open-url: whether panemux published
 // the URL's loopback callback port on this host, and why not when it did not.
@@ -349,103 +318,13 @@ export const PreviewResponseSchema = z.union([
 ])
 
 export type PreviewResponse = z.infer<typeof PreviewResponseSchema>
-// Deliberately no .max() on any field, unlike most schemas in this file.
-// Every value here is free text an agent wrote about itself, and the Go side
-// (internal/board's ParseStatus) imposes no length limit of its own, so a
-// cap here could only ever reject a payload the server considers valid. Zod
-// rejects rather than truncates, and because these entries live inside a
-// z.record, one over-long summary would fail the whole response — blanking
-// every other pane's status too, on every poll, until that one pane happened
-// to report something shorter. Same reasoning as BoardMessageSchema.body.
-export const BoardStatusEntrySchema = z.object({
-  updated_at: z.string(),
-  state: z.string().optional(),
-  cwd: z.string().optional(),
-  branch: z.string().optional(),
-  repo: z.string().optional(),
-  pr_url: z.string().optional(),
-  last_tool: z.string().optional(),
-  summary: z.string().optional(),
-})
-
-export type BoardStatusEntry = z.infer<typeof BoardStatusEntrySchema>
-
-export const BoardParticipationSchema = z.object({
-  pane_id: z.string(),
-  host: z.string(),
-  agent_type: z.string(),
-  instructed: z.boolean(),
-  last_report: z.string().optional(),
-})
-export type BoardParticipation = z.infer<typeof BoardParticipationSchema>
-
-// Host-qualified names are observations, never proof of membership or delivery.
-export const BoardIdentitySchema = z.object({
-  host: z.string(),
-  team: z.string(),
-  name: z.string(),
-  pane_id: z.string().nullable(),
-  source: z.enum(['task', 'self_report', 'unreported']),
-  state: z.string().nullable(),
-  waiting_for: z.string().nullable(),
-  status_since: z.string().nullable(),
-  task_observed_at: z.string().nullable(),
-  last_message_at: z.string().nullable(),
-  self_report: BoardStatusEntrySchema.nullable(),
-})
-export type BoardIdentity = z.infer<typeof BoardIdentitySchema>
-
-export const BoardStatusResponseSchema = z.object({
-  identities: z.record(z.string(), BoardIdentitySchema),
-  participation: z.record(z.string(), BoardParticipationSchema),
-  statuses: z.record(z.string(), BoardStatusEntrySchema),
-})
-
-export type BoardStatusResponse = z.infer<typeof BoardStatusResponseSchema>
-
-export const BoardBroadcastResponseSchema = z.object({ delivered: z.array(z.string()) })
-export const BoardBroadcastFailureSchema = z.object({ error: z.string(), delivered: z.array(z.string()).optional() })
-
-export const BoardMessageSchema = z.object({
-  at: z.string(),
-  host: z.string(),
-  team: z.string(),
-  from: z.string(),
-  to: z.string(),
-  // body deliberately has no .max(): Zod's .max() rejects rather than
-  // truncates, so capping it would let a single oversized message fail
-  // parsing for the entire feed response. See useBoardStatus for how a
-  // single malformed row is tolerated instead of failing the whole batch.
-  body: z.string(),
-  seq: z.number().int(),
-  // Computed server-side by internal/board's IsStatusRow. Re-deriving it
-  // here by parsing body in JavaScript would be a second implementation of a
-  // rule Go already owns, and the two diverge on real inputs: Go's
-  // json.Unmarshal matches field names case-insensitively and errors on a
-  // type mismatch, JSON.parse does neither.
-  is_status: z.boolean(),
-})
-
-export type BoardMessage = z.infer<typeof BoardMessageSchema>
-
-export const BoardMessagesResponseSchema = z.object({
-  messages: z.array(BoardMessageSchema),
-  // Identifies the server-side cache these seq values were assigned by. The
-  // cache is in-memory only, so a panemux restart renumbers from 1 and a
-  // cursor held across it would never match anything again. See
-  // useBoardStatus for the reset this drives.
-  epoch: z.string(),
-})
-
-export type BoardMessagesResponse = z.infer<typeof BoardMessagesResponseSchema>
 
 // ── Task dashboard: GET /api/tasks ─────────────────────────────────────────
 //
 // Free text that a remote host reports about its own processes (cwd,
 // waiting_for, tmux_session, a host's error) carries no .max(): Zod rejects
 // rather than truncates, so one long value from one host would fail the whole
-// response and blank every other host's tasks. Same reasoning as
-// BoardStatusEntrySchema.
+// response and blank every other host's tasks.
 
 // A link the dashboard opens in a new tab. z.string().url() alone accepts
 // any scheme new URL() parses, javascript: included, so the scheme is pinned.

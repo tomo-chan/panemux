@@ -16,9 +16,9 @@ import (
 const defaultBoardCacheHistoryLimit = 2000
 
 // CachedRow pairs a Row with the BoardCache-local Seq it was assigned when
-// appended. Exported because GET /api/board/messages?since=<seq> needs the
-// Seq back from every returned row to use as its next since cursor — a bare
-// []Row would discard exactly the value the caller needs.
+// appended. Exported because a reader of MessagesSince needs the Seq back
+// from every returned row to use as its next cursor — a bare []Row would
+// discard exactly the value the caller needs.
 type CachedRow struct {
 	Row Row
 	Seq int64

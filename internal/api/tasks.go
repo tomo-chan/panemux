@@ -304,10 +304,10 @@ func (s taskEventSource) CollectHostSnapshotDeferred(
 func (s taskEventSource) observe(
 	ctx context.Context, name string, collect func(context.Context, string) (tasks.HostResult, []tasks.Task),
 ) (tasks.HostResult, []tasks.Task, func()) {
-	generation := s.h.beginBoardTaskCollection()
+	generation := s.h.beginHostCollection()
 	result, list := collect(ctx, name)
 	return result, list, func() {
-		if s.h.recordBoardTasks(generation, result, list) && s.h.hostObserved != nil {
+		if s.h.acceptHostResult(generation, result) && s.h.hostObserved != nil {
 			s.h.hostObserved(result)
 		}
 	}
@@ -638,7 +638,7 @@ func (h *Handler) HostExecution() *hostexec.Pool { return h.execution }
 
 // collectTaskSnapshot also supports handlers embedded without a stream server.
 func (h *Handler) collectTaskSnapshot(ctx context.Context) tasks.Snapshot {
-	generation := h.beginBoardTaskCollection()
+	generation := h.beginHostCollection()
 	collect := h.taskSnapshot
 	if collect == nil {
 		collect = h.tasks.Collect
@@ -646,13 +646,7 @@ func (h *Handler) collectTaskSnapshot(ctx context.Context) tasks.Snapshot {
 	snapshot := collect(ctx)
 	if h.taskSnapshot == nil {
 		for _, result := range snapshot.Hosts {
-			var list []tasks.Task
-			for _, task := range snapshot.Tasks {
-				if task.Host == result.Name {
-					list = append(list, task)
-				}
-			}
-			h.recordBoardTasks(generation, result, list)
+			h.acceptHostResult(generation, result)
 		}
 	}
 	return snapshot

@@ -75,7 +75,7 @@ func newHostTerminalEnv(t *testing.T) *hostTerminalEnv {
 		"user@host:22": {Host: "odd.invalid"},
 	}
 	e := &hostTerminalEnv{timers: &fakeAttachTimers{}, byID: map[string]*mockSession{}}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	h.boardAttaches.afterFunc = e.timers.afterFunc
 	h.createSession = func(pane *config.PaneConfig, conns map[string]config.SSHConnection) (session.Session, error) {
 		e.mu.Lock()

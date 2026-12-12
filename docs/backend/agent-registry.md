@@ -178,8 +178,3 @@ launch mints a session ID; summary reads the log and runs `--print` (excluded by
 [The fixture agent's tagged build](../engineering/quality-gates.md#the-fixture-agents-tagged-build)
 owns its end-to-end verification contract, fixture JSON, and untagged gate scope.
 
-## Command Center boundary
-
-The [Command Center](agent-board/command-center.md) invokes the `claude` CLI directly with its own
-arguments, resume handling, stream-JSON parser, and MCP config. It is not a registry consumer:
-registering an agent does not make it a Command Center backend.

@@ -36,7 +36,7 @@ func TestAgmsgAutoSettingPersistsGloballyAndRollsBackFailure(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("server:\n  port: 8080\nagent_board:\n  enabled: true\n"), 0600))
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	t.Cleanup(h.Close)
 	// A missing fixture must never be installed by opting in.
 	var checks atomic.Int32
@@ -89,7 +89,7 @@ func (t manualAgmsgTool) Install(context.Context, host.Host) (hosttools.State, e
 
 func TestAgmsgToolInstallResponseAndFailure(t *testing.T) {
 	for _, fail := range []bool{false, true} {
-		h := NewHandler(&config.Config{}, session.NewManager(), nil, nil)
+		h := NewHandler(&config.Config{}, session.NewManager())
 		t.Cleanup(h.Close)
 		h.cfg.AgentBoard.Enabled = true
 		h.hostTools.Close()
@@ -113,7 +113,7 @@ func TestAgmsgToolInstallResponseAndFailure(t *testing.T) {
 }
 
 func TestAgmsgToolRoutesEnabledAndPause(t *testing.T) {
-	h := NewHandler(&config.Config{}, session.NewManager(), nil, nil)
+	h := NewHandler(&config.Config{}, session.NewManager())
 	t.Cleanup(h.Close)
 	r := httptest.NewRequest(http.MethodGet, "/api/hosts/agmsg", nil)
 	w := httptest.NewRecorder()

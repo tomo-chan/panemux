@@ -94,21 +94,6 @@ const roundTrips: RoundTrip[] = [
   { fixture: 'preview', schemaName: 'PreviewResponseSchema', schema: schemas.PreviewResponseSchema },
   { fixture: 'preview-choose', schemaName: 'PreviewResponseSchema', schema: schemas.PreviewResponseSchema },
   { fixture: 'preview-url', schemaName: 'PreviewResponseSchema', schema: schemas.PreviewResponseSchema },
-  {
-    fixture: 'board-status',
-    schemaName: 'BoardStatusResponseSchema',
-    schema: schemas.BoardStatusResponseSchema,
-  },
-  {
-    fixture: 'board-messages',
-    schemaName: 'BoardMessagesResponseSchema',
-    schema: schemas.BoardMessagesResponseSchema,
-  },
-  {
-    fixture: 'board-command-history',
-    schemaName: 'BoardCommandHistoryResponseSchema',
-    schema: schemas.BoardCommandHistoryResponseSchema,
-  },
   { fixture: 'tasks', schemaName: 'TasksResponseSchema', schema: schemas.TasksResponseSchema },
   // Written by the Go suite's panemux_fixture_agent run (issue #377).
   { fixture: 'tasks-fixture-agent', schemaName: 'TasksResponseSchema', schema: schemas.TasksResponseSchema },
@@ -137,11 +122,6 @@ const roundTrips: RoundTrip[] = [
     schema: z.array(schemas.WSControlMessageSchema),
   },
   {
-    fixture: 'ws-board-command-frames',
-    schemaName: 'BoardCommandFrameSchema',
-    schema: z.array(schemas.BoardCommandFrameSchema),
-  },
-  {
     fixture: 'ws-task-events-frames',
     schemaName: 'TaskEventFrameSchema',
     schema: z.array(schemas.TaskEventFrameSchema),
@@ -155,8 +135,6 @@ const roundTrips: RoundTrip[] = [
 const fixtureless: Record<string, string> = {
   // Broadcast is side-effectful; its live response is checked by the isolated
   // relay/script E2E, while form tests cover 422/502 and malformed responses.
-  BoardBroadcastResponseSchema: 'authenticated broadcast response checked by e2e/agent-board-agmsg.spec.ts',
-  BoardBroadcastFailureSchema: 'broadcast error variants checked by components/BoardMessageForm.test.tsx',
   // Request bodies. panemux never receives these from the server, so there is
   // no server output to round-trip them against; index.test.ts covers them.
   CreateSessionRequestSchema: 'request body sent to POST /api/sessions',
@@ -169,7 +147,6 @@ const fixtureless: Record<string, string> = {
   // schema above — naming a fixture for it as well would assert nothing new.
   BoardModeSchema: 'component of global YAML board configuration',
   AgentBoardConfigSchema: 'global YAML settings; no REST config response exposes this object',
-  BoardParticipationSchema: 'component of BoardStatusResponseSchema',
   PaneConfigSchema: 'component of LayoutNodeSchema, via workspaces',
   LayoutChildSchema: 'component of LayoutNodeSchema, via workspaces',
   LayoutNodeSchema: 'component of WorkspaceSchema, via workspaces',
@@ -181,10 +158,6 @@ const fixtureless: Record<string, string> = {
   SSHConnectionEntrySchema: 'component of SSHConnectionEntriesResponseSchema',
   SSHConfigHostSchema: 'component of SSHConfigHostsResponseSchema',
   DirectoryEntrySchema: 'component of DirectoryBrowserResponseSchema',
-  BoardIdentitySchema: 'component of BoardStatusResponseSchema',
-  BoardStatusEntrySchema: 'component of BoardStatusResponseSchema',
-  BoardMessageSchema: 'component of BoardMessagesResponseSchema',
-  BoardCommandHistoryEntrySchema: 'component of BoardCommandHistoryResponseSchema',
   TaskDashboardPrefsSchema: 'browser-only localStorage preferences, tested in utils/taskDashboardPrefs.test.ts',
   TaskGroupModeSchema: 'component of browser-only TaskDashboardPrefsSchema',
   TaskSortSchema: 'component of browser-only TaskDashboardPrefsSchema',
@@ -616,28 +589,5 @@ describe('discriminated union coverage', () => {
 
     expect(emitted).toEqual(['pause', 'replay', 'resume', 'status'])
     expect(declaredVariants(schemas.WSControlMessageSchema)).toEqual([...emitted, 'error', 'resize'].sort())
-  })
-
-  it('emits every BoardCommandFrame variant the schema declares', () => {
-    const emitted = variantsIn('ws-board-command-frames')
-
-    expect(emitted).toEqual(['busy', 'done', 'error', 'line'])
-    expect(declaredVariants(schemas.BoardCommandFrameSchema).filter((v) => !emitted.includes(v))).toEqual([])
-  })
-
-  // The populated fixture must exercise every identity source, not merely an empty map.
-  it('captures task priority, supplemental reports, and equal names on different hosts', () => {
-    const captured = readFixture('board-status')
-    const parsed = schemas.BoardStatusResponseSchema.parse(captured)
-    expect(parsed).toEqual(captured)
-    const entries = Object.values(parsed.identities)
-    expect(new Set(entries.map((e) => e.source))).toEqual(new Set(['task', 'self_report', 'unreported']))
-    expect(parsed.identities['worker@local'].host).toBe('local')
-    expect(parsed.identities['worker@ssh:build'].host).toBe('ssh:build')
-    const task = parsed.identities['pane-editor@local']
-    expect(task.state).toBe('wait')
-    expect(task.waiting_for).toBe('input needed')
-    expect(task.self_report?.state).toBe('working')
-    expect(task.pane_id).toBe('pane-editor')
   })
 })

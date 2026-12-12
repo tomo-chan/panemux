@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 
 // The core multiplexer — splitting, closing, resizing, restoring a layout, and
-// workspace CRUD — had no scenario rows and no end-to-end coverage at all,
-// while Agent Board and the command center had both. docs/scenarios.md's own
+// workspace CRUD — had no scenario rows and no end-to-end coverage at all.
+// docs/scenarios.md's own
 // rule is that a silently absent row is not a legitimate answer; these are the
 // tests that let sections H and I of that ledger say `auto`.
 //

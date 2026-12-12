@@ -10,7 +10,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"panemux/internal/commandcenter"
 	"panemux/internal/session"
 )
 
@@ -44,7 +43,7 @@ func TestServer_LoopbackHost(t *testing.T) {
 		t.Run(bind.host, func(t *testing.T) {
 			cfg := testConfig()
 			cfg.Server.Host = bind.host
-			srv := New(cfg, session.NewManager(), nil, nil, nil, fstest.MapFS{
+			srv := New(cfg, session.NewManager(), fstest.MapFS{
 				"frontend/dist/index.html": &fstest.MapFile{Data: []byte("dashboard")},
 			})
 			for _, host := range hosts {
@@ -68,8 +67,7 @@ func TestServer_LoopbackHost(t *testing.T) {
 }
 
 func TestServer_EveryRouteRestrictsLoopbackHostBeforeHandler(t *testing.T) {
-	runner := commandcenter.NewRunner(commandcenter.RunnerConfig{})
-	srv := New(testConfigWithToken("secret-token"), session.NewManager(), nil, nil, runner, emptyFS)
+	srv := New(testConfigWithToken("secret-token"), session.NewManager(), emptyFS)
 	mux, ok := srv.httpSrv.Handler.(*chi.Mux)
 	require.True(t, ok)
 	checked := 0
@@ -95,7 +93,7 @@ func TestServer_EveryRouteRestrictsLoopbackHostBeforeHandler(t *testing.T) {
 }
 
 func TestServer_LoopbackHostBeforeCORSAndRouting(t *testing.T) {
-	srv := New(testConfig(), session.NewManager(), nil, nil, nil, emptyFS)
+	srv := New(testConfig(), session.NewManager(), emptyFS)
 	for _, method := range []string{"OPTIONS", "POST"} {
 		for _, path := range []string{
 			"/", "/api/not-registered", "/ws/not-registered",

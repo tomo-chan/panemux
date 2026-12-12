@@ -6,16 +6,16 @@
 server:
   port: 8080          # 1–65535  (default: 8080)
   host: "127.0.0.1"  # bind address (default: 127.0.0.1)
-  # Bearer token for the Agent Board API and the command center. Leave empty
-  # and panemux generates one on first run, storing it in
-  # ~/.config/panemux/token rather than writing it back here. Required (and
-  # validated at startup) when `host` is not a loopback address.
+  # Bearer token for every API and WebSocket. Leave empty and panemux
+  # generates one on first run, storing it in ~/.config/panemux/token rather
+  # than writing it back here. Required (and validated at startup) when `host`
+  # is not a loopback address.
   auth_token: ""
 
 # ── Agent Board ───────────────────────────────────────────────────────────────
-# One dashboard for what every pane's coding agent is doing, plus a command
-# palette to message them. Optional: omit this whole block and panemux behaves
-# exactly as it did without it. See the README's "Agent Board" section for the
+# Relays agmsg messages between the panemux host and every `ssh_connections`
+# host. Optional: omit this whole block and panemux behaves exactly as it did
+# without it. See the README's "Agent Board" section for the
 # setup steps. With the board enabled, each task-board host menu can Install / Update
 # panemux's tested agmsg source; dependencies must be installed separately.
 agent_board:
@@ -24,21 +24,13 @@ agent_board:
   agmsg_auto_update: false  # update older installed copies on all hosts
   team: "panemux"                      # shared agmsg team for all participating panes
 
-# ── Command center ────────────────────────────────────────────────────────────
-# Cmd/Ctrl+Shift+K opens a palette that asks a headless `claude` about the
-# board and can message panes. Needs the `claude` CLI on this machine and a
-# server.auth_token (generated above if left empty). Does not need agmsg.
-command_center:
-  enabled: false  # default: false
-
 # ── Display ───────────────────────────────────────────────────────────────────
 # Global defaults for all panes. Individual panes can override these values.
 display:
   show_header: true      # show pane header with title and controls (default: true)
   show_status_bar: true  # show terminal dimensions bar at the bottom (default: true)
   # Letter of the Cmd/Ctrl+Shift+<letter> shortcut that switches between the
-  # task dashboard and the workspaces. One letter A-Z; K and B are taken by the
-  # command palette and the Agent Board. (default: S)
+  # task dashboard and the workspaces. One letter A-Z. (default: S)
   task_dashboard_shortcut: "S"
 
 # ── Task dashboard ────────────────────────────────────────────────────────────

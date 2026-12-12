@@ -44,15 +44,13 @@ layout rendering, terminal emulation, interaction state, and presentation.
 | `internal/tasks` | Own agent collection and availability, task actions, done/label records, launch/resume and pending labels, and summary adapters, scheduling and persistence. Fixed scripts run through shared host execution. See [Task contracts](backend/tasks/index.md) and [capability adapters](backend/agent-registry.md#capability-adapters). |
 | `internal/taskevents` | Observe the running tasks on every host through `internal/tasks`'s lightweight collection while the task event stream has a subscriber, each host on its own cycle; keep what was last observed, publish each difference as an ordered event, assign unsigned waits their `wait_id`, and fan the events out to subscribers without waiting on any one of them. It decides nothing about notifications or panes. |
 | `internal/api` | Implement REST handlers and mount the route set. It is the single source of truth for API registration. |
-| `internal/ws` | Bridge session bytes and control messages to terminal WebSockets, stream command-center events, and serve the task event stream (`/ws/tasks/events`). |
+| `internal/ws` | Bridge session bytes and control messages to terminal WebSockets and serve the task event stream (`/ws/tasks/events`). |
 | `internal/requestsecurity` | Guard every API and WebSocket before side effects using browser Origin, Referer and Fetch Metadata evidence. |
 | `internal/server` | Compose middleware, API routes, WebSocket routes, static assets, and SPA fallback into the production router. |
 | `internal/preview` | Resolve a clicked HTML or Markdown path (relative against the session's working directories, or explicit absolute, `~/…`, and escaping `../` paths outside them, while still refusing escaping symlinks placed inside a working directory), register the file under a random token for the server's lifetime (`Registry.OpenFound`, restricting files directly under `/`, home, or `/tmp` to single-file serving), and serve it sandboxed in an opaque origin, rendering Markdown and enabling the bundled Mermaid runtime only for diagram documents. For an SSH session the same is done on the host over SFTP (`Remote`, `ResolveRemote`, `Registry.OpenRemoteFound`, expanding `~/…` via SFTP `Getwd()`), and a clicked localhost URL of the host is relayed to a port of its own on `127.0.0.1` (`Relays`). |
 | `internal/portforward` | Maintain short-lived loopback listeners that forward callback traffic through a session's SSH connection. |
 | `internal/board` | Define messaging and participation ports, validate senders, relay rows across configured hosts, and maintain the in-memory status/history view. |
 | `internal/agmsg` | Implement board messaging and participation through agmsg scripts, including path discovery, versions, parsing, agent type mapping, and the pinned-source tool adapter (cache, archive transfer, installer and prerequisites). |
-| `internal/commandcenter` | Run one headless Claude query at a time, persist its session/history state, and stream structured events. |
-| `internal/boardmcp` | Expose the three board operations to the command-center subprocess through a narrow stdio MCP server backed by panemux REST APIs. |
 | `internal/homedir`, `internal/cachedir` | Centralize OS directory lookups and provide scoped test substitutions. |
 | `internal/fileops` | Centralize atomic persistent writes and injectable filesystem operations. |
 
@@ -68,7 +66,6 @@ layout rendering, terminal emulation, interaction state, and presentation.
 | `usePaneUrlOpen` | Own one URL-opening path for printed links, OSC 8 links and browser-shim requests, with approval, callback forwarding and preview behavior defined in [Opening URLs from a pane](backend/workspace/preview-and-urls.md#clicked-links). |
 | task event store (`useTaskEvents`, `utils/taskEvents`) | Hold one `/ws/tasks/events` connection per tab and the tasks and hosts it reports, validated and in `seq` order; reconnect from a fresh snapshot on any gap or close, 2 to 30 seconds apart with no limit. |
 | attention and notifications (`App`, `utils/taskEvents`) | Project the task event store and visibility changes into pane/workspace indicators, browser notifications and the task dashboard's state column, matching tasks to panes with `utils/taskBoard` and recording the `wait_id`s each tab notified, and those whose attention a person cleared, in its session storage. |
-| Agent Board hooks and panels | Poll status/message APIs, stream command-center output, and present dashboard, palette, and history overlays. |
 | `TaskDashboard` and `useTasks` | Own dashboard collection/presentation, records, launch/resume dialogs, pane matching, temporary task and host terminals, destination selection, and host tool actions. Shared terminal components use `useTerminal`; task reconnect recreates the attach. See [Task navigation](backend/tasks/lifecycle.md#task-navigation-and-temporary-terminals), [task API](api/tasks.md), and [host tools](backend/agent-board/agmsg.md#host-tool-coordination-and-agmsg-management). |
 | Preview Mermaid runtime | A separate classic bundle draws fenced Mermaid blocks inside the preview’s opaque origin, retains source and per-block errors, and sanitizes final SVG after Mermaid measures a temporary drawing in that same preview origin. It is embedded with frontend assets and served by content hash, independently of the dashboard bundle. |
 | Zod schemas | Runtime-validate structured success payloads and control frames for which schemas are defined. Generated TypeScript types derive from these schemas. |
@@ -99,8 +96,7 @@ layout rendering, terminal emulation, interaction state, and presentation.
 - The task event stream's last observation, `epoch`, `seq` and unsigned wait IDs are in memory and
   last until the server restarts. Which waits a tab has already notified is in that tab's
   session storage; the server keeps no per-viewer state.
-- Agent Board's status/history cache is in memory. Relay cursors, command-center
-  history/session state, and the task dashboard's done and label records and summaries use dedicated
+- Agent Board's status/history cache is in memory. Relay cursors and the task dashboard's done and label records and summaries use dedicated
   persisted files.
 - Host tool management owns Codex hook settings in `~/.config/panemux/codex-hook.json` and the
   per-process automatic-update outcomes. It shares the handler-owned execution pool and closes
@@ -126,9 +122,8 @@ REST handlers and are persisted atomically when a save path is available.
 ### Agent Board flow
 
 Board-enabled agents report through agmsg. `internal/board` polls configured hosts, validates and
-relays rows, and updates `BoardCache`. The browser sends the instance token to the board REST and
-command-center WebSocket routes as to every other route; the command-center MCP client also uses
-token-authenticated board REST APIs. Only `internal/agmsg`
+relays rows, and updates `BoardCache`. The browser has no Board route; it reads only
+`agent_board_enabled` from `GET /api/session`. Only `internal/agmsg`
 invokes agmsg scripts, through `host.Runner`; board logic uses its message ports. Full detail is in
 [Agent Board architecture](backend/agent-board/relay.md#architecture-and-ownership).
 
@@ -219,7 +214,7 @@ Their lifetime is independent of terminal sessions. See [Split preview](backend/
 
 ## Deep dives
 
-- [Backend specifications](backend/) — workspace sessions/preview/URLs, task collection/events/lifecycle, Agent Board relay/agmsg/command center, and agent registry.
+- [Backend specifications](backend/) — workspace sessions/preview/URLs, task collection/events/lifecycle, Agent Board relay and agmsg, and agent registry.
 - [Security details](security/) — requirements grouped by execution and trust boundary.
 - [API contracts](api/) — REST and WebSocket wire contracts for workspace, tasks, and Agent Board.
 - [UI overview](ui/overview.md) — workspace, pane, modal, attention, and Agent Board interactions.
@@ -228,10 +223,10 @@ Their lifetime is independent of terminal sessions. See [Split preview](backend/
 
 Agent Board enablement is instance-wide; delivery mode is deprecated and ignored. Its relay accepts valid unqualified
 agmsg names on their source hosts without pane or roster prerequisites, rejects qualified senders
-and wrong-host configured pane IDs, and routes qualified recipients by BoardID; bootstrap supplies a synchronized participation snapshot
-for the authenticated status API. The dashboard combines host-qualified observed names with
-matching pane details and retains unmatched detected panes. The Command Center adds direct REST
-messaging alongside Claude queries; [Agent Board UI](ui/agent-board.md) owns these presentation rules.
+and wrong-host configured pane IDs, and routes qualified recipients by BoardID; bootstrap records a
+synchronized participation snapshot. The relay has no UI and no REST surface: it runs in the server
+whether or not a browser is open, and the dashboard's only Agent Board control is agmsg in the host
+menu ([Agent Board UI](ui/agent-board.md)).
 The agmsg installation location is fixed per host. Host tool management coordinates manual
 Install / Update and instance-wide automatic updates with board call leases and discovery revisions.
 Automatic checks run at startup, opt-in and persisted host addition, with retained results and manual retry.

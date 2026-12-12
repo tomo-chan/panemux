@@ -52,7 +52,7 @@ func newPreviewHandler(t *testing.T, sessions ...session.Session) *Handler {
 	for _, s := range sessions {
 		mgr.Add(s)
 	}
-	return NewHandler(defaultTestConfig(), mgr, nil, nil)
+	return NewHandler(defaultTestConfig(), mgr)
 }
 
 func cwdSession(id, cwd string, active ...string) *mockCWDSession {

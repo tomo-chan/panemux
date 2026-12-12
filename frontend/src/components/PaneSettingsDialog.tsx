@@ -348,8 +348,6 @@ export const PaneSettingsDialog: React.FC<PaneSettingsDialogProps> = ({
       cwd: cwd || undefined,
       show_header: pane.show_header,
       show_status_bar: pane.show_status_bar,
-      // Omitted entirely when off, so a pane that never joined the board
-      // keeps a config.yaml free of board keys.
       ...(needsShell ? { shell: shell || undefined } : {}),
       ...(needsConnection ? { connection } : {}),
       ...(needsTmux ? { tmux_session: tmuxSession } : {}),

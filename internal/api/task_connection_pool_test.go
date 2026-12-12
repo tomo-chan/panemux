@@ -16,19 +16,18 @@ import (
 	"panemux/internal/tasks"
 )
 
-type trackedBoardPoolConn struct {
+type trackedTaskPoolConn struct {
 	stubTaskConn
 	closed atomic.Int32
 }
 
-func (c *trackedBoardPoolConn) Close() error { c.closed.Add(1); return nil }
+func (c *trackedTaskPoolConn) Close() error { c.closed.Add(1); return nil }
 
-func boardWithWarmTaskPool(t *testing.T) (*sshConnectionsEnv, *atomic.Int32, *trackedBoardPoolConn) {
+func sshEnvWithWarmTaskPool(t *testing.T) (*sshConnectionsEnv, *atomic.Int32, *trackedTaskPoolConn) {
 	t.Helper()
-	e, _ := observedSSHBoard(t)
-	panes := e.cfg.Workspaces.Items[0].Layout.Children
-	panes[len(panes)-1].Pane.TmuxSession = "task-7c21"
-	old := &trackedBoardPoolConn{stubTaskConn: stubTaskConn{output: taskCollection("old-target", "")}}
+	e := newSSHConnectionsEnv(t, "Host secret\n HostName secret.invalid\n")
+	t.Cleanup(e.h.Close)
+	old := &trackedTaskPoolConn{stubTaskConn: stubTaskConn{output: taskCollection("old-target", "")}}
 	dials := &atomic.Int32{}
 	e.h.SetTaskService(tasks.New(tasks.Options{
 		Hosts: e.h.taskHostNames,
@@ -41,7 +40,6 @@ func boardWithWarmTaskPool(t *testing.T) (*sshConnectionsEnv, *atomic.Int32, *tr
 	}))
 	result, _ := e.h.TaskEventSource().CollectHostLive(context.Background(), "secret")
 	require.Equal(t, tasks.HostOK, result.Status)
-	require.Equal(t, "task", readIdentities(t, e.h)["rp@ssh:secret"].Source)
 	require.Equal(t, int32(1), dials.Load())
 	return e, dials, old
 }
@@ -59,10 +57,10 @@ func replaceTaskPoolConfig(t *testing.T, e *sshConnectionsEnv) {
 	require.True(t, ok)
 }
 
-func TestBoardConnectionChangesRedialBeforeAcceptingFreshCollection(t *testing.T) {
+func TestTaskConnectionChangesRedialBeforeAcceptingFreshCollection(t *testing.T) {
 	for _, change := range []string{"recreated target", "recreated same target", "updated before unlocked reconnect"} {
 		t.Run(change, func(t *testing.T) {
-			e, dials, old := boardWithWarmTaskPool(t)
+			e, dials, old := sshEnvWithWarmTaskPool(t)
 			if change == "updated before unlocked reconnect" {
 				replaceTaskPoolConfig(t, e)
 			} else {
@@ -78,15 +76,14 @@ func TestBoardConnectionChangesRedialBeforeAcceptingFreshCollection(t *testing.T
 			assert.Equal(t, tasks.HostError, result.Status, "fresh collection must use the new target, which cannot report")
 			assert.Equal(t, int32(2), dials.Load(), "the old pooled connection must not survive the config boundary")
 			assert.Equal(t, int32(1), old.closed.Load())
-			assert.NotContains(t, readIdentities(t, e.h), "rp@ssh:secret")
 		})
 	}
 }
 
-func TestBoardConnectionUnchangedAndFailedSavePreservePool(t *testing.T) {
+func TestTaskConnectionUnchangedAndFailedSavePreservePool(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(strconv.FormatBool(fail), func(t *testing.T) {
-			e, dials, old := boardWithWarmTaskPool(t)
+			e, dials, old := sshEnvWithWarmTaskPool(t)
 			if fail {
 				fileops.SetOpsForTest(t, (&fileops.Spy{RenameErr: errors.New("disk full")}).Ops())
 			}
@@ -104,7 +101,6 @@ func TestBoardConnectionUnchangedAndFailedSavePreservePool(t *testing.T) {
 			assert.Equal(t, tasks.HostOK, result.Status)
 			assert.Equal(t, int32(1), dials.Load())
 			assert.Equal(t, int32(0), old.closed.Load())
-			assert.Equal(t, "task", readIdentities(t, e.h)["rp@ssh:secret"].Source)
 		})
 	}
 }

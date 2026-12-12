@@ -50,7 +50,7 @@ func TestLoginCodes_IssueForgetsExpiredCodes(t *testing.T) {
 func TestAuthCodeThenExchange_ReturnsTokenOnce(t *testing.T) {
 	cfg := defaultTestConfig()
 	cfg.Server.AuthToken = "sekret"
-	r := setupRouterWithHandler(NewHandler(cfg, session.NewManager(), nil, nil))
+	r := setupRouterWithHandler(NewHandler(cfg, session.NewManager()))
 
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/auth/codes", nil))
@@ -76,7 +76,7 @@ func TestAuthCodeThenExchange_ReturnsTokenOnce(t *testing.T) {
 }
 
 func TestIssueLoginCode_IsRedeemable(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	code, err := h.IssueLoginCode()
 	require.NoError(t, err)
 	assert.True(t, h.login.redeem(code))

@@ -19,8 +19,7 @@ terminal keeps its connection and scrollback. While the dashboard is shown, the 
   with `"when last checked"` in its accessible name.
 - The dashboard's Workspaces button displays its shortcut; captured
   `Cmd/Ctrl+Shift+<display.task_dashboard_shortcut>` (default `S`) switches layers even from
-  terminal focus. On the dashboard, the command palette, history, and Agent Board close and their
-  `K`/`B` shortcuts do nothing because they belong to the inert workspace layer.
+  terminal focus.
 - The top bar contains the title and host chips (`Local`, running count; red error with `Reconnect`;
   or `connecting…`). Long errors truncate with full tooltips.
 - Right-aligned actions are `⚠ <n> unreadable`, last-updated time, `Refresh`, `Hosts…`, blue

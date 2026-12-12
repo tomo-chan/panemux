@@ -123,7 +123,7 @@ func TestGetTasks_ReportsEveryConfiguredHost(t *testing.T) {
 		"dev-server": {Host: "dev.invalid", User: "demo"},
 		"gpu-box":    {Host: "gpu.invalid", User: "demo"},
 	}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t, ghNoPRScript)
 	h.sshConfigPath = filepath.Join(t.TempDir(), "no-ssh-config")
 	remote := &stubTaskConn{output: taskCollection("remote-sess", "/remote/home/demo/service-a")}
@@ -157,7 +157,7 @@ func TestGetTasks_ReportsEveryConfiguredHost(t *testing.T) {
 }
 
 func TestGetTasks_ResponseCarriesTheWireFieldNames(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	useTaskService(h, taskCollection("s", "/workspace/user/project"), nil)
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo {
 		return &taskGitInfo{Repo: "project", Branch: "PAY-418", PRNumber: 12, PRURL: "https://example.invalid/pr/12",
@@ -192,7 +192,7 @@ func TestGetTasks_ResponseCarriesTheWireFieldNames(t *testing.T) {
 
 //efficacy:exempt only its fixture moved to the v2 collection protocol; an empty list is the answer either way
 func TestGetTasks_NoTasksIsAnEmptyList(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	useTaskService(h, withAllSections([]byte("::panemux-tasks v2\n::now 1\n::end\n")), nil)
 
 	rec := httptest.NewRecorder()
@@ -206,7 +206,7 @@ func TestTaskGitInfo_LocalRepositoryWithPR(t *testing.T) {
 	out, err := exec.Command("git", "-C", dir, "checkout", "-b", "feature/task-dashboard").CombinedOutput()
 	require.NoError(t, err, string(out))
 
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t,
 		"#!/bin/sh\necho '{\"url\":\"https://github.com/example/panemux/pull/253\",\"number\":253}'\n")
 
@@ -262,7 +262,7 @@ func TestTaskGitInfo_IssuesThePRClosesAndAutolinks(t *testing.T) {
 	out, err := exec.Command("git", "-C", dir, "checkout", "-b", "PAY-418-retry-backoff").CombinedOutput()
 	require.NoError(t, err, string(out))
 
-	h := NewHandler(withPAYAndOPSAutolinks(), session.NewManager(), nil, nil)
+	h := NewHandler(withPAYAndOPSAutolinks(), session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t, ghClosingIssuesScript)
 
 	info := h.lookupTaskGit(context.Background(), "", dir, true)
@@ -302,7 +302,7 @@ func TestTaskGitInfo_AGHWithoutClosingIssuesStillFindsThePR(t *testing.T) {
 	calls := filepath.Join(t.TempDir(), "calls")
 	t.Setenv("GH_CALLS", calls)
 
-	h := NewHandler(withPAYAndOPSAutolinks(), session.NewManager(), nil, nil)
+	h := NewHandler(withPAYAndOPSAutolinks(), session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t, ghBefore272Script)
 
 	info := h.lookupTaskGit(context.Background(), "", dir, true)
@@ -328,7 +328,7 @@ func TestTaskGitInfo_AGHWithoutClosingIssuesFindsThePRWithoutAnOrigin(t *testing
 	require.NoError(t, err, string(out))
 	t.Setenv("GH_CALLS", filepath.Join(t.TempDir(), "calls"))
 
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t, ghBefore272Script)
 
 	info := h.lookupTaskGit(context.Background(), "", dir, true)
@@ -344,7 +344,7 @@ func TestTaskGitInfo_NoPRRunsGHOnce(t *testing.T) {
 	dir := initTempGitRepo(t)
 	calls := filepath.Join(t.TempDir(), "calls")
 	t.Setenv("GH_CALLS", calls)
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t, "#!/bin/sh\necho \"$*\" >> \"$GH_CALLS\"\n"+
 		"echo 'no pull requests found for branch \"main\"' >&2\nexit 1\n")
 
@@ -363,7 +363,7 @@ func TestTaskGitInfo_NoAutolinksNoLinks(t *testing.T) {
 	out, err := exec.Command("git", "-C", dir, "checkout", "-b", "PAY-418-retry-backoff").CombinedOutput()
 	require.NoError(t, err, string(out))
 
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t, ghClosingIssuesScript)
 
 	info := h.lookupTaskGit(context.Background(), "", dir, true)
@@ -379,7 +379,7 @@ func TestTaskGitInfo_WithoutAPROnlyTheBranchGivesAutolinks(t *testing.T) {
 	out, err := exec.Command("git", "-C", dir, "checkout", "-b", "feature/PAY-418-retry").CombinedOutput()
 	require.NoError(t, err, string(out))
 
-	h := NewHandler(withPAYAndOPSAutolinks(), session.NewManager(), nil, nil)
+	h := NewHandler(withPAYAndOPSAutolinks(), session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t, ghNoPRScript)
 
 	info := h.lookupTaskGit(context.Background(), "", dir, true)
@@ -403,7 +403,7 @@ func TestTaskGitInfo_WithoutGHTheBranchStillGivesAutolinks(t *testing.T) {
 	_, err = exec.LookPath("gh")
 	require.Error(t, err, "gh must not be on PATH")
 
-	h := NewHandler(withPAYAndOPSAutolinks(), session.NewManager(), nil, nil)
+	h := NewHandler(withPAYAndOPSAutolinks(), session.NewManager())
 
 	info := h.lookupTaskGit(context.Background(), "", dir, true)
 	require.NotNil(t, info)
@@ -499,7 +499,7 @@ func TestTaskGitInfo_WithoutAnOriginOnlyTheLocalHostLooksUpAPR(t *testing.T) {
 
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t,
 		"#!/bin/sh\necho '{\"url\":\"https://github.com/example/panemux/pull/9\",\"number\":9}'\n")
 	remote := &noOriginConn{stubTaskConn: stubTaskConn{output: taskCollection("r", dir)}}
@@ -527,14 +527,14 @@ func TestTaskGitInfo_NoGitBinary(t *testing.T) {
 	gitExistsFn = func() error { return errors.New("no git") }
 	t.Cleanup(func() { gitExistsFn = original })
 
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	assert.Nil(t, h.lookupTaskGit(context.Background(), "", t.TempDir(), true))
 }
 
 func TestTaskGitInfo_RemoteFailureIsNoGitInfo(t *testing.T) {
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	conn := &stubTaskConn{output: taskCollection("s", "/remote/home/demo/x"), gitErr: errors.New("not a git repository")}
 	useTaskService(h, taskCollection("l", ""), map[string]tasks.Conn{"dev-server": conn})
 
@@ -543,7 +543,7 @@ func TestTaskGitInfo_RemoteFailureIsNoGitInfo(t *testing.T) {
 }
 
 func TestGetTasks_GitLookupsAreSharedPerDirectoryAndCached(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
 	h.nowFn = func() time.Time { return now }
 	two := withAllSections([]byte(strings.Join([]string{
@@ -584,7 +584,7 @@ func TestGetTasks_GitLookupsAreSharedPerDirectoryAndCached(t *testing.T) {
 func TestGetTasks_NoGitLookupOnAHostThatFailed(t *testing.T) {
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"gpu-box": {Host: "gpu.invalid"}}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	useTaskService(h, []byte("garbage"), nil)
 	called := false
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo {
@@ -602,7 +602,7 @@ func TestGetTasks_AHostThatCannotBeDialedReportsWhy(t *testing.T) {
 	cfg.SSHConnections = map[string]config.SSHConnection{
 		"gpu-box": {Host: "gpu.invalid", User: "demo", KeyFile: "relative/id_ed25519"},
 	}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	h.SetTaskService(newTaskServiceWithLocal(h, taskCollection("l", "")))
 
 	resp := getTasks(t, h)
@@ -618,7 +618,7 @@ func TestGetTasks_AHostThatCannotBeDialedReportsWhy(t *testing.T) {
 func TestGetTasks_ANameOnlyHostConnectsAsItsSSHConfigBlock(t *testing.T) {
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"gpu-box": {}}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	h.sshConfigPath = filepath.Join(t.TempDir(), "config")
 	require.NoError(t, os.WriteFile(h.sshConfigPath,
 		[]byte("Host gpu-box\n    HostName gpu.invalid\n    User demo\n    IdentityFile relative/id_ed25519\n"), 0600))
@@ -639,7 +639,7 @@ func TestGetTasks_ANameOnlyHostConnectsAsItsSSHConfigBlock(t *testing.T) {
 func TestGetTasks_ANameOnlyHostWithoutSSHConfigBlockReportsWhy(t *testing.T) {
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"gpu-box": {}}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	h.sshConfigPath = filepath.Join(t.TempDir(), "config")
 	h.SetTaskService(newTaskServiceWithLocal(h, taskCollection("l", "")))
 
@@ -652,7 +652,7 @@ func TestGetTasks_ANameOnlyHostWithoutSSHConfigBlockReportsWhy(t *testing.T) {
 func TestPostTaskHostReconnect(t *testing.T) {
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"gpu-box": {Host: "gpu.invalid"}}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	r := setupRouterWithHandler(h)
 
 	rec := httptest.NewRecorder()
@@ -667,7 +667,7 @@ func TestPostTaskHostReconnect(t *testing.T) {
 func TestHandlerClose_ClosesTaskConnections(t *testing.T) {
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	conn := &closeCountingConn{stubTaskConn: stubTaskConn{output: taskCollection("s", "")}}
 	useTaskService(h, taskCollection("l", ""), map[string]tasks.Conn{"dev-server": conn})
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo { return nil }
@@ -690,7 +690,7 @@ func (c *closeCountingConn) Close() error {
 func TestSetTaskService_ClosesTheOneItReplaces(t *testing.T) {
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	conn := &closeCountingConn{stubTaskConn: stubTaskConn{output: taskCollection("s", "")}}
 	useTaskService(h, taskCollection("l", ""), map[string]tasks.Conn{"dev-server": conn})
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo { return nil }
@@ -756,7 +756,7 @@ func TestTaskRoutes_RefuseCrossSiteRequests(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := defaultTestConfig()
 			cfg.SSHConnections = map[string]config.SSHConnection{"gpu-box": {Host: "gpu.invalid"}}
-			h := NewHandler(cfg, session.NewManager(), nil, nil)
+			h := NewHandler(cfg, session.NewManager())
 			recordsPath := useTaskRecords(t, h)
 			collections := 0
 			h.SetTaskService(tasks.New(tasks.Options{
@@ -793,7 +793,7 @@ func TestTaskRoutes_RefuseCrossSiteRequests(t *testing.T) {
 // Git metadata is read from the directory as it is now. For a stopped task
 // that is not the branch it worked on, so only the repository is reported.
 func TestGetTasks_StoppedTaskReportsItsRepositoryButNotBranchOrPR(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	stopped := withAllSections([]byte(strings.Join([]string{
 		"::panemux-tasks v2", "::now 1000",
 		"::section claude/state",
@@ -824,7 +824,7 @@ func TestGetTasks_StoppedTaskReportsItsRepositoryButNotBranchOrPR(t *testing.T) 
 // abandoned does not keep `gh` running.
 func TestTaskGitInfo_PRLookupStopsWithTheRequest(t *testing.T) {
 	dir := initTempGitRepo(t)
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t,
 		"#!/bin/sh\necho '{\"url\":\"https://github.com/example/panemux/pull/9\",\"number\":9}'\n")
 
@@ -893,7 +893,7 @@ func sortedKeys(m map[string]string) []string {
 // A stopped task reports no pull request (taskGitFor), so a directory only
 // stopped tasks use is looked up without running `gh pr view`.
 func TestGetTasks_PRIsLookedUpOnlyForADirectoryARunningTaskUses(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	useTaskService(h, collectionOf(
 		map[string]string{"live": "/workspace/user/live"},
 		map[string]string{"gone": "/workspace/user/live", "old": "/workspace/user/old"},
@@ -916,7 +916,7 @@ func TestGetTasks_PRIsLookedUpOnlyForADirectoryARunningTaskUses(t *testing.T) {
 //
 //efficacy:exempt only its fake was made safe to read beside the background agent probe
 func TestGetTasks_ACachedLookupWithoutAPRIsNotEnoughForARunningTask(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	now := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
 	h.nowFn = func() time.Time { return now }
 	// The agent probe reads it too, beside the collection.
@@ -960,7 +960,7 @@ func TestGetTasks_ACachedLookupWithoutAPRIsNotEnoughForARunningTask(t *testing.T
 func TestTaskGitInfo_WithoutPRDoesNotRunGH(t *testing.T) {
 	dir := initTempGitRepo(t)
 	marker := filepath.Join(t.TempDir(), "gh-ran")
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t, "#!/bin/sh\ntouch '"+marker+"'\n"+
 		"echo '{\"url\":\"https://github.com/example/panemux/pull/9\",\"number\":9}'\n")
 
@@ -980,7 +980,7 @@ func TestTaskGitInfo_WithoutPRDoesNotRunGH(t *testing.T) {
 // run was stopped, not answered. It is not cached, so the next request
 // looks the directory up again instead of showing no PR for 30 seconds.
 func TestTaskGitInfos_ALookupTheRequestAbandonedIsNotCached(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	list := []tasks.Task{{Host: "", CWD: "/workspace/user/project", State: tasks.StateBusy}}
 	collected := map[string]bool{"": true}
 	var lookups int
@@ -1011,7 +1011,7 @@ func TestTaskGitInfos_StaleRefreshesShareLookupLimit(t *testing.T) {
 		t.Run(strconv.FormatBool(constructed), func(t *testing.T) {
 			h := &Handler{}
 			if constructed {
-				h = NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+				h = NewHandler(defaultTestConfig(), session.NewManager())
 			}
 			h.taskGitCache = newSWRCache[string, taskGitCacheEntry](-time.Second, time.Now)
 			t.Cleanup(h.taskGitCache.Close)
@@ -1063,7 +1063,7 @@ func TestTaskGitInfos_StaleRefreshesShareLookupLimit(t *testing.T) {
 }
 
 func TestTaskGitInfos_CanceledLoaderStopsWaitingForLookupSlot(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	t.Cleanup(h.taskGitCache.Close)
 	release := make(chan struct{})
 	defer func() { close(release); h.taskGitCache.Wait() }()
@@ -1113,7 +1113,7 @@ func TestTaskGitInfos_CanceledLoaderStopsWaitingForLookupSlot(t *testing.T) {
 func TestTaskEventSource_ObservesTheCurrentCollector(t *testing.T) {
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"gpu-box": {Host: "gpu.invalid"}}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	defer h.Close()
 	src := h.TaskEventSource()
 
@@ -1167,7 +1167,7 @@ func withAllSections(out []byte) []byte {
 // registered agents, what each host's probe and collection found of each,
 // and the actions each task offers, with why one cannot be taken.
 func TestGetTasks_CarriesAgentsAvailabilityAndTaskActions(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	collection := taskCollection("s", "/workspace/user/project")
 	h.tasks = tasks.New(tasks.Options{
 		Hosts: h.taskHostNames,
@@ -1221,7 +1221,7 @@ func TestGetTasks_CarriesAgentsAvailabilityAndTaskActions(t *testing.T) {
 
 // A task's state note is its agent's adapter's, as it gives it.
 func TestGetTasks_CarriesTheStateNoteOfTheTasksAgent(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	useTaskService(h, withAllSections([]byte(strings.Join([]string{
 		"::panemux-tasks v2",
 		"::now 1000",
@@ -1243,7 +1243,7 @@ func TestGetTasks_CarriesTheStateNoteOfTheTasksAgent(t *testing.T) {
 }
 
 func TestReplacingTaskServicePreservesHandlerHostExecution(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	defer h.Close()
 	shared := h.HostExecution()
 	h.SetTaskService(tasks.New(tasks.Options{}))
@@ -1255,7 +1255,7 @@ func TestLookupTaskGitWithStatus_DistinguishesRemoteNotGitFromTransientError(t *
 	cfg.SSHConnections = map[string]config.SSHConnection{
 		"build-box": {Host: "build-box.invalid"},
 	}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	defer h.Close()
 
 	// Local non-git directory error is cacheable.

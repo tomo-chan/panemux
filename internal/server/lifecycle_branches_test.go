@@ -37,7 +37,7 @@ func serverOnAFreePort(t *testing.T) (*Server, int, chan http.ConnState) {
 
 	cfg := testConfig()
 	cfg.Server.Port = port
-	srv := New(cfg, session.NewManager(), nil, nil, nil, emptyFS)
+	srv := New(cfg, session.NewManager(), emptyFS)
 
 	// net/http calls this hook from setState, after the connection is already
 	// in the server's active set, so a StateNew here means Shutdown will see
@@ -128,7 +128,7 @@ func TestStartWrapsAFailureToListen(t *testing.T) {
 
 	cfg := testConfig()
 	cfg.Server.Port = ln.Addr().(*net.TCPAddr).Port //nolint:errcheck // a TCP listener always has a *TCPAddr
-	srv := New(cfg, session.NewManager(), nil, nil, nil, emptyFS)
+	srv := New(cfg, session.NewManager(), emptyFS)
 
 	startErr := srv.Start()
 

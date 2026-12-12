@@ -33,7 +33,7 @@ func TestAuthMiddleware_Matrix(t *testing.T) {
 		{"api with token", http.MethodGet, "/api/layout", "Bearer " + token, "", http.StatusOK},
 		{"api root", http.MethodGet, "/api", "", "", http.StatusUnauthorized},
 		{"unregistered api path", http.MethodGet, "/api/nope", "", "", http.StatusUnauthorized},
-		{"board api", http.MethodGet, "/api/board/status", "", "", http.StatusUnauthorized},
+		{"former board route", http.MethodGet, "/api/board/status", "", "", http.StatusUnauthorized},
 		{"former bootstrap route", http.MethodGet, "/api/session-token", "", "", http.StatusUnauthorized},
 		{"host agent route", http.MethodPost, "/api/hosts/agent", "", "", http.StatusUnauthorized},
 		{"exchange is open", http.MethodPost, "/api/auth/exchange", "", "", http.StatusOK},

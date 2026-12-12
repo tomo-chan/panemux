@@ -15,8 +15,6 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"panemux/internal/api"
-	"panemux/internal/board"
-	"panemux/internal/commandcenter"
 	"panemux/internal/config"
 	"panemux/internal/portforward"
 	"panemux/internal/preview"
@@ -41,13 +39,9 @@ type Server struct {
 // contract fixture shortens its cycle; nothing else changes it.
 var taskEventOptions = taskevents.Options{}
 
-// New creates a new server instance. commandRunner may be nil when
-// command_center.enabled is false — the /ws/board/command route is simply
-// not registered in that case, so it 404s like any other undefined route
-// rather than panicking on a nil runner.
+// New creates a new server instance.
 func New(
-	cfg *config.Config, manager *session.Manager, boardCache *board.BoardCache, boardRelay *board.Relay,
-	commandRunner *commandcenter.Runner, frontendFS fs.FS, handlers ...*api.Handler,
+	cfg *config.Config, manager *session.Manager, frontendFS fs.FS, handlers ...*api.Handler,
 ) *Server {
 	r := chi.NewRouter()
 	// server.host may be "[::1]": the listen address is built by plain concatenation below.
@@ -64,9 +58,8 @@ func New(
 	if len(handlers) > 0 {
 		apiHandler = handlers[0]
 	} else {
-		apiHandler = api.NewHandler(cfg, manager, boardCache, boardRelay)
+		apiHandler = api.NewHandler(cfg, manager)
 	}
-	apiHandler.SetCommandCenterAvailable(commandRunner != nil)
 	// A separate classic bundle runs only in an opaque preview origin.
 	// Empty frontendFS is used by API-only test servers; their Markdown stays
 	// readable without a runtime, with its original script-free policy.
@@ -87,7 +80,7 @@ func New(
 	taskEvents := taskevents.New(apiHandler.TaskEventSource(), taskEventOptions)
 	apiHandler.SetTaskObservation(taskEvents.Collect)
 	taskEventsHandler := ws.NewTaskEventsHandler(taskEvents)
-	registerRoutes(r, apiHandler, wsHandler, taskEventsHandler, commandRunner, frontendFS, cfg.Server.AuthToken)
+	registerRoutes(r, apiHandler, wsHandler, taskEventsHandler, frontendFS, cfg.Server.AuthToken)
 
 	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
 	return &Server{
@@ -109,7 +102,7 @@ func New(
 
 func registerRoutes(
 	r chi.Router, apiHandler *api.Handler, wsHandler *ws.Handler, taskEventsHandler *ws.TaskEventsHandler,
-	commandRunner *commandcenter.Runner, frontendFS fs.FS, authToken string,
+	frontendFS fs.FS, authToken string,
 ) {
 	// The route table lives in internal/api (api.Handler.Mount); New's
 	// authMiddleware already requires the token on every /api and /ws path.
@@ -118,12 +111,6 @@ func registerRoutes(
 	// The task event stream's two segments cannot be taken by a pane id,
 	// which /ws/{sessionID} matches as one segment. See docs/api/tasks.md.
 	r.Get("/ws/tasks/events", taskEventsHandler.ServeHTTP)
-	// /ws/board/command is only registered when the command center is
-	// enabled (commandRunner != nil) — see docs/backend/agent-board/command-center.md.
-	if commandRunner != nil {
-		boardCommandHandler := ws.NewBoardCommandHandler(commandRunner)
-		r.Get("/ws/board/command", boardCommandHandler.ServeHTTP)
-	}
 	registerFrontend(r, frontendFS)
 }
 
