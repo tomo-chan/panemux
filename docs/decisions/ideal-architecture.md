@@ -155,3 +155,15 @@ now enforces that these do not.
   wiring in `main`), and the internal derivation and event-model tests also check fields the
   tables leave out (process IDs, start and status times, working directories, multiple hosts, the
   documented `e1-<epoch>-<seq>` wait ID). They are rewritten when their code moves, as planned.
+
+## A shorter E2E step (2026-12-13)
+
+- **The time was in starting servers**: Playwright starts the fixture servers one after another,
+  and each built the frontend and ran `go run` with a cold build cache; the tests themselves took
+  about 40 of the step's 110 seconds. CI now builds both binaries once and each server starts one,
+  and runs four workers on its four cores.
+- **No E2E test is deleted or merged**: no spec repeats another's flow closely enough to merge
+  without losing what it checks, and once the servers start at once the 46 tests take under 30
+  seconds.
+- **The Makefile is not changed**: a change to it makes the pre-push hook run the whole suite, so
+  the build lives in a script CI calls.
