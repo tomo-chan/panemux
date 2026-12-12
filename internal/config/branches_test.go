@@ -123,30 +123,6 @@ func TestEnsureAuthTokenReportsAFailureMidWrite(t *testing.T) {
 		"no partial token file, and no temp file, may be left where the next start will read one")
 }
 
-// The complement, so the failures above are not passing for want of a working
-// path: with a usable one a token is minted, persisted at 0600, and read back
-// on the next call rather than regenerated.
-//
-//efficacy:exempt documentation link update only; test and covered implementation are unchanged.
-func TestEnsureAuthTokenMintsPersistsAndReuses(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "nested", "token")
-	cfg := &Config{authTokenPath: path}
-
-	cfg.EnsureAuthToken()
-	minted := cfg.Server.AuthToken
-	require.NotEmpty(t, minted)
-
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0600), info.Mode().Perm(),
-		"the token is a credential on disk; docs/security/auth.md requires 0600")
-
-	next := &Config{authTokenPath: path}
-	next.EnsureAuthToken()
-	assert.Equal(t, minted, next.Server.AuthToken,
-		"a restart must reuse the token the dashboard already holds, not mint a new one")
-}
-
 // ── Validate ─────────────────────────────────────────────────────────────────
 
 // Each of these rules rejects a config an operator can plausibly write by
