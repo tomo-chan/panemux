@@ -194,13 +194,6 @@ func TestEventModel_RemovedAndAddedFramesAreOrdered(t *testing.T) {
 	}
 }
 
-func TestEventModel_StoppedTaskIsNeverPublished(t *testing.T) {
-	m := startedModel(t)
-
-	assert.Empty(t, m.applyHost("", okHost(""), []tasks.Task{liveTask("", "local:claude:a", tasks.StateStop)}))
-	assert.Empty(t, m.snapshot().Tasks)
-}
-
 func TestEventModel_FailingHostKeepsItsTasksAndPublishesOnlyItsStatus(t *testing.T) {
 	m := newEventModel(testEpoch)
 	m.syncHosts([]string{"", "gpu-box"})

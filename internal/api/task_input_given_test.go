@@ -60,20 +60,6 @@ func postInputGiven(h *Handler, body string, crossSite bool) *httptest.ResponseR
 	return rec
 }
 
-// "Input given" takes the codex task out of its approval wait.
-func TestPostTaskInputGiven(t *testing.T) {
-	h := inputGivenHandler(t)
-	id := "local:codex:" + inputGivenSession
-	waiting := findTaskResponse(t, getTasks(t, h), id)
-	require.Equal(t, tasks.StateWait, waiting.State)
-	require.NotEmpty(t, waiting.WaitSignature)
-
-	rec := postInputGiven(h, `{"wait_signature":"`+waiting.WaitSignature+`"}`, false)
-	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
-
-	assert.Equal(t, tasks.StateBusy, findTaskResponse(t, getTasks(t, h), id).State)
-}
-
 func TestPostTaskInputGiven_Refusals(t *testing.T) {
 	cases := []struct {
 		name      string

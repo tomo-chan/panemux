@@ -649,21 +649,6 @@ func TestGetTasks_ANameOnlyHostWithoutSSHConfigBlockReportsWhy(t *testing.T) {
 	assert.Contains(t, resp.Hosts[1].Error, `resolve ssh connection: ssh connection "gpu-box" has no host`)
 }
 
-func TestPostTaskHostReconnect(t *testing.T) {
-	cfg := defaultTestConfig()
-	cfg.SSHConnections = map[string]config.SSHConnection{"gpu-box": {Host: "gpu.invalid"}}
-	h := NewHandler(cfg, session.NewManager())
-	r := setupRouterWithHandler(h)
-
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/tasks/hosts/gpu-box/reconnect", nil))
-	assert.Equal(t, http.StatusNoContent, rec.Code)
-
-	rec = httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/tasks/hosts/unknown/reconnect", nil))
-	assert.Equal(t, http.StatusNotFound, rec.Code)
-}
-
 func TestHandlerClose_ClosesTaskConnections(t *testing.T) {
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}

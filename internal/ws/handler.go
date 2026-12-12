@@ -260,8 +260,7 @@ func (h *Handler) handleWebSocketMessage(
 	}
 }
 
-// terminalPipeGrace is a variable only so tests can shorten it.
-var terminalPipeGrace = 2 * time.Second
+const terminalPipeGrace = 2 * time.Second
 
 func waitForTerminalPipe(done <-chan struct{}) {
 	select {
