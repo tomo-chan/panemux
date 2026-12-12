@@ -46,9 +46,6 @@ export default defineConfig({
   // vitest's (see vite.config.ts, which draws the same line from its side).
   testMatch: /\.spec\.ts$/,
   fullyParallel: false,
-  // A CI runner has four cores; Playwright's default of half of them left
-  // two idle while the suite ran.
-  workers: process.env.CI ? 4 : undefined,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
   use: {

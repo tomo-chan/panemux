@@ -706,7 +706,7 @@ fi
 
 check
 # run-panemux-e2e.sh puts them first last: after the selection and the build,
-# right before panemux starts, built by make test-e2e or by `go run`.
+# right before panemux starts, built by build-e2e-binaries.sh or by `go run`.
 run_script="$here/../e2e/run-panemux-e2e.sh"
 order=$(grep -E '^panemux_runtime |^ *make build-frontend|^e2e_stand_ins_first |^ *exec ' "$run_script" |
 	sed 's/^ *//' | cut -c1-20)

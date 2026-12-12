@@ -19,8 +19,11 @@
 # PANEMUX_E2E_BIN_DIR, when set, names a directory build-e2e-binaries.sh built
 # both binaries into, after the frontend: each server then starts its binary.
 # Playwright starts its webServer entries one after another, so building in
-# each of them costs a frontend build and a `go run` per entry. CI sets it;
-# unset, each entry builds as before.
+# each of them costs a frontend build and a `go run` per entry. CI sets it, so
+# the unset path (the build lock and `go run`) runs only locally, where
+# make test-e2e takes it; running one CI server through it would cost the
+# build and `go run` back. Set it only in CI: locally it starts whatever
+# binaries and dist were last built, without checking they are current.
 set -eu
 
 # Pin direct execution and every Go subprocess to this checkout's go.mod.
