@@ -274,10 +274,15 @@ func mountedRoutes(t *testing.T, r *chi.Mux) []string {
 func TestCharacterization_CrossSiteRequestsAreRefused(t *testing.T) {
 	r := newCharacterizedRouter(t)
 	param := regexp.MustCompile(`\{[^}]+\}`)
-	sent := 0
+	apiRoutes, sent := 0, 0
 	for _, route := range mountedRoutes(t, r) {
 		method, pattern, _ := strings.Cut(route, " ")
 		if !strings.HasPrefix(pattern, "/api/") {
+			continue
+		}
+		apiRoutes++
+		// Not even here: were the refusal ever lost, the handler would run.
+		if _, ok := routesNotSent[route]; ok {
 			continue
 		}
 		w := serve(t, r, method, param.ReplaceAllString(pattern, "nope"), "{}",
@@ -285,7 +290,7 @@ func TestCharacterization_CrossSiteRequestsAreRefused(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, w.Code, route)
 		sent++
 	}
-	assert.Equal(t, len(mountedRoutes(t, r))-1, sent, "every route but the preview's")
+	assert.Equal(t, apiRoutes-len(routesNotSent), sent, "every /api route but those not sent")
 }
 
 type characterizedTask struct {
