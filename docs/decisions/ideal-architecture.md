@@ -143,7 +143,6 @@ now enforces that these do not.
   table of which characterization test takes over each, rather than rewritten when their code
   moves.
 
-
 ## Deleting tests the characterization tables cover (2026-12-13)
 
 - **Only full overlap is deleted**: a test goes when a characterization test asserts everything it

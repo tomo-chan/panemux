@@ -96,12 +96,6 @@ type fakeSummarizer struct {
 	mu       sync.Mutex
 }
 
-func (f *fakeSummarizer) setGate(gate chan struct{}) {
-	f.mu.Lock()
-	f.gate = gate
-	f.mu.Unlock()
-}
-
 func (f *fakeSummarizer) summarize(ctx context.Context, excerpt string) (Summary, error) {
 	f.mu.Lock()
 	f.excerpts = append(f.excerpts, excerpt)

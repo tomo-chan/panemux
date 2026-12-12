@@ -346,14 +346,15 @@ func TestPersistedSummaries_ARestartWhileSummarizingRestoresTheLastAnswer(t *tes
 	first := f.start(t)
 	collectAndSummarize(first)
 
-	f.summarizer.setGate(make(chan struct{}))
+	f.summarizer.gate = make(chan struct{})
 	f.host.set(hostCollection(200, "idle"), conversationLog("a", "b"))
 	snap := first.Collect(context.Background())
 	views := first.Summaries(snap.Tasks)
 	require.Equal(t, SummaryPending, views["local:claude:s10"].State)
 	first.Close()
+	first.waitSummaries() // Close does not wait for the run it cancels
 
-	f.summarizer.setGate(nil) // the first service's run may still be reading it
+	f.summarizer.gate = nil
 	f.host.set(hostCollection(200, "busy"), conversationLog("a", "b"))
 	second := f.start(t)
 	snap = second.Collect(context.Background())
