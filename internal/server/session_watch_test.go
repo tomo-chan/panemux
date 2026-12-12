@@ -66,10 +66,18 @@ func TestServer_TouchSessionsReachesSubscribers(t *testing.T) {
 
 	srv.touchSessions()
 
-	select {
-	case f := <-frames:
-		assert.Equal(t, taskevents.TopicSessions, f.Topic)
-	case <-time.After(5 * time.Second):
-		t.Fatal("no touch frame")
+	// Startup may publish host or task frames first; only the touch is under test.
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case f := <-frames:
+			if f.Type != taskevents.FrameTouch {
+				continue
+			}
+			assert.Equal(t, taskevents.TopicSessions, f.Topic)
+			return
+		case <-deadline:
+			t.Fatal("no touch frame")
+		}
 	}
 }
