@@ -136,7 +136,9 @@ now enforces that these do not.
 - **Every route has a row**: the API table is checked against the routes `Mount` registers
   (`chi.Walk`), with `POST /api/workspaces` the one named exception, and each row names the route
   pattern its request must reach, so a pinned `404` cannot come from a route that is gone or from
-  another route that happens to match. A cross-site request is sent to every other `/api` route.
+  another route that happens to match. A cross-site request is sent to every other `/api` route,
+  with a body no handler can decode, so a lost refusal still writes nothing; the home and cache
+  directories and `HOME` point at the test's own.
 - **Next**, tests bound to internal names whose behavior these tables cover are deleted, with a
   table of which characterization test takes over each, rather than rewritten when their code
   moves.

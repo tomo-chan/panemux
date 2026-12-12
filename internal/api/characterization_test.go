@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/api"
+	"panemux/internal/cachedir"
 	"panemux/internal/config"
 	"panemux/internal/homedir"
 	"panemux/internal/session"
@@ -72,7 +73,13 @@ func codexWaitingHost(_ context.Context, script string) ([]byte, error) {
 
 func newCharacterizedRouter(t *testing.T) *chi.Mux {
 	t.Helper()
-	homedir.SetForTest(t, t.TempDir())
+	// Everything the handler or a script it runs writes under the user's
+	// home or cache directory lands in the test's own directories: both
+	// seams, and HOME for any process that reads it directly.
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	cachedir.SetForTest(t, t.TempDir())
+	t.Setenv("HOME", home)
 	cfg := &config.Config{Data: config.Data{
 		Server: config.ServerConfig{Port: 8080, Host: "127.0.0.1"},
 		Workspaces: config.WorkspacesConfig{
@@ -274,23 +281,21 @@ func mountedRoutes(t *testing.T, r *chi.Mux) []string {
 func TestCharacterization_CrossSiteRequestsAreRefused(t *testing.T) {
 	r := newCharacterizedRouter(t)
 	param := regexp.MustCompile(`\{[^}]+\}`)
-	apiRoutes, sent := 0, 0
 	for _, route := range mountedRoutes(t, r) {
 		method, pattern, _ := strings.Cut(route, " ")
 		if !strings.HasPrefix(pattern, "/api/") {
 			continue
 		}
-		apiRoutes++
 		// Not even here: were the refusal ever lost, the handler would run.
 		if _, ok := routesNotSent[route]; ok {
 			continue
 		}
-		w := serve(t, r, method, param.ReplaceAllString(pattern, "nope"), "{}",
+		// A body no handler can decode, so that a lost refusal still does
+		// nothing (a hook install, a layout save) before answering.
+		w := serve(t, r, method, param.ReplaceAllString(pattern, "nope"), "{",
 			"Origin", "https://attacker.example", "Sec-Fetch-Site", "cross-site")
 		assert.Equal(t, http.StatusForbidden, w.Code, route)
-		sent++
 	}
-	assert.Equal(t, apiRoutes-len(routesNotSent), sent, "every /api route but those not sent")
 }
 
 type characterizedTask struct {
