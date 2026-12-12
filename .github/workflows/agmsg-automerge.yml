@@ -63,7 +63,8 @@ jobs:
           ELIGIBLE: ${{ steps.verify.outputs.eligible }}
           REASON: ${{ steps.verify.outputs.reason }}
           PR_NUMBER: ${{ steps.verify.outputs.pr_number }}
-        run: echo "agmsg-automerge: eligible=$ELIGIBLE pr=#$PR_NUMBER reason=$REASON" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "agmsg-automerge: eligible=$ELIGIBLE pr=#$PR_NUMBER reason=$REASON" >> "$GITHUB_STEP_SUMMARY"
 
   # Mints the short-lived GitHub App token only after read-only verification
   # passes, and merges the verified HEAD SHA with --match-head-commit so
