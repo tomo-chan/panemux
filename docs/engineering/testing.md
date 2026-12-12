@@ -62,6 +62,10 @@ non-parallel tests** ([filesystem seams decision](../decisions/architecture.md#f
 
 ## Browser fixture isolation
 
+- Playwright starts its fixture servers one after another, and each builds the frontend and runs
+  `go run` unless `PANEMUX_E2E_BIN_DIR` names a directory `frontend/e2e/build-e2e-binaries.sh`
+  built both panemux binaries into (untagged, and with the fixture agent's tag); then each server
+  starts its binary. CI builds them once after its frontend build and sets the variable.
 - The task-dashboard E2E fixture clears `TMUX`, exports a short unique `TMUX_TMPDIR`, starts tmux
   with `-f /dev/null`, and stops its private server (and launched/resumed sessions) on exit.
 - Playwright sends `SIGTERM` to the task-dashboard fixture; owning shells reap children before removing per-run fake `HOME` dirs.

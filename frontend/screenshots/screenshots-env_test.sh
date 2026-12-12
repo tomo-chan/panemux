@@ -706,16 +706,18 @@ fi
 
 check
 # run-panemux-e2e.sh puts them first last: after the selection and the build,
-# right before `go run`.
+# right before panemux starts, built by make test-e2e or by `go run`.
 run_script="$here/../e2e/run-panemux-e2e.sh"
-order=$(grep -n -E '^panemux_runtime |^make build-frontend|^e2e_stand_ins_first |^exec go run' "$run_script" | cut -d: -f2 | cut -c1-20)
+order=$(grep -E '^panemux_runtime |^ *make build-frontend|^e2e_stand_ins_first |^ *exec ' "$run_script" |
+	sed 's/^ *//' | cut -c1-20)
 if [ "$order" != "panemux_runtime \"\$pa
 make build-frontend 
 e2e_stand_ins_first 
+exec \"\$PANEMUX_E2E_B
 exec go run \${E2E_TA" ]; then
-	fail 'run-panemux-e2e.sh puts the stand-ins first right before go run' "$order"
+	fail 'run-panemux-e2e.sh puts the stand-ins first right before panemux starts' "$order"
 else
-	pass 'run-panemux-e2e.sh puts the stand-ins first right before go run'
+	pass 'run-panemux-e2e.sh puts the stand-ins first right before panemux starts'
 fi
 
 # ── The task-dashboard fixture's process isolation ──────────────────────

@@ -15,6 +15,12 @@
 # copied out of the repository into a temp directory first: panemux rewrites
 # its own config file on some API calls, and a tracked fixture must never be
 # mutated by a test run.
+#
+# PANEMUX_E2E_BIN_DIR, when set, names a directory build-e2e-binaries.sh built
+# both binaries into, after the frontend: each server then starts its binary.
+# Playwright starts its webServer entries one after another, so building in
+# each of them costs a frontend build and a `go run` per entry. CI sets it;
+# unset, each entry builds as before.
 set -eu
 
 # Pin direct execution and every Go subprocess to this checkout's go.mod.
@@ -41,15 +47,20 @@ cp "frontend/e2e/$E2E_CONFIG_NAME" "$E2E_CONFIG_PATH"
 # `go run .` then embeds, possibly mid-write. mkdir is atomic on every POSIX
 # filesystem, so it is the portable lock primitive here (flock is not
 # available everywhere this suite runs).
-E2E_BUILD_LOCK="${TMPDIR:-/tmp}/panemux-playwright-build.lock"
-while ! mkdir "$E2E_BUILD_LOCK" 2>/dev/null; do
-    sleep 1
-done
-trap 'rmdir "$E2E_BUILD_LOCK" 2>/dev/null || true' EXIT INT TERM
-make build-frontend >/dev/null
-rmdir "$E2E_BUILD_LOCK"
-trap - EXIT INT TERM
+if [ -z "${PANEMUX_E2E_BIN_DIR:-}" ]; then
+    E2E_BUILD_LOCK="${TMPDIR:-/tmp}/panemux-playwright-build.lock"
+    while ! mkdir "$E2E_BUILD_LOCK" 2>/dev/null; do
+        sleep 1
+    done
+    trap 'rmdir "$E2E_BUILD_LOCK" 2>/dev/null || true' EXIT INT TERM
+    make build-frontend >/dev/null
+    rmdir "$E2E_BUILD_LOCK"
+    trap - EXIT INT TERM
+fi
 
 . frontend/e2e/stand-ins.sh
 e2e_stand_ins_first "${E2E_STAND_INS:-}" || exit 1
+if [ -n "${PANEMUX_E2E_BIN_DIR:-}" ]; then
+    exec "$PANEMUX_E2E_BIN_DIR/panemux${E2E_TAGS:+-$E2E_TAGS}" --config "$E2E_CONFIG_PATH" --port "$E2E_PORT"
+fi
 exec go run ${E2E_TAGS:+-tags "$E2E_TAGS"} . --config "$E2E_CONFIG_PATH" --port "$E2E_PORT"
