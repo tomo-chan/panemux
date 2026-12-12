@@ -161,8 +161,8 @@ now enforces that these do not.
 - **The time was in starting servers**: Playwright starts the fixture servers one after another,
   and each built the frontend and ran `go run` with a cold build cache; the tests themselves took
   about 40 of the step's 110 seconds. CI now builds both binaries once and each server starts one.
-  Playwright keeps its default two workers: four shortened the tests by about 5 seconds (27 against 32) but ran
-  more specs at once against the server several of them change.
+  Playwright keeps its default two workers: four shortened the tests by about 5 seconds (27
+  against 32) but ran more specs at once against the server several of them change.
 - **No E2E test is deleted or merged**: no spec repeats another's flow closely enough to merge
   without losing what it checks; with the servers no longer building, the 46 tests are what is
   left of the step.
