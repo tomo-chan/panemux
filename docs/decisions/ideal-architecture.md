@@ -129,9 +129,13 @@ now enforces that these do not.
 - **What is pinned** is the current behavior, including statuses that look arbitrary (`422` for an
   out-of-range tab position, `404` from the agmsg routes while `agent_board` is disabled). A
   rebuild that changes one changes the test in the same pull request, on purpose.
-- **What is not sent**: requests that would start a process, dial a host or write the
-  configuration file are sent only in forms the handler refuses first; `POST /api/workspaces`,
-  which takes no body and starts a shell, is not sent at all.
+- **What is not sent**: requests that would start a process or write the configuration file are
+  sent only in forms the handler refuses first; `POST /api/workspaces`, which takes no body and
+  starts a shell, is not sent at all. `GET /api/tasks` and a host reconnect do try to connect to
+  the configured host, through a `Dial` stub that fails without reaching the network.
+- **Every route has a row**: the API table is checked against the routes `Mount` registers
+  (`chi.Walk`), with `POST /api/workspaces` the one named exception, and every request must match
+  a route, so a pinned `404` cannot come from a route that is gone.
 - **Next**, tests bound to internal names whose behavior these tables cover are deleted, with a
   table of which characterization test takes over each, rather than rewritten when their code
   moves.

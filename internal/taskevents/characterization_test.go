@@ -71,9 +71,11 @@ func since(t tasks.Task, at time.Time) tasks.Task {
 	return t
 }
 
-// render is a frame as the tables write it. An unsigned wait ID is "own"
-// when it is the position of the frame that carries it.
-func render(t *testing.T, epoch string, f taskevents.Frame) string {
+// render is a frame as the tables write it. A wait ID that is one of the
+// case's own signatures is written as it is; any other is written by the
+// order it first appeared in (#1, #2, ...), so a table compares the IDs with
+// one another without fixing how they are made.
+func render(t *testing.T, ids waitIDs, f taskevents.Frame) string {
 	t.Helper()
 	if f.Type == taskevents.FrameHost {
 		return strings.TrimSpace(fmt.Sprintf("host %s %q %s %s", f.Op, f.Host.Name, f.Host.Status, f.Host.Error))
@@ -86,14 +88,44 @@ func render(t *testing.T, epoch string, f taskevents.Frame) string {
 	if f.Task.WaitingFor != "" {
 		parts = append(parts, "for="+f.Task.WaitingFor)
 	}
-	switch id := f.Task.WaitID; {
-	case id == "":
-	case id == fmt.Sprintf("e1-%s-%d", epoch, f.Seq):
-		parts = append(parts, "wait=own")
-	default:
-		parts = append(parts, "wait="+id)
+	if id := f.Task.WaitID; id != "" {
+		parts = append(parts, "wait="+ids.label(id))
 	}
 	return strings.Join(parts, " ")
+}
+
+// waitIDs labels the wait IDs one case sees.
+type waitIDs struct {
+	signatures map[string]bool
+	seen       map[string]string
+}
+
+func newWaitIDs(steps []observation) waitIDs {
+	ids := waitIDs{signatures: map[string]bool{}, seen: map[string]string{}}
+	for _, step := range steps {
+		for _, task := range step.tasks {
+			if task.WaitSignature != "" {
+				ids.signatures[task.WaitSignature] = true
+			}
+		}
+	}
+	return ids
+}
+
+func (ids waitIDs) label(id string) string {
+	if ids.signatures[id] {
+		return id
+	}
+	if _, ok := ids.seen[id]; !ok {
+		ids.seen[id] = fmt.Sprintf("#%d", len(ids.seen)+1)
+	}
+	return ids.seen[id]
+}
+
+// elsewhere is t in a tmux pane: a change that is not its state.
+func elsewhere(t tasks.Task) tasks.Task {
+	t.Location = tasks.Location{Kind: tasks.LocationTmux, TmuxSession: "work"}
+	return t
 }
 
 var charT0 = time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
@@ -136,16 +168,20 @@ var frameCases = []struct {
 		},
 	},
 	{
-		name: "an unsigned wait is named by the frame that starts it",
+		name: "an unsigned wait keeps its ID while it lasts and gets a new one when it changes",
 		steps: []observation{
 			ok(waiting("t1", "a question", "")), ok(waiting("t1", "a question", "")),
-			ok(waiting("t1", "another question", "")), ok(task("t1", tasks.StateBusy)),
+			ok(elsewhere(waiting("t1", "a question", ""))),
+			ok(elsewhere(waiting("t1", "another question", ""))), ok(task("t1", tasks.StateBusy)),
+			ok(waiting("t1", "another question", "")),
 		},
 		want: [][]string{
-			{`host changed "" ok`, "task added t1 wait for=a question wait=own"},
+			{`host changed "" ok`, "task added t1 wait for=a question wait=#1"},
 			nil,
-			{"task changed t1 wait prev=wait for=another question wait=own"},
+			{"task changed t1 wait prev=wait for=a question wait=#1"},
+			{"task changed t1 wait prev=wait for=another question wait=#2"},
 			{"task changed t1 busy prev=wait"},
+			{"task changed t1 wait prev=busy for=another question wait=#3"},
 		},
 	},
 	{
@@ -155,8 +191,8 @@ var frameCases = []struct {
 	},
 	{
 		name:  "of two tasks with one ID, the first is published",
-		steps: []observation{ok(task("t1", tasks.StateBusy), task("t1", tasks.StateIdle), task("charT0", tasks.StateIdle))},
-		want:  [][]string{{`host changed "" ok`, "task added charT0 idle", "task added t1 busy"}},
+		steps: []observation{ok(task("t1", tasks.StateBusy), task("t1", tasks.StateIdle), task("t0", tasks.StateIdle))},
+		want:  [][]string{{`host changed "" ok`, "task added t0 idle", "task added t1 busy"}},
 	},
 }
 
@@ -171,7 +207,7 @@ func TestCharacterization_ObservationsToFrames(t *testing.T) {
 			require.Equal(t, []taskevents.HostView{{Name: "", Status: taskevents.HostPending}}, snap.Hosts)
 			require.Empty(t, snap.Tasks)
 
-			seq := snap.Seq
+			seq, ids := snap.Seq, newWaitIDs(tt.steps)
 			awaitObservation(t, src)
 			for i, step := range tt.steps {
 				src.answers <- step
@@ -184,7 +220,7 @@ func TestCharacterization_ObservationsToFrames(t *testing.T) {
 						seq++
 						require.Equal(t, seq, f.Seq, "frames are numbered one after another")
 						require.Equal(t, snap.Epoch, f.Epoch)
-						got = append(got, render(t, snap.Epoch, f))
+						got = append(got, render(t, ids, f))
 					default:
 						drained = true
 					}

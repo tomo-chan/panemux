@@ -28,9 +28,11 @@ import (
 // characterization api/handler.go is rebuilt against
 // (docs/decisions/ideal-architecture.md): a route's status code for a given
 // request, and for the task routes the state a request leaves behind.
-// Requests that would start a process, dial a host or write the config file
-// are sent only in forms the handler refuses before doing so; POST
-// /api/workspaces, which takes no body and starts a shell, is not sent.
+// Requests that would start a process or write the config file are sent
+// only in forms the handler refuses before doing so; POST /api/workspaces,
+// which takes no body and starts a shell, is not sent. GET /api/tasks and a
+// reconnect do try to connect to the ssh_connections host, through a Dial
+// stub that fails without reaching the network.
 
 const (
 	apiCharNow     = int64(1_790_000_000)
@@ -68,7 +70,7 @@ func codexWaitingHost(_ context.Context, script string) ([]byte, error) {
 	return []byte(strings.Join(append(out, "::end"), "\n") + "\n"), nil
 }
 
-func newCharacterizedRouter(t *testing.T) http.Handler {
+func newCharacterizedRouter(t *testing.T) *chi.Mux {
 	t.Helper()
 	homedir.SetForTest(t, t.TempDir())
 	cfg := &config.Config{Data: config.Data{
@@ -148,6 +150,7 @@ var routeCases = []struct {
 	{http.MethodDelete, "/api/config/ssh-connections/nope", "", http.StatusNotFound},
 	{http.MethodGet, "/api/ssh-config/hosts", "", http.StatusOK},
 	{http.MethodPost, "/api/ssh-config/hosts", "{", http.StatusBadRequest},
+	{http.MethodGet, "/api/detect-shell?connection=nope", "", http.StatusNotFound},
 	{http.MethodGet, "/api/directories?connection=nope", "", http.StatusNotFound},
 	{http.MethodGet, "/api/tasks", "", http.StatusOK},
 	{http.MethodPost, "/api/tasks/hosts/nope/reconnect", "", http.StatusNotFound},
@@ -175,6 +178,7 @@ var routeCases = []struct {
 	{http.MethodPost, "/api/hosts/agmsg/auto-update", "{", http.StatusNotFound},
 	{http.MethodPut, "/api/tasks/records", "{", http.StatusBadRequest},
 	{http.MethodGet, "/api/session", "", http.StatusOK},
+	{http.MethodPost, "/api/auth/codes", "", http.StatusOK},
 	{http.MethodPost, "/api/auth/exchange", "{", http.StatusBadRequest},
 	{http.MethodGet, "/preview/nope/index.html", "", http.StatusNotFound},
 }
@@ -183,11 +187,66 @@ func TestCharacterization_RouteStatuses(t *testing.T) {
 	r := newCharacterizedRouter(t)
 	for _, tt := range routeCases {
 		t.Run(tt.method+" "+tt.path+" "+tt.body, func(t *testing.T) {
+			// The status must come from a route's handler, not from the
+			// router finding none: a 404 alone would pass with the route gone.
+			path, _, _ := strings.Cut(tt.path, "?")
+			require.True(t, r.Match(chi.NewRouteContext(), tt.method, path), "no route matches")
 			w := serve(t, r, tt.method, tt.path, tt.body)
 			assert.Equal(t, tt.want, w.Code, w.Body.String())
 		})
 	}
 }
+
+// Every route Mount registers has a row in routeCases, so a route added
+// without one, or a row whose route is gone, fails here.
+func TestCharacterization_RouteTableCoversEveryRoute(t *testing.T) {
+	r := newCharacterizedRouter(t)
+	covered := map[string]bool{}
+	require.NoError(t, chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if reason, ok := routesNotSent[method+" "+route]; ok {
+			covered[method+" "+route] = true
+			t.Logf("%s %s is not sent: %s", method, route, reason)
+			return nil
+		}
+		pattern := routePattern(route)
+		for _, tt := range routeCases {
+			path, _, _ := strings.Cut(tt.path, "?")
+			if tt.method == method && pattern.MatchString(path) {
+				covered[method+" "+route] = true
+				return nil
+			}
+		}
+		t.Errorf("no row in routeCases for %s %s", method, route)
+		return nil
+	}))
+	assert.NotEmpty(t, covered)
+}
+
+// routesNotSent are the routes the table leaves out, and why.
+var routesNotSent = map[string]string{
+	"POST /api/workspaces": "it takes no body and starts a shell for the new workspace's pane",
+}
+
+// routePattern is a chi route pattern as a regular expression: a {param}
+// matches one path segment and a trailing * the rest.
+func routePattern(route string) *regexp.Regexp {
+	var b strings.Builder
+	b.WriteString("^")
+	last := 0
+	for _, m := range routeWildcard.FindAllStringIndex(route, -1) {
+		b.WriteString(regexp.QuoteMeta(route[last:m[0]]))
+		if route[m[0]] == '*' {
+			b.WriteString(".*")
+		} else {
+			b.WriteString("[^/]+")
+		}
+		last = m[1]
+	}
+	b.WriteString(regexp.QuoteMeta(route[last:]) + "$")
+	return regexp.MustCompile(b.String())
+}
+
+var routeWildcard = regexp.MustCompile(`\{[^}]+\}|\*`)
 
 // A browser request from another site is refused on every /api route
 // before the handler runs.
