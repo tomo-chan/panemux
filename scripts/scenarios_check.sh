@@ -94,6 +94,18 @@ output=$(printf '%s\n' "$rows" | { seen=0
 				*.go | *.ts | *.tsx | *.yml | *.yaml | *.sh)
 				case "$token" in
 				(*/*) ;;
+				# A test file named without its directory is still a claim of
+				# coverage, so it must exist somewhere in the repository. Any other
+				# bare name (the operator's `config.yaml`, agmsg's `actas-claim.sh`)
+				# is outside this repository and stays prose.
+				(*_test.go | *.test.ts | *.test.tsx | *.spec.ts)
+					if [ -n "$(find "$repo_root" \( -name node_modules -o -name .git -o -name dist \) -prune -o -type f -name "$token" -print -quit)" ]; then
+						resolved=$((resolved + 1))
+					else
+						report_missing "$id names $token, which no file in the repository is called"
+					fi
+					continue
+					;;
 				(*) continue ;;
 				esac
 				target=${token%/}

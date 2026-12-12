@@ -11,7 +11,7 @@ type PaneParticipation struct {
 }
 
 // RecordParticipation publishes a bootstrap snapshot for concurrent API readers.
-func (c *BoardCache) RecordParticipation(paneID, host, agentType string, _ bool) {
+func (c *BoardCache) RecordParticipation(paneID, host, agentType string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.participation[paneID] = PaneParticipation{PaneID: paneID, Host: host, AgentType: agentType}

@@ -37,7 +37,7 @@ type bootstrapWatcherConfig struct {
 	Manager              *session.Manager
 	PaneHosts            map[string]string
 	ParticipationForHost func(string) board.Participation
-	Observe              func(paneID, host, agentType string, instructed bool)
+	Observe              func(paneID, host, agentType string)
 	Team                 string
 	WatchEnabled         bool
 }
@@ -50,7 +50,7 @@ type bootstrapWatcher struct {
 	updates              chan struct{}
 	currentPaneHosts     func() map[string]string
 	syncParticipation    func(map[string]string)
-	observe              func(string, string, string, bool)
+	observe              func(string, string, string)
 	manager              *session.Manager
 	paneHosts            map[string]string
 	participationForHost func(string) board.Participation
@@ -301,7 +301,7 @@ func (b *bootstrapWatcher) checkPaneWithParticipant(
 
 func (b *bootstrapWatcher) observePane(paneID, host string, kind *string) {
 	if b.observe != nil {
-		b.observe(paneID, host, *kind, false)
+		b.observe(paneID, host, *kind)
 	}
 }
 

@@ -6,11 +6,11 @@ import (
 	"time"
 )
 
-func TestParticipationSnapshotTracksDetectionInstructionAndReport(t *testing.T) {
+func TestParticipationSnapshotTracksDetectionAndReport(t *testing.T) {
 	c := NewBoardCache()
-	c.RecordParticipation("shell", "local", "", false)
-	c.RecordParticipation("agent", "ssh:build", "codex", false)
-	c.RecordParticipation("agent", "ssh:build", "codex", true)
+	c.RecordParticipation("shell", "local", "")
+	c.RecordParticipation("agent", "ssh:build", "codex")
+	c.RecordParticipation("agent", "ssh:build", "codex")
 	c.RecordStatus("shell", Status{State: "working"})
 	got := c.ParticipationSnapshot()
 	require.Equal(t, "codex", got["agent"].AgentType)
@@ -20,14 +20,14 @@ func TestParticipationSnapshotTracksDetectionInstructionAndReport(t *testing.T) 
 	require.WithinDuration(t, time.Now(), *got["shell"].LastReport, time.Second)
 	delete(got, "agent")
 	require.Contains(t, c.ParticipationSnapshot(), "agent")
-	c.RecordParticipation("agent", "ssh:build", "", false)
+	c.RecordParticipation("agent", "ssh:build", "")
 	require.Empty(t, c.ParticipationSnapshot()["agent"].AgentType)
 }
 
 func TestParticipationTracksHostChangesAndRemovalWithoutDroppingReports(t *testing.T) {
 	c := NewBoardCache()
 	c.SyncParticipation(map[string]string{"pane": "host-a", "shell": "local"})
-	c.RecordParticipation("pane", "host-a", "codex", true)
+	c.RecordParticipation("pane", "host-a", "codex")
 	c.RecordStatus("pane", Status{State: "working"})
 	c.SyncParticipation(map[string]string{"pane": "host-a"})
 	require.NotContains(t, c.ParticipationSnapshot(), "shell")

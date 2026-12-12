@@ -95,6 +95,26 @@ expect 0 "a build artifact is not a source path" \
 expect 0 "a bare script name with no directory is not resolved" \
 	'| X12 | Something | Works | `auto`: what `api.sh` prints — `scripts/scenarios_check.sh` |'
 
+# A test file named without its directory is still a claim of coverage, and
+# deleting the file must fail the row: a ledger that names a deleted
+# `CommandPalette.test.tsx` reads as tested and points at nothing.
+expect 1 "a bare Go test file name that does not exist fails" \
+	'| X12b | Something | Works | `auto`: `gone_away_test.go`, `scripts/scenarios_check.sh` |'
+
+expect 1 "a bare frontend test file name that does not exist fails" \
+	'| X12c | Something | Works | `auto`: `GoneAway.test.tsx`, `scripts/scenarios_check.sh` |'
+
+expect 1 "a bare E2E spec name that does not exist fails" \
+	'| X12d | Something | Works | `auto`: `gone-away.spec.ts`, `scripts/scenarios_check.sh` |'
+
+expect 0 "a bare test file name that exists somewhere in the repository resolves" \
+	'| X12e | Something | Works | `auto`: `snapshot_test.go`, `PaneSettingsDialog.test.tsx` |'
+
+# A bare file that is not a test (the operator's `config.yaml`, agmsg's own
+# `actas-claim.sh`) names something outside this repository, and stays prose.
+expect 0 "a bare non-test file name is not resolved" \
+	'| X12f | Something | Works | `auto`: edits `config.yaml` and runs `actas-claim.sh` — `scripts/scenarios_check.sh` |'
+
 # A path written relative to the test that owns it, as G1 does.
 expect 0 "a path relative to the test that uses it resolves" \
 	'| X13 | Something | Works | `auto`: `internal/agmsg/agmsg_fixture_test.go` against `testdata/agmsg-v1.2.0/` |'
