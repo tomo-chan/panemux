@@ -42,8 +42,7 @@ non-parallel tests** ([filesystem seams decision](../decisions/architecture.md#f
 - **`internal/cachedir`**: `cachedir.Dir()`, overridden with `cachedir.SetForTest` / `SetFailingForTest`
   (kept separate because `os.UserCacheDir` has distinct macOS/Unix semantics).
 - **`internal/fileops`**: `fileops.AtomicWrite` for persisted files (`config.yaml`, auth token,
-  relay cursor, command-center session ID, task records/summaries) and `CreateTemp`/`OpenFile`/`Chmod`
-  where atomic rename is not used (MCP config, append-only history). Override with
+  relay cursor, task records/summaries) and `Chmod` for an existing `config.yaml`. Override with
   `fileops.SetOpsForTest(t, (&fileops.Spy{...}).Ops())` to inject post-creation `Write`/`Close`/`Chmod`
   failures and assert cleanup via `spy.Files()`. Resolve symlinks at callers (`resolveWriteTarget`)
   before `AtomicWrite` when an operator may symlink a config file.
@@ -65,8 +64,7 @@ non-parallel tests** ([filesystem seams decision](../decisions/architecture.md#f
 
 - The task-dashboard E2E fixture clears `TMUX`, exports a short unique `TMUX_TMPDIR`, starts tmux
   with `-f /dev/null`, and stops its private server (and launched/resumed sessions) on exit.
-- Playwright sends `SIGTERM` to task-dashboard, Agent Board, and command-center fixtures (5-second
-  grace for the latter two); owning shells reap children before removing per-run fake `HOME` dirs.
+- Playwright sends `SIGTERM` to the task-dashboard fixture; owning shells reap children before removing per-run fake `HOME` dirs.
 - `frontend/e2e/stand-ins.sh` prepends CLI stand-ins to `PATH` before panemux starts and fails if
   any command resolves elsewhere (see [the fixture agent's tagged build](quality-gates.md#the-fixture-agents-tagged-build)).
 - The shared E2E/screenshot agmsg fixture supports both positional seed rows and `--body -` stdin
@@ -115,7 +113,7 @@ TLA_TOOLS_JAR=/tmp/tla2tools.jar make model-check-write  # regenerate table
 Tests must protect these observable contracts rather than internal structure:
 
 - **Message and relay semantics**: Exact `board_status` discriminator; latest status wins per
-  host-qualified name while pane API keys retain matching host reports; opaque host-local agmsg IDs;
+  host-qualified name; opaque host-local agmsg IDs;
   replay on cursor loss, no retry after cursor advance, bounded-loss overflow; pane-free unqualified
   senders accepted while qualified senders, wrong-host pane senders, and unmatched `_system` senders
   are rejected; qualified forwarding strips recipient host and qualifies every sender (delayed
@@ -130,10 +128,8 @@ Tests must protect these observable contracts rather than internal structure:
   before commands; missing install/failed presence retries without PTY writes; legacy mode validated,
   warned once, ignored, and omitted on save; presence debounce (2 detections, stop after success,
   reset on session/host change, silent managed pauses); retired bootstrap state left untouched.
-- **Command center and frontend**: Panemux-minted session ID, one query at a time, single terminal
-  frame, timeout stop, isolated settings and three-tool MCP scope only, ordered history with
-  warnings; runtime Zod validation, independent dashboard/command-center flags, configured/active/stale/removed
-  pane states, overlay streaming and focus restoration.
+- **Frontend**: the agmsg host tool appears only while `GET /api/session` reports
+  `agent_board_enabled`.
 
 Real external scripts are verified separately by the
 [agmsg compatibility contract](../backend/agent-board/agmsg.md#agmsg-compatibility-contract).

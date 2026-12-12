@@ -92,7 +92,7 @@ func newOpenURLHandler(t *testing.T, sessions ...session.Session) (*Handler, *po
 	for _, s := range sessions {
 		mgr.Add(s)
 	}
-	h := NewHandler(openURLTestConfig(), mgr, nil, nil)
+	h := NewHandler(openURLTestConfig(), mgr)
 	h.sshConfigPath = filepath.Join(os.TempDir(), "panemux-test-ssh-config-nonexistent")
 	registry := portforward.New(portforward.Options{SweepInterval: -1})
 	t.Cleanup(registry.Close)
@@ -251,7 +251,7 @@ func TestPostOpenURL_RejectedURLs_422(t *testing.T) {
 func TestPostOpenURL_WithoutRegistry_ReportsUnavailable(t *testing.T) {
 	mgr := session.NewManager()
 	mgr.Add(newRemoteMockSession("remote", startEchoServer(t)))
-	h := NewHandler(openURLTestConfig(), mgr, nil, nil)
+	h := NewHandler(openURLTestConfig(), mgr)
 
 	port := freeLoopbackPort(t)
 	rec := postOpenURL(t, h, "remote", `{"url":"http://localhost:`+strconv.Itoa(port)+`/cb"}`)

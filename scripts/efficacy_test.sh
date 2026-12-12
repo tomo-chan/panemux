@@ -251,7 +251,7 @@ expect_output 1 "SURVIVOR: ./b TestBye" \
 # `git worktree add` checkout cannot build the root package at all. Left alone,
 # every root-package test "goes red" with zero files reverted and the gate
 # passes everything — vacuously, for the packages where most of this
-# repository's bootstrap and command-center tests live.
+# repository's bootstrap and relay tests live.
 #
 # The fixture reproduces that exact shape, with a tautology inside it. The
 # assertion is that the tautology is *named*: a build failure would also exit 1,

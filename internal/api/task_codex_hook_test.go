@@ -87,7 +87,7 @@ func codexHookHandler(t *testing.T, hooksJSON string) (*Handler, string) {
 	homedir.SetForTest(t, home)
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"build-box": {Host: "build.invalid"}}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	h.SetTaskService(tasks.New(taskServiceOptions(h)))
 	t.Cleanup(h.Close)
 	return h, home

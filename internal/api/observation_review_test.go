@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"panemux/internal/config"
@@ -18,7 +19,7 @@ import (
 func TestPublisherRestReadForgetsRemovedHostSummaryTasks(t *testing.T) {
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"removed": {Host: "removed.invalid"}}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	useTaskRecords(t, h)
 	t.Cleanup(h.Close)
 	h.SetTaskService(tasks.New(tasks.Options{Hosts: h.taskHostNames,
@@ -35,7 +36,10 @@ func TestPublisherRestReadForgetsRemovedHostSummaryTasks(t *testing.T) {
 	t.Cleanup(func() { p.Close(); p.Wait() })
 	h.SetTaskObservation(p.Collect)
 	h.cfgMu.Lock()
-	delete(cfg.SSHConnections, "removed")
+	// Replaced, never changed in place: a summary goroutine may be ranging over it.
+	next := maps.Clone(cfg.SSHConnections)
+	delete(next, "removed")
+	cfg.SSHConnections = next
 	h.cfgMu.Unlock()
 	getTasks(t, h)
 	_, err = h.tasks.RequestSummary("removed", "idle-s")
@@ -43,7 +47,7 @@ func TestPublisherRestReadForgetsRemovedHostSummaryTasks(t *testing.T) {
 }
 
 func TestTaskRefreshInvalidatesConfiguredHostObservations(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	useTaskRecords(t, h)
 	defer h.Close()
 	h.SetTaskObservation(func(context.Context) tasks.Snapshot { return tasks.Snapshot{} })
@@ -55,7 +59,7 @@ func TestTaskRefreshInvalidatesConfiguredHostObservations(t *testing.T) {
 }
 
 func TestTaskEventSourceUsesLightweightScript(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	defer h.Close()
 	h.SetTaskService(tasks.New(tasks.Options{RunLocal: func(_ context.Context, script string) ([]byte, error) {
 		assert.NotContains(t, script, "::section claude/transcripts")
@@ -94,7 +98,7 @@ func TestBoardObservationHostsFollowConfiguredPanes(t *testing.T) {
 		{Pane: &config.PaneConfig{ID: "tmux", Type: config.PaneTypeSSHTmux, Connection: "used"}},
 		{Pane: &config.PaneConfig{ID: "absent", Type: config.PaneTypeSSH, Connection: "unconfigured"}},
 	}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	defer h.Close()
 	source := h.TaskEventSource().(taskevents.BoardSource)
 	assert.Equal(t, []string{"", "used"}, source.BoardHosts())

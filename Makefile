@@ -424,9 +424,8 @@ test-model-check:
 # the same time. What gets strengthened is the SCOPE below, never the number.
 #
 # Go: measures every package that holds a decision — config, api, ws, server,
-#     board, portforward, commandcenter, boardmcp, tasks, and the root package
-#     (main.go's startup path plus board.go / bootstrap.go / command_center.go
-#     / board_mcp_server.go).
+#     board, portforward, tasks, and the root package
+#     (main.go's startup path plus board.go / bootstrap.go).
 #
 #     Deliberately excluded, with reasons rather than by omission:
 #

@@ -29,6 +29,18 @@ if [ ! -f "$ledger" ]; then
 	exit 1
 fi
 
+# The basenames of every file Git tracks, read once. A test named without its
+# directory resolves only against these, by exact match: an untracked copy
+# (another worktree's checkout under .claude/worktrees, a build cache) is not
+# coverage, and a name is not a glob. Outside a Git checkout, fall back to
+# every file under the root.
+if tracked_files=$(git -C "$repo_root" ls-files 2> /dev/null); then
+	:
+else
+	tracked_files=$(find "$repo_root" \( -name node_modules -o -name .git -o -name dist \) -prune -o -type f -print)
+fi
+tracked_basenames=$(printf '%s\n' "$tracked_files" | sed 's|.*/||' | sort -u)
+
 report_missing() {
 	printf '  %s\n' "$1"
 }
@@ -94,6 +106,18 @@ output=$(printf '%s\n' "$rows" | { seen=0
 				*.go | *.ts | *.tsx | *.yml | *.yaml | *.sh)
 				case "$token" in
 				(*/*) ;;
+				# A test file named without its directory is still a claim of
+				# coverage, so a tracked file must carry that exact name. Any other
+				# bare name (the operator's `config.yaml`, agmsg's `actas-claim.sh`)
+				# is outside this repository and stays prose.
+				(*_test.go | *.test.ts | *.test.tsx | *.spec.ts)
+					if printf '%s\n' "$tracked_basenames" | grep -Fxq -- "$token"; then
+						resolved=$((resolved + 1))
+					else
+						report_missing "$id names $token, which no file in the repository is called"
+					fi
+					continue
+					;;
 				(*) continue ;;
 				esac
 				target=${token%/}

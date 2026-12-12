@@ -6,26 +6,22 @@ import { AddSSHHostDialog } from './components/AddSSHHostDialog'
 import { WorkspacePickerDialog, type WorkspaceDestination } from './components/WorkspacePickerDialog'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { WorkspaceTabs } from './components/WorkspaceTabs'
-import { CommandPalette } from './components/CommandPalette'
-import { CommandHistoryPanel } from './components/CommandHistoryPanel'
-import { BoardDashboardPanel } from './components/BoardDashboardPanel'
 import { TaskDashboard, INITIAL_TASK_DASHBOARD_VIEW_STATE, type TaskDashboardViewState } from './components/TaskDashboard'
 import { loadTaskDashboardPrefs, saveTaskDashboardPrefs } from './utils/taskDashboardPrefs'
-import type { BoardPaneRef } from './components/BoardDashboardPanel'
 import { useLayout } from './hooks/useLayout'
 import { usePaneSettings } from './hooks/usePaneSettings'
 import { useTaskEvents, type TaskEventChange } from './hooks/useTaskEvents'
 import { useBrowserNotificationPermission } from './hooks/useBrowserNotificationPermission'
 import { useSessionsOverview } from './hooks/useSessionsOverview'
 import { useGitInfoSnapshotMap } from './hooks/useGitInfo'
-import { useBoardSessionToken } from './hooks/useBoardSessionToken'
+import { useAgentBoardEnabled } from './hooks/useAgentBoardEnabled'
 import { useTasks, type HostTerminalType } from './hooks/useTasks'
 import { DisplayConfig } from './types'
 import { TERMINAL_FONT_FAMILY } from './utils/fonts'
 import { collectLeafPanes, findPaneById, generatePaneId, layoutContainsPane } from './utils/layoutTree'
 import type { MovePanePlacement } from './hooks/useLayout'
 import type { WorkspacePaneSummary, WorkspaceSummary } from './components/WorkspaceTabs'
-import type { Workspace, GitInfo, LayoutChild, LayoutNode, SessionInfo, SSHConfigHost, Task, TaskEventTask } from './schemas'
+import type { GitInfo, LayoutChild, LayoutNode, SessionInfo, SSHConfigHost, Task, TaskEventTask } from './schemas'
 import {
   attentionFromStore,
   createWaitIdRecord,
@@ -57,17 +53,6 @@ type Layer = 'tasks' | 'workspaces'
 
 // How long a pane opened from the dashboard stays outlined.
 const TASK_PANE_FLASH_MS = 1800
-
-const cornerButtonStyle: React.CSSProperties = {
-  padding: '6px 10px',
-  backgroundColor: '#252526',
-  color: '#888',
-  border: '1px solid #444',
-  borderRadius: '4px',
-  fontFamily: TERMINAL_FONT_FAMILY,
-  fontSize: '11px',
-  cursor: 'pointer',
-}
 
 const tasksButtonStyle: React.CSSProperties = {
   display: 'flex',
@@ -174,11 +159,7 @@ export const App: React.FC = () => {
   const [movePaneError, setMovePaneError] = useState<string | null>(null)
   const [pendingFocusedPaneId, setPendingFocusedPaneId] = useState<string | null>(null)
   const sessionsById = useSessionsOverview(Boolean(workspaces))
-  const { token: boardToken, commandCenterEnabled, agentBoardEnabled } = useBoardSessionToken()
-  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false)
-  const [isCommandHistoryOpen, setIsCommandHistoryOpen] = useState(false)
-  const [isBoardDashboardOpen, setIsBoardDashboardOpen] = useState(false)
-  const boardDashboardAvailable = agentBoardEnabled && boardToken !== ''
+  const agentBoardEnabled = useAgentBoardEnabled()
   const [layer, setLayer] = useState<Layer>('workspaces')
   const tasksState = useTasks(layer === 'tasks')
   const [flashPaneId, setFlashPaneId] = useState<string | null>(null)
@@ -207,8 +188,6 @@ export const App: React.FC = () => {
   const overviewPaneIds = useMemo(() => Array.from(paneMetadataByID.keys()), [paneMetadataByID])
   const gitInfoById = useGitInfoSnapshotMap(overviewPaneIds)
 
-  // Configured panes provide titles; the participation API determines visibility.
-  const boardPanes = useMemo(() => collectBoardPanes(workspaces?.items ?? []), [workspaces])
   const workspaceSummaries = useMemo(() => {
     const summaries: Record<string, WorkspaceSummary> = {}
     if (!workspaces) return summaries
@@ -427,58 +406,8 @@ export const App: React.FC = () => {
   }, [])
   useBrowserNotificationPermission()
 
-  // Global command center palette shortcut: Cmd/Ctrl+Shift+K, deliberately
-  // not plain Cmd/Ctrl+K (already bound in many shells/readline setups and
-  // would collide with pane-local terminal input) — see docs/ui/agent-board.md's
-  // Command center section. Registered on the capture phase so it reaches
-  // this handler even when a terminal pane (which owns its own keydown
-  // handling) currently has focus.
-  //
-  // Neither this nor the board's shortcut below opens anything while the task
-  // dashboard is shown: both overlays live in the workspace layer, which is
-  // inert then, so they would be drawn over the dashboard and take no input.
-  useEffect(() => {
-    if (!commandCenterEnabled || layer === 'tasks') return
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const modifier = event.metaKey || event.ctrlKey
-      if (modifier && event.shiftKey && event.key.toLowerCase() === 'k') {
-        event.preventDefault()
-        setIsCommandPaletteOpen((open) => !open)
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown, true)
-    return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [commandCenterEnabled, layer])
-
-  // Global agent board dashboard shortcut: Cmd/Ctrl+Shift+B, on the capture
-  // phase for the same reason as the command palette's own Cmd/Ctrl+Shift+K
-  // above — it must reach this handler even when a terminal pane currently
-  // has focus. See docs/ui/agent-board.md's Dashboard section.
-  useEffect(() => {
-    if (!boardDashboardAvailable || layer === 'tasks') return
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const modifier = event.metaKey || event.ctrlKey
-      if (modifier && event.shiftKey && event.key.toLowerCase() === 'b') {
-        event.preventDefault()
-        setIsBoardDashboardOpen((open) => !open)
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown, true)
-    return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [boardDashboardAvailable, layer])
-
-  // The same reason from the other side: an overlay already open when the
-  // dashboard appears is closed rather than left stranded above it.
-  useEffect(() => {
-    if (layer !== 'tasks') return
-    setIsCommandPaletteOpen(false)
-    setIsCommandHistoryOpen(false)
-    setIsBoardDashboardOpen(false)
-  }, [layer])
-
   // Layer switch: Cmd/Ctrl+Shift+<display.task_dashboard_shortcut>, on the
-  // capture phase like the palette's and the board's shortcuts above, so it
-  // still fires while a terminal pane has focus.
+  // capture phase, so it still fires while a terminal pane has focus.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isShortcut(event, taskShortcutKey)) {
@@ -884,49 +813,6 @@ export const App: React.FC = () => {
             onSave={handleAddSSHHost}
             onClose={() => setIsAddSSHHostOpen(false)}
           />
-          {(commandCenterEnabled || boardDashboardAvailable) && (
-            <div style={{ position: 'absolute', bottom: 12, right: 12, zIndex: 20, display: 'flex', gap: '8px' }}>
-              {commandCenterEnabled && (
-                <button
-                  type="button"
-                  aria-label="Open command center history"
-                  onClick={() => setIsCommandHistoryOpen(true)}
-                  title="Command center history"
-                  style={cornerButtonStyle}
-                >
-                  Command History
-                </button>
-              )}
-              {boardDashboardAvailable && (
-                <button
-                  type="button"
-                  aria-label="Open agent board"
-                  onClick={() => setIsBoardDashboardOpen(true)}
-                  title="Agent board"
-                  style={cornerButtonStyle}
-                >
-                  Agent Board
-                </button>
-              )}
-            </div>
-          )}
-          <CommandPalette
-            isOpen={isCommandPaletteOpen && commandCenterEnabled}
-            token={boardToken}
-            boardPanes={boardPanes}
-            onClose={() => setIsCommandPaletteOpen(false)}
-          />
-          <CommandHistoryPanel
-            isOpen={isCommandHistoryOpen && commandCenterEnabled}
-            token={boardToken}
-            onClose={() => setIsCommandHistoryOpen(false)}
-          />
-          <BoardDashboardPanel
-            isOpen={isBoardDashboardOpen && boardDashboardAvailable}
-            token={boardToken}
-            boardPanes={boardPanes}
-            onClose={() => setIsBoardDashboardOpen(false)}
-          />
         </div>
         {pendingOpen && workspaces && (
           <WorkspacePickerDialog workspaces={workspaces.items} active={workspaces.active}
@@ -1001,23 +887,6 @@ function collectPaneMetadata(
       workspaceTitle,
     })
   }
-}
-
-// collectBoardPanes gathers every pane the config puts on the board, with
-// the operator's own title for it when there is one — a column of raw pane
-// IDs stops being readable as soon as there are more than a couple.
-function collectBoardPanes(items: Workspace[]): BoardPaneRef[] {
-  const panes: BoardPaneRef[] = []
-
-  const walk = (child: LayoutChild) => {
-    if (child.pane) panes.push({ id: child.pane.id, title: child.pane.title })
-    for (const nested of child.children ?? []) walk(nested)
-  }
-  for (const workspace of items) {
-    for (const child of workspace.layout.children) walk(child)
-  }
-
-  return panes
 }
 
 function collectWorkspacePaneSummaries(

@@ -26,7 +26,7 @@ Organized by architectural layer, aligned along the same domain axis (`workspace
 | Layer | Entrance | `workspace` | `tasks` | `agent-board` | Shared |
 |---|---|---|---|---|---|
 | **UI** | [ui/](ui/) | [workspace.md](ui/workspace.md) | [tasks.md](ui/tasks.md) | [agent-board.md](ui/agent-board.md) | [overview.md](ui/overview.md) |
-| **API** | [api/](api/) | [workspace.md](api/workspace.md) | [tasks.md](api/tasks.md) | [agent-board.md](api/agent-board.md) | — |
+| **API** | [api/](api/) | [workspace.md](api/workspace.md) | [tasks.md](api/tasks.md) | — | — |
 | **Backend** | [backend/](backend/) | [workspace/](backend/workspace/) | [tasks/](backend/tasks/) | [agent-board/](backend/agent-board/) | [agent-registry.md](backend/agent-registry.md) |
 
 ## 3. Cross-cutting concerns

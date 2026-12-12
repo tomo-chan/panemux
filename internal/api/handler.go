@@ -25,9 +25,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"panemux/internal/agmsg"
-	"panemux/internal/board"
 	"panemux/internal/codexhook"
-	"panemux/internal/commandcenter"
 	"panemux/internal/config"
 	"panemux/internal/homedir"
 	"panemux/internal/hostagent"
@@ -44,24 +42,20 @@ import (
 //
 //nolint:govet // keeps test injection hooks and binary-path overrides on one handler value
 type Handler struct {
-	readDirFn              func(name string) ([]os.DirEntry, error)
-	manager                *session.Manager
-	boardBroadcastFn       func(ctx context.Context, to []string, body string) ([]string, error)
-	commandHistoryFn       func() ([]commandcenter.HistoryEntry, error)
-	commandCenterAvailable bool
-	login                  *loginCodes
-	boardCache             *board.BoardCache
-	boardTasks             map[string]boardTaskObservation
-	boardTasksMu           sync.RWMutex
-	boardTaskGeneration    uint64
-	gitInfoCache           *swrCache[string, gitInfoResponse]
-	tasks                  *tasks.Service
-	taskSnapshot           func(context.Context) tasks.Snapshot
-	hostObserved           func(tasks.HostResult)
-	execution              *hostexec.Pool
-	hostTools              *hosttools.Service
-	hostAgent              *hostagent.Client
-	taskRecords            *tasks.RecordStore
+	readDirFn         func(name string) ([]os.DirEntry, error)
+	manager           *session.Manager
+	login             *loginCodes
+	hostGenerations   map[string]uint64
+	hostGenerationsMu sync.Mutex
+	hostGeneration    uint64
+	gitInfoCache      *swrCache[string, gitInfoResponse]
+	tasks             *tasks.Service
+	taskSnapshot      func(context.Context) tasks.Snapshot
+	hostObserved      func(tasks.HostResult)
+	execution         *hostexec.Pool
+	hostTools         *hosttools.Service
+	hostAgent         *hostagent.Client
+	taskRecords       *tasks.RecordStore
 	// pendingTaskLabels holds the labels of codex tasks started before
 	// their session IDs are known (issue #264).
 	pendingTaskLabels       *tasks.PendingLabels
@@ -189,7 +183,7 @@ var validHostName = regexp.MustCompile(`^[a-zA-Z0-9_.\-]+$`)
 
 // NewHandler creates a new API handler.
 func NewHandler(
-	cfg *config.Config, manager *session.Manager, boardCache *board.BoardCache, boardRelay *board.Relay,
+	cfg *config.Config, manager *session.Manager,
 ) *Handler {
 	h := &Handler{
 		cfg:                   cfg,
@@ -198,7 +192,6 @@ func NewHandler(
 		preferredCWDBySession: make(map[string][]preferredCWDState),
 		restartInFlight:       make(map[string]struct{}),
 		nowFn:                 time.Now,
-		boardCache:            boardCache,
 		previews:              preview.NewRegistry(),
 		previewRelays:         preview.NewRelays(),
 		previewHosts:          newPreviewHosts(),
@@ -233,21 +226,7 @@ func NewHandler(
 	h.readDirFn = os.ReadDir
 	h.listLocalDirectoriesFn = h.listLocalDirectories
 	h.listRemoteDirectoriesFn = listRemoteDirectories
-	h.SetBoard(boardCache, boardRelay)
-	h.commandHistoryFn = defaultCommandHistoryFn
 	return h
-}
-
-// SetCommandCenterAvailable records whether /ws/board/command is actually
-// registered, for GetBoardSessionToken to report. This is a separate,
-// later-set field rather than a NewHandler parameter deliberately: the
-// caller (internal/server.New) only knows whether setupCommandCenter
-// actually produced a Runner — which can differ from cfg.CommandCenter.Enabled
-// (e.g. enabled but no server.auth_token configured) — and threading that
-// decision through NewHandler's existing four-argument, ~90-call-site
-// signature was judged not worth the churn for one boolean.
-func (h *Handler) SetCommandCenterAvailable(available bool) {
-	h.commandCenterAvailable = available
 }
 
 // ReadBoardConfig lets composition derive board routing under the config lock.
@@ -1752,12 +1731,4 @@ func (h *Handler) localDirectoryHasChildren(path string) (bool, error) {
 		}
 	}
 	return false, nil
-}
-
-// SetBoard connects the board after host execution is composed, before serving requests.
-func (h *Handler) SetBoard(cache *board.BoardCache, relay *board.Relay) {
-	h.boardCache = cache
-	h.boardBroadcastFn = func(ctx context.Context, to []string, body string) ([]string, error) {
-		return relay.Broadcast(ctx, board.SystemID, to, body)
-	}
 }

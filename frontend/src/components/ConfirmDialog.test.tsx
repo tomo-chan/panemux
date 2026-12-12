@@ -154,8 +154,7 @@ describe('ConfirmDialog', () => {
   })
 
   // A focused xterm terminal stops keydown propagation, which is why the rest
-  // of this app's overlays listen on the capture phase (see
-  // BoardDashboardPanel). A bubble-phase listener here would never see Escape
+  // of this app's overlays listen on the capture phase. A bubble-phase listener here would never see Escape
   // in exactly the case the trap above is guarding against.
   it('cancels on Escape even when the focused element stops the event propagating', () => {
     render(

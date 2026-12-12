@@ -52,12 +52,12 @@ login URLs ([all routes authenticated](ideal-architecture.md#every-route-authent
 - **Structural argv separation**: Real-CLI probes exposed dash-prefixed prompts being parsed as
   flags and variadic flag collisions; the runner builds a fixed option segment terminated before
   the prompt operand, and exact argv-shape tests are retained as a security contract
-  ([arguments and CLI parsing](../security/agent-board.md#arguments-and-cli-parsing)).
+  (the Command Center was later removed; see its [removal](ideal-architecture.md#removing-the-unused-agent-board-surfaces-2026-12-12)).
 - **Pinned execution context**: Live testing showed plain `claude -p` can report ambient session
   IDs and inherit broadened tool policies. Command center mints its own session ID, disables
   ambient settings, runs in an empty per-query directory, restricts MCP config, and pairs an
   allowlist with an explicit acting-tool denylist
-  ([Command Center subprocess execution](../security/agent-board.md#command-center-subprocess-execution)).
+  (the summarizer keeps the denylist; see the Command Center's [removal](ideal-architecture.md#removing-the-unused-agent-board-surfaces-2026-12-12)).
 
 ## Shared host execution, host-tool port, and transport isolation (2026-10-25–2026-10-26, issues #438–#441)
 
@@ -124,8 +124,8 @@ See [SSH connections](../backend/workspace/sessions.md#defining-connections-in-s
 ## Observed identities extend the pane response contract (2026-11-15, issue #516)
 
 `GET /api/board/status` retains pane-keyed maps and adds required `identities` keyed by name and
-BoardID (enforced strictly in frontend schemas and mocks; see
-[identity entries](../api/agent-board.md#identity-entries)). Retained task and task-event
+BoardID (enforced strictly in frontend schemas and mocks; the
+route was later removed, see its [removal](ideal-architecture.md#removing-the-unused-agent-board-surfaces-2026-12-12)). Retained task and task-event
 observations take priority only under bidirectional uniqueness (one live task per pane and one
 configured pane per task on the same host) without adding host polling. Monotonic collection
 generations per host prevent stale snapshots from overwriting newer failures or successes, and

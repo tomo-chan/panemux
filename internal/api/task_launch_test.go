@@ -89,7 +89,7 @@ func newLaunchHandler(t *testing.T, host *launchHost) (*Handler, string) {
 	t.Helper()
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	h.SetTaskService(tasks.New(tasks.Options{
 		Hosts:    h.taskHostNames,
 		Dial:     func(string) (tasks.Conn, error) { return nil, errors.New("i/o timeout") },

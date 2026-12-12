@@ -3,20 +3,18 @@ package board
 import "time"
 
 // PaneParticipation records detection and self-reports.
-// Instructed remains false for API compatibility; Board never writes instructions.
 type PaneParticipation struct {
 	LastReport *time.Time `json:"last_report,omitempty"`
 	PaneID     string     `json:"pane_id"`
 	Host       string     `json:"host"`
 	AgentType  string     `json:"agent_type"`
-	Instructed bool       `json:"instructed"`
 }
 
 // RecordParticipation publishes a bootstrap snapshot for concurrent API readers.
-func (c *BoardCache) RecordParticipation(paneID, host, agentType string, _ bool) {
+func (c *BoardCache) RecordParticipation(paneID, host, agentType string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.participation[paneID] = PaneParticipation{PaneID: paneID, Host: host, AgentType: agentType, Instructed: false}
+	c.participation[paneID] = PaneParticipation{PaneID: paneID, Host: host, AgentType: agentType}
 }
 
 func (c *BoardCache) ParticipationSnapshot() map[string]PaneParticipation {

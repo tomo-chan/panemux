@@ -165,18 +165,18 @@ func TestRelay_Poll_FromSystemIDWithLedgerMatch_Accepted(t *testing.T) {
 	paneHosts := map[string]string{"pane-a": "host-a"}
 	r := newTestRelay(cache, map[string]MessageClient{"host-a": hostA}, paneHosts)
 
-	_, err := r.Broadcast(context.Background(), SystemID, []string{"pane-a"}, "hello from command center")
+	_, err := r.Broadcast(context.Background(), SystemID, []string{"pane-a"}, "hello from panemux")
 	require.NoError(t, err)
 	require.Len(t, hostA.sendCalls, 1)
 
 	hostA.sinceRows = []Row{
-		{ID: "1", Team: "panemux", From: SystemID, To: "pane-a", Body: "hello from command center"},
+		{ID: "1", Team: "panemux", From: SystemID, To: "pane-a", Body: "hello from panemux"},
 	}
 	require.NoError(t, r.Poll(context.Background()))
 
 	rows := cache.MessagesSince(0)
 	require.Len(t, rows, 1)
-	assert.Equal(t, "hello from command center", rows[0].Row.Body)
+	assert.Equal(t, "hello from panemux", rows[0].Row.Body)
 }
 
 func TestRelay_Poll_FromSystemIDWithNoLedgerMatch_DroppedAsForgery(t *testing.T) {
@@ -662,7 +662,7 @@ func TestRelay_Broadcast_DuplicateSuccessfulBroadcast_BothRowsAcceptedOnPollback
 	// B4a: two successful broadcasts with the identical to/body must each
 	// leave the destination host's next poll of that row able to pass
 	// from-validation — a duplicate is ordinary input (a user or the
-	// command center re-sending the same text), not an attack, and must
+	// panemux re-sending the same text), not an attack, and must
 	// not silently lose the second occurrence from history.
 	hostB := &fakeMessageClient{hostID: "host-b"}
 	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"host-b": hostB}, map[string]string{

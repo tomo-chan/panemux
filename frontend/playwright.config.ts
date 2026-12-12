@@ -1,11 +1,5 @@
 import { defineConfig, devices } from '@playwright/test'
-import {
-  AGENT_BOARD_BASE_URL,
-  AGENT_BOARD_AGMSG_BASE_URL,
-  COMMAND_CENTER_BASE_URL,
-  ownedHomeServers,
-  signedInStorageState,
-} from './e2e/fixture-servers'
+import { signedInStorageState } from './e2e/fixture-servers'
 
 // Some environments (CI images and sandboxes with a preinstalled browser)
 // ship a Chromium build whose revision differs from the one this Playwright
@@ -20,11 +14,8 @@ const chromium = {
   ...(chromiumExecutablePath ? { launchOptions: { executablePath: chromiumExecutablePath } } : {}),
 }
 
-// Each fixture config needs its own panemux process: Agent Board enablement
-// is read from the config file at startup, and the
-// Agent Board dashboard UI is gated on it (GET /api/session's
-// agent_board_enabled flag), so "enabled" and "not enabled" cannot be two
-// states of one server.
+// Each fixture config needs its own panemux process: the config file is read
+// at startup, so two configurations cannot be two states of one server.
 const DEFAULT_BASE_URL = 'http://127.0.0.1:4173'
 // core-multiplexer.spec.ts mutates the layout (split, close, resize, workspace
 // CRUD), so it cannot share a server with specs that assert on the default
@@ -40,9 +31,6 @@ const TASK_DASHBOARD_BASE_URL = 'http://127.0.0.1:4179'
 // preview-split.spec.ts ends a pane's shell and keeps a preview ratio.
 const PREVIEW_BASE_URL = 'http://127.0.0.1:4180'
 
-const AGENT_BOARD_SPEC = /agent-board\.spec\.ts$/
-const AGENT_BOARD_AGMSG_SPEC = /agent-board-agmsg\.spec\.ts$/
-const COMMAND_CENTER_SPEC = /command-center\.spec\.ts$/
 const CORE_MULTIPLEXER_SPEC = /core-multiplexer\.spec\.ts$/
 const A11Y_SPEC = /a11y\.spec\.ts$/
 const TASK_DASHBOARD_SPEC = /task-dashboard\.spec\.ts$/
@@ -64,8 +52,7 @@ export default defineConfig({
     baseURL: DEFAULT_BASE_URL,
     trace: 'on-first-retry',
     storageState: signedInStorageState([
-      DEFAULT_BASE_URL, AGENT_BOARD_BASE_URL, AGENT_BOARD_AGMSG_BASE_URL, COMMAND_CENTER_BASE_URL,
-      CORE_MULTIPLEXER_BASE_URL, A11Y_BASE_URL, TASK_DASHBOARD_BASE_URL, PREVIEW_BASE_URL,
+      DEFAULT_BASE_URL, CORE_MULTIPLEXER_BASE_URL, A11Y_BASE_URL, TASK_DASHBOARD_BASE_URL, PREVIEW_BASE_URL,
     ]),
   },
   webServer: [
@@ -76,12 +63,6 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
     },
-    ...ownedHomeServers.map(server => ({
-      ...server,
-      cwd: '.',
-      reuseExistingServer: !process.env.CI,
-      timeout: 120_000,
-    })),
     {
       command: 'sh ./e2e/run-panemux-e2e.sh core-multiplexer.yml 4177',
       url: CORE_MULTIPLEXER_BASE_URL,
@@ -118,29 +99,11 @@ export default defineConfig({
       name: 'chromium',
       use: { ...chromium, baseURL: DEFAULT_BASE_URL },
       testIgnore: [
-        AGENT_BOARD_SPEC,
-        AGENT_BOARD_AGMSG_SPEC,
-        COMMAND_CENTER_SPEC,
         CORE_MULTIPLEXER_SPEC,
         A11Y_SPEC,
         TASK_DASHBOARD_SPEC,
         PREVIEW_SPEC,
       ],
-    },
-    {
-      name: 'chromium-agent-board',
-      use: { ...chromium, baseURL: AGENT_BOARD_BASE_URL },
-      testMatch: AGENT_BOARD_SPEC,
-    },
-    {
-      name: 'chromium-agent-board-agmsg',
-      use: { ...chromium, baseURL: AGENT_BOARD_AGMSG_BASE_URL },
-      testMatch: AGENT_BOARD_AGMSG_SPEC,
-    },
-    {
-      name: 'chromium-command-center',
-      use: { ...chromium, baseURL: COMMAND_CENTER_BASE_URL },
-      testMatch: COMMAND_CENTER_SPEC,
     },
     {
       name: 'chromium-core-multiplexer',

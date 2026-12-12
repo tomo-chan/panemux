@@ -173,7 +173,6 @@ type Data struct { //nolint:govet
 	Layout         LayoutNode               `yaml:"layout,omitempty"`
 	Display        DisplayConfig            `yaml:"display,omitempty" json:"display"`
 	AgentBoard     AgentBoardConfig         `yaml:"agent_board,omitempty" json:"agent_board"`
-	CommandCenter  CommandCenterConfig      `yaml:"command_center,omitempty" json:"command_center"`
 	TaskDashboard  TaskDashboardConfig      `yaml:"task_dashboard,omitempty" json:"task_dashboard"`
 	URLOpen        URLOpenConfig            `yaml:"url_open,omitempty" json:"url_open"`
 }
@@ -564,10 +563,10 @@ func (c *Config) write() error {
 // old contents.
 //
 // It is here rather than inside AtomicWrite deliberately. The other files that
-// go through the seam — the relay cursor, bootstrap state, the command-center
-// session id — have always been written by rename and so have never followed a
-// symlink; teaching the seam to follow one would newly let a link planted at
-// any of those paths redirect a write. These two are the files where following
+// go through the seam — the relay cursor and bootstrap state — have always
+// been written by rename and so have never followed a symlink; teaching the
+// seam to follow one would newly let a link planted at any of those paths
+// redirect a write. These two are the files where following
 // it restores the behavior they already had.
 //
 // EvalSymlinks failing is not by itself a reason to leave the path alone: it

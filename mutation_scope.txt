@@ -32,7 +32,6 @@ internal/codexhook
 internal/preview
 
 # Agent Board trust, relay and remote writes, and the pinned agmsg install
-# (docs/security/agent-board.md). internal/commandcenter is left out: stage 1.5
-# removes it whole (D16).
+# (docs/security/agent-board.md).
 internal/board
 internal/agmsg

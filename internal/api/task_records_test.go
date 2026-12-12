@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -55,7 +56,7 @@ func newRecordHandler(t *testing.T) (*Handler, string) {
 	t.Helper()
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo { return nil }
 	useTaskService(h, recordTaskCollection(), map[string]tasks.Conn{
 		"dev-server": &stubTaskConn{output: recordTaskCollection()},
@@ -249,7 +250,9 @@ func TestPutTaskRecord_ARemovedHostsRecordCanStillBeCleared(t *testing.T) {
 	h, path := newRecordHandler(t)
 	require.Equal(t, http.StatusOK, putTaskRecord(t, h,
 		`{"host":"dev-server","agent":"claude","session_id":"s1","done":true,"labels":["a"]}`).Code)
-	delete(h.cfg.SSHConnections, "dev-server")
+	next := maps.Clone(h.cfg.SSHConnections)
+	delete(next, "dev-server")
+	h.cfg.SSHConnections = next
 
 	rec := putTaskRecord(t, h, `{"host":"dev-server","agent":"claude","session_id":"s1","done":true}`)
 	assert.Equal(t, http.StatusNotFound, rec.Code, "a record is not added for a host that is not configured")

@@ -1,10 +1,10 @@
 ---
 type: Security Requirement
-title: "Agent Board and command center security"
-description: "Deployment and message trust, remote agmsg writes, dashboard values, pinned agmsg installation, and command center subprocess isolation."
+title: "Agent Board security"
+description: "Deployment and message trust, remote agmsg writes, pinned agmsg installation, and the host observation agent boundary."
 ---
 
-# Agent Board and command center security
+# Agent Board security
 
 > Part of [Security overview and invariants](overview.md). Authoritative security model for
 > [Agent Board](../backend/agent-board/index.md).
@@ -13,10 +13,9 @@ description: "Deployment and message trust, remote agmsg writes, dashboard value
 
 - Panemux assumes loopback or a trusted network and does not terminate TLS. Non-loopback bindings
   require an explicit `server.auth_token` and an external TLS boundary (reverse proxy, SSH tunnel,
-  or VPN); the instance token guards every API and WebSocket, the board and command center included,
-  without making panemux a multi-user Internet service ([Authentication](auth.md)).
+  or VPN); the instance token guards every API and WebSocket without making panemux a multi-user Internet service ([Authentication](auth.md)).
 - SSH protects each hop, but panemux sees plaintext while relaying (not end-to-end encrypted).
-- `agent_board.enabled` is instance-wide consent for detection, display, and relay across local and
+- `agent_board.enabled` is instance-wide consent for detection and relay across local and
   configured SSH hosts in one team (`agent_board.mode` is ignored; Agent Board never writes to PTYs
   or alters existing agmsg registrations/hooks on disablement).
 - Because `send.sh --force` allows arbitrary `from` names, relay accepts only:
@@ -31,10 +30,9 @@ description: "Deployment and message trust, remote agmsg writes, dashboard value
 - Configuration loading, API writes, and BoardID parsing enforce the same SSH connection key
   alphabet (Unicode letters, marks, numbers, and `._-+`, exact spelling); invalid keys fail
   startup even when Agent Board is disabled (no exclusion fallback).
-- Same-host, same-user name spoofing remains possible; received messages and dashboard visibility
-  never authorize work or bypass an agent's approval rules.
+- Same-host, same-user name spoofing remains possible; received messages never authorize work or bypass an agent's approval rules.
 
-## Agent Board remote writes and dashboard UI
+## Agent Board remote writes
 
 Only `internal/agmsg` invokes operator-installed agmsg scripts through the shared host execution
 port (per-operation exec channels so cancelling one does not close the shared SSH connection).
@@ -63,10 +61,6 @@ Remote agmsg calls must satisfy all of:
   evaluated. Status probes ignore stdout preceding their fixed marker line.
 - Leave SQL escaping solely to agmsg; expand `~/` in `~/.agents/skills/agmsg` before shell quoting.
 
-**Dashboard UI**: Every agent-reported status field is untrusted text and must render as React text
-children—never via `dangerouslySetInnerHTML` or DOM attributes. Self-reported URLs are omitted from
-the dashboard and must not become links without an explicit scheme allowlist (script execution in
-the dashboard origin would expose the instance token).
 
 ## agmsg acquisition and installation
 
@@ -84,59 +78,6 @@ the dashboard origin would expose the instance token).
   agent-owned scripts—restart agents afterward). Global automatic updates use the same pinned path
   for **older installed copies only** at startup, opt-in, and host addition (never automatic
   Install or downgrade; eligibility rechecked inside the update reservation).
-
-## Command center subprocess execution
-
-`internal/commandcenter/runner.go` runs literal `"claude"` (or operator-configured
-`RunnerConfig.ClaudeBin`) via `exec.CommandContext` with discrete argv and no shell.
-
-### Arguments and CLI parsing
-
-Fixed option flags (`-p`, `--output-format=stream-json`, `--verbose`, `--session-id`, `--mcp-config`,
-`--allowedTools=a,b,c` bound with `=`, `--disable-slash-commands`) precede a literal `--`
-end-of-options marker, followed by the prompt operand (`TestRunnerBuildArgsShapeIsSafeAgainstArgumentInjection`,
-`TestRunnerDisablesSlashCommands`). Slash commands are disabled so board-token holders cannot
-invoke `/context`, `/config`, `/model`, `/mcp`, etc. (non-tool environment context injected by the
-CLI itself is not closed by these flags).
-
-### Session, settings, and working directory
-
-- Mint a v4 UUID (`--session-id`) and persist only that panemux-owned ID for `--resume` (never
-  adopt a subprocess-reported ambient ID; `TestRunnerFirstRunMintsAndPersistsItsOwnSessionID`).
-- Pass `--setting-sources ""` and `--strict-mcp-config`; run in an empty per-query temp `cmd.Dir`.
-- Pass instructions only via `--append-system-prompt` (compile-time `DefaultSystemPrompt` plus
-  optional text from `~/.config/panemux/command-center/CLAUDE.md`). Never load user or custom
-  settings files; pass only the compile-time `SubprocessSettings` literal to `--settings`.
-
-### Acting-tool denial
-
-Because settings such as `permissions.defaultMode: acceptEdits` can nullify `--allowedTools`
-(reproduced on CLI v2.1.233 where `Bash` executed with empty `permission_denials`), argv also
-passes `--disallowedTools` from `DisallowedTools()` (`mcp_config.go`), explicitly naming every
-executing, writing, network, agent-spawning, or external tool (`--disallowedTools="*"` was rejected
-as it removed MCP board tools). `TestDisallowedToolsCoversActingTools` and
-`TestRunnerDeniesActingToolsByName` protect the list (shared with [Task summaries](tasks.md#log-reading-and-claude-runner));
-list drift as the CLI adds tools is an accepted weakness.
-
-### Sandbox scope and verification limits
-
-`SubprocessSettings` contains only narrowing keys (`{"sandbox":{"enabled":true}}`), enforced by
-`TestSubprocessSettingsOnlyNarrows` (forbidding widening keys such as `permissions`, `hooks`,
-`apiKeyHelper`, `statusLine`, `env`, `enabledPlugins`, `additionalDirectories`, and `mcpServers`)
-and `TestRunnerSendsOnlyPanemuxOwnSettings`. Never set `autoAllowBashIfSandboxed`, and leave
-`network.allowedDomains`/`deniedDomains` unset (they do not guard the MCP child's loopback call).
-Because `Bash` is denied by argv, the sandbox confines nothing on its own today and is not confirmed
-to wrap the stdio MCP child process—it exists only as defense-in-depth if either argv tool list is
-ever relaxed. **Sandbox confinement remains unverified**: on the tested host the setting was ignored
-harmlessly (`CLAUDE_CODE_SANDBOXED` unset); verify on a host where `/sandbox` reports availability
-before claiming confinement.
-
-### MCP environment sink
-
-`PANEMUX_BOARD_TOKEN` and `PANEMUX_BOARD_BASE_URL` live in the MCP config `env` block (never
-Runner's argv; see [MCP token file](auth.md#mcp-token-file)). `panemux __board-mcp-server`
-(`board_mcp_server.go`) reads them via `os.Getenv` and makes only HTTP calls through
-`HTTPBoardAPIClient`—never `exec.Command`.
 
 ## Host observation agent boundary
 

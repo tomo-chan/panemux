@@ -87,3 +87,29 @@ Neither was built, because the code already meets both goals in a stronger form:
   session, the task board opens the first while the Agent Board leaves the task unbound. Making one
   of them authoritative is open work; moving `findTaskPane` to the server would also need the
   event stream to republish on every layout change.
+
+## Removing the unused Agent Board surfaces (2026-12-12)
+
+The Agent Board's panel, its REST routes, the Command Center and the Board MCP server are removed;
+the relay that forwards agmsg messages between hosts stays. The operator uses agmsg directly, so
+the surfaces were not used, and they carried about a fifth of the test code (Go tests fell from
+70,538 to 65,072 lines) and the slowest contract fixture.
+
+- **Kept**: the relay, its cursors, the own-send ledger and its model check, the agmsg adapter, and
+  the host menu's agmsg Install / Update. `GET /api/session` stays and now reports only
+  `agent_board_enabled`, which gates that host tool. `BoardCache`'s readers and `Relay.Broadcast`
+  stay without a production caller, because the planned cross-host send and subscribe API is their
+  consumer; deleting and rewriting them would lose their tests.
+- **The host observation generations**, which drop a collection result older than the host's last
+  accepted one or from a replaced connection, stay as `internal/api/host_observation.go`: the relay's
+  bootstrap watcher still receives each host's result through them.
+- **The Claude summarizer** owned no tool list of its own and borrowed the Command Center's; it now
+  keeps its own (`summaryDisallowedTools`).
+- **Freed shortcuts**: `Cmd/Ctrl+Shift+K` and `B` are no longer reserved, so
+  `display.task_dashboard_shortcut` accepts them.
+- **Old configuration**: a `command_center` block is ignored on load and dropped on the next save,
+  like any unknown key; it does not fail startup, because nothing it set has an effect any more.
+- **The task-to-pane matching** recorded under
+  [Stale actions and the pane binding](#stale-actions-and-the-pane-binding-2026-12-10) now has one
+  definition, the browser's `findTaskPane`, since the server-side Agent Board matching went with
+  its route.

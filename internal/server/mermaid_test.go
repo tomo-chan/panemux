@@ -23,7 +23,7 @@ func TestServer_MermaidUsesOnlyTheBundledRuntime(t *testing.T) {
 	homedir.SetForTest(t, home)
 	cachedir.SetForTest(t, filepath.Join(home, ".cache"))
 	manager := session.NewManager()
-	srv := New(testConfigWithToken(integrationToken), manager, nil, nil, nil, fstest.MapFS{
+	srv := New(testConfigWithToken(integrationToken), manager, fstest.MapFS{
 		"frontend/dist/preview-assets/mermaid.js": {Data: []byte("/* product script */")},
 	})
 	t.Cleanup(func() { _ = srv.Shutdown(t.Context()) })

@@ -24,7 +24,7 @@ const (
 // waits on an approval request its hook recorded.
 func inputGivenHandler(t *testing.T) *Handler {
 	t.Helper()
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo { return nil }
 	useTaskRecords(t, h)
 	out := strings.Join([]string{
