@@ -143,3 +143,16 @@ now enforces that these do not.
   table of which characterization test takes over each, rather than rewritten when their code
   moves.
 
+
+## Deleting tests the characterization tables cover (2026-12-13)
+
+- **Only full overlap is deleted**: a test goes when a characterization test asserts everything it
+  asserts, through the public API. Five did: the service's dismissal of a codex permission wait and
+  its refusal of an empty signature, the event model's stopped task that is never published (a
+  stopped task later seen busy is `added`, so it was never kept), `Input given` over HTTP, and the
+  host reconnect's `204` and `404`.
+- **Most internal-bound tests stay**: the tests classified for rewriting cover what the tables do
+  not reach (host agents, summaries, git and VS Code lookups, terminal forwarding, the Agent Board
+  wiring in `main`), and the internal derivation and event-model tests also check fields the
+  tables leave out (process IDs, start and status times, working directories, multiple hosts, the
+  documented `e1-<epoch>-<seq>` wait ID). They are rewritten when their code moves, as planned.
