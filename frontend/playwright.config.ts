@@ -4,6 +4,7 @@ import {
   AGENT_BOARD_AGMSG_BASE_URL,
   COMMAND_CENTER_BASE_URL,
   ownedHomeServers,
+  signedInStorageState,
 } from './e2e/fixture-servers'
 
 // Some environments (CI images and sandboxes with a preinstalled browser)
@@ -21,7 +22,7 @@ const chromium = {
 
 // Each fixture config needs its own panemux process: Agent Board enablement
 // is read from the config file at startup, and the
-// Agent Board dashboard UI is gated on it (GET /api/session-token's
+// Agent Board dashboard UI is gated on it (GET /api/session's
 // agent_board_enabled flag), so "enabled" and "not enabled" cannot be two
 // states of one server.
 const DEFAULT_BASE_URL = 'http://127.0.0.1:4173'
@@ -62,6 +63,10 @@ export default defineConfig({
   use: {
     baseURL: DEFAULT_BASE_URL,
     trace: 'on-first-retry',
+    storageState: signedInStorageState([
+      DEFAULT_BASE_URL, AGENT_BOARD_BASE_URL, AGENT_BOARD_AGMSG_BASE_URL, COMMAND_CENTER_BASE_URL,
+      CORE_MULTIPLEXER_BASE_URL, A11Y_BASE_URL, TASK_DASHBOARD_BASE_URL, PREVIEW_BASE_URL,
+    ]),
   },
   webServer: [
     {

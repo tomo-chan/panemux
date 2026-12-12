@@ -218,24 +218,38 @@ func TestHandleControlLogsAFailedResize(t *testing.T) {
 // holds the HTTP handler open for the life of the process, and without the
 // done arm every single disconnect costs two seconds.
 //
-// The bound below pins that a timeout exists, not what it is. A perturbation
-// that lengthens the two seconds is caught only by the suite's own timeout
-// rather than promptly, because the test has to wait it out — pinning the
-// duration quickly would need it injectable. The done arm is the half that
-// is verified fast, and it is the one an ordinary disconnect takes.
+// The production grace is pinned at two seconds below; the test then shortens
+// it. The done arm (the one an ordinary disconnect takes) must return in under
+// half the grace, so dropping that arm, which would wait the whole grace,
+// fails. The timeout arm must wait at least the grace and give up within a
+// second of it.
 func TestWaitForTerminalPipeReturnsOnWhicheverComesFirst(t *testing.T) {
+	require.Equal(t, 2*time.Second, terminalPipeGrace, "the production grace")
+	saved := terminalPipeGrace
+	terminalPipeGrace = 500 * time.Millisecond
+	t.Cleanup(func() { terminalPipeGrace = saved })
 	closed := make(chan struct{})
 	close(closed)
 
 	start := time.Now()
 	waitForTerminalPipe(closed)
-	assert.Less(t, time.Since(start), time.Second,
+	assert.Less(t, time.Since(start), terminalPipeGrace/2,
 		"a goroutine that has already finished must not cost the timeout")
 
 	start = time.Now()
 	waitForTerminalPipe(make(chan struct{}))
 	elapsed := time.Since(start)
-	assert.GreaterOrEqual(t, elapsed, 2*time.Second,
+	assert.GreaterOrEqual(t, elapsed, terminalPipeGrace,
 		"a goroutine that never finishes must be given up on rather than waited for forever")
-	assert.Less(t, elapsed, 10*time.Second, "and given up on promptly, not eventually")
+	assert.Less(t, elapsed, terminalPipeGrace+time.Second, "and given up on promptly, not eventually")
+}
+
+// A browser offers the token as its subprotocol and fails the handshake
+// unless the server echoes it; a client that offered none gets none back.
+func TestTokenProtocolHeader(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/ws/pane", nil)
+	assert.Nil(t, tokenProtocolHeader(req))
+
+	req.Header.Set("Sec-WebSocket-Protocol", "tok")
+	assert.Equal(t, "tok", tokenProtocolHeader(req).Get("Sec-WebSocket-Protocol"))
 }

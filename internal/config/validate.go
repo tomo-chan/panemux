@@ -51,6 +51,10 @@ func (c *Data) validate(sshConfigPath string) error {
 		))
 	}
 
+	if err := ValidateAuthToken(c.Server.AuthToken); err != nil {
+		errs = append(errs, "server."+err.Error())
+	}
+
 	errs = append(errs, validateAgentBoard(c.AgentBoard)...)
 	errs = append(errs, validateDisplay(c.Display)...)
 	errs = append(errs, validateTaskDashboard(c.TaskDashboard)...)
@@ -290,6 +294,24 @@ func validateAgentBoard(ab AgentBoardConfig) []string {
 		errs = append(errs, "agent_board.mode must be monitor, turn, both, or off")
 	}
 	return errs
+}
+
+// httpTokenChars are the characters of an RFC 7230 token.
+const httpTokenChars = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!#$%&'*+-.^_`|~"
+
+// ValidateAuthToken refuses a token the browser cannot send as a WebSocket
+// subprotocol, wherever the token came from (config.yaml or the token file).
+func ValidateAuthToken(token string) error {
+	if !isHTTPToken(token) {
+		return errors.New("auth_token may contain only letters, digits and !#$%&'*+-.^_`|~ " +
+			"(the browser sends it as a WebSocket subprotocol)")
+	}
+	return nil
+}
+
+// isHTTPToken reports whether s is empty or an RFC 7230 token.
+func isHTTPToken(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return !strings.ContainsRune(httpTokenChars, r) }) < 0
 }
 
 // isLoopbackHost reports whether host is a loopback address panemux treats

@@ -125,8 +125,7 @@ Tests must protect these observable contracts rather than internal structure:
   NUL-body rejection before host execution; E2E fixture stdin/positional body parity.
 - **Execution and security**: Shell-safe remote args on reads/writes; arbitrary body round-trip;
   `--force` writes compensated by sender validation; non-loopback requires explicit token;
-  token-gated board REST/WS vs. legacy terminal boundary; loopback-only `/api/session-token`
-  rejecting forwarding headers (with `0.0.0.0` host exception).
+  every `/api` and `/ws` route token-gated except the one-time login-code exchange.
 - **Bootstrap and dependencies**: No Board path ever calls `Session.Write`; home-path expansion
   before commands; missing install/failed presence retries without PTY writes; legacy mode validated,
   warned once, ignored, and omitted on save; presence debounce (2 detections, stop after success,

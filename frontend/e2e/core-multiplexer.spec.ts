@@ -177,7 +177,7 @@ test('adds, renames and deletes a workspace', async ({ page }) => {
   // renders its pane summary inside itself, so its accessible name is
   // "Workspace 31 panes · 0 up · 1 pendingTerminal", not "Workspace 3".
   const addedTitle = await page.evaluate(async () => {
-    const list = await (await fetch('/api/workspaces')).json()
+    const list = await (await fetch('/api/workspaces', { headers: { Authorization: `Bearer ${localStorage.getItem('panemux.token')}` } })).json()
     return list.items[list.items.length - 1].title as string
   })
   expect(addedTitle).not.toBe('')
@@ -256,7 +256,7 @@ async function expectPersistedPanes(page: Page, predicate: (ids: string[]) => Pr
 
 async function persistedPaneIds(page: Page): Promise<string[]> {
   return page.evaluate(async () => {
-    const layout = await (await fetch('/api/layout')).json()
+    const layout = await (await fetch('/api/layout', { headers: { Authorization: `Bearer ${localStorage.getItem('panemux.token')}` } })).json()
     const ids: string[] = []
     const walk = (node: { children?: Array<{ pane?: { id: string }; children?: unknown }> }) => {
       for (const child of node.children ?? []) {

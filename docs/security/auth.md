@@ -1,7 +1,7 @@
 ---
 type: Security Requirement
 title: "Authentication and browser request guard"
-description: "Bearer authentication, loopback token bootstrap, MCP token files, transport encryption, and the shared browser request guard."
+description: "Token authentication of every API and WebSocket, one-time login URLs, MCP token files, transport encryption, and the shared browser request guard."
 ---
 
 # Authentication and browser request guard
@@ -11,47 +11,65 @@ description: "Bearer authentication, loopback token bootstrap, MCP token files, 
 ## Auth token and transport encryption
 
 `server.host` defaults to `127.0.0.1`. Any non-loopback address requires an explicit
-`server.auth_token` or startup fails validation alongside the port-range check. When empty on
-loopback, `Config.Load`/`Default` generates a token on first run and persists it to
-`~/.config/panemux/token` with mode `0600` (never written into `config.yaml`). Panemux does not
+`server.auth_token` or startup fails validation alongside the port-range check. When empty,
+startup reads `~/.config/panemux/token` or generates a token there with mode `0600` (never written
+into `config.yaml`); startup refuses to serve without a token. A token may contain only RFC 7230
+token characters, because the browser sends it as a WebSocket subprotocol. Panemux does not
 terminate TLS: non-loopback deployments require a TLS-terminating reverse proxy, SSH tunnel, or VPN
 to prevent token replay and tampering ([Agent Board deployment boundary](agent-board.md#deployment-and-message-trust)).
 
-### Route ownership and bearer authentication
+### Every API and WebSocket requires the token
 
-`internal/api`'s `Handler.Mount` (`routes.go`) owns every API path, method, and sub-router;
-`internal/server`'s `registerRoutes` passes constant-time `bearerAuthMiddleware(authToken)` as
-`boardAuth`. It guards `/api/board` (`GET /status`, `GET /messages`, `POST /broadcast`,
-`GET /command/history`), leaving other `/api/*` routes, `/ws/{sessionID}`, and `/ws/tasks/events`
-outside bearer auth (handler tests pass `nil` for `boardAuth` and do not establish shipped auth).
+`internal/server`'s `authMiddleware` runs on the root router, after the browser request guard and
+CORS preflight, and requires the token on every `/api` and `/ws` path, registered or not, before
+routing. REST clients send `Authorization: Bearer <token>`; a WebSocket upgrade may instead offer
+the token as its only `Sec-WebSocket-Protocol` value (`new WebSocket(url, [token])`), because a
+browser cannot set `Authorization` on an upgrade, and the WebSocket handlers echo it. Comparison is
+constant-time and an empty token never matches. Never use `?token=...` (it leaks to access logs,
+browser history, and `Referer`).
 
-Production-router tests (`internal/server/board_routes_test.go`, `route_table_test.go`) derive
-routes via `chi.Walk` and enforce both auth scope and the complete route table so shadowed or
-renamed routes cannot slip through ([D3](../decisions/quality-gateway.md#d3-consolidate-gates-rather-than-adding-them)).
+The only exception is `POST /api/auth/exchange`, which trades a one-time login code for the token.
+Static files and the SPA carry no secret and stay open; `/preview/*` authenticates by the
+unguessable token in its own URL ([preview security](preview-and-urls.md)). `internal/api`'s
+`Handler.Mount` owns the route table and contains no authentication, so a new route cannot be left
+open. `TestServer_EveryAPIAndWSRouteRequiresAuth` walks the production router and requires `401`
+without the token on every `/api` and `/ws` route except the exchange; `TestAuthMiddleware_Matrix`
+covers unregistered paths, prefixes, and the subprotocol form.
 
-Because browsers cannot set `Authorization` on WebSocket upgrades, `/ws/board/command` reads the
-token from `Sec-WebSocket-Protocol` (`new WebSocket(url, [token])`), verifies it with
-`subtle.ConstantTimeCompare`, and echoes it on handshake. Never use `?token=...` (leaks to access
-logs, browser history, and `Referer`). When `command_center.enabled` is false or no token is set,
-the route is absent rather than present-but-rejecting.
+The token file is checked for the same characters as `server.auth_token` at startup; a token the
+browser cannot send stops startup rather than every terminal. A login URL is printed only to the
+terminal that asked for it; output redirected to a file others can read exposes it for its 60
+seconds.
 
-### Loopback token bootstrap
+Requiring the token everywhere closes what the Host restriction alone cannot: a page on another
+site reaching a terminal route through DNS rebinding on a wildcard or non-loopback bind, and any
+other local user or process reaching the API. The token is never returned by a route a browser can
+reach without it.
 
-Unauthenticated `GET /api/session-token` lets dashboard JavaScript learn the board token. CORS
-controls response reads, never handler execution, so `GetBoardSessionToken` (`internal/api/board.go`)
-enforces all three checks:
+### Signing a browser in
 
-1. `r.RemoteAddr`'s socket-peer IP must satisfy `net.ParseIP(...).IsLoopback()` (never a header IP).
-2. `r.Host` must be a loopback authority (`localhost`, `127.0.0.1`, `::1`, or `0.0.0.0` for wildcard
-   local listeners; `TestGetBoardSessionToken_DNSRebindingHost_Forbidden` rejects rebinding domains).
-3. Any `X-Forwarded-For`, `X-Real-IP`, or `Forwarded` header rejects the request (fail-closed
-   heuristic against loopback proxies; a proxy stripping all three defeats it).
+A browser learns the token once, from a one-time login code:
 
-Remote dashboards cannot bootstrap here and require out-of-band token provisioning (not yet
-implemented). Keep the route outside `/api/board/` (verified against `server.New()` by
-`TestServer_SessionTokenRoute_RemainsUnauthenticated`; see
-[bootstrap decision](../decisions/agent-board.md#browser-token-bootstrap-and-independent-dashboard-capability-2026-08-142026-08-22-prs-170-171)).
-This endpoint keeps its own bootstrap checks in addition to the listener-wide restriction below.
+1. `panemux --open` issues a code in-process and prints the URL carrying it to its own terminal; it
+   opens the browser on the plain address, because a program's command line (the browser launcher's
+   included) is readable by every local user. Pasting the printed URL into that tab signs it in.
+   `panemux login-url` (accepting the server's own `--config` and `--port`) reads the token the way
+   the server does and asks the running server for a code through the token-authenticated
+   `POST /api/auth/codes`, then prints the URL and, for a forwarded port or a reverse proxy whose
+   outside address panemux does not know, the path and fragment alone.
+2. A code is 128 random bits, works once, and expires after 60 seconds. It travels in the URL
+   fragment, which the browser never sends, so it reaches no server, proxy log, or `Referer`.
+3. The page trades it through `POST /api/auth/exchange`, removes the fragment from the address bar
+   and history whether or not the exchange worked, and keeps the token in this origin's
+   `localStorage`. A browser without a valid token sees how to sign in instead of the app.
+
+A wildcard listener is named `127.0.0.1` (`0.0.0.0`) or `[::1]` (`::`) in these URLs. Storage is per origin, so a
+browser signed in at `127.0.0.1` is not signed in at `localhost`; run `panemux login-url` again for
+another name.
+
+The token is not kept in a cookie: cookies are shared across ports and `SameSite` does not
+separate them, so a development server the agents run on another port of the same host would
+receive it.
 
 ### Host restriction on loopback listeners
 
@@ -70,9 +88,9 @@ Preview relays and callback forwards use separate TCP listeners; the browser shi
 OSC sequences and does not require another Host on the application router. A reverse proxy to a
 loopback listener must send a loopback Host.
 
-Wildcard (`0.0.0.0`, `::`) and non-loopback binds retain their existing behavior: no listener-wide
-Host restriction is applied, so DNS rebinding remains outside this protection on those binds.
-Bearer-token scope and the independent `/api/session-token` bootstrap checks remain unchanged.
+Wildcard (`0.0.0.0`, `::`) and non-loopback binds apply no listener-wide Host restriction; there the
+token requirement is what keeps a rebound page out, since that page cannot read this origin's
+storage.
 
 ### MCP token file
 
@@ -84,7 +102,7 @@ it on subprocess exit, and clean up on every post-creation failure
 ## Shared browser request guard
 
 `internal/requestsecurity` guards every `/api/*` route (including `/api/board/*` and
-`/api/session-token`) and all three WebSockets (`/ws/{sessionID}`, `/ws/board/command`,
+`/api/auth/exchange`) and all three WebSockets (`/ws/{sessionID}`, `/ws/board/command`,
 `/ws/tasks/events`) before CORS, `OPTIONS`, routing, authentication, and side effects:
 
 - `Sec-Fetch-Site: same-site` or `cross-site` returns `403`.

@@ -17,7 +17,7 @@ import (
 func TestServer_AllAPIRoutesGuardBeforeHandler(t *testing.T) {
 	e := newAPIEnv(t)
 	router := chi.NewRouter()
-	e.srv.api.Mount(router, bearerAuthMiddleware(integrationToken))
+	e.srv.api.Mount(router)
 	count := 0
 	walk := func(method, route string, _ http.Handler, middlewares ...func(http.Handler) http.Handler) error {
 		if !strings.HasPrefix(route, "/api/") {
@@ -49,7 +49,7 @@ func TestServer_OriginGuardRealRouter(t *testing.T) {
 	e := newAPIEnv(t)
 	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} {
 		paths := []string{
-			"/api/layout", "/api/session-token", "/api/sessions",
+			"/api/layout", "/api/session", "/api/sessions",
 			"/api/board/broadcast", "/ws/missing", "/ws/tasks/events",
 		}
 		for _, path := range paths {
@@ -77,7 +77,8 @@ func TestServer_OriginGuardProxyAndCLI(t *testing.T) {
 		{"Sec-Fetch-Site": {"same-origin"}, "Referer": {"http://localhost:5173/tasks"}},
 	} {
 		req := httptest.NewRequest("GET", "http://localhost:5173/api/layout", nil)
-		req.Header = headers
+		req.Header = headers.Clone()
+		req.Header.Set("Authorization", "Bearer "+integrationToken)
 		rec := httptest.NewRecorder()
 		e.srv.httpSrv.Handler.ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusOK, rec.Code)
@@ -90,7 +91,7 @@ func TestServer_OriginGuardProxyAndCLI(t *testing.T) {
 		{"Origin": {"http://localhost:5173"}, "Sec-Fetch-Site": {"same-site"}},
 		{"Origin": {"http://localhost:5173"}, "Referer": {"http://localhost:8080/tasks"}},
 	} {
-		for _, path := range []string{"/api/layout", "/api/session-token", "/api/board/status"} {
+		for _, path := range []string{"/api/layout", "/api/session", "/api/board/status"} {
 			req := httptest.NewRequest("GET", "http://localhost:5173"+path, nil)
 			req.Header = headers
 			rec := httptest.NewRecorder()
@@ -101,6 +102,7 @@ func TestServer_OriginGuardProxyAndCLI(t *testing.T) {
 	for _, method := range []string{"OPTIONS", "GET"} {
 		req := httptest.NewRequest(method, "http://localhost:5173/api/layout", nil)
 		req.Header.Set("Origin", "http://localhost:5173")
+		req.Header.Set("Authorization", "Bearer "+integrationToken)
 		rec := httptest.NewRecorder()
 		e.srv.httpSrv.Handler.ServeHTTP(rec, req)
 		want := http.StatusOK

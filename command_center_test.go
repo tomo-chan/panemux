@@ -85,9 +85,9 @@ func TestCommandCenterBaseURL(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &config.Config{Data: config.Data{Server: config.ServerConfig{Host: tc.host, Port: 8080}}}
-			got := commandCenterBaseURL(cfg)
+			got := localBaseURL(cfg)
 			if got != tc.want {
-				t.Fatalf("commandCenterBaseURL(host=%q) = %q, want %q", tc.host, got, tc.want)
+				t.Fatalf("localBaseURL(host=%q) = %q, want %q", tc.host, got, tc.want)
 			}
 		})
 	}

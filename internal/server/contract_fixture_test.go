@@ -478,10 +478,20 @@ var contractFixtures = map[string]contractFixture{
 			`{"connection":"build-box","type":"ssh_tmux","tmux_session":"build-box-0123abcd"}`), nil
 	}},
 
-	"session-token": {capture: func(t *testing.T) ([]byte, map[string]string) {
+	"auth-exchange": {capture: func(t *testing.T) ([]byte, map[string]string) {
+		e := newAPIEnv(t)
+		code, err := e.srv.IssueLoginCode()
+		require.NoError(t, err)
+
+		rr := e.do(t, http.MethodPost, "/api/auth/exchange", `{"code":"`+code+`"}`)
+		require.Equal(t, http.StatusOK, rr.Code)
+		return rr.Body.Bytes(), nil
+	}},
+
+	"session": {capture: func(t *testing.T) ([]byte, map[string]string) {
 		e := newAPIEnv(t)
 
-		rr := e.do(t, http.MethodGet, "/api/session-token", "")
+		rr := e.do(t, http.MethodGet, "/api/session", "")
 		require.Equal(t, http.StatusOK, rr.Code)
 		return rr.Body.Bytes(), nil
 	}},

@@ -164,6 +164,37 @@ func TestValidate_NonLoopbackHost_WithToken_NoError(t *testing.T) {
 	assert.NoError(t, cfg.Validate())
 }
 
+// The browser sends the token as a WebSocket subprotocol, which only takes
+// RFC 7230 token characters, so a token with any other character would sign
+// in but never open a terminal.
+func TestValidate_AuthTokenCharacters(t *testing.T) {
+	for _, tc := range []struct {
+		token string
+		ok    bool
+	}{
+		{"0123abcdef", true},
+		{"A-z_0.9~!#$%&'*+^`|", true},
+		{"has space", false},
+		{"comma,separated", false},
+		{"quote\"d", false},
+		{"semi;colon", false},
+		{"slash/", false},
+		{"ünicode", false},
+	} {
+		t.Run(tc.token, func(t *testing.T) {
+			cfg := validConfig()
+			cfg.Server.AuthToken = tc.token
+			err := cfg.Validate()
+			if tc.ok {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "server.auth_token")
+		})
+	}
+}
+
 func TestValidate_LoopbackHost_EmptyToken_NoError(t *testing.T) {
 	for _, host := range []string{"127.0.0.1", "localhost", "::1", ""} {
 		t.Run(host, func(t *testing.T) {

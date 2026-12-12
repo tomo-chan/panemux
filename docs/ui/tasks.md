@@ -69,7 +69,7 @@ identity.
 
 ### Cards and color tokens
 
-Cards show a state-color left border; host, agent, and state duration; directory basename title and
+Cards show a state-color left border and the state as glyph and label; host, agent, and state duration; directory basename title and
 full path; wait reason with `"open the pane to respond"`, or a two-line summary dimmed when
 outdated. Remaining work adds `Next: <first remaining item> · <n> left`. Repository, branch, and
 PR/issue/reference links open new tabs (`PR #87`, `Issue #252`, `JIRA-123`; cross-repository issues
@@ -80,16 +80,24 @@ capability-based actions or the unavailable reason (`"not in a panemux pane"`,
 `"its pane is in no workspace"`). Clicking the card selects it; its title is a button so links and
 actions never nest inside another interactive element.
 
-State colors:
+### Agent state vocabulary
 
-| State | Color |
-|---|---|
-| Waiting for input | `#e2b86b` |
-| Working | `#4ec9b0` |
-| Idle, Running | `#8fa6c4` |
-| Unknown | `#c586c0` |
-| Stopped | `#80858d` |
-| Done | `#7fae6a` |
+The six task states are the only states panemux shows. Every surface that shows one (the task
+board, the Type in pane popup, workspace attention and the Agent Board) writes it from one table
+(`frontend/src/utils/agentState.ts`) as a glyph, a label and a color together, so no state is told
+apart by color alone. The task board stylesheet's state colors are checked against that table.
+
+| State | Glyph and label | Color |
+|---|---|---|
+| `wait` | ◆ Waiting for input | `#e2b86b` |
+| `busy` | ● Working | `#4ec9b0` |
+| `idle` | ○ Idle | `#7aa2f7` |
+| `run` | ◎ Running | `#8fa6c4` |
+| `unknown` | ? Unknown | `#c586c0` |
+| `stop` | ■ Stopped | `#80858d` |
+
+Done is a record, not a state, and keeps `#7fae6a`. An Agent Board self-report is free text and is
+shown as a note, never colored as a state.
 
 Label colors come from the fixed palette (`#569cd6`, `#4ec9b0`, `#9cdcfe`, `#d7a26b`, `#b48ead`,
 `#c678dd`, `#8a9199`, `#e06c6c`), chosen by hashing the label so each label keeps a stable color.

@@ -1,26 +1,30 @@
 import { describe, expect, it } from 'vitest'
-import { colorForBoardState, formatRelativeTime, isStaleUpdatedAt } from './boardStatusColors'
+import { AGENT_STATE, NO_STATE_COLOR } from './agentState'
+import { boardStateText, colorForBoardState, formatRelativeTime, isStaleUpdatedAt } from './boardStatusColors'
 
 describe('colorForBoardState', () => {
-  it('maps working to the connected green', () => {
-    expect(colorForBoardState('working')).toBe('#7bd88f')
+  it('colors an observed task state with the shared state color', () => {
+    expect(colorForBoardState('busy', 'task')).toBe(AGENT_STATE.busy.color)
+    expect(colorForBoardState('wait', 'task')).toBe(AGENT_STATE.wait.color)
   })
 
-  it('maps idle to blue', () => {
-    expect(colorForBoardState('idle')).toBe('#7aa2f7')
+  it('never colors a self-report or an unknown value as a state', () => {
+    expect(colorForBoardState('working', 'self_report')).toBe(NO_STATE_COLOR)
+    expect(colorForBoardState('busy', 'self_report')).toBe(NO_STATE_COLOR)
+    expect(colorForBoardState('working', 'task')).toBe(NO_STATE_COLOR)
+    expect(colorForBoardState('busy')).toBe(NO_STATE_COLOR)
+    expect(colorForBoardState(undefined, 'task')).toBe(NO_STATE_COLOR)
+  })
+})
+
+describe('boardStateText', () => {
+  it('writes an observed task state with its glyph and label', () => {
+    expect(boardStateText('wait', 'task')).toBe('◆ Waiting for input')
   })
 
-  it('maps waiting to attention gold', () => {
-    expect(colorForBoardState('waiting')).toBe('#f4bf4f')
-  })
-
-  it('maps an unrecognized state string to a neutral gray without throwing', () => {
-    expect(colorForBoardState('something-new')).toBe('#4b5565')
-  })
-
-  it('maps an empty/undefined state to the same neutral gray', () => {
-    expect(colorForBoardState(undefined)).toBe('#4b5565')
-    expect(colorForBoardState('')).toBe('#4b5565')
+  it('leaves a self-report and an unknown task value as written', () => {
+    expect(boardStateText('working', 'self_report')).toBe('working')
+    expect(boardStateText('later', 'task')).toBe('later')
   })
 })
 

@@ -13,8 +13,8 @@ description: "Deployment and message trust, remote agmsg writes, dashboard value
 
 - Panemux assumes loopback or a trusted network and does not terminate TLS. Non-loopback bindings
   require an explicit `server.auth_token` and an external TLS boundary (reverse proxy, SSH tunnel,
-  or VPN); the bearer token guards board APIs and command center without making the core terminal
-  server a multi-user Internet service ([Authentication](auth.md)).
+  or VPN); the instance token guards every API and WebSocket, the board and command center included,
+  without making panemux a multi-user Internet service ([Authentication](auth.md)).
 - SSH protects each hop, but panemux sees plaintext while relaying (not end-to-end encrypted).
 - `agent_board.enabled` is instance-wide consent for detection, display, and relay across local and
   configured SSH hosts in one team (`agent_board.mode` is ignored; Agent Board never writes to PTYs
@@ -66,7 +66,7 @@ Remote agmsg calls must satisfy all of:
 **Dashboard UI**: Every agent-reported status field is untrusted text and must render as React text
 children—never via `dangerouslySetInnerHTML` or DOM attributes. Self-reported URLs are omitted from
 the dashboard and must not become links without an explicit scheme allowlist (script execution in
-the dashboard origin would expose the board bearer token).
+the dashboard origin would expose the instance token).
 
 ## agmsg acquisition and installation
 

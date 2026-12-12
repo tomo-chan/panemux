@@ -12,6 +12,7 @@ import {
   WorkspaceVerticalBarWidthRequestSchema,
 } from '../schemas'
 import { PaneEdge, findPaneById, generatePaneId, generateTmuxSessionName, insertPaneAtWorkspaceEdge, insertPaneBesideTargetPane, layoutContainsPane, movePaneBesideTargetPane, movePaneToWorkspaceEdge, removePaneFromTree, splitPaneInTree, swapPanesInTree } from '../utils/layoutTree'
+import { apiFetch } from '../utils/auth'
 
 type WorkspaceEdgePlacement = { type: 'workspace-edge'; edge: PaneEdge }
 type PaneEdgePlacement = { type: 'pane-edge'; targetPaneId: string; edge: PaneEdge }
@@ -30,7 +31,7 @@ export function useLayout() {
   const workspaceBarWidthSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
-    fetch('/api/workspaces')
+    apiFetch('/api/workspaces')
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`)
         return r.json()
@@ -45,7 +46,7 @@ export function useLayout() {
   }, [])
 
   useEffect(() => {
-    fetch('/api/display')
+    apiFetch('/api/display')
       .then((r) => {
         if (!r.ok) return undefined
         return r.json()
@@ -60,7 +61,7 @@ export function useLayout() {
     const workspaceID = workspaces?.active
     let response: Response
     try {
-      response = await fetch(workspaceID ? `/api/workspaces/${encodeURIComponent(workspaceID)}/layout` : '/api/layout', {
+      response = await apiFetch(workspaceID ? `/api/workspaces/${encodeURIComponent(workspaceID)}/layout` : '/api/layout', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updatedLayout),
@@ -77,7 +78,7 @@ export function useLayout() {
 
   const detectDefaultLocalShell = useCallback(async () => {
     try {
-      const r = await fetch('/api/detect-shell')
+      const r = await apiFetch('/api/detect-shell')
       if (r.ok) {
         return DetectShellResponseSchema.parse(await r.json()).shell
       }
@@ -103,7 +104,7 @@ export function useLayout() {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
     saveTimerRef.current = setTimeout(() => {
       const workspaceID = workspaces?.active
-      fetch(workspaceID ? `/api/workspaces/${encodeURIComponent(workspaceID)}/layout` : '/api/layout', {
+      apiFetch(workspaceID ? `/api/workspaces/${encodeURIComponent(workspaceID)}/layout` : '/api/layout', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updatedLayout),
@@ -118,7 +119,7 @@ export function useLayout() {
 
     setWorkspaces({ ...workspaces, active: workspaceID })
     setLayout(target.layout)
-    await fetch('/api/workspaces/active', {
+    await apiFetch('/api/workspaces/active', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: workspaceID }),
@@ -128,7 +129,7 @@ export function useLayout() {
   const addWorkspace = useCallback(async () => {
     try {
       setError(null)
-      const response = await fetch('/api/workspaces', { method: 'POST' })
+      const response = await apiFetch('/api/workspaces', { method: 'POST' })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const parsed = WorkspacesResponseSchema.parse(await response.json())
       setWorkspaces(parsed)
@@ -142,7 +143,7 @@ export function useLayout() {
   const deleteWorkspace = useCallback(async (workspaceID: string) => {
     try {
       setError(null)
-      const response = await fetch(`/api/workspaces/${encodeURIComponent(workspaceID)}`, { method: 'DELETE' })
+      const response = await apiFetch(`/api/workspaces/${encodeURIComponent(workspaceID)}`, { method: 'DELETE' })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const parsed = WorkspacesResponseSchema.parse(await response.json())
       setWorkspaces(parsed)
@@ -156,7 +157,7 @@ export function useLayout() {
   const renameWorkspace = useCallback(async (workspaceID: string, title: string) => {
     try {
       setError(null)
-      const response = await fetch(`/api/workspaces/${encodeURIComponent(workspaceID)}`, {
+      const response = await apiFetch(`/api/workspaces/${encodeURIComponent(workspaceID)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title }),
@@ -175,7 +176,7 @@ export function useLayout() {
     try {
       setError(null)
       const request = WorkspaceTabPositionRequestSchema.parse({ tab_position: position })
-      const response = await fetch('/api/workspaces/tab-position', {
+      const response = await apiFetch('/api/workspaces/tab-position', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(request),
@@ -196,7 +197,7 @@ export function useLayout() {
 
       if (workspaceBarWidthSaveTimerRef.current) clearTimeout(workspaceBarWidthSaveTimerRef.current)
       workspaceBarWidthSaveTimerRef.current = setTimeout(() => {
-        fetch('/api/workspaces/vertical-bar-width', {
+        apiFetch('/api/workspaces/vertical-bar-width', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(request),
@@ -234,7 +235,7 @@ export function useLayout() {
 
       const newPaneWithDefaults = await ensurePaneDefaults(newPane)
 
-      await fetch('/api/sessions', {
+      await apiFetch('/api/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newPaneWithDefaults),
@@ -253,7 +254,7 @@ export function useLayout() {
     async (targetPaneId: string) => {
       if (!layout) return
 
-      await fetch(`/api/sessions/${targetPaneId}`, { method: 'DELETE' }).catch(console.error)
+      await apiFetch(`/api/sessions/${targetPaneId}`, { method: 'DELETE' }).catch(console.error)
 
       const newLayout = removePaneFromTree(layout, targetPaneId)
       setLayout(newLayout)
@@ -282,7 +283,7 @@ export function useLayout() {
   const createPane = useCallback(async (pane: PaneConfig, placement: CreatePanePlacement, workspaceId?: string) => {
     let destination = workspaces
     if (workspaceId) {
-      const response = await fetch('/api/workspaces')
+      const response = await apiFetch('/api/workspaces')
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       destination = WorkspacesResponseSchema.parse(await response.json())
     }
@@ -301,7 +302,7 @@ export function useLayout() {
     // A failed save/activation leaves the picker available for retry. Resume
     // completed steps instead of POSTing the same session id again (409).
     if (!existingWorkspace && !createdPaneSessionsRef.current.has(pane.id)) {
-      const response = await fetch('/api/sessions', {
+      const response = await apiFetch('/api/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(paneWithDefaults),
@@ -314,13 +315,13 @@ export function useLayout() {
       ? insertPaneAtWorkspaceEdge(targetLayout, placement.edge, paneWithDefaults)
       : insertPaneBesideTargetPane(targetLayout, placement.targetPaneId, placement.edge, paneWithDefaults)
     if (!existingWorkspace) {
-      const saved = await fetch(targetId ? `/api/workspaces/${encodeURIComponent(targetId)}/layout` : '/api/layout', {
+      const saved = await apiFetch(targetId ? `/api/workspaces/${encodeURIComponent(targetId)}/layout` : '/api/layout', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(newLayout),
       })
       if (!saved.ok) throw new Error(`HTTP ${saved.status}`)
     }
     if (workspaceId) {
-      const activated = await fetch('/api/workspaces/active', {
+      const activated = await apiFetch('/api/workspaces/active', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: workspaceId }),
       })
       if (!activated.ok) throw new Error(`HTTP ${activated.status}`)
@@ -342,13 +343,13 @@ export function useLayout() {
       setWorkspaces(parsed)
       setLayout((parsed.items.find(workspace => workspace.id === parsed.active) ?? parsed.items[0]).layout)
     }
-    const created = await fetch('/api/workspaces', { method: 'POST' })
+    const created = await apiFetch('/api/workspaces', { method: 'POST' })
     if (!created.ok) throw new Error(`HTTP ${created.status}`)
     const parsed = WorkspacesResponseSchema.parse(await created.json())
     apply(parsed) // Keep the workspace even if setting its name fails.
     const id = parsed.active
     onCreated?.(id)
-    const renamed = await fetch(`/api/workspaces/${encodeURIComponent(id)}`, {
+    const renamed = await apiFetch(`/api/workspaces/${encodeURIComponent(id)}`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }),
     })
     if (!renamed.ok) throw new Error(`HTTP ${renamed.status}`)
@@ -435,7 +436,7 @@ export function useLayout() {
 }
 
 async function saveWorkspaceLayout(workspaceID: string, updatedLayout: LayoutNode) {
-  const response = await fetch(`/api/workspaces/${encodeURIComponent(workspaceID)}/layout`, {
+  const response = await apiFetch(`/api/workspaces/${encodeURIComponent(workspaceID)}/layout`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(updatedLayout),

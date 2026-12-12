@@ -194,6 +194,10 @@ func setReplayClock(t *testing.T, now time.Time) *time.Time {
 }
 
 func TestTmuxReplayMissingSyncFallsBackWithoutRetiringOldAttach(t *testing.T) {
+	require.Equal(t, 5*time.Second, tmuxReplayTimeout, "the production replay timeout")
+	previousTimeout := tmuxReplayTimeout
+	tmuxReplayTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { tmuxReplayTimeout = previousTimeout })
 	for _, tc := range []struct {
 		replay string
 		name   string
@@ -201,7 +205,7 @@ func TestTmuxReplayMissingSyncFallsBackWithoutRetiringOldAttach(t *testing.T) {
 	}{
 		// A PTY process with no synchronization capability must not complete replay.
 		{replay: "printf no-sync; sleep 30", name: "redraw never completes",
-			reason: "redraw did not complete within 5s"},
+			reason: "redraw did not complete within 300ms"},
 		{replay: "printf no-sync", name: "redraw ends without completing",
 			reason: "redraw ended before completing (tmux 3.2+ is required)"},
 		{replay: "", name: "attach cannot start", reason: "new attach failed"},
@@ -232,7 +236,7 @@ func TestTmuxReplayMissingSyncFallsBackWithoutRetiringOldAttach(t *testing.T) {
 			}
 			startedAt := time.Now()
 			require.Equal(t, "no-sync", replay(), "the current attach's recorded output is replayed instead")
-			require.Less(t, time.Since(startedAt), 7*time.Second)
+			require.Less(t, time.Since(startedAt), tmuxReplayTimeout+2*time.Second)
 			require.Equal(t, 2, started())
 			require.Contains(t, logs.String(), "session timeout tmux replay uses recorded output")
 			require.Contains(t, logs.String(), tc.reason)

@@ -76,7 +76,7 @@ func freeLoopbackPort(t *testing.T) int {
 
 func openURLTestConfig() *config.Config {
 	return &config.Config{Data: config.Data{
-		Server: config.ServerConfig{Port: 8080, Host: loopbackIPv4},
+		Server: config.ServerConfig{Port: 8080, Host: "127.0.0.1"},
 		Layout: config.LayoutNode{
 			Direction: "horizontal",
 			Children: []config.LayoutChild{

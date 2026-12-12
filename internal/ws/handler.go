@@ -79,7 +79,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer unsubscribe()
 
-	conn, err := upgrader.Upgrade(w, r, nil)
+	conn, err := upgrader.Upgrade(w, r, tokenProtocolHeader(r))
 	if err != nil {
 		//nolint:gosec // G706: sessionID is a config-defined identifier
 		log.Printf("ws upgrade error for session %s: %v", sessionID, err)
@@ -260,10 +260,13 @@ func (h *Handler) handleWebSocketMessage(
 	}
 }
 
+// terminalPipeGrace is a variable only so tests can shorten it.
+var terminalPipeGrace = 2 * time.Second
+
 func waitForTerminalPipe(done <-chan struct{}) {
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(terminalPipeGrace):
 	}
 }
 
@@ -321,4 +324,19 @@ func coalesceOutput(chunk []byte, updates <-chan []byte, stop <-chan struct{}) (
 		}
 	}
 	return chunk, true
+}
+
+// tokenProtocolHeader echoes the Sec-WebSocket-Protocol a browser offered.
+// A browser sends the token there because it cannot set Authorization on an
+// upgrade; internal/server's authentication has already checked it before
+// this handler runs. A browser fails the handshake unless an offered
+// subprotocol is echoed.
+func tokenProtocolHeader(r *http.Request) http.Header {
+	p := r.Header.Get("Sec-WebSocket-Protocol")
+	if p == "" {
+		return nil
+	}
+	h := http.Header{}
+	h.Set("Sec-WebSocket-Protocol", p)
+	return h
 }

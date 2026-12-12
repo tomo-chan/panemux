@@ -116,8 +116,14 @@ func (s *stream) observe(ctx context.Context) (Message, error) {
 	return s.snapshot(snapshotCtx)
 }
 
+// pingTimeout and idleSweepEvery are variables only so tests can shorten them.
+var (
+	pingTimeout    = RPCTimeout
+	idleSweepEvery = 5 * time.Second
+)
+
 func (s *stream) ping(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, RPCTimeout)
+	ctx, cancel := context.WithTimeout(ctx, pingTimeout)
 	defer cancel()
 	abort := context.AfterFunc(ctx, func() { _ = s.conn.Close() })
 	defer abort()
@@ -358,7 +364,7 @@ func closeLane(lane *clientLane) {
 
 func (c *Client) expire(ctx context.Context) {
 	defer close(c.done)
-	ticker := time.NewTicker(5 * time.Second)
+	ticker := time.NewTicker(idleSweepEvery)
 	defer ticker.Stop()
 	for {
 		select {

@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: "Agent Board REST and Command Center WebSocket API"
-description: "Session-token bootstrap, authenticated /api/board/* REST routes, and the /ws/board/command WebSocket protocol."
+description: "Authenticated /api/board/* REST routes and the /ws/board/command WebSocket protocol."
 ---
 
 # Agent Board REST and Command Center WebSocket API
@@ -13,40 +13,25 @@ Security requirements live in [Authentication](../security/auth.md) and
 
 ## Authorization and endpoint summary
 
-Every `/api/board/*` route requires `Authorization: Bearer <server.auth_token>`; missing or invalid
-credentials return `401` before handler processing. The
+Like every API route, each `/api/board/*` route requires `Authorization: Bearer <server.auth_token>`;
+missing or invalid credentials return `401` before handler processing
+([authentication](workspace.md#authentication)). The
 [shared browser request guard](../security/auth.md#shared-browser-request-guard) runs first and
-returns `403` for refused browser authority/evidence even with a valid token. `GET /api/session-token`
-sits deliberately outside the authenticated subtree, and all non-board `/api/*` and `/ws/{sessionID}`
-routes remain unauthenticated.
+returns `403` for refused browser authority/evidence even with a valid token. Whether the board and
+the command center are enabled is reported by [`GET /api/session`](workspace.md#authentication).
 
 | Endpoint | Contract |
 |---|---|
-| `GET /api/session-token` | Loopback-only browser bootstrap for bearer token and capability flags |
 | `GET /api/board/status` | Qualified identities and compatible pane snapshots without host I/O |
 | `GET /api/board/messages?since=<seq>` | Cached message history after a panemux-local sequence |
 | `POST /api/board/broadcast` | Send to qualified names or compatible pane IDs on their owning hosts |
 | `GET /api/board/command/history` | Captured command-center conversation entries |
 | `GET /ws/board/command` | Subprotocol-authenticated single-session command-center query stream |
 
-## `GET /api/session-token`
+## Background detection
 
-Returns browser bootstrap data:
-
-```json
-{ "token": "a1b2c3...", "command_center_enabled": true, "agent_board_enabled": true }
-```
-
-- Unauthenticated so the bundled frontend can learn a generated token; the shared browser request
-  guard runs before disclosure.
-- Returns `403` when the socket peer is not loopback, when `Host` is not `localhost`, a loopback
-  address, or `0.0.0.0`, or when any `X-Forwarded-For`, `X-Real-IP`, or `Forwarded` header is
-  present (regardless of the addresses inside). Valid direct requests return `200`
-  ([loopback token bootstrap](../security/auth.md#loopback-token-bootstrap)).
-- `agent_board_enabled` (`agent_board.enabled`) and `command_center_enabled` (`command_center.enabled`)
-  are independent flags so the frontend exposes the two surfaces separately.
-- Background agent detection and host availability checks run automatically without PTY writes and
-  have no REST endpoint ([Pane detection and bootstrap](../backend/agent-board/relay.md#pane-detection-and-bootstrap)).
+Background agent detection and host availability checks run automatically without PTY writes and
+have no REST endpoint ([Pane detection and bootstrap](../backend/agent-board/relay.md#pane-detection-and-bootstrap)).
 
 ## `GET /api/board/status`
 
@@ -224,9 +209,10 @@ with no alias or redirect. Full subprocess design lives in
 
 ### Authentication
 
-Browsers send the bearer token as a WebSocket subprotocol (`new WebSocket(url, [token])`). The
-server compares `Sec-WebSocket-Protocol` against `server.auth_token` in constant time, returning
-`401` without upgrading when missing or invalid and echoing the token on success. Avoiding query
+Browsers send the token as a WebSocket subprotocol (`new WebSocket(url, [token])`), as for every
+WebSocket ([authentication](workspace.md#authentication)). The server compares
+`Sec-WebSocket-Protocol` against `server.auth_token` in constant time, returning `401` without
+upgrading when missing or invalid and echoing the token on success. Avoiding query
 parameters keeps the token out of access logs, browser history, and same-origin `Referer` headers
 ([Authentication](../security/auth.md)).
 

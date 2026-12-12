@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test'
+import { signedInStorageState } from '../e2e/fixture-servers'
 
 // Generates the documentation screenshots under docs/images/ (`make
 // screenshots`). Kept apart from playwright.config.ts on purpose: these are
@@ -26,6 +27,7 @@ export default defineConfig({
     viewport: { width: 1600, height: 860 },
     deviceScaleFactor: 1,
     colorScheme: 'dark',
+    storageState: signedInStorageState([BASE_URL]),
   },
   webServer: {
     command: 'sh ./run-panemux-screenshots.sh',

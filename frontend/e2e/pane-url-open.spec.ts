@@ -38,7 +38,7 @@ async function writeCommandToSession(page: Page, sessionID: string, command: str
       const url = `${protocol}//${location.host}/ws/${sessionID}`
 
       await new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(url)
+        const ws = new WebSocket(url, [localStorage.getItem('panemux.token') ?? ''])
         let connected = false
 
         ws.binaryType = 'arraybuffer'

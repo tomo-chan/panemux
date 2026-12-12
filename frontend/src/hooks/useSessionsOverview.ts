@@ -2,6 +2,7 @@ import { acceptOverviewGitInfo, getGitInfoRevision, useGitInfoSelection } from '
 import { usePageVisibility } from './usePageVisibility'
 import { useCallback, useEffect, useState } from 'react'
 import { SessionInfo, SessionInfoListSchema } from '../schemas'
+import { apiFetch } from '../utils/auth'
 
 const SESSIONS_POLL_INTERVAL_MS = 10000
 
@@ -14,7 +15,7 @@ export function useSessionsOverview(enabled = true): Record<string, SessionInfo>
     const revision = getGitInfoRevision()
     try {
       const query = new URLSearchParams(selection ? selection.split('\u0000').map((id) => ['git_info', id]) : [])
-      const res = await fetch('/api/sessions' + (query.size ? '?' + query.toString() : ''), { signal })
+      const res = await apiFetch('/api/sessions' + (query.size ? '?' + query.toString() : ''), { signal })
       if (!res.ok) return
       const sessions = SessionInfoListSchema.parse(await res.json())
       if (signal.aborted) return

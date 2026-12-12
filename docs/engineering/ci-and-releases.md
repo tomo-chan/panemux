@@ -12,6 +12,27 @@ For runtime version pins and local toolchain behavior, see
 
 ## CI workflows and verification wiring
 
+- **Stacked pull requests**: The `pull_request` triggers have no branch filter, so a pull request
+  whose base is another feature branch runs `ci`, `sshd`, `mutation`, `efficacy`, `coverage-blocks`,
+  `scenarios`, `screenshots`, `model-check`, and `agmsg-contract` like one based on `main`. The
+  diff-scoped gates compare against `origin/<base.ref>` (the pull request's own base) from a
+  full-history checkout, so a stacked pull request is judged on its own diff.
+- **When the pull request below merges**: GitHub retargets the next one to `main`, which sends only
+  an `edited` event, and no workflow reruns on it; the results on its head commit were computed
+  against the old base. Rebase it onto `main` and push, so `synchronize` reruns every gate against
+  `main`, and merge on that run's results. The workflows do not listen to `edited`: each workflow
+  cancels its own runs in progress for the same pull request (its concurrency group is the workflow
+  name and the pull request number), so an `edited` run started by a description or title change
+  would cancel the real gates, and a job skipped on it would count as a passing required check on
+  the same head commit.
+- **One test run per suite in `ci`**: `make test-go-ci` runs every Go package once with `-race`,
+  and the packages in `coverage_packages.txt` with the same `-coverprofile`/`-coverpkg` as
+  `make coverage-go`; the `Coverage (Go)` step then only applies the threshold with
+  `make coverage-go-report`. The frontend's `test:ci` script measures coverage in the same Vitest
+  run and fails below the thresholds `make coverage-frontend` enforces.
+- **One failure does not hide the rest**: after `Build frontend`, every check step in `ci` runs
+  even when an earlier one failed (`if: !cancelled()` and a successful build); the job still
+  fails.
 - **Explicit script and OKF jobs**: Because `ci.yml` and `scenarios.yml` do not invoke `make test`
   or `make check`, CI runs `make test-verify`, `make test-go-toolchain`, `make test-node-toolchain`,
   `make check-docs-okf`, and `make test-docs-okf` explicitly. `scripts/docsokf` is included in

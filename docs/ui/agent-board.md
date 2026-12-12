@@ -11,7 +11,7 @@ Agent Board reuses the shared modal, overlay-panel, color, status, and focus-res
 
 ## Dashboard
 
-All enabled consumers with the same bearer token share one status/message poll, message cursor,
+All enabled consumers with the same token share one status/message poll, message cursor,
 epoch, error state, and bounded feed. Opening a message form beside the dashboard does not add
 requests. Polling stops while hidden or after the final consumer leaves, and visibility restoration
 starts one update. Different tokens never share data.
@@ -39,9 +39,9 @@ starts one update. Different tokens never share data.
   Markdown, or automatic links. Self-reported repository, branch, PR, and directory values remain
   omitted. Pane Settings exposes no board controls; global enablement lives in YAML and legacy
   `mode` is ignored.
-- Task observations use their collected vocabulary: `busy` green, `wait` attention gold, `idle`
-  blue, `run` muted blue, `unknown` purple, and `stop` gray. Self-report state remains free text:
-  `working` green, `idle` blue, `waiting` attention gold, and other values neutral.
+- Task observations are written in the shared
+  [agent state vocabulary](tasks.md#agent-state-vocabulary): glyph, label and color. A self-report
+  state is free text shown as written beside a neutral dot; it is never colored as a state.
 - Qualified names, hosts, and unbroken task waiting reasons wrap rather than lose their
   distinguishing suffix. History sender/destination and host metadata lines wrap at narrow widths.
   Summaries preserve

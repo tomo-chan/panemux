@@ -25,7 +25,6 @@ import {
   WorkspacesResponseSchema,
   DirectoryEntrySchema,
   DirectoryBrowserResponseSchema,
-  BoardSessionTokenResponseSchema,
   BoardCommandFrameSchema,
   BoardCommandHistoryEntrySchema,
   BoardCommandHistoryResponseSchema,
@@ -1022,50 +1021,6 @@ describe('WSControlMessageSchema error message length limit', () => {
   })
 })
 
-describe('BoardSessionTokenResponseSchema', () => {
-  it('accepts a full response', () => {
-    const result = BoardSessionTokenResponseSchema.safeParse({
-      token: 'sekret',
-      command_center_enabled: true,
-      agent_board_enabled: true,
-    })
-    expect(result.success).toBe(true)
-  })
-
-  it('rejects a response missing agent_board_enabled', () => {
-    const result = BoardSessionTokenResponseSchema.safeParse({
-      token: 'sekret',
-      command_center_enabled: true,
-    })
-    expect(result.success).toBe(false)
-  })
-
-  it('rejects a response missing command_center_enabled', () => {
-    const result = BoardSessionTokenResponseSchema.safeParse({
-      token: 'sekret',
-      agent_board_enabled: true,
-    })
-    expect(result.success).toBe(false)
-  })
-
-  it('rejects a response missing token', () => {
-    const result = BoardSessionTokenResponseSchema.safeParse({
-      command_center_enabled: true,
-      agent_board_enabled: true,
-    })
-    expect(result.success).toBe(false)
-  })
-
-  it('rejects non-boolean agent_board_enabled', () => {
-    const result = BoardSessionTokenResponseSchema.safeParse({
-      token: 'sekret',
-      command_center_enabled: true,
-      agent_board_enabled: 'true',
-    })
-    expect(result.success).toBe(false)
-  })
-})
-
 describe('BoardCommandFrameSchema', () => {
   it('accepts a line frame with arbitrary raw payload', () => {
     const result = BoardCommandFrameSchema.safeParse({ type: 'line', raw: { type: 'result', result: 'done' } })
@@ -1643,4 +1598,3 @@ describe('TasksResponseSchema agent capabilities', () => {
     }
   })
 })
-

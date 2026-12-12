@@ -12,12 +12,12 @@ coverrage/
 test-results/
 .claude/settings.local.json
 
-.cache/runtimes/
-.cache/golangci-lint/
-
-.cache/verify/
-.cache/go-build/
-.cache/npm/
+# Checkout-local caches, logs and scratch output (runtimes, golangci-lint,
+# verify, go-build, npm, test timing dumps). Nothing under it is tracked.
+/.cache/
 
 # Local browser investigation configs.
 frontend/.cache/
+
+# `go build` in the repository root writes the binary here.
+/panemux

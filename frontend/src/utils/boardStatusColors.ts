@@ -1,42 +1,21 @@
-// boardStatusColors maps a pane's Agent Board self-reported state to the
-// existing status-dot color vocabulary (see WorkspaceTabs.tsx's own
-// statusDotStyle/pillStyle) and formats the status snapshot's updated_at
-// timestamp for BoardDashboardPanel. Kept as pure functions in utils/ (not
-// coverage-gated, unlike hooks/ and schemas/, but still worth testing
-// directly like the other pure modules there).
+// boardStatusColors colors an Agent Board identity and formats the status
+// snapshot's updated_at timestamp for BoardDashboardPanel.
 
-import type { BoardIdentity, TaskState } from '../schemas'
+import { TaskStateSchema, type BoardIdentity } from '../schemas'
+import { AGENT_STATE, NO_STATE_COLOR, agentStateText } from './agentState'
 
-const STATE_COLORS: Record<string, string> = {
-  working: '#7bd88f',
-  idle: '#7aa2f7',
-  // Deliberately reuses the existing attention-gold pill color
-  // (WorkspaceTabs.tsx's pillStyle('#5a4311', '#f4bf4f', true)) rather than
-  // introducing a new color: "waiting" is the same kind of "needs a look"
-  // signal as the terminal-attention pill.
-  waiting: '#f4bf4f',
-}
-
-const UNKNOWN_STATE_COLOR = '#4b5565'
-
-// Task collection uses a different vocabulary from free-text self-reports.
-const TASK_STATE_COLORS: Record<TaskState, string> = {
-  busy: STATE_COLORS.working,
-  wait: STATE_COLORS.waiting,
-  idle: STATE_COLORS.idle,
-  run: '#8fa6c4',
-  unknown: '#c586c0',
-  stop: '#80858d',
-}
-
-// Task observations use the collected task enum. Self-reported vocabulary
-// stays free text: only working/idle/waiting have known colors, and arbitrary
-// strings (including task-like values) remain neutral rather than implying
-// they are task observations.
+// Only an observed task state is a state (utils/agentState). A self-report is
+// free text shown as a note beside it, never colored as a state.
 export function colorForBoardState(state: string | undefined, source?: BoardIdentity['source']): string {
-  if (!state) return UNKNOWN_STATE_COLOR
-  if (source === 'task') return TASK_STATE_COLORS[state as TaskState] ?? UNKNOWN_STATE_COLOR
-  return STATE_COLORS[state] ?? UNKNOWN_STATE_COLOR
+  const parsed = TaskStateSchema.safeParse(state)
+  return source === 'task' && parsed.success ? AGENT_STATE[parsed.data].color : NO_STATE_COLOR
+}
+
+// boardStateText writes an identity's state: an observed task state through
+// the shared vocabulary, anything else as the text it is.
+export function boardStateText(state: string, source: BoardIdentity['source']): string {
+  const parsed = TaskStateSchema.safeParse(state)
+  return source === 'task' && parsed.success ? agentStateText(parsed.data) : state
 }
 
 const STALE_THRESHOLD_MS = 5 * 60 * 1000

@@ -1,3 +1,4 @@
+import { AGENT_STATE, agentStateText } from '../utils/agentState'
 import React, { useCallback, useId, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Task, TaskDashboardPrefs, TaskSort, TaskHost, TaskIssueLink, TaskLaunchResponse, Workspace } from '../schemas'
 import type { HostTerminalType, TasksState } from '../hooks/useTasks'
@@ -21,7 +22,6 @@ import { useHostTerminal } from '../hooks/useHostTerminal'
 import { loadTaskTerminalMaximized, saveTaskTerminalMaximized } from '../utils/taskTerminalPrefs'
 import {
   TASK_COLUMNS,
-  TASK_STATE_LABELS,
   allLabels,
   canRecord,
   actionUnavailableReason,
@@ -64,21 +64,12 @@ import UnreadableStateDialog from './UnreadableStateDialog'
 // pane. Typing into a task without leaving the board (issue #284) is the
 // dashboard's own: TaskInputPopup over tasksState.attach.
 
-const STATE_COLORS: Record<Task['state'], string> = {
-  wait: '#e2b86b',
-  busy: '#4ec9b0',
-  idle: '#8fa6c4',
-  run: '#8fa6c4',
-  unknown: '#c586c0',
-  stop: '#80858d',
-}
-
 const COLUMN_COLORS: Record<string, string> = {
-  wait: STATE_COLORS.wait,
-  busy: STATE_COLORS.busy,
-  idle: STATE_COLORS.idle,
-  other: STATE_COLORS.unknown,
-  stop: STATE_COLORS.stop,
+  wait: AGENT_STATE.wait.color,
+  busy: AGENT_STATE.busy.color,
+  idle: AGENT_STATE.idle.color,
+  other: AGENT_STATE.unknown.color,
+  stop: AGENT_STATE.stop.color,
   done: '#7fae6a',
 }
 
@@ -152,7 +143,7 @@ const TASK_CARD_FLASH_MS = 1800
 type StateVars = React.CSSProperties & Record<'--td-sc', string>
 
 function stateStyle(state: Task['state']): StateVars {
-  return { '--td-sc': STATE_COLORS[state] }
+  return { '--td-sc': AGENT_STATE[state].color }
 }
 
 export const TaskDashboard: React.FC<TaskDashboardProps> = ({
@@ -966,7 +957,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
     >
       <div className="td-meta">
         <span className="td-meta-host">{hostLabel(task.host)}</span>
-        <span>{agentLabel(task.agent, knownAgent)}</span>
+        <span className="td-meta-agent" title={agentLabel(task.agent, knownAgent)}>{agentLabel(task.agent, knownAgent)}</span>
         {task.done && <span className="td-done-badge">Done</span>}
         {!task.done && task.summary?.done_candidate && (
           <span className="td-candidate-badge" title="The summary finds no work left">
@@ -974,8 +965,9 @@ const TaskCard: React.FC<TaskCardProps> = ({
           </span>
         )}
         {inputMark === 'typing' && <span className="td-typing-badge">Typing</span>}
+        <span className="td-meta-state">{agentStateText(task.state)}</span>
         {age && (
-          <span className="td-meta-age" title={`${TASK_STATE_LABELS[task.state]} for ${age}`}>
+          <span className="td-meta-age" title={`${AGENT_STATE[task.state].label} for ${age}`}>
             {age}
           </span>
         )}
@@ -1031,7 +1023,11 @@ const TaskTableRow: React.FC<TaskCardProps & { agentName?: string }> = ({
         {summary && <div className="td-summary" title={summary} data-outdated={task.state !== 'wait' && (task.summary?.outdated ?? false)}>{summary}</div>}
         {inputMark === 'typing' && <span className="td-typing-badge">Typing</span>}
       </td>
-      <td><span className="td-table-state" style={{ color: COLUMN_COLORS[column] }}>{TASK_COLUMNS.find((item) => item.id === column)?.title}</span></td>
+      <td>
+        <span className="td-table-state" style={{ color: column === 'done' ? COLUMN_COLORS.done : AGENT_STATE[task.state].color }}>
+          {agentStateText(task.state)}{column === 'done' && ' · Done'}
+        </span>
+      </td>
       <td>{formatElapsed(task.status_since, nowMs) || '—'}</td>
       <td>{hostLabel(task.host)}</td>
       <td>{knownAgent ? agentName || task.agent : agentLabel(task.agent, false)}</td>
@@ -1363,7 +1359,7 @@ const TaskDetail: React.FC<TaskDetailProps> = ({
       <div className="td-dhead">
         <div className="td-dhead-row">
           <span className="td-pill" style={stateStyle(task.state)}>
-            {TASK_STATE_LABELS[task.state]}
+            {agentStateText(task.state)}
           </span>
           <span className="td-note">
             {hostLabel(task.host)} · {task.agent}

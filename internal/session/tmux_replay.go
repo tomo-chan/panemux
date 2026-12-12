@@ -18,7 +18,8 @@ type tmuxAttach interface {
 	closeAttach() error
 }
 
-const tmuxReplayTimeout = 5 * time.Second
+// tmuxReplayTimeout is a variable only so tests can shorten it.
+var tmuxReplayTimeout = 5 * time.Second
 
 // tmuxReplayRetryDelay keeps a slow link from paying the redraw deadline on
 // every resume: after a failure, replays use the recorded output at once.

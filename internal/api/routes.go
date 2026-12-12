@@ -1,18 +1,13 @@
 package api
 
 import (
-	"net/http"
-
 	"github.com/go-chi/chi/v5"
 
 	"panemux/internal/preview"
 	"panemux/internal/requestsecurity"
 )
 
-// BoardRoutePrefix is the path prefix for the only part of the HTTP API that
-// is gated behind the board bearer token. It is exported so the server that
-// mounts these routes can name the same prefix its auth middleware guards
-// instead of repeating the literal.
+// BoardRoutePrefix is the path prefix of the Agent Board API.
 const BoardRoutePrefix = "/api/board"
 
 // Mount registers the whole /api surface on r.
@@ -26,12 +21,11 @@ const BoardRoutePrefix = "/api/board"
 // middleware, a shape that never existed in production. See
 // docs/engineering/quality-gates.md's gate G3, and issue #178.
 //
-// boardAuth wraps the BoardRoutePrefix sub-router. Production passes the
-// bearer-token middleware. A nil value mounts those routes without bearer-token
-// middleware, which is what handler-level tests want: whether the token is
-// actually enforced is internal/server's contract and is tested there,
-// against the router this repository really serves.
-func (h *Handler) Mount(r chi.Router, boardAuth func(http.Handler) http.Handler) {
+// Authentication is not this table's concern: internal/server requires the
+// token on every /api and /ws path except AuthExchangePath, before routing,
+// so a route added here cannot be left unauthenticated. See
+// docs/security/auth.md.
+func (h *Handler) Mount(r chi.Router) {
 	r.Route("/api", func(r chi.Router) {
 		r.Use(requestsecurity.Middleware)
 		r.Get("/layout", h.GetLayout)
@@ -78,14 +72,9 @@ func (h *Handler) Mount(r chi.Router, boardAuth func(http.Handler) http.Handler)
 		r.Post("/tasks/codex-hook", h.PostTaskCodexHook)
 		r.Post("/tasks/codex-hook/auto-update", h.PostTaskCodexHookAutoUpdate)
 		r.Put("/tasks/records", h.PutTaskRecord)
-		// Deliberately NOT placed under /board/ — chi routes any path
-		// starting with /api/board/ into the BoardRoutePrefix sub-router
-		// below regardless of where else a handler for that path is
-		// registered, so a route literally named /api/board/session-token
-		// would always be caught by boardAuth even when defined here. See
-		// GetBoardSessionToken's own doc comment for why this one route
-		// must stay unauthenticated.
-		r.Get("/session-token", h.GetBoardSessionToken)
+		r.Get("/session", h.GetSession)
+		r.Post("/auth/codes", h.PostAuthCode)
+		r.Post("/auth/exchange", h.PostAuthExchange)
 	})
 	// Previews sit outside /api and its origin check on purpose: a preview
 	// page runs in an opaque origin (see internal/preview), so every request
@@ -93,9 +82,6 @@ func (h *Handler) Mount(r chi.Router, boardAuth func(http.Handler) http.Handler)
 	r.Get(preview.RoutePrefix+"/{token}/*", h.ServePreview)
 	r.Route(BoardRoutePrefix, func(r chi.Router) {
 		r.Use(requestsecurity.Middleware)
-		if boardAuth != nil {
-			r.Use(boardAuth)
-		}
 		r.Get("/status", h.GetBoardStatus)
 		r.Get("/messages", h.GetBoardMessages)
 		r.Post("/broadcast", h.PostBoardBroadcast)

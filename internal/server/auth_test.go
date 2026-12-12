@@ -17,118 +17,65 @@ func okHandler() (http.Handler, *bool) {
 	return h, &called
 }
 
-func TestBearerAuthMiddleware_MissingHeader_Rejected(t *testing.T) {
-	inner, called := okHandler()
-	handler := bearerAuthMiddleware("secret-token")(inner)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/board/status", nil)
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-
-	assert.Equal(t, http.StatusUnauthorized, rr.Code)
-	assert.False(t, *called, "the wrapped handler must never run when auth fails")
+// Every /api and /ws path needs the token, registered or not; the exchange
+// route, static files, the SPA and previews do not. A WebSocket upgrade (a
+// GET) may carry the token as its subprotocol because a browser cannot set
+// Authorization on one.
+func TestAuthMiddleware_Matrix(t *testing.T) {
+	const token = "secret-token"
+	tests := []struct {
+		name, method, path, authorization, protocol string
+		want                                        int
+	}{
+		{"api without token", http.MethodGet, "/api/layout", "", "", http.StatusUnauthorized},
+		{"api wrong token", http.MethodGet, "/api/layout", "Bearer wrong", "", http.StatusUnauthorized},
+		{"api no Bearer prefix", http.MethodGet, "/api/layout", token, "", http.StatusUnauthorized},
+		{"api with token", http.MethodGet, "/api/layout", "Bearer " + token, "", http.StatusOK},
+		{"api root", http.MethodGet, "/api", "", "", http.StatusUnauthorized},
+		{"unregistered api path", http.MethodGet, "/api/nope", "", "", http.StatusUnauthorized},
+		{"board api", http.MethodGet, "/api/board/status", "", "", http.StatusUnauthorized},
+		{"former bootstrap route", http.MethodGet, "/api/session-token", "", "", http.StatusUnauthorized},
+		{"host agent route", http.MethodPost, "/api/hosts/agent", "", "", http.StatusUnauthorized},
+		{"exchange is open", http.MethodPost, "/api/auth/exchange", "", "", http.StatusOK},
+		{"exchange subpath is not", http.MethodPost, "/api/auth/exchange/x", "", "", http.StatusUnauthorized},
+		{"code issuing needs token", http.MethodPost, "/api/auth/codes", "", "", http.StatusUnauthorized},
+		{"terminal ws without token", http.MethodGet, "/ws/pane-1", "", "", http.StatusUnauthorized},
+		{"terminal ws protocol token", http.MethodGet, "/ws/pane-1", "", token, http.StatusOK},
+		{"terminal ws wrong protocol", http.MethodGet, "/ws/pane-1", "", "wrong", http.StatusUnauthorized},
+		{"events ws protocol token", http.MethodGet, "/ws/tasks/events", "", token, http.StatusOK},
+		{"ws root", http.MethodGet, "/ws", "", "", http.StatusUnauthorized},
+		{"protocol token is not for POST", http.MethodPost, "/api/layout", "", token, http.StatusUnauthorized},
+		{"spa is open", http.MethodGet, "/", "", "", http.StatusOK},
+		{"assets are open", http.MethodGet, "/assets/app.js", "", "", http.StatusOK},
+		{"preview is open", http.MethodGet, "/preview/tok/index.html", "", "", http.StatusOK},
+		{"lookalike prefix is open", http.MethodGet, "/apix", "", "", http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inner, called := okHandler()
+			req := httptest.NewRequest(tt.method, tt.path, nil)
+			if tt.authorization != "" {
+				req.Header.Set("Authorization", tt.authorization)
+			}
+			if tt.protocol != "" {
+				req.Header.Set("Sec-WebSocket-Protocol", tt.protocol)
+			}
+			rr := httptest.NewRecorder()
+			authMiddleware(token)(inner).ServeHTTP(rr, req)
+			assert.Equal(t, tt.want, rr.Code)
+			assert.Equal(t, tt.want == http.StatusOK, *called, "the wrapped handler runs only when allowed")
+		})
+	}
 }
 
-func TestBearerAuthMiddleware_WrongToken_Rejected(t *testing.T) {
+func TestAuthMiddleware_EmptyTokenFailsClosed(t *testing.T) {
 	inner, called := okHandler()
-	handler := bearerAuthMiddleware("secret-token")(inner)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/board/status", nil)
-	req.Header.Set("Authorization", "Bearer wrong-token")
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-
-	assert.Equal(t, http.StatusUnauthorized, rr.Code)
-	assert.False(t, *called)
-}
-
-func TestBearerAuthMiddleware_MissingBearerPrefix_Rejected(t *testing.T) {
-	inner, called := okHandler()
-	handler := bearerAuthMiddleware("secret-token")(inner)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/board/status", nil)
-	req.Header.Set("Authorization", "secret-token") // no "Bearer " prefix
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-
-	assert.Equal(t, http.StatusUnauthorized, rr.Code)
-	assert.False(t, *called)
-}
-
-func TestBearerAuthMiddleware_EmptyAuthorizationHeader_Rejected(t *testing.T) {
-	inner, called := okHandler()
-	handler := bearerAuthMiddleware("secret-token")(inner)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/board/status", nil)
-	req.Header.Set("Authorization", "")
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-
-	assert.Equal(t, http.StatusUnauthorized, rr.Code)
-	assert.False(t, *called)
-}
-
-func TestBearerAuthMiddleware_ConfiguredTokenEmpty_AlwaysRejects(t *testing.T) {
-	inner, called := okHandler()
-	handler := bearerAuthMiddleware("")(inner)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/board/status", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/layout", nil)
 	req.Header.Set("Authorization", "Bearer ")
 	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-
+	authMiddleware("")(inner).ServeHTTP(rr, req)
 	assert.Equal(t, http.StatusUnauthorized, rr.Code)
-	assert.False(t, *called, "an empty configured token must fail closed, never match any request")
-}
-
-func TestBearerAuthMiddleware_CorrectToken_PassesThrough(t *testing.T) {
-	inner, called := okHandler()
-	handler := bearerAuthMiddleware("secret-token")(inner)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/board/status", nil)
-	req.Header.Set("Authorization", "Bearer secret-token")
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-
-	assert.Equal(t, http.StatusOK, rr.Code)
-	assert.True(t, *called)
-}
-
-// TestBearerAuthMiddleware_WSHandshakeStyleRequest_RejectedBeforeUpgrade
-// proves the same middleware protects a WebSocket handshake: wrapping a
-// handler that simulates ws.Handler's own upgrade attempt, an
-// unauthenticated request carrying the standard WS upgrade headers is
-// rejected before that handler — and therefore before any upgrade — runs.
-//
-//efficacy:exempt Existing token/availability behavior is unchanged; only the documented or fixture command URL moved.
-func TestBearerAuthMiddleware_WSHandshakeStyleRequest_RejectedBeforeUpgrade(t *testing.T) {
-	inner, called := okHandler()
-	handler := bearerAuthMiddleware("secret-token")(inner)
-
-	req := httptest.NewRequest(http.MethodGet, "/ws/board/command", nil)
-	req.Header.Set("Connection", "Upgrade")
-	req.Header.Set("Upgrade", "websocket")
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-
-	assert.Equal(t, http.StatusUnauthorized, rr.Code)
-	assert.False(t, *called, "the WS handler must never see the request, so no upgrade can happen")
-}
-
-//efficacy:exempt Existing token/availability behavior is unchanged; only the documented or fixture command URL moved.
-func TestBearerAuthMiddleware_WSHandshakeStyleRequest_CorrectToken_PassesThrough(t *testing.T) {
-	inner, called := okHandler()
-	handler := bearerAuthMiddleware("secret-token")(inner)
-
-	req := httptest.NewRequest(http.MethodGet, "/ws/board/command", nil)
-	req.Header.Set("Connection", "Upgrade")
-	req.Header.Set("Upgrade", "websocket")
-	req.Header.Set("Authorization", "Bearer secret-token")
-	rr := httptest.NewRecorder()
-	handler.ServeHTTP(rr, req)
-
-	assert.Equal(t, http.StatusOK, rr.Code)
-	assert.True(t, *called)
+	assert.False(t, *called)
 }
 
 func TestValidBearerToken_TableDriven(t *testing.T) {

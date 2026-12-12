@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -56,6 +57,11 @@ func main() {
 		return
 	}
 
+	//coverage:exempt process entry point; runLoginURL is tested directly
+	if len(os.Args) > 1 && os.Args[1] == loginURLSubcommand {
+		os.Exit(runLoginURL(os.Args[2:], defaultConfigLoader, http.DefaultClient, os.Stdout, os.Stderr))
+	}
+
 	opts, err := parseOptions(os.Args[1:])
 	if err != nil {
 		os.Exit(parseExitCode(err))
@@ -70,6 +76,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
 	}
+	// Every API and WebSocket requires the token; without one nothing works.
+	if cfg.Server.AuthToken == "" { //coverage:exempt process entry point; exits the process
+		log.Fatalf("No auth token: set server.auth_token or make ~/.config/panemux/token writable")
+	}
 
 	// Must be set before any session is created: the factory reads it when
 	// it builds a pane's environment (see internal/session/browseropen.go).
@@ -82,11 +92,22 @@ func main() {
 
 	//coverage:exempt CLI process boundary; buildServerServices tests the wiring without the OS signal loop
 	srv, boardRelay, boardBootstrap := buildServerServices(cfg, manager)
-	addr := "http://" + srv.Addr()
-	log.Printf("Listening on %s", addr)
+	log.Printf("Listening on http://%s", srv.Addr())
+	log.Printf("Sign a browser in with: panemux %s", loginURLSubcommand)
 
+	//coverage:exempt CLI process boundary; opens a real browser
 	if opts.openBrowser {
-		go openChrome(addr)
+		code, err := srv.IssueLoginCode()
+		if err != nil { //coverage:exempt issuing fails only when crypto/rand does
+			log.Fatalf("Failed to issue a login code: %v", err)
+		}
+		// The code goes to this terminal only. A program's command line is
+		// readable by every local user (ps), so the browser is opened on the
+		// plain address and its sign-in page takes the printed URL.
+		//coverage:exempt CLI process boundary; opens a real browser
+		base := localBaseURL(cfg)
+		log.Printf("Sign this browser in at %s%s (works once, within %s)", base, loginFragment(code), api.LoginCodeTTL)
+		go openChrome(base + "/")
 	}
 
 	runServer(srv, manager, boardRelay, boardBootstrap)
@@ -183,6 +204,9 @@ func loadConfig(opts cliOptions, loader configLoader) (*config.Config, error) {
 		cfg.Server.Port = opts.port
 	}
 	cfg.EnsureAuthToken()
+	if err := config.ValidateAuthToken(cfg.Server.AuthToken); err != nil {
+		return nil, fmt.Errorf("checking the auth token: %w", err)
+	}
 	return cfg, nil
 }
 
@@ -285,8 +309,8 @@ func openChrome(url string) {
 	// shape docs/security/process-and-ssh.md tracks deliberately — see its "Launching the
 	// operator's browser" section. browserOpenArgv is the only source of
 	// both values, it returns one of three compile-time literals for the
-	// name, and url is panemux's own listen address; every element travels
-	// as a discrete argv entry, never through a shell.
+	// name, and url is panemux's own local address with no secret in it;
+	// every element travels as a discrete argv entry, never through a shell.
 	//nolint:gosec // G204: name is one of browserOpenArgv's three literals; args are discrete, never a shell
 	cmd := exec.Command(name, args...)
 	if err := cmd.Run(); err != nil {

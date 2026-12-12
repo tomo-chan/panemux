@@ -1,0 +1,38 @@
+# Directories and files the mutation gate (scripts/mutation.sh) measures, one
+# per line; an entry must exist. Decision D16: the domain, the use cases, and
+# the security boundaries docs/security/overview.md maps. Add internal/domain
+# and internal/app here as they are created.
+
+# Bearer auth and the shared browser request guard (docs/security/auth.md).
+internal/requestsecurity
+internal/server/auth.go
+
+# Configured values reaching a process, an SSH path or a URL are validated here.
+internal/config/validate.go
+
+# Shell paths, tmux names, SSH remote paths and known_hosts, the --open and
+# pane URL-open path (docs/security/process-and-ssh.md, preview-and-urls.md).
+internal/session/local.go
+internal/session/tmux_local.go
+internal/session/tmux_ssh.go
+internal/session/ssh.go
+internal/session/browseropen.go
+internal/session/loopback.go
+
+# SSH config parsing and host execution (docs/security/process-and-ssh.md).
+internal/sshconfig
+internal/hostexec
+
+# Task launch and resume, and the Codex permission hook (docs/security/tasks.md).
+internal/tasks/launch.go
+internal/codexhook
+
+# Split preview: local and SSH file serving, relays, Mermaid isolation
+# (docs/security/preview-and-urls.md).
+internal/preview
+
+# Agent Board trust, relay and remote writes, and the pinned agmsg install
+# (docs/security/agent-board.md). internal/commandcenter is left out: stage 1.5
+# removes it whole (D16).
+internal/board
+internal/agmsg

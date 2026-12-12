@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type APIRequestContext, type Page, type WebSocketRoute } from '@playwright/test'
+import { E2E_AUTH_HEADERS } from './fixture-servers'
 
 // The task dashboard against a real panemux: the real collection script, the
 // real `ps` and `tmux` of this machine, and a HOME that
@@ -42,7 +43,7 @@ test('switches layers with Ctrl+Shift+S while a terminal pane holds focus', asyn
 })
 
 test('opens a session running in tmux as a pane attached to it', async ({ page, request }) => {
-  const tasks = await (await request.get('/api/tasks')).json()
+  const tasks = await (await request.get('/api/tasks', { headers: E2E_AUTH_HEADERS })).json()
   test.skip(
     !tasks.tasks.some((task: { id: string }) => task.id === 'local:claude:e2e-in-tmux'),
     'tmux is not installed here, so the fixture has no session running inside it',
@@ -83,7 +84,7 @@ test('goes to the local pane an agent outside tmux was started from', async ({ p
   await page.keyboard.type('"$HOME/bin/start-agent" e2e-in-pane &')
   await page.keyboard.press('Enter')
   await expect.poll(async () => {
-    const tasks = await (await request.get('/api/tasks')).json()
+    const tasks = await (await request.get('/api/tasks', { headers: E2E_AUTH_HEADERS })).json()
     const task = tasks.tasks.find((t: { id: string }) => t.id === 'local:claude:e2e-in-pane')
     return task?.location
   }).toEqual({ kind: 'outside', pane_id: 'task-dashboard-main', attachable: false })
@@ -104,6 +105,7 @@ test('goes to the local pane an agent outside tmux was started from', async ({ p
 test('labels a task and marks it done, and both survive a reload', async ({ page, request }) => {
   const clear = () =>
     request.put('/api/tasks/records', {
+      headers: E2E_AUTH_HEADERS,
       data: { host: '', agent: 'claude', session_id: 'e2e-stopped', done: false, labels: [] },
     })
   try {
@@ -140,6 +142,7 @@ test('labels a task and marks it done, and both survive a reload', async ({ page
 test('offers a label recorded on an unlisted task and adds it from the keyboard', async ({ page, request }) => {
   const put = (sessionID: string, labels: string[]) =>
     request.put('/api/tasks/records', {
+      headers: E2E_AUTH_HEADERS,
       data: { host: '', agent: 'claude', session_id: sessionID, done: false, labels },
     })
   try {
@@ -203,7 +206,7 @@ test('suggests the working directory of a listed task and picks it from the keyb
 // Starting and resuming run the real launch script under real tmux; claude
 // is run-panemux-task-dashboard-e2e.sh's stand-in. Both need tmux.
 async function hasTmux(request: APIRequestContext): Promise<boolean> {
-  const tasks = await (await request.get('/api/tasks')).json()
+  const tasks = await (await request.get('/api/tasks', { headers: E2E_AUTH_HEADERS })).json()
   return tasks.tasks.some((task: { id: string }) => task.id === 'local:claude:e2e-in-tmux')
 }
 
@@ -232,6 +235,7 @@ test('starts a new task in a tmux session and selects it with its label', async 
   const sessionID = (await selected.getAttribute('data-testid'))!.replace('task-card-local:claude:', '')
   expect(
     (await request.put('/api/tasks/records', {
+      headers: E2E_AUTH_HEADERS,
       data: { host: '', agent: 'claude', session_id: sessionID, done: false, labels: [] },
     })).ok(),
   ).toBe(true)
@@ -283,7 +287,7 @@ test('types into a waiting tmux task from a popup on the board, and closes back 
   await expect(typeIn).toBeFocused()
 
   // Closing ended only the board's client: the agent's session is still there.
-  const tasks = await (await request.get('/api/tasks')).json()
+  const tasks = await (await request.get('/api/tasks', { headers: E2E_AUTH_HEADERS })).json()
   expect(tasks.tasks.some((task: { id: string }) => task.id === 'local:claude:e2e-in-tmux')).toBe(true)
 })
 
@@ -501,7 +505,7 @@ test('starts a fixture agent task in a tmux session and selects it', async ({ pa
 // stand-ins answer only for processes that descend from the fixture, so it is
 // never listed, and neither is anything else running outside the fixture.
 test('lists nothing running outside the fixture', async ({ request }) => {
-  const tasks: { id: string; cwd?: string }[] = (await (await request.get('/api/tasks')).json()).tasks
+  const tasks: { id: string; cwd?: string }[] = (await (await request.get('/api/tasks', { headers: E2E_AUTH_HEADERS })).json()).tasks
   expect(tasks.map((t) => t.id)).not.toContain('local:claude:e2e-decoy-outside')
   const outside = tasks.filter(
     (t) => t.cwd && !/^\/(private\/)?tmp(\/e2e-stopped)?$|\/panemux-e2e-task-dashboard-home(\/|$)/.test(t.cwd),
@@ -511,7 +515,7 @@ test('lists nothing running outside the fixture', async ({ request }) => {
 
 
 test('table supports keyboard sorting, shared details, scrolling and narrow screens', async ({ page, request }) => {
-  const data = await (await request.get('/api/tasks')).json()
+  const data = await (await request.get('/api/tasks', { headers: E2E_AUTH_HEADERS })).json()
   const template = data.tasks.find((task: { state: string }) => task.state !== 'stop')
   expect(template).toBeTruthy()
   await page.route(/\/api\/tasks(?:\?.*)?$/, route => route.fulfill({ json: { ...data,
@@ -571,7 +575,7 @@ test('table supports keyboard sorting, shared details, scrolling and narrow scre
 
 
 test('group rows stretch across states with shared scrolling, sticky bands and live moves', async ({ page, request }) => {
-  const data = await (await request.get('/api/tasks')).json()
+  const data = await (await request.get('/api/tasks', { headers: E2E_AUTH_HEADERS })).json()
   const template = data.tasks[0]
   expect(template).toBeTruthy()
   const longName = 'beta — integration checks for the sample project and its release pipeline'
@@ -672,7 +676,7 @@ test('group rows stretch across states with shared scrolling, sticky bands and l
 
 
 test('notification jumps uncover a card underneath its sticky group band', async ({ page, request }) => {
-  const data = await (await request.get('/api/tasks')).json()
+  const data = await (await request.get('/api/tasks', { headers: E2E_AUTH_HEADERS })).json()
   const tasks = Array.from({ length: 20 }, (_, i) => ({ ...data.tasks[0],
     id: `notice-${i}`, session_id: `sample-notice-${i}`, host: '',
     cwd: `/tmp/sample-project/notice-${i}`, state: 'wait', done: false,
@@ -729,4 +733,25 @@ test('notification jumps uncover a card underneath its sticky group band', async
   const after = await card.boundingBox()
   const afterBand = await band.boundingBox()
   expect(after!.y).toBeGreaterThanOrEqual(afterBand!.y + afterBand!.height - 1)
+})
+
+test('keeps every part of a card meta row whole and inside its card at narrow widths', async ({ page }) => {
+  for (const width of [1600, 1100, 760]) {
+    await page.setViewportSize({ width, height: 900 })
+    await openDashboard(page)
+    const rows = page.locator('.td-card .td-meta')
+    await expect(rows.first()).toBeVisible()
+    const problems = await rows.evaluateAll((metas) => metas.flatMap((meta) => {
+      const box = meta.getBoundingClientRect()
+      return [...meta.children].flatMap((child) => {
+        const el = child as HTMLElement
+        const r = el.getBoundingClientRect()
+        const out = r.left < box.left - 0.5 || r.right > box.right + 0.5
+        const cut = el.scrollWidth > el.clientWidth + 0.5
+        return out || cut ? [`${el.className} "${el.textContent}" out=${out} cut=${cut}`] : []
+      })
+    }))
+    expect(problems, `at ${width}px`).toEqual([])
+    await page.goto('about:blank')
+  }
 })

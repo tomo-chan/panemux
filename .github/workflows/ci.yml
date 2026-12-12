@@ -24,8 +24,6 @@ on:
       - 'scripts/**'
       - '.githooks/**'
   pull_request:
-    branches:
-      - main
     paths:
       - '.claude/**'
       - '**/*.go'
@@ -102,32 +100,45 @@ jobs:
         run: make install-deps-ci
 
       - name: Build frontend
+        id: build
         run: make build-frontend
 
       - name: Lint
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: make lint
 
       - name: Install go-junit-report
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: go install github.com/jstemmer/go-junit-report/v2@latest
 
       - name: Create test-results directory
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: mkdir -p test-results
 
+      # One run of every Go test, which also writes the gated packages'
+      # coverage.out; "Coverage (Go)" below only reads it.
       - name: Test (Go)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        id: gotest
         run: |
           set -o pipefail
-          go test -v ./... -race 2>&1 | go-junit-report -iocopy -out test-results/go-junit.xml -set-exit-code
+          make test-go-ci 2>&1 | go-junit-report -iocopy -out test-results/go-junit.xml -set-exit-code
 
       # The fixture agent's tests and the contract fixture only they capture
       # (issue #377) run in a build with the panemux_fixture_agent tag, which
       # the step above does not have.
       - name: Test (Go, fixture agent)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: make test-go-fixture-agent
 
+      # test:ci measures coverage in the same run and fails below its
+      # thresholds, as `make coverage-frontend` does.
       - name: Test (Frontend)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: cd frontend && npm run test:ci
 
       - name: Test (runtime contracts)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: make test-go-toolchain test-node-toolchain
 
       # The agent-side gates' own tests. Folding test-hooks into `make test`
@@ -137,6 +148,7 @@ jobs:
       # green for anyone pushing with --no-verify or from an environment
       # where core.hooksPath was never configured.
       - name: Test (agent hooks)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: make test-hooks
 
       # The same reasoning as the step above, for the scripts that keep the
@@ -144,9 +156,11 @@ jobs:
       # every temporary directory under $TMPDIR, stopping when one cannot be
       # made; install-hooks, golangci-lint's cache and the pty gate.
       - name: Test (sandbox-safe scripts)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: make test-tmpdir-guard test-install-hooks test-golangci-lint-cache test-require-pty test-verify
 
       - name: Test and validate the OKF documentation bundle
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: make test-docs-okf check-docs-okf
 
       # The pre-push hook checks only what a push touches (issue #335), so CI is
@@ -154,12 +168,15 @@ jobs:
       # step anywhere: the pre-push selector's own tests, the red-check's and
       # the TLA+ transition exporter's.
       - name: Test (pre-push selector, red-check, model-check exporter)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: make test-pre-push test-efficacy test-model-check test-agmsg-automation
 
       - name: Install Playwright browsers
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: cd frontend && npx playwright install --with-deps chromium
 
       - name: Test (E2E)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         id: e2e
         run: make test-e2e
 
@@ -179,10 +196,8 @@ jobs:
           if-no-files-found: warn
 
       - name: Coverage (Go)
-        run: make coverage-go
-
-      - name: Coverage (Frontend)
-        run: make coverage-frontend
+        if: ${{ !cancelled() && steps.gotest.outcome != 'skipped' && hashFiles('coverage.out') != '' }}
+        run: make coverage-go-report
 
       - name: Generate summary
         if: always()
