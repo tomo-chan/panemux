@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.0.0](https://github.com/tomo-chan/panemux/compare/v0.32.1...v1.0.0) (2026-12-12)
+
+
+### ⚠ BREAKING CHANGES
+
+* remove the Agent Board panel, its REST routes, the Command Center and the Board MCP server ([#615](https://github.com/tomo-chan/panemux/issues/615))
+
+### Features
+
+* one glyph, label and color for each agent state ([#602](https://github.com/tomo-chan/panemux/issues/602)) ([f233227](https://github.com/tomo-chan/panemux/commit/f233227c84f4cb5417f6131f195699ebd6fa4155))
+* require the instance token on every API and WebSocket ([#601](https://github.com/tomo-chan/panemux/issues/601)) ([cf40a73](https://github.com/tomo-chan/panemux/commit/cf40a730510c9ab3b23f4827feaba8ad6a7b0235))
+
+
+### Bug Fixes
+
+* **session:** keep slow ssh_tmux panes live when a redraw misses its deadline ([#608](https://github.com/tomo-chan/panemux/issues/608)) ([10a96c5](https://github.com/tomo-chan/panemux/commit/10a96c502e1d7a17ef2e40f598c77d1371efd417))
+
+
+### Code Refactoring
+
+* remove the Agent Board panel, its REST routes, the Command Center and the Board MCP server ([#615](https://github.com/tomo-chan/panemux/issues/615)) ([7e54e2b](https://github.com/tomo-chan/panemux/commit/7e54e2b0bcdcd4608c7746bf601c0fb9e5b1c07c))
+
 ## [0.32.1](https://github.com/tomo-chan/panemux/compare/v0.32.0...v0.32.1) (2026-12-09)
 
 
