@@ -113,3 +113,26 @@ the surfaces were not used, and they carried about a fifth of the test code (Go 
   [Stale actions and the pane binding](#stale-actions-and-the-pane-binding-2026-12-10) now has one
   definition, the browser's `findTaskPane`, since the server-side Agent Board matching went with
   its route.
+
+## Characterization tests before the rebuild (2026-12-12)
+
+The task core (`internal/tasks`, `internal/taskevents` and the `/api` handlers) is rebuilt rather
+than moved, so its current behavior is pinned first by tests that see it from outside. Each lives
+in an external test package (`tasks_test`, `taskevents_test`, `api_test`) and so can use only the
+exported API: a test that names an unexported function cannot outlive the rebuild, and the compiler
+now enforces that these do not.
+
+- **The boundaries pinned** are the inputs that stay when the code behind them changes: the text a
+  host's collection script prints (answered by a stand-in `RunLocal` that reads the section names
+  from the script it is given), the sequence of host observations a `taskevents.Source` returns,
+  and HTTP requests to the router `Mount` builds.
+- **What is pinned** is the current behavior, including statuses that look arbitrary (`422` for an
+  out-of-range tab position, `404` from the agmsg routes while `agent_board` is disabled). A
+  rebuild that changes one changes the test in the same pull request, on purpose.
+- **What is not sent**: requests that would start a process, dial a host or write the
+  configuration file are sent only in forms the handler refuses first; `POST /api/workspaces`,
+  which takes no body and starts a shell, is not sent at all.
+- **Next**, tests bound to internal names whose behavior these tables cover are deleted, with a
+  table of which characterization test takes over each, rather than rewritten when their code
+  moves.
+
