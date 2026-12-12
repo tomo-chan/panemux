@@ -119,78 +119,97 @@ func serve(t *testing.T, r http.Handler, method, path, body string, header ...st
 	return w
 }
 
-var routeCases = []struct {
+// routeCase is one request and the status its route answers.
+type routeCase struct {
 	method string
 	path   string
 	body   string
-	want   int
-}{
-	{http.MethodGet, "/api/layout", "", http.StatusOK},
-	{http.MethodPut, "/api/layout", "{", http.StatusBadRequest},
-	{http.MethodGet, "/api/workspaces", "", http.StatusOK},
-	{http.MethodPut, "/api/workspaces/active", `{"id":"nope"}`, http.StatusNotFound},
-	{http.MethodPut, "/api/workspaces/tab-position", `{"position":"diagonal"}`, http.StatusUnprocessableEntity},
-	{http.MethodPut, "/api/workspaces/vertical-bar-width", `{"width":1}`, http.StatusUnprocessableEntity},
-	{http.MethodPut, "/api/workspaces/nope", `{"title":"x"}`, http.StatusNotFound},
-	{http.MethodDelete, "/api/workspaces/nope", "", http.StatusNotFound},
-	{http.MethodPut, "/api/workspaces/nope/layout", `{"direction":"horizontal","children":[]}`, http.StatusNotFound},
-	{http.MethodGet, "/api/sessions", "", http.StatusOK},
-	{http.MethodPost, "/api/sessions", "{", http.StatusBadRequest},
-	{http.MethodDelete, "/api/sessions/nope", "", http.StatusNotFound},
-	{http.MethodPost, "/api/sessions/nope/restart", "", http.StatusNotFound},
-	{http.MethodPost, "/api/sessions/nope/open-vscode", "", http.StatusNotFound},
-	{http.MethodPost, "/api/sessions/nope/open-url", `{"url":"http://127.0.0.1:3000/"}`, http.StatusNotFound},
-	{http.MethodPost, "/api/sessions/nope/preview", `{"path":"README.md"}`, http.StatusNotFound},
-	{http.MethodGet, "/api/sessions/nope/git-info", "", http.StatusNotFound},
-	{http.MethodGet, "/api/display", "", http.StatusOK},
-	{http.MethodGet, "/api/ssh-connections", "", http.StatusOK},
-	{http.MethodGet, "/api/config/ssh-connections", "", http.StatusOK},
-	{http.MethodPost, "/api/config/ssh-connections", "{", http.StatusBadRequest},
-	{http.MethodPut, "/api/config/ssh-connections/nope", `{"host":"h","user":"u","port":22}`, http.StatusNotFound},
-	{http.MethodDelete, "/api/config/ssh-connections/nope", "", http.StatusNotFound},
-	{http.MethodGet, "/api/ssh-config/hosts", "", http.StatusOK},
-	{http.MethodPost, "/api/ssh-config/hosts", "{", http.StatusBadRequest},
-	{http.MethodGet, "/api/detect-shell?connection=nope", "", http.StatusNotFound},
-	{http.MethodGet, "/api/directories?connection=nope", "", http.StatusNotFound},
-	{http.MethodGet, "/api/tasks", "", http.StatusOK},
-	{http.MethodPost, "/api/tasks/hosts/nope/reconnect", "", http.StatusNotFound},
-	{http.MethodPost, "/api/tasks/hosts/build-box/reconnect", "", http.StatusNoContent},
-	{http.MethodPost, "/api/tasks", "{", http.StatusBadRequest},
-	{http.MethodPost, "/api/tasks/resume", "{", http.StatusBadRequest},
-	{http.MethodPost, "/api/tasks/attach", "{", http.StatusBadRequest},
-	{http.MethodDelete, "/api/tasks/attach/nope", "", http.StatusNotFound},
-	{http.MethodPost, "/api/hosts/session-name", "{", http.StatusBadRequest},
-	{http.MethodPost, "/api/hosts/terminal", "{", http.StatusBadRequest},
-	{http.MethodDelete, "/api/hosts/terminal/nope", "", http.StatusNotFound},
-	{http.MethodPost, "/api/tasks/summary", `{"host":"","session_id":"x"}`, http.StatusConflict},
-	{http.MethodPost, "/api/tasks/input-given", `{"wait_signature":""}`, http.StatusBadRequest},
-	{http.MethodPost, "/api/tasks/input-given", `{"wait_signature":"w","extra":1}`, http.StatusBadRequest},
-	{http.MethodPost, "/api/tasks/input-given", `{"host":"nope","wait_signature":"w"}`, http.StatusNotFound},
-	{http.MethodPost, "/api/tasks/input-given", `{"wait_signature":"w"}`, http.StatusNoContent},
-	{http.MethodGet, "/api/tasks/codex-hook?host=nope", "", http.StatusNotFound},
-	{http.MethodPost, "/api/tasks/codex-hook", "{", http.StatusBadRequest},
-	{http.MethodPost, "/api/tasks/codex-hook/auto-update", "{", http.StatusBadRequest},
-	{http.MethodGet, "/api/hosts/agent?host=nope", "", http.StatusNotFound},
-	{http.MethodPost, "/api/hosts/agent", "{", http.StatusBadRequest},
-	{http.MethodGet, "/api/hosts/agmsg?host=nope", "", http.StatusNotFound},
+	// route is the pattern the request must reach; "" is the path itself.
+	route string
+	want  int
+}
+
+var routeCases = []routeCase{
+	{http.MethodGet, "/api/layout", "", "", http.StatusOK},
+	{http.MethodPut, "/api/layout", "{", "", http.StatusBadRequest},
+	{http.MethodGet, "/api/workspaces", "", "", http.StatusOK},
+	{http.MethodPut, "/api/workspaces/active", `{"id":"nope"}`, "", http.StatusNotFound},
+	{http.MethodPut, "/api/workspaces/tab-position", `{"position":"diagonal"}`, "", http.StatusUnprocessableEntity},
+	{http.MethodPut, "/api/workspaces/vertical-bar-width", `{"width":1}`, "", http.StatusUnprocessableEntity},
+	{http.MethodPut, "/api/workspaces/nope", `{"title":"x"}`, "/api/workspaces/{id}", http.StatusNotFound},
+	{http.MethodDelete, "/api/workspaces/nope", "", "/api/workspaces/{id}", http.StatusNotFound},
+	{
+		http.MethodPut, "/api/workspaces/nope/layout",
+		`{"direction":"horizontal","children":[]}`, "/api/workspaces/{id}/layout", http.StatusNotFound,
+	},
+	{http.MethodGet, "/api/sessions", "", "", http.StatusOK},
+	{http.MethodPost, "/api/sessions", "{", "", http.StatusBadRequest},
+	{http.MethodDelete, "/api/sessions/nope", "", "/api/sessions/{id}", http.StatusNotFound},
+	{http.MethodPost, "/api/sessions/nope/restart", "", "/api/sessions/{id}/restart", http.StatusNotFound},
+	{http.MethodPost, "/api/sessions/nope/open-vscode", "", "/api/sessions/{id}/open-vscode", http.StatusNotFound},
+	{
+		http.MethodPost, "/api/sessions/nope/open-url",
+		`{"url":"http://127.0.0.1:3000/"}`, "/api/sessions/{id}/open-url", http.StatusNotFound,
+	},
+	{
+		http.MethodPost, "/api/sessions/nope/preview",
+		`{"path":"README.md"}`, "/api/sessions/{id}/preview", http.StatusNotFound,
+	},
+	{http.MethodGet, "/api/sessions/nope/git-info", "", "/api/sessions/{id}/git-info", http.StatusNotFound},
+	{http.MethodGet, "/api/display", "", "", http.StatusOK},
+	{http.MethodGet, "/api/ssh-connections", "", "", http.StatusOK},
+	{http.MethodGet, "/api/config/ssh-connections", "", "", http.StatusOK},
+	{http.MethodPost, "/api/config/ssh-connections", "{", "", http.StatusBadRequest},
+	{
+		http.MethodPut, "/api/config/ssh-connections/nope",
+		`{"host":"h","user":"u","port":22}`, "/api/config/ssh-connections/{name}", http.StatusNotFound,
+	},
+	{http.MethodDelete, "/api/config/ssh-connections/nope", "", "/api/config/ssh-connections/{name}", http.StatusNotFound},
+	{http.MethodGet, "/api/ssh-config/hosts", "", "", http.StatusOK},
+	{http.MethodPost, "/api/ssh-config/hosts", "{", "", http.StatusBadRequest},
+	{http.MethodGet, "/api/detect-shell?connection=nope", "", "", http.StatusNotFound},
+	{http.MethodGet, "/api/directories?connection=nope", "", "", http.StatusNotFound},
+	{http.MethodGet, "/api/tasks", "", "", http.StatusOK},
+	{http.MethodPost, "/api/tasks/hosts/nope/reconnect", "", "/api/tasks/hosts/{name}/reconnect", http.StatusNotFound},
+	{
+		http.MethodPost, "/api/tasks/hosts/build-box/reconnect",
+		"", "/api/tasks/hosts/{name}/reconnect", http.StatusNoContent,
+	},
+	{http.MethodPost, "/api/tasks", "{", "", http.StatusBadRequest},
+	{http.MethodPost, "/api/tasks/resume", "{", "", http.StatusBadRequest},
+	{http.MethodPost, "/api/tasks/attach", "{", "", http.StatusBadRequest},
+	{http.MethodDelete, "/api/tasks/attach/nope", "", "/api/tasks/attach/{id}", http.StatusNotFound},
+	{http.MethodPost, "/api/hosts/session-name", "{", "", http.StatusBadRequest},
+	{http.MethodPost, "/api/hosts/terminal", "{", "", http.StatusBadRequest},
+	{http.MethodDelete, "/api/hosts/terminal/nope", "", "/api/hosts/terminal/{id}", http.StatusNotFound},
+	{http.MethodPost, "/api/tasks/summary", `{"host":"","session_id":"x"}`, "", http.StatusConflict},
+	{http.MethodPost, "/api/tasks/input-given", `{"wait_signature":""}`, "", http.StatusBadRequest},
+	{http.MethodPost, "/api/tasks/input-given", `{"wait_signature":"w","extra":1}`, "", http.StatusBadRequest},
+	{http.MethodPost, "/api/tasks/input-given", `{"host":"nope","wait_signature":"w"}`, "", http.StatusNotFound},
+	{http.MethodPost, "/api/tasks/input-given", `{"wait_signature":"w"}`, "", http.StatusNoContent},
+	{http.MethodGet, "/api/tasks/codex-hook?host=nope", "", "", http.StatusNotFound},
+	{http.MethodPost, "/api/tasks/codex-hook", "{", "", http.StatusBadRequest},
+	{http.MethodPost, "/api/tasks/codex-hook/auto-update", "{", "", http.StatusBadRequest},
+	{http.MethodGet, "/api/hosts/agent?host=nope", "", "", http.StatusNotFound},
+	{http.MethodPost, "/api/hosts/agent", "{", "", http.StatusBadRequest},
+	{http.MethodGet, "/api/hosts/agmsg?host=nope", "", "", http.StatusNotFound},
 	// The agmsg routes answer 404 while agent_board is not enabled.
-	{http.MethodPost, "/api/hosts/agmsg", "{", http.StatusNotFound},
-	{http.MethodPost, "/api/hosts/agmsg/auto-update", "{", http.StatusNotFound},
-	{http.MethodPut, "/api/tasks/records", "{", http.StatusBadRequest},
-	{http.MethodGet, "/api/session", "", http.StatusOK},
-	{http.MethodPost, "/api/auth/codes", "", http.StatusOK},
-	{http.MethodPost, "/api/auth/exchange", "{", http.StatusBadRequest},
-	{http.MethodGet, "/preview/nope/index.html", "", http.StatusNotFound},
+	{http.MethodPost, "/api/hosts/agmsg", "{", "", http.StatusNotFound},
+	{http.MethodPost, "/api/hosts/agmsg/auto-update", "{", "", http.StatusNotFound},
+	{http.MethodPut, "/api/tasks/records", "{", "", http.StatusBadRequest},
+	{http.MethodGet, "/api/session", "", "", http.StatusOK},
+	{http.MethodPost, "/api/auth/codes", "", "", http.StatusOK},
+	{http.MethodPost, "/api/auth/exchange", "{", "", http.StatusBadRequest},
+	{http.MethodGet, "/preview/nope/index.html", "", "/preview/{token}/*", http.StatusNotFound},
 }
 
 func TestCharacterization_RouteStatuses(t *testing.T) {
 	r := newCharacterizedRouter(t)
 	for _, tt := range routeCases {
 		t.Run(tt.method+" "+tt.path+" "+tt.body, func(t *testing.T) {
-			// The status must come from a route's handler, not from the
-			// router finding none: a 404 alone would pass with the route gone.
-			path, _, _ := strings.Cut(tt.path, "?")
-			require.True(t, r.Match(chi.NewRouteContext(), tt.method, path), "no route matches")
+			// The status must come from the route the row names: with that
+			// route gone, a 404 or another route's answer would still pass.
+			assert.Equal(t, tt.pattern(), matchedRoute(r, tt.method, tt.path), "the route the request reaches")
 			w := serve(t, r, tt.method, tt.path, tt.body)
 			assert.Equal(t, tt.want, w.Code, w.Body.String())
 		})
@@ -198,28 +217,20 @@ func TestCharacterization_RouteStatuses(t *testing.T) {
 }
 
 // Every route Mount registers has a row in routeCases, so a route added
-// without one, or a row whose route is gone, fails here.
+// without one fails here.
 func TestCharacterization_RouteTableCoversEveryRoute(t *testing.T) {
 	r := newCharacterizedRouter(t)
-	covered := map[string]bool{}
-	require.NoError(t, chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		if reason, ok := routesNotSent[method+" "+route]; ok {
-			covered[method+" "+route] = true
-			t.Logf("%s %s is not sent: %s", method, route, reason)
-			return nil
+	rows := map[string]bool{}
+	for _, tt := range routeCases {
+		rows[tt.method+" "+tt.pattern()] = true
+	}
+	for _, route := range mountedRoutes(t, r) {
+		if reason, ok := routesNotSent[route]; ok {
+			t.Logf("%s is not sent: %s", route, reason)
+			continue
 		}
-		pattern := routePattern(route)
-		for _, tt := range routeCases {
-			path, _, _ := strings.Cut(tt.path, "?")
-			if tt.method == method && pattern.MatchString(path) {
-				covered[method+" "+route] = true
-				return nil
-			}
-		}
-		t.Errorf("no row in routeCases for %s %s", method, route)
-		return nil
-	}))
-	assert.NotEmpty(t, covered)
+		assert.True(t, rows[route], "no row in routeCases for %s", route)
+	}
 }
 
 // routesNotSent are the routes the table leaves out, and why.
@@ -227,41 +238,54 @@ var routesNotSent = map[string]string{
 	"POST /api/workspaces": "it takes no body and starts a shell for the new workspace's pane",
 }
 
-// routePattern is a chi route pattern as a regular expression: a {param}
-// matches one path segment and a trailing * the rest.
-func routePattern(route string) *regexp.Regexp {
-	var b strings.Builder
-	b.WriteString("^")
-	last := 0
-	for _, m := range routeWildcard.FindAllStringIndex(route, -1) {
-		b.WriteString(regexp.QuoteMeta(route[last:m[0]]))
-		if route[m[0]] == '*' {
-			b.WriteString(".*")
-		} else {
-			b.WriteString("[^/]+")
-		}
-		last = m[1]
+func (c routeCase) pattern() string {
+	if c.route != "" {
+		return c.route
 	}
-	b.WriteString(regexp.QuoteMeta(route[last:]) + "$")
-	return regexp.MustCompile(b.String())
+	path, _, _ := strings.Cut(c.path, "?")
+	return path
 }
 
-var routeWildcard = regexp.MustCompile(`\{[^}]+\}|\*`)
+// matchedRoute is the pattern of the route a request reaches, "" for none.
+func matchedRoute(r *chi.Mux, method, target string) string {
+	path, _, _ := strings.Cut(target, "?")
+	rctx := chi.NewRouteContext()
+	if !r.Match(rctx, method, path) {
+		return ""
+	}
+	return rctx.RoutePattern()
+}
+
+// mountedRoutes is every route Mount registers, as "METHOD /pattern".
+func mountedRoutes(t *testing.T, r *chi.Mux) []string {
+	t.Helper()
+	var routes []string
+	require.NoError(t, chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		routes = append(routes, method+" "+route)
+		return nil
+	}))
+	require.NotEmpty(t, routes)
+	return routes
+}
 
 // A browser request from another site is refused on every /api route
-// before the handler runs.
+// before the handler runs. Previews are left out on purpose: a preview page
+// runs in an opaque origin, so all its requests are cross-site.
 func TestCharacterization_CrossSiteRequestsAreRefused(t *testing.T) {
 	r := newCharacterizedRouter(t)
-	for _, route := range []struct{ method, path string }{
-		{http.MethodGet, "/api/tasks"},
-		{http.MethodPost, "/api/tasks/input-given"},
-		{http.MethodPut, "/api/tasks/records"},
-		{http.MethodGet, "/api/layout"},
-		{http.MethodPost, "/api/sessions"},
-	} {
-		w := serve(t, r, route.method, route.path, "{}", "Origin", "https://attacker.example", "Sec-Fetch-Site", "cross-site")
-		assert.Equal(t, http.StatusForbidden, w.Code, route.method+" "+route.path)
+	param := regexp.MustCompile(`\{[^}]+\}`)
+	sent := 0
+	for _, route := range mountedRoutes(t, r) {
+		method, pattern, _ := strings.Cut(route, " ")
+		if !strings.HasPrefix(pattern, "/api/") {
+			continue
+		}
+		w := serve(t, r, method, param.ReplaceAllString(pattern, "nope"), "{}",
+			"Origin", "https://attacker.example", "Sec-Fetch-Site", "cross-site")
+		assert.Equal(t, http.StatusForbidden, w.Code, route)
+		sent++
 	}
+	assert.Equal(t, len(mountedRoutes(t, r))-1, sent, "every route but the preview's")
 }
 
 type characterizedTask struct {

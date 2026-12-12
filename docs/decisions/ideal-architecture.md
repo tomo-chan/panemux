@@ -134,8 +134,9 @@ now enforces that these do not.
   starts a shell, is not sent at all. `GET /api/tasks` and a host reconnect do try to connect to
   the configured host, through a `Dial` stub that fails without reaching the network.
 - **Every route has a row**: the API table is checked against the routes `Mount` registers
-  (`chi.Walk`), with `POST /api/workspaces` the one named exception, and every request must match
-  a route, so a pinned `404` cannot come from a route that is gone.
+  (`chi.Walk`), with `POST /api/workspaces` the one named exception, and each row names the route
+  pattern its request must reach, so a pinned `404` cannot come from a route that is gone or from
+  another route that happens to match. A cross-site request is sent to every `/api` route.
 - **Next**, tests bound to internal names whose behavior these tables cover are deleted, with a
   table of which characterization test takes over each, rather than rewritten when their code
   moves.
