@@ -94,7 +94,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.pipeWebSocketToTerminal(conn, sess, sessionID, controls)
 	close(stop)
 	_ = conn.Close()
-	waitForTerminalPipe(done)
+	waitForTerminalPipe(done, terminalPipeGrace)
 }
 
 func (h *Handler) sessionForRequest(w http.ResponseWriter, sessionID string) session.Session {
@@ -260,13 +260,12 @@ func (h *Handler) handleWebSocketMessage(
 	}
 }
 
-// terminalPipeGrace is a variable only so tests can shorten it.
-var terminalPipeGrace = 2 * time.Second
+const terminalPipeGrace = 2 * time.Second
 
-func waitForTerminalPipe(done <-chan struct{}) {
+func waitForTerminalPipe(done <-chan struct{}, grace time.Duration) {
 	select {
 	case <-done:
-	case <-time.After(terminalPipeGrace):
+	case <-time.After(grace):
 	}
 }
 
