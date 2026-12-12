@@ -1,3 +1,4 @@
+import { onTopic } from '../utils/eventTopics'
 import { usePageVisibility } from './usePageVisibility'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
@@ -26,10 +27,6 @@ import { applyTaskRecord } from '../utils/taskBoard'
 import { postInputGiven } from '../utils/inputGiven'
 import { apiFetch } from '../utils/auth'
 
-// How often the dashboard re-collects while it is on screen. Collection runs
-// a script on every host, so it happens only while the dashboard is shown and
-// the page is visible — never in the background (issue #252).
-export const TASKS_POLL_INTERVAL_MS = 10000
 
 /** A new task: where it runs, which agent, and its first instruction and labels. */
 export interface TaskLaunchInput {
@@ -363,14 +360,14 @@ export function useTasks(enabled: boolean): TasksState {
 
 
 
+  // Read once when shown, then again whenever the event stream touches the
+  // task list, instead of on a timer.
   useEffect(() => {
     if (!enabled || !isVisible) return
     void refresh()
-    const interval = setInterval(() => {
-      void refresh()
-    }, TASKS_POLL_INTERVAL_MS)
-    return () => clearInterval(interval)
-  }, [enabled, isVisible, refresh])
+    // A touch during a read is kept for one more read after it.
+    return onTopic('tasks', () => { void refreshAfterAction() })
+  }, [enabled, isVisible, refresh, refreshAfterAction])
 
   return {
     data,

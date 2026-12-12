@@ -1,6 +1,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSessionsOverview } from './useSessionsOverview'
+import { touchTopicsFor } from '../utils/eventTopics'
+// The event stream touching a topic, as useTaskEvents does on a frame.
+function touch(topic: 'tasks' | 'board' | 'sessions') {
+  touchTopicsFor({ type: 'touch', epoch: 'e', seq: 1, topic })
+}
+
 
 describe('useSessionsOverview', () => {
   beforeEach(() => {
@@ -13,6 +19,23 @@ describe('useSessionsOverview', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  // A pane's change during a read may not be in its answer, so a touch during
+  // the read gets one more read after it.
+  it('reads once more after a touch that arrived during a read', async () => {
+    let release: ((value: Response) => void) | undefined
+    const answer = () => ({ ok: true, json: async () => [] }) as unknown as Response
+    window.fetch = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { release = resolve }))
+      .mockResolvedValue(answer())
+    renderHook(() => useSessionsOverview())
+    await act(async () => {})
+    expect(window.fetch).toHaveBeenCalledTimes(1)
+    await act(async () => { touch('sessions'); touch('sessions') })
+    expect(window.fetch).toHaveBeenCalledTimes(1)
+    await act(async () => { release?.(answer()) })
+    await waitFor(() => expect(window.fetch).toHaveBeenCalledTimes(2))
   })
 
   it('cancels an outstanding overview when hidden and starts one fresh request on return', async () => {
@@ -75,7 +98,7 @@ describe('useSessionsOverview', () => {
     expect(window.fetch).toHaveBeenCalledTimes(1)
 
     act(() => {
-      vi.advanceTimersByTime(10000)
+      touch('sessions')
     })
 
     await act(async () => {})
@@ -101,7 +124,7 @@ describe('useSessionsOverview', () => {
     })
 
     act(() => {
-      vi.advanceTimersByTime(10000)
+      touch('sessions')
     })
     expect(window.fetch).toHaveBeenCalledTimes(1)
 
@@ -132,7 +155,7 @@ describe('useSessionsOverview', () => {
     expect(result.current.main?.state).toBe('connected')
 
     act(() => {
-      vi.advanceTimersByTime(10000)
+      touch('sessions')
     })
     await act(async () => {})
 

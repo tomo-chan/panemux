@@ -1,8 +1,8 @@
+import { onTopic } from '../utils/eventTopics'
 import { subscribePageVisibility } from './usePageVisibility'
 import { useCallback, useSyncExternalStore } from 'react'
 import { BoardIdentity, BoardParticipation, BoardMessage, BoardMessagesResponseSchema, BoardStatusEntry, BoardStatusResponseSchema } from '../schemas'
 
-const BOARD_STATUS_POLL_INTERVAL_MS = 5000
 const MAX_MESSAGES = 500
 
 interface UseBoardStatusOptions {
@@ -56,7 +56,7 @@ function createStore(token: string) {
   let inFlight = false
   let again = false
   let cancelled = { current: true }
-  let timer: ReturnType<typeof setInterval> | undefined
+  let leaveTopic: (() => void) | undefined
   let unsubscribeVisibility: (() => void) | undefined
 
   const poll = async (cancelledRef: { current: boolean }) => {
@@ -154,15 +154,16 @@ function createStore(token: string) {
   }
   const stop = () => {
     cancelled.current = true
-    clearInterval(timer)
-    timer = undefined
+    leaveTopic?.()
+    leaveTopic = undefined
   }
+  // Read when shown, then again whenever the event stream touches the board.
   const visibilityChanged = () => {
     if (document.visibilityState !== 'visible') { stop(); return }
-    if (timer !== undefined) return
+    if (leaveTopic !== undefined) return
     cancelled = { current: false }
     void pollUnlessBusy()
-    timer = setInterval(() => { void pollUnlessBusy() }, BOARD_STATUS_POLL_INTERVAL_MS)
+    leaveTopic = onTopic('board', () => { void pollUnlessBusy() })
   }
   const store = {
     getSnapshot: () => snapshot,

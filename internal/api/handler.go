@@ -37,6 +37,7 @@ import (
 	"panemux/internal/preview"
 	"panemux/internal/session"
 	"panemux/internal/sshconfig"
+	"panemux/internal/taskevents"
 	"panemux/internal/tasks"
 )
 
@@ -50,6 +51,7 @@ type Handler struct {
 	commandHistoryFn       func() ([]commandcenter.HistoryEntry, error)
 	commandCenterAvailable bool
 	login                  *loginCodes
+	touch                  func(taskevents.Topic)
 	boardCache             *board.BoardCache
 	boardTasks             map[string]boardTaskObservation
 	boardTasksMu           sync.RWMutex
@@ -205,6 +207,9 @@ func NewHandler(
 	}
 	now := func() time.Time { return h.nowFn() }
 	h.gitInfoCache = newSWRCache[string, gitInfoResponse](gitInfoCacheTTL, now)
+	// A pane's Git context computed in the background reaches the sessions
+	// overview through a touch, since no reader waits for it.
+	h.gitInfoCache.onChange = func(string) { h.touched(taskevents.TopicSessions) }
 	h.taskGitCache = newSWRCache[string, taskGitCacheEntry](gitInfoCacheTTL, now)
 	h.taskGitSemaphore()
 	options := taskServiceOptions(h)

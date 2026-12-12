@@ -21,7 +21,7 @@ Each stage is one pull request that can ship on its own and removes something wh
 | 1 | Every API and WebSocket requires the token; browsers sign in through one-time login URLs | Unauthenticated routes and the loopback token bootstrap |
 | 2 | The six task states are the only state words and colors in the task board, panes and Agent Board | Free-text board states as a second color scale |
 | 3 | Stale actions are refused by the current state at action time, already true, so no code change ([decision](#stale-actions-and-the-pane-binding-2026-12-10)); the agent-to-pane binding is not yet one definition | Nothing |
-| 4 | One authenticated event stream carries agent state, stopped agents, summaries, availability, Git context and board messages, with timing diagnostics | The browser's periodic task, board and session polls |
+| 4 | The authenticated event stream announces every other change as a `touch` frame, and screens read again on it | The browser's periodic task, board and session reads |
 | 5 | Fleet view with an Attention queue replaces the separate task dashboard | The standalone task dashboard |
 | 6 | `panemux-agent` and the local host detect changes from file notifications and in-process process tables, with heartbeats and a shadow comparison against exec | The 5-second collector script on hosts whose shadow comparison agrees |
 | 7 | Vendor parsing moves behind one driver boundary, dependency direction is checked by lint, and oversized files are split | Vendor names outside the drivers |
@@ -87,3 +87,35 @@ Neither was built, because the code already meets both goals in a stronger form:
   session, the task board opens the first while the Agent Board leaves the task unbound. Making one
   of them authoritative is open work; moving `findTaskPane` to the server would also need the
   event stream to republish on every layout change.
+
+## One event stream, no browser timers (2026-12-10)
+
+The browser read the task list every 10 seconds, the Agent Board every 5 and the sessions overview
+every 10, each on its own timer, while the task event stream already reached every tab. The stream
+now also carries `touch` frames that name what changed outside task observation (`tasks`, `board`,
+`sessions`), and each screen reads its REST resource again when its topic is touched
+([touch frames](../backend/tasks/events.md#touch-frames)).
+
+- **Announce, then read; do not copy every payload into the stream.** Records, summaries, Git
+  context and board messages keep their REST shapes, schemas and contract fixtures. Moving each into
+  the stream would duplicate those contracts for no fresher data, since a touch arrives as soon as
+  the change does.
+- **Mutations are announced by one middleware on the route table**, from an explicit list of request
+  paths, after a successful response. The list is explicit rather than "every change", because a
+  task-list touch makes every tab collect from every host; opening a terminal or a preview must not.
+- **Background results announce themselves**: a finished summary, a finished availability probe,
+  and a pane's Git context computed after the read that asked for it. Without the browser timers,
+  anything computed after a read would otherwise stay invisible.
+- **Only a state change re-reads the task list.** The dashboard already overlays live state from the
+  stream, and a list read asks every host for a full collection, so a change within one state is
+  only overlaid. A state change still re-reads it: the list read starts automatic summaries and
+  answers which actions the new state allows.
+- **Touches are gathered per topic for `100 ms`** so a burst cannot close subscribers.
+- **Pane session state is compared in memory once a second** on the server. Sessions report state
+  only when asked, and adding a change callback to every session type would touch all four
+  implementations for the same result. Nothing runs on a host.
+- **The stream keeps its path** `/ws/tasks/events`. Renaming it to `/ws/events` would change the
+  route table, the API, the frontend and every document for a name.
+- **Diagnostics move to stage 6.** Before host-side change detection there is little to report
+  beyond what the host status already shows; the propagation timings and shadow comparison are what
+  `/api/diagnostics` is for.

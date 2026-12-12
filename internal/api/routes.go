@@ -1,10 +1,15 @@
 package api
 
 import (
+	"net/http"
+	"strings"
+
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 
 	"panemux/internal/preview"
 	"panemux/internal/requestsecurity"
+	"panemux/internal/taskevents"
 )
 
 // BoardRoutePrefix is the path prefix of the Agent Board API.
@@ -28,6 +33,7 @@ const BoardRoutePrefix = "/api/board"
 func (h *Handler) Mount(r chi.Router) {
 	r.Route("/api", func(r chi.Router) {
 		r.Use(requestsecurity.Middleware)
+		r.Use(h.touchAfter)
 		r.Get("/layout", h.GetLayout)
 		r.Put("/layout", h.PutLayout)
 		r.Get("/workspaces", h.GetWorkspaces)
@@ -82,6 +88,7 @@ func (h *Handler) Mount(r chi.Router) {
 	r.Get(preview.RoutePrefix+"/{token}/*", h.ServePreview)
 	r.Route(BoardRoutePrefix, func(r chi.Router) {
 		r.Use(requestsecurity.Middleware)
+		r.Use(h.touchAfter)
 		r.Get("/status", h.GetBoardStatus)
 		r.Get("/messages", h.GetBoardMessages)
 		r.Post("/broadcast", h.PostBoardBroadcast)
@@ -95,4 +102,68 @@ func (h *Handler) mountAgmsgRoutes(r chi.Router) {
 	r.Get("/hosts/agmsg", h.GetAgmsgTool)
 	r.Post("/hosts/agmsg", h.PostAgmsgTool)
 	r.Post("/hosts/agmsg/auto-update", h.PostAgmsgAutoUpdate)
+}
+
+// touchAfter tells event subscribers which topic a successful change made,
+// so no screen polls for it. Every change goes through this table, so a new
+// route cannot forget it. See docs/backend/tasks/events.md.
+func (h *Handler) touchAfter(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		topic, ok := touchedTopic(r)
+		if !ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		next.ServeHTTP(ww, r)
+		if ww.Status() < http.StatusBadRequest {
+			h.touched(topic)
+		}
+	})
+}
+
+// Request paths touchedTopic names.
+const (
+	apiLayoutPath     = "/api/layout"
+	apiTasksPath      = "/api/tasks"
+	apiHostAgentPath  = "/api/hosts/agent"
+	apiWorkspacesPath = "/api/workspaces"
+)
+
+// touchedTopic is the topic a request changes, if it changes one. A change
+// to the task list makes every tab read /api/tasks, which collects from every
+// host, so only the changes that list shows are named here; opening a
+// terminal, a preview or a URL, or moving a tab bar, touches nothing.
+func touchedTopic(r *http.Request) (taskevents.Topic, bool) {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+		return "", false
+	}
+	p := r.URL.Path
+	switch {
+	case strings.HasPrefix(p, BoardRoutePrefix+"/"):
+		return taskevents.TopicBoard, true
+	case p == "/api/sessions" || p == apiLayoutPath || p == apiWorkspacesPath,
+		r.Method == http.MethodDelete && (strings.HasPrefix(p, "/api/sessions/") || strings.HasPrefix(p, "/api/workspaces/")),
+		strings.HasPrefix(p, "/api/sessions/") && strings.HasSuffix(p, "/restart"),
+		strings.HasPrefix(p, "/api/workspaces/") && strings.HasSuffix(p, "/layout"):
+		return taskevents.TopicSessions, true
+	case p == apiTasksPath, p == "/api/tasks/resume", p == "/api/tasks/records", p == "/api/tasks/input-given",
+		strings.HasPrefix(p, "/api/tasks/codex-hook"), strings.HasPrefix(p, "/api/tasks/hosts/"),
+		strings.HasPrefix(p, "/api/hosts/agmsg"), p == apiHostAgentPath,
+		strings.HasPrefix(p, "/api/config/ssh-connections"), p == "/api/ssh-config/hosts":
+		return taskevents.TopicTasks, true
+	default:
+		return "", false
+	}
+}
+
+// SetTouch registers how the handler tells event subscribers a topic changed.
+func (h *Handler) SetTouch(touch func(taskevents.Topic)) {
+	h.touch = touch
+}
+
+func (h *Handler) touched(topic taskevents.Topic) {
+	if h.touch != nil {
+		h.touch(topic)
+	}
 }

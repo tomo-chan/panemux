@@ -404,3 +404,79 @@ func TestPublisher_HostAddedAsTheLastSubscriberIsDroppedIsNotObserved(t *testing
 	time.Sleep(20 * time.Millisecond)
 	assert.Equal(t, 0, src.callCount("gpu-box"), "nobody is left to observe gpu-box for")
 }
+
+// A change panemux makes outside task observation (a record, a summary, a
+// board message, a pane's session) reaches every subscriber as one numbered
+// touch frame naming its topic, so receivers re-read it instead of polling.
+func TestPublisher_TouchNumbersATopicFrameForEverySubscriber(t *testing.T) {
+	p := newTestPublisher(t, newFakeSource())
+	p.Touch(TopicBoard) // no subscriber: nothing is kept or numbered
+
+	snapA, a, cancelA := p.Subscribe()
+	defer cancelA()
+	_, b, cancelB := p.Subscribe()
+	defer cancelB()
+
+	p.Touch(TopicTasks)
+	for _, frames := range []<-chan Frame{a, b} {
+		f := nextFrame(t, frames)
+		assert.Equal(t, FrameTouch, f.Type)
+		assert.Equal(t, TopicTasks, f.Topic)
+		assert.Equal(t, snapA.Seq+1, f.Seq)
+		assert.Equal(t, snapA.Epoch, f.Epoch)
+	}
+}
+
+func TestFrame_TouchMarshalsItsTopicOnly(t *testing.T) {
+	out, err := json.Marshal(Frame{Type: FrameTouch, Epoch: "e", Seq: 3, Topic: TopicSessions})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"type":"touch","epoch":"e","seq":3,"topic":"sessions"}`, string(out))
+}
+
+// A burst of touches (a relay reading a thousand rows) is one frame per
+// topic, not one per row, so no subscriber falls behind and is closed.
+func TestPublisher_TouchBurstIsOneFramePerTopic(t *testing.T) {
+	p := New(newFakeSource(), Options{Interval: time.Millisecond, Buffer: 4, TouchDelay: 20 * time.Millisecond})
+	t.Cleanup(p.Close)
+	_, frames, cancel := p.Subscribe()
+	defer cancel()
+
+	for range 1000 {
+		p.Touch(TopicBoard)
+	}
+	p.Touch(TopicTasks)
+
+	got := map[Topic]int{}
+	for range 2 {
+		f := nextFrame(t, frames)
+		got[f.Topic]++
+	}
+	assert.Equal(t, map[Topic]int{TopicBoard: 1, TopicTasks: 1}, got)
+	assertNoFrame(t, frames)
+}
+
+func TestPublisher_TouchDelayDefaultsAndKeepsAGivenOne(t *testing.T) {
+	p := New(newFakeSource(), Options{})
+	t.Cleanup(p.Close)
+	assert.Equal(t, defaultTouchDelay, p.opts.TouchDelay)
+	q := New(newFakeSource(), Options{TouchDelay: time.Second})
+	t.Cleanup(q.Close)
+	assert.Equal(t, time.Second, q.opts.TouchDelay)
+}
+
+// Touches gathered for a subscriber that left before they were sent are
+// dropped, and the next subscriber starts from its snapshot.
+func TestPublisher_TouchesForASubscriberThatLeftAreDropped(t *testing.T) {
+	p := New(newFakeSource(), Options{Interval: time.Millisecond, TouchDelay: 10 * time.Millisecond})
+	t.Cleanup(p.Close)
+	_, _, cancel := p.Subscribe()
+	p.Touch(TopicTasks)
+	cancel()
+	time.Sleep(30 * time.Millisecond)
+	snap, frames, cancel2 := p.Subscribe()
+	defer cancel2()
+	p.Touch(TopicBoard)
+	f := nextFrame(t, frames)
+	assert.Equal(t, TopicBoard, f.Topic)
+	assert.Equal(t, snap.Seq+1, f.Seq, "nothing was numbered for the subscriber that left")
+}

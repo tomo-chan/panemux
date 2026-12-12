@@ -34,7 +34,11 @@ type Server struct {
 	forwards *portforward.Registry
 	// taskEvents publishes the task event stream, /ws/tasks/events.
 	taskEvents *taskevents.Publisher
-	api        *api.Handler
+	// watchCtx scopes watchSessionStates, which Start begins; stopWatch
+	// ends it. Both are set in New, before any goroutine reads them.
+	watchCtx  context.Context
+	stopWatch context.CancelFunc
+	api       *api.Handler
 }
 
 // taskEventOptions configures the task event publisher New builds. The
@@ -86,9 +90,16 @@ func New(
 	// Board; the server starts Board demand and joins workers on shutdown.
 	taskEvents := taskevents.New(apiHandler.TaskEventSource(), taskEventOptions)
 	apiHandler.SetTaskObservation(taskEvents.Collect)
+	// Changes outside task observation reach every tab as touch frames, so
+	// no screen polls for them. See docs/backend/tasks/events.md.
+	apiHandler.SetTouch(taskEvents.Touch)
+	if boardCache != nil {
+		boardCache.OnChange(func() { taskEvents.Touch(taskevents.TopicBoard) })
+	}
 	taskEventsHandler := ws.NewTaskEventsHandler(taskEvents)
 	registerRoutes(r, apiHandler, wsHandler, taskEventsHandler, commandRunner, frontendFS, cfg.Server.AuthToken)
 
+	watchCtx, stopWatch := context.WithCancel(context.Background())
 	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
 	return &Server{
 		cfg:        cfg,
@@ -96,6 +107,8 @@ func New(
 		forwards:   forwards,
 		taskEvents: taskEvents,
 		api:        apiHandler,
+		watchCtx:   watchCtx,
+		stopWatch:  stopWatch,
 		httpSrv: &http.Server{
 			Addr:           addr,
 			Handler:        r,
@@ -152,6 +165,11 @@ func (s *Server) IssueLoginCode() (string, error) {
 	return code, nil
 }
 
+// touchSessions tells event subscribers the panes' sessions changed.
+func (s *Server) touchSessions() {
+	s.taskEvents.Touch(taskevents.TopicSessions)
+}
+
 // Addr returns the server address.
 func (s *Server) Addr() string {
 	return s.httpSrv.Addr
@@ -159,6 +177,7 @@ func (s *Server) Addr() string {
 
 // Start begins listening and serving.
 func (s *Server) Start() error {
+	go watchSessionStates(s.watchCtx, s.manager, sessionWatchInterval, s.touchSessions)
 	if s.cfg.AgentBoard.Enabled {
 		s.taskEvents.Observe()
 	}
@@ -175,6 +194,7 @@ func (s *Server) Start() error {
 // forward it opened on this host and every connection the task dashboard
 // holds open.
 func (s *Server) Shutdown(ctx context.Context) error {
+	s.stopWatch()
 	s.forwards.Close()
 	s.taskEvents.Close()
 	s.taskEvents.Wait()

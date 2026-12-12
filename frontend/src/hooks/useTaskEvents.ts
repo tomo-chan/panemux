@@ -2,6 +2,7 @@ import { wsProtocols } from '../utils/auth'
 import { useEffect, useRef, useState } from 'react'
 import type { TaskEventFrame } from '../schemas'
 import { applyTaskEventFrame, type TaskEventStore } from '../utils/taskEvents'
+import { touchTopicsFor } from '../utils/eventTopics'
 
 export type TaskEventConnectionStatus = 'connecting' | 'live' | 'offline'
 
@@ -91,6 +92,7 @@ export function useTaskEvents(onChange: (change: TaskEventChange) => void): Task
         if (result.frame.type === 'snapshot') retryMs = FIRST_RETRY_MS
         setState({ store: result.store, status: 'live' })
         onChangeRef.current({ before, frame: result.frame, after: result.store })
+        touchTopicsFor(result.frame)
       }
       opened.onclose = () => lose(opened)
       opened.onerror = () => lose(opened)

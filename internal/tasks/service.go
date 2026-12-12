@@ -96,6 +96,10 @@ type Options struct {
 	// SummaryStore keeps the summaries across restarts. Without one they
 	// are kept in memory only.
 	SummaryStore *SummaryStore
+	// ListChanged runs, outside any lock, after background work changes what
+	// the task list shows: a summary run ending, or a host's availability
+	// probe finishing.
+	ListChanged func()
 	// AfterCollection receives a successful collection; consumers own background work.
 	AfterCollection func(host.Host)
 	// summaryPlan replaces the summary adapters checked against the

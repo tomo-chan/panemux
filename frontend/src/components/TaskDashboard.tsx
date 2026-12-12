@@ -2,7 +2,6 @@ import { AGENT_STATE, agentStateText } from '../utils/agentState'
 import React, { useCallback, useId, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Task, TaskDashboardPrefs, TaskSort, TaskHost, TaskIssueLink, TaskLaunchResponse, Workspace } from '../schemas'
 import type { HostTerminalType, TasksState } from '../hooks/useTasks'
-import { TASKS_POLL_INTERVAL_MS } from '../hooks/useTasks'
 import { TERMINAL_FONT_FAMILY } from '../utils/fonts'
 import { NewTaskDialog } from './NewTaskDialog'
 import { LabelSuggestions } from './LabelSuggestions'
@@ -135,6 +134,8 @@ export interface TaskDashboardProps {
    * lists is one the person can see, and is not notified.
    */
   onListedTasksChange?: (taskIds: ReadonlySet<string>) => void
+  /** Whether the task event stream is connected, so the list follows it. */
+  live?: boolean
 }
 
 // How long a task reached from a notification stays highlighted.
@@ -161,6 +162,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
   focusRequest = null,
   onFocusRequestHandled,
   onListedTasksChange,
+  live = true,
 }) => {
   const { data, error, loading, updatedAt, refresh, reconnect, saveRecord, launch, resume, requestSummary, inputGiven } =
     tasksState
@@ -489,7 +491,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
             </button>
           )}
           <span className="td-updated" aria-live="polite">
-            {updatedLabel(loading, updatedAt, nowMs)}
+            {updatedLabel(loading, updatedAt, nowMs, live)}
           </span>
           <button type="button" className="td-btn" onClick={() => void refresh()} disabled={loading}>
             Refresh
@@ -749,12 +751,11 @@ function useMediaQuery(query: string): boolean {
   return matches
 }
 
-function updatedLabel(loading: boolean, updatedAt: number | null, nowMs: number): string {
+function updatedLabel(loading: boolean, updatedAt: number | null, nowMs: number, live: boolean): string {
   if (loading && updatedAt === null) return 'Loading…'
   if (updatedAt === null) return 'Not loaded yet'
   const age = formatElapsed(new Date(updatedAt).toISOString(), nowMs)
-  const interval = `every ${TASKS_POLL_INTERVAL_MS / 1000}s while shown`
-  return `${loading ? 'Updating… · ' : ''}Updated ${age === 'just now' ? 'just now' : `${age} ago`} · ${interval}`
+  return `${loading ? 'Updating… · ' : ''}Updated ${age === 'just now' ? 'just now' : `${age} ago`} · ${live ? 'live' : 'reconnecting'}`
 }
 
 interface HostChipProps {
