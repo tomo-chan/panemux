@@ -352,6 +352,7 @@ func TestPersistedSummaries_ARestartWhileSummarizingRestoresTheLastAnswer(t *tes
 	views := first.Summaries(snap.Tasks)
 	require.Equal(t, SummaryPending, views["local:claude:s10"].State)
 	first.Close()
+	first.waitSummaries() // Close does not wait for the run it cancels
 
 	f.summarizer.gate = nil
 	f.host.set(hostCollection(200, "busy"), conversationLog("a", "b"))
