@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"sync"
+	"time"
 )
 
 const sessionReplayLimitBytes = 256 * 1024
@@ -37,6 +38,10 @@ type managedSession struct {
 	generation     uint64
 	activeAttach   tmuxAttach
 	pendingReplays map[<-chan []byte][]byte
+	// lastRedraw is the installed attach's redraw; history holds what followed it.
+	lastRedraw []byte
+	// replayRetryAt, under replayMu, defers new attaches after a failed redraw.
+	replayRetryAt time.Time
 }
 
 // NewManager creates a new session manager.
@@ -101,19 +106,30 @@ func (m *Manager) Resync(id string, updates <-chan []byte) ([]byte, bool) {
 	if !ok {
 		return nil, false
 	}
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
-	if entry.closed {
-		drainUpdates(updates)
-		return entry.replay().safeSnapshot(), true
+	return entry.resync(updates)
+}
+
+func (m *managedSession) resync(updates <-chan []byte) ([]byte, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.owns(updates) {
+		return nil, false
 	}
-	for _, subscriber := range entry.subscribers {
+	drainUpdates(updates)
+	return m.replay().safeSnapshot(), true
+}
+
+// owns reports whether updates may still be resynchronized. Callers hold m.mu.
+func (m *managedSession) owns(updates <-chan []byte) bool {
+	if m.closed {
+		return true
+	}
+	for _, subscriber := range m.subscribers {
 		if subscriber == updates {
-			drainUpdates(subscriber)
-			return entry.replay().safeSnapshot(), true
+			return true
 		}
 	}
-	return nil, false
+	return false
 }
 
 func drainUpdates(ch <-chan []byte) {
@@ -224,9 +240,17 @@ func (m *managedSession) pump(source Session, generation uint64) {
 // Session behind them. Callers must already hold m.mu.
 func (m *managedSession) replay() *replayBuffer {
 	if m.history == nil {
-		m.history = newReplayBuffer(sessionReplayLimitBytes)
+		m.history = m.newHistory()
 	}
 	return m.history
+}
+
+// newHistory folds terminal modes only for tmux attaches: their recorded
+// replay is the one that reapplies them, and plain sessions pay nothing.
+func (m *managedSession) newHistory() *replayBuffer {
+	history := newReplayBuffer(sessionReplayLimitBytes)
+	_, history.foldModes = m.session.(tmuxAttach)
+	return history
 }
 
 func (m *managedSession) publish(chunk []byte) {

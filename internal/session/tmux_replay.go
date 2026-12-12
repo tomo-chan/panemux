@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"time"
 )
 
@@ -19,11 +21,19 @@ type tmuxAttach interface {
 // tmuxReplayTimeout is a variable only so tests can shorten it.
 var tmuxReplayTimeout = 5 * time.Second
 
+// tmuxReplayRetryDelay keeps a slow link from paying the redraw deadline on
+// every resume: after a failure, replays use the recorded output at once.
+const tmuxReplayRetryDelay = 60 * time.Second
+
+var tmuxReplayNow = time.Now
+
 const tmuxReplayLimit = 4 * 1024 * 1024
 
 // Replay delivers a consistent snapshot before retiring the previous attach.
-// A failed redraw closes only the candidate client; callers close the WebSocket
-// to enter the existing reconnect policy. Input keeps using the old attach.
+// A failed redraw closes only the candidate client and replays the recorded
+// output of the attach still in use, so a slow link keeps streaming instead of
+// reconnecting into the same deadline. Input keeps using the old attach.
+// For tmuxReplayRetryDelay after a failure, replays skip the new attach.
 func (m *Manager) Replay(id string, updates <-chan []byte, send func([]byte) bool) bool {
 	m.mu.RLock()
 	entry, ok := m.sessions[id]
@@ -51,12 +61,22 @@ func (m *managedSession) replayTmux(attach tmuxAttach, updates <-chan []byte, se
 		return send(snapshot)
 	}
 	m.mu.Unlock()
+	if tmuxReplayNow().Before(m.replayRetryAt) {
+		return m.replayRecorded(updates, send)
+	}
+	fallback := func(reason string) bool {
+		m.replayRetryAt = tmuxReplayNow().Add(tmuxReplayRetryDelay)
+		//nolint:gosec // G706: the session ID is a config-defined identifier
+		log.Printf("session %s tmux replay uses recorded output; new attaches resume in %v: %s",
+			m.session.ID(), tmuxReplayRetryDelay, reason)
+		return m.replayRecorded(updates, send)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), tmuxReplayTimeout)
 	defer cancel()
 	next, err := attach.newAttach(ctx)
 	if err != nil {
-		return false
+		return fallback(fmt.Sprintf("new attach failed: %v", err))
 	}
 	candidate := next.(tmuxAttach)
 	committed := false
@@ -75,11 +95,11 @@ func (m *managedSession) replayTmux(attach tmuxAttach, updates <-chan []byte, se
 	select {
 	case result := <-ready:
 		if result.err != nil {
-			return false
+			return fallback(fmt.Sprintf("redraw ended before completing (tmux 3.2+ is required): %v", result.err))
 		}
 		snapshot = result.data
 	case <-ctx.Done():
-		return false
+		return fallback(fmt.Sprintf("redraw did not complete within %v", tmuxReplayTimeout))
 	}
 	var sent bool
 	committed, sent = m.installAttach(attach, candidate, next, snapshot, updates, send)
@@ -109,7 +129,8 @@ func (m *managedSession) installAttach(
 	m.activeAttach = candidate
 	//mutation:exempt[INCREMENT_DECREMENT] equivalent: tags use equality only; either direction has the same wrap period
 	m.generation++
-	m.history = newReplayBuffer(sessionReplayLimitBytes)
+	m.history = m.newHistory()
+	m.lastRedraw = snapshot
 
 	if m.pendingReplays == nil {
 		m.pendingReplays = make(map[<-chan []byte][]byte)
@@ -129,6 +150,22 @@ func (m *managedSession) installAttach(
 	go m.pump(next, generation)
 	_ = old.closeAttach()
 	return true, sent
+}
+
+// replayRecorded sends the last redraw, the modes changed by output the
+// history has since dropped, and the history itself.
+func (m *managedSession) replayRecorded(updates <-chan []byte, send func([]byte) bool) bool {
+	m.mu.Lock()
+	if !m.owns(updates) {
+		m.mu.Unlock()
+		return false
+	}
+	drainUpdates(updates)
+	history := m.replay()
+	snapshot := append(append([]byte(nil), m.lastRedraw...), history.evictedModes()...)
+	snapshot = append(snapshot, history.safeSnapshot()...)
+	m.mu.Unlock()
+	return send(snapshot)
 }
 
 func readTmuxRedraw(reader io.Reader) ([]byte, error) {
