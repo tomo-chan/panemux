@@ -389,7 +389,7 @@ Endpoint: `GET /ws/{sessionID}`
   is kept up to 256 KiB. When more has followed, only the newest 256 KiB is replayed, preceded by
   the final state of the DEC private modes (`CSI ? Pm h/l`, such as the alternate screen, mouse
   tracking, cursor-key mode and bracketed paste) and keypad mode that the dropped output changed;
-  a reset (RIS or DECSTR) in the dropped output discards the changes before it. Only `tmux` and
+  a reset (RIS) in the dropped output discards the changes before it. Only `tmux` and
   `ssh_tmux` histories track these modes. Other state the dropped output set is not restored:
   screen contents, cursor position, cursor shape (DECSCUSR), scroll region, character sets and
   colors (SGR). tmux remembers that state and sends only differences, so later output can be

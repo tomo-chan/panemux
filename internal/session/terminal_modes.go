@@ -20,7 +20,7 @@ type terminalModes struct {
 	set    map[int]bool
 	params []int
 	param  int
-	state  byte // ground, ESC, CSI start, private CSI, CSI !
+	state  byte // ground, ESC, CSI start, private CSI
 	keypad byte // 0 when unchanged, otherwise '=' or '>'
 }
 
@@ -32,7 +32,6 @@ const (
 	modesEscape
 	modesCSIStart
 	modesPrivate
-	modesSoftReset
 )
 
 func (t *terminalModes) consume(c byte) {
@@ -54,18 +53,11 @@ func (t *terminalModes) consume(c byte) {
 			t.clear()
 		}
 	case modesCSIStart:
-		switch c {
-		case '?':
+		if c == '?' {
 			t.state = modesPrivate
-		case '!':
-			t.state = modesSoftReset
 		}
 	case modesPrivate:
 		t.consumePrivate(c)
-	case modesSoftReset:
-		if c == 'p' { // DECSTR
-			t.clear()
-		}
 	}
 }
 
