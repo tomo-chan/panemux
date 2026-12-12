@@ -439,8 +439,9 @@ Stated explicitly, because an absent row reads as an oversight and these are dec
 
 `make check-scenarios` (part of `make check`) resolves every path and Go test name an `auto` row
 names, and fails when one does not exist, including renamed, moved, or deleted tests. A test file
-named without its directory (`*_test.go`, `*.test.ts`, `*.test.tsx`, `*.spec.ts`) must exist
-somewhere in the repository; other bare file names, such as `config.yaml`, are read as prose.
+named without its directory (`*_test.go`, `*.test.ts`, `*.test.tsx`, `*.spec.ts`) must be the exact
+name of a file Git tracks, so an untracked copy does not count; other bare file names, such as
+`config.yaml`, are read as prose.
 
 CI additionally fails a pull request that touches `frontend/src`, `internal/api` or
 `internal/config` without touching this file. Apply the `scenarios-exempt` label to a change that

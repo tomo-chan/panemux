@@ -115,6 +115,40 @@ expect 0 "a bare test file name that exists somewhere in the repository resolves
 expect 0 "a bare non-test file name is not resolved" \
 	'| X12f | Something | Works | `auto`: edits `config.yaml` and runs `actas-claim.sh` — `scripts/scenarios_check.sh` |'
 
+# Bare test names resolve against the files Git tracks, by exact basename. An
+# untracked copy (another worktree's checkout under .claude/worktrees, a build
+# cache) must not count, and the name is not a glob. Run in a throwaway
+# repository so the cases control exactly what is tracked.
+bare_repo="$work/bare-repo"
+mkdir -p "$bare_repo/src" "$bare_repo/scratch" || exit 1
+git -C "$bare_repo" init -q || exit 1
+: > "$bare_repo/src/Tracked.test.tsx"
+: > "$bare_repo/src/a.test.tsx"
+git -C "$bare_repo" add src || exit 1
+: > "$bare_repo/scratch/Untracked.test.tsx"
+
+# expect_bare <want-exit> <name> <ledger-row>
+expect_bare() {
+	checks=$((checks + 1))
+	printf '%s\n%s\n%s\n' '| # | Scenario | Expected | Verification |' '|---|---|---|---|' "$3" > "$bare_repo/ledger.md"
+	output=$(cd "$bare_repo" && "$checker" "$bare_repo/ledger.md" 2>&1)
+	got=$?
+	if [ "$got" -eq "$1" ]; then
+		pass "$2"
+	else
+		fail "$2: wanted exit $1, got $got" "$output"
+	fi
+}
+
+expect_bare 0 "a bare test name Git tracks resolves" \
+	'| X12g | Something | Works | `auto`: `Tracked.test.tsx` |'
+
+expect_bare 1 "a bare test name that exists only as an untracked file fails" \
+	'| X12h | Something | Works | `auto`: `Untracked.test.tsx`, `Tracked.test.tsx` |'
+
+expect_bare 1 "a bare test name is matched exactly, not as a glob" \
+	'| X12i | Something | Works | `auto`: `[ab].test.tsx`, `?.test.tsx`, `Tracked.test.tsx` |'
+
 # A path written relative to the test that owns it, as G1 does.
 expect 0 "a path relative to the test that uses it resolves" \
 	'| X13 | Something | Works | `auto`: `internal/agmsg/agmsg_fixture_test.go` against `testdata/agmsg-v1.2.0/` |'
