@@ -54,7 +54,8 @@ agent's wait reason. A task that cannot be opened from here stays focusable, mar
 attaches) appears for a task the board can attach to, and `Input given` for a Codex permission wait
 ([Codex permission requests](../backend/tasks/collection.md#codex-permission-requests)), disabled
 while its request is out; both name the task. One request per wait is sent at a time, whether it
-comes from the queue, the detail panel or the Type in pane popup. A failure is shown on the row for
+comes from the queue, the detail panel or the Type in pane popup; a press while it is out waits for
+that request and shows its answer. A failure is shown on the row for
 that wait only, until the wait is over. A row belongs to its task, so a task waiting again keeps its
 row and the focus in it.
 Answering happens in the agent's terminal: the queue only takes the person there.

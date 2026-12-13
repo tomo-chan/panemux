@@ -1558,9 +1558,15 @@ describe('TaskDashboard Input given', () => {
     fireEvent.click(screen.getByTestId('task-card-approval'))
 
     fireEvent.click(screen.getByRole('button', { name: /^Input given: / }))
-    fireEvent.click(within(detail()).getByRole('button', { name: 'Input given' }))
+    const second = within(detail()).getByRole('button', { name: 'Input given' })
+    fireEvent.click(second)
     expect(inputGiven).toHaveBeenCalledTimes(1)
-    await act(async () => { answer?.(null) })
+    // The second press waits on the first request: still pending, and given
+    // that request's failure.
+    expect(second).toBeDisabled()
+    await act(async () => { answer?.('host refused') })
+    expect(detail()).toHaveTextContent('Could not mark the input given: host refused')
+    expect(within(screen.getByRole('region', { name: 'Attention' })).getByRole('alert')).toHaveTextContent('host refused')
   })
 
   it('shows why Input given failed', async () => {

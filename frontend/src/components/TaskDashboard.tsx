@@ -171,17 +171,17 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
   // One Input given per wait at a time, whichever control sent it: the
   // queue's button, the detail panel's and the popup's each have their own
   // pending state, so the guard is here.
-  const inputGivenSending = useRef(new Set<string>())
+  // A second press while the first is out gets the first's answer, so it
+  // stays pending and shows that answer's failure too.
+  const inputGivenSending = useRef(new Map<string, Promise<string | null>>())
   const sendInputGiven = tasksState.inputGiven
-  const inputGiven = useCallback(async (task: Task) => {
+  const inputGiven = useCallback((task: Task) => {
     const key = task.wait_signature ?? task.id
-    if (inputGivenSending.current.has(key)) return null
-    inputGivenSending.current.add(key)
-    try {
-      return await sendInputGiven(task)
-    } finally {
-      inputGivenSending.current.delete(key)
-    }
+    const pending = inputGivenSending.current.get(key)
+    if (pending) return pending
+    const sent = sendInputGiven(task).finally(() => inputGivenSending.current.delete(key))
+    inputGivenSending.current.set(key, sent)
+    return sent
   }, [sendInputGiven])
   const { query, laneMode, hostFilter, labelFilter, showDone, viewMode, sort } = viewState
   const updateViewState = <K extends keyof TaskDashboardViewState>(key: K, value: TaskDashboardViewState[K]) => {
