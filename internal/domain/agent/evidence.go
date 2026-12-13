@@ -72,5 +72,6 @@ func (e Evidence) newer(old Evidence) bool {
 		cmp.Compare(e.WaitStart, old.WaitStart),
 		cmp.Compare(e.WaitKind, old.WaitKind),
 		cmp.Compare(e.WaitingFor, old.WaitingFor),
+		//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — at 0 every field is equal, so replacing keeps the same evidence
 	) > 0
 }
