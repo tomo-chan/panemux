@@ -183,7 +183,7 @@ func (c *claudeCollected) liveSessionTasks(b *taskBuilder) []Task {
 
 		task := Task{
 			Host:      b.host,
-			ID:        b.id(AgentClaude, st.SessionID),
+			ID:        b.id(AgentClaude, st.SessionID, 0),
 			Agent:     AgentClaude,
 			SessionID: st.SessionID,
 			CWD:       st.CWD,
@@ -263,7 +263,7 @@ func (c *claudeCollected) unexplainedTasks(b *taskBuilder, known []Task) []Task 
 		}
 		task := Task{
 			Host:     b.host,
-			ID:       b.id(AgentClaude, "pid-"+strconv.Itoa(p.PID)),
+			ID:       b.id(AgentClaude, "", p.PID),
 			Agent:    AgentClaude,
 			CWD:      b.raw.ProcessCWDs[p.PID],
 			PID:      p.PID,

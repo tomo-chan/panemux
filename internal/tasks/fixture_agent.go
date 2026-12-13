@@ -158,7 +158,7 @@ func (c *fixtureCollected) liveTasks(b *taskBuilder) []Task {
 		seen[st.SessionID] = true
 		task := Task{
 			Host:      b.host,
-			ID:        b.id(fixtureAgentName, st.SessionID),
+			ID:        b.id(fixtureAgentName, st.SessionID, 0),
 			Agent:     fixtureAgentName,
 			SessionID: st.SessionID,
 			CWD:       st.CWD,

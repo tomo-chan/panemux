@@ -655,7 +655,7 @@ func (c *codexCollected) daemonTasks(b *taskBuilder) []Task {
 		listed[o.Rollout.SessionID] = true
 		task := Task{
 			Host:      b.host,
-			ID:        b.id(AgentCodex, o.Rollout.SessionID),
+			ID:        b.id(AgentCodex, o.Rollout.SessionID, 0),
 			Agent:     AgentCodex,
 			SessionID: o.Rollout.SessionID,
 			Log:       codexLogVersion(o.Rollout),
@@ -712,7 +712,7 @@ func (c *codexCollected) tuiTasks(b *taskBuilder) []Task {
 		if !ok {
 			// A process whose open rollout could not be read may well have
 			// a session: what state it is in is not known.
-			task.ID = b.id(AgentCodex, "pid-"+strconv.Itoa(p.PID))
+			task.ID = b.id(AgentCodex, "", p.PID)
 			if c.unreadable[p.PID] {
 				b.decide(&task, running())
 			} else {
@@ -724,7 +724,7 @@ func (c *codexCollected) tuiTasks(b *taskBuilder) []Task {
 			continue
 		}
 		sessions[o.Rollout.SessionID] = true
-		task.ID = b.id(AgentCodex, o.Rollout.SessionID)
+		task.ID = b.id(AgentCodex, o.Rollout.SessionID, 0)
 		task.SessionID = o.Rollout.SessionID
 		task.Log = codexLogVersion(o.Rollout)
 		if o.Rollout.CWD != "" {
@@ -808,14 +808,6 @@ func codexPermissionOfTurn(record codexPermission, turnID string, startedMillis 
 		return record.TurnID == turnID
 	}
 	return startedMillis > 0 && record.At >= startedMillis
-}
-
-// codexPermissionSignature is the wait signature of a session's approval
-// request recorded at at (Unix milliseconds): the same record signs the
-// same, and a newer one differently.
-func codexPermissionSignature(host, sessionID string, at int64) string {
-	key := domainagent.Key{Host: host, Vendor: AgentCodex, SessionID: sessionID}
-	return domainagent.WaitSignature(key, at, codexWaitPermission)
 }
 
 // codexTurnStatus reads whether the newest turn is in progress or finished,

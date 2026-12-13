@@ -1,33 +1,21 @@
 package tasks
 
 import (
-	"slices"
 	"sync"
 	"time"
-)
 
-// pendingLabelsGrace is how long a new task's labels wait for its tmux
-// session to show a task of its agent before a collection that finds none
-// drops them: the first collection after a launch can run before the agent
-// has replaced the shell that starts it.
-const pendingLabelsGrace = time.Minute
+	domainagent "panemux/internal/domain/agent"
+)
 
 // PendingLabels holds the labels a new task was started with until its
 // session ID is known (issue #264): the lifecycle of every agent whose launch
 // adapter leaves the ID to the agent (launchAdapter.newSession) — codex picks
 // its session ID only once it has been given its first instruction, after
 // any start-up screen it stops at. The labels are kept by (host, agent, tmux
-// session) and recorded by the first collection that finds exactly one
-// session of that agent with an ID in that tmux session:
-//
-//   - a task of the agent without an ID yet keeps them waiting, even beside
-//     one with an ID: which of the two they were meant for is not known yet;
-//   - a task of another agent is not the session they were meant for: it
-//     neither claims them nor keeps them waiting;
-//   - two sessions of the agent cannot tell which one they were meant for,
-//     so neither gets them and they are dropped;
-//   - nothing of the agent there once pendingLabelsGrace has passed, or
-//     their host gone from the snapshot, drops them.
+// session); internal/domain/agent's ClaimLabels decides, at each collection,
+// whether a session there gets them, they keep waiting or they are dropped.
+// Their host gone from the snapshot drops them too, and a host that was not
+// collected keeps them as they are.
 //
 // A session ID is matched within its host only, as a record's key is. They
 // are kept in memory only: a panemux restart drops them.
@@ -93,6 +81,16 @@ func (p *PendingLabels) Apply(snap Snapshot, put func(Record) error) {
 		hosts[h.Name] = h.Status
 	}
 	now := p.now()
+	sessions := make([]domainagent.Placement, 0, len(snap.Tasks))
+	for _, task := range snap.Tasks {
+		place := domainagent.Placement{
+			Key: domainagent.Key{Host: task.Host, Vendor: task.Agent, SessionID: task.SessionID},
+		}
+		if task.Location.Kind == LocationTmux {
+			place.TmuxSession = task.Location.TmuxSession
+		}
+		sessions = append(sessions, place)
+	}
 	for key, entry := range p.entries {
 		status, known := hosts[key.host]
 		if !known {
@@ -102,42 +100,21 @@ func (p *PendingLabels) Apply(snap Snapshot, put func(Record) error) {
 		if status != HostOK {
 			continue
 		}
-		ids, waiting := sessionsIn(snap.Tasks, key)
-		switch {
-		case len(ids) > 1:
+		target := domainagent.Placement{
+			Key: domainagent.Key{Host: key.host, Vendor: key.agent}, TmuxSession: key.tmuxSession,
+		}
+		switch claim, ids := domainagent.ClaimLabels(target, now.Sub(entry.since), sessions); claim {
+		case domainagent.ClaimAmbiguous:
 			p.logf("task labels for tmux session %s on %s dropped: %d %s sessions run there",
 				key.tmuxSession, hostName(key.host), len(ids), key.agent)
 			delete(p.entries, key)
-		case waiting:
-		case len(ids) == 1:
+		case domainagent.ClaimRecord:
 			if put(Record{Host: key.host, Agent: key.agent, SessionID: ids[0], Labels: entry.labels}) == nil {
 				delete(p.entries, key)
 			}
-		case now.Sub(entry.since) >= pendingLabelsGrace:
+		case domainagent.ClaimExpired:
 			delete(p.entries, key)
+		case domainagent.ClaimWait:
 		}
 	}
-}
-
-// sessionsIn is the distinct session IDs of key's agent running in key's
-// tmux session, and whether a task of that agent without an ID yet runs
-// there: until it has one, which session the labels were meant for is not
-// known.
-func sessionsIn(tasks []Task, key pendingLabelsKey) ([]string, bool) {
-	var ids []string
-	waiting := false
-	for _, task := range tasks {
-		if task.Host != key.host || task.Agent != key.agent ||
-			task.Location.Kind != LocationTmux || task.Location.TmuxSession != key.tmuxSession {
-
-			continue
-		}
-		switch {
-		case task.SessionID == "":
-			waiting = true
-		case !slices.Contains(ids, task.SessionID):
-			ids = append(ids, task.SessionID)
-		}
-	}
-	return ids, waiting
 }
