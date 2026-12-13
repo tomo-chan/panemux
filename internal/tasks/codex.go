@@ -814,7 +814,8 @@ func codexPermissionOfTurn(record codexPermission, turnID string, startedMillis 
 // request recorded at at (Unix milliseconds): the same record signs the
 // same, and a newer one differently.
 func codexPermissionSignature(host, sessionID string, at int64) string {
-	return domainagent.WaitSignature(domainagent.Key{Host: host, Vendor: AgentCodex, SessionID: sessionID}, at, codexWaitPermission)
+	key := domainagent.Key{Host: host, Vendor: AgentCodex, SessionID: sessionID}
+	return domainagent.WaitSignature(key, at, codexWaitPermission)
 }
 
 // codexTurnStatus reads whether the newest turn is in progress or finished,

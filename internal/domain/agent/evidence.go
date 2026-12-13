@@ -43,13 +43,13 @@ const (
 // Evidence is one observation of one source. Times are Unix milliseconds on
 // the host's own clock, 0 when not known.
 type Evidence struct {
-	Source  Source
 	Reading Reading
 	// WaitingFor is what a waiting session waits for, as the vendor words it.
 	WaitingFor string
 	// WaitKind tells two waits that began at the same time apart; see
 	// WaitSignature.
 	WaitKind string
+	Source   Source
 	// Observed is when the evidence was read. Of two pieces of one source
 	// the later one holds.
 	Observed int64

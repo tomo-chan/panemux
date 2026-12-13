@@ -29,40 +29,43 @@ func TestReduce_DecidesTheStateByTheOrderOfTrust(t *testing.T) {
 	}
 	cases := []struct {
 		name     string
-		want     Agent
+		want     *Agent
 		evidence []Evidence
 	}{
-		{"busy", Agent{State: StateBusy, Since: 3}, []Evidence{running(), file(ReadingBusy, 3)}},
-		{"idle", Agent{State: StateIdle, Since: 3}, []Evidence{running(), file(ReadingIdle, 3)}},
-		{"no session yet", Agent{State: StateRun}, []Evidence{running(), file(ReadingNoSession, 0)}},
-		{"unrecognized keeps its since", Agent{State: StateUnknown, Since: 3},
+		{"busy", &Agent{State: StateBusy, Since: 3}, []Evidence{running(), file(ReadingBusy, 3)}},
+		{"idle", &Agent{State: StateIdle, Since: 3}, []Evidence{running(), file(ReadingIdle, 3)}},
+		{"no session yet", &Agent{State: StateRun}, []Evidence{running(), file(ReadingNoSession, 0)}},
+		{"unrecognized keeps its since", &Agent{State: StateUnknown, Since: 3},
 			[]Evidence{running(), file(ReadingUnrecognized, 3)}},
-		{"no state file", Agent{State: StateUnknown}, []Evidence{running()}},
-		{"no evidence at all", Agent{State: StateUnknown}, nil},
-		{"state file waits", Agent{
+		{"no state file", &Agent{State: StateUnknown}, []Evidence{running()}},
+		{"no evidence at all", &Agent{State: StateUnknown}, nil},
+		{"state file waits", &Agent{
 			State: StateWait, Since: 5, WaitingFor: "a question", WaitID: WaitSignature(key, 4, "ask"),
 		}, []Evidence{running(), question}},
-		{"hook turns busy into its wait", Agent{
+		{"hook turns busy into its wait", &Agent{
 			State: StateWait, Since: 7, WaitingFor: "a permission", WaitID: WaitSignature(key, 7, "permission"),
 		}, []Evidence{running(), file(ReadingBusy, 3), permission}},
-		{"state file's wait wins over the hook's", Agent{
+		{"state file's wait wins over the hook's", &Agent{
 			State: StateWait, Since: 5, WaitingFor: "a question", WaitID: WaitSignature(key, 4, "ask"),
 		}, []Evidence{running(), question, permission}},
-		{"hook does not wake an idle session", Agent{State: StateIdle, Since: 3},
+		{"hook does not wake an idle session", &Agent{State: StateIdle, Since: 3},
 			[]Evidence{running(), file(ReadingIdle, 3), permission}},
-		{"hook does not decide without a state file", Agent{State: StateUnknown},
+		{"hook does not decide without a state file", &Agent{State: StateUnknown},
 			[]Evidence{running(), permission}},
-		{"an exited process stops the session whatever the file says", Agent{State: StateStop, Since: 9},
-			[]Evidence{{Source: SourceProcess, Reading: ReadingExited, Since: 9, Observed: 10}, file(ReadingBusy, 3), permission}},
-		{"a wait without a start has no wait ID", Agent{State: StateWait, WaitingFor: "x"},
+		{"an exited process stops the session whatever the file says", &Agent{State: StateStop, Since: 9},
+			[]Evidence{
+				{Source: SourceProcess, Reading: ReadingExited, Since: 9, Observed: 10}, file(ReadingBusy, 3), permission,
+			}},
+		{"a wait without a start has no wait ID", &Agent{State: StateWait, WaitingFor: "x"},
 			[]Evidence{running(), {Source: SourceStateFile, Reading: ReadingWaiting, WaitingFor: "x", Observed: 10}}},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
 			got := Reduce(Agent{}, Observation{Key: key, Evidence: tt.evidence})
 			got.Evidence = nil
-			tt.want.Key = key
-			assert.Equal(t, tt.want, got)
+			want := *tt.want
+			want.Key = key
+			assert.Equal(t, want, got)
 		})
 	}
 }
@@ -92,7 +95,7 @@ func TestReduce_DoesNotFoldAnotherSessionsEvidence(t *testing.T) {
 // Evidence split into observations any way, in any order and with repeats,
 // reduces to the same agent as all of it at once.
 func TestReduce_OrderAndRepetitionDoNotMatter(t *testing.T) {
-	rng := rand.New(rand.NewPCG(1, 2))
+	rng := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // a fixed seed makes the property test repeatable
 	readings := []Reading{
 		ReadingBusy, ReadingWaiting, ReadingIdle, ReadingNoSession, ReadingUnrecognized, ReadingRunning, ReadingExited,
 	}
