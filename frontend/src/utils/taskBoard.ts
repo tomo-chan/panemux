@@ -351,31 +351,39 @@ export interface TaskPaneRef {
 }
 
 /**
- * The pane a task runs in. For a task in tmux, the pane already attached to
- * its tmux session: a `tmux` pane for the panemux host, an `ssh_tmux` pane on
- * the same connection for a remote one. For a task outside tmux, the pane its
- * agent's PANEMUX_PANE_ID names (issue #254) — a claim any process could
- * make, so it counts only for a `local` pane on the panemux host or an `ssh`
- * pane on the task's connection, the panes whose shell is given that variable.
- * Computed here from the workspaces the dashboard already holds, so a pane
- * the dashboard has just created is found before the next collection.
+ * The panes showing a task, in workspace and layout order. For a task in
+ * tmux, the panes attached to its tmux session: a `tmux` pane for the
+ * panemux host, an `ssh_tmux` pane on the same connection for a remote one.
+ * For a task outside tmux, the pane its agent's PANEMUX_PANE_ID names (issue
+ * #254) — a claim any process could make, so it counts only for a `local`
+ * pane on the panemux host or an `ssh` pane on the task's connection, the
+ * panes whose shell is given that variable. Computed here from the
+ * workspaces the dashboard already holds, so a pane the dashboard has just
+ * created is found before the next collection.
+ */
+export function findTaskPanes(task: Pick<Task, 'host' | 'location'>, workspaces: Workspace[]): TaskPaneRef[] {
+  const match = taskPaneMatcher(task)
+  if (!match) return []
+  return workspaces.flatMap((workspace) => findPanes(workspace.layout.children, match).map((pane) => ({
+    paneId: pane.id,
+    paneTitle: pane.title || pane.id,
+    workspaceId: workspace.id,
+    workspaceTitle: workspace.title,
+  })))
+}
+
+/**
+ * The pane a task is bound to: the one pane showing it. Two panes showing
+ * the same tmux session leave the task bound to neither, since which one is
+ * meant cannot be told; every view asks this function, so they agree.
  */
 export function findTaskPane(task: Pick<Task, 'host' | 'location'>, workspaces: Workspace[]): TaskPaneRef | null {
-  const match = taskPaneMatcher(task)
-  if (!match) return null
+  return onlyPane(findTaskPanes(task, workspaces))
+}
 
-  for (const workspace of workspaces) {
-    const found = findPane(workspace.layout.children, match)
-    if (found) {
-      return {
-        paneId: found.id,
-        paneTitle: found.title || found.id,
-        workspaceId: workspace.id,
-        workspaceTitle: workspace.title,
-      }
-    }
-  }
-  return null
+/** The pane of panes when there is exactly one. */
+export function onlyPane(panes: readonly TaskPaneRef[]): TaskPaneRef | null {
+  return panes.length === 1 ? panes[0] : null
 }
 
 function taskPaneMatcher(task: Pick<Task, 'host' | 'location'>): ((pane: PaneConfig) => boolean) | null {
@@ -397,13 +405,11 @@ function taskPaneMatcher(task: Pick<Task, 'host' | 'location'>): ((pane: PaneCon
   return null
 }
 
-function findPane(children: LayoutChild[], match: (pane: PaneConfig) => boolean): PaneConfig | null {
-  for (const child of children) {
-    if (child.pane && match(child.pane)) return child.pane
-    const nested = child.children ? findPane(child.children, match) : null
-    if (nested) return nested
-  }
-  return null
+function findPanes(children: LayoutChild[], match: (pane: PaneConfig) => boolean): PaneConfig[] {
+  return children.flatMap((child) => [
+    ...(child.pane && match(child.pane) ? [child.pane] : []),
+    ...(child.children ? findPanes(child.children, match) : []),
+  ])
 }
 
 export type TaskOpenAction =
@@ -411,9 +417,17 @@ export type TaskOpenAction =
   | { kind: 'open' }
   | { kind: 'unavailable'; reason: string }
 
-/** What selecting "open" on a task does, or why it cannot. */
-export function taskOpenAction(task: Task, pane: TaskPaneRef | null): TaskOpenAction {
+/**
+ * What selecting "open" on a task does, or why it cannot, given the panes
+ * showing it (findTaskPanes). With two or more it opens no other pane.
+ */
+export function taskOpenAction(task: Task, panes: readonly TaskPaneRef[]): TaskOpenAction {
+  const pane = onlyPane(panes)
   if (pane) return { kind: 'goto', pane }
+  if (panes.length > 1) {
+    const where = panes.map((p) => `${p.paneTitle} · ${p.workspaceTitle}`).join(', ')
+    return { kind: 'unavailable', reason: `shown in ${panes.length} panes (${where}); close all but one to go to it` }
+  }
   switch (task.location.kind) {
     case 'tmux':
       return task.location.attachable

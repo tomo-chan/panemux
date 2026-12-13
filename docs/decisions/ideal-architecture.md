@@ -286,3 +286,23 @@ the package's boundary a lint rule.
   domain's evolution. The two keys hold the same three fields.
 - **`depguard` keeps the domain to the standard library**: a rule on `internal/domain/**`, test
   files excepted (they use testify), allows only `$gostd`.
+
+## One pane binding, only for exactly one pane (2026-12-13)
+
+The plan's stage 3 was to give task-to-pane matching one definition, binding a task only when
+exactly one pane matches, with a Go function exporting the table as a contract fixture that the
+browser's `findTaskPane` would also pass, and an E2E test that the task board and the Agent Board
+agree when two panes show one tmux session.
+
+- **The rule changed in the browser, the only definition left**: the Agent Board's server-side
+  matcher (`internal/api/board_identities.go`) was removed with its route in #615, so
+  `findTaskPane` in `frontend/src/utils/taskBoard.ts` is now the one place that binds a task to a
+  pane, and every view asks it. It took the first match; it now binds only the one pane showing a
+  task. `findTaskPanes` lists every match, so a view can say how many panes show a task.
+- **Two panes: no Go to pane, no Open**: which pane is meant cannot be told, and Open would add a
+  third. The card says `in <n> panes` and the details why. Attention, notifications and a pane's
+  approval notice bind to no pane either; a notification then reveals the task on the dashboard.
+- **No Go function, no contract fixture, no E2E for two views**: no server code binds tasks to
+  panes, so a Go matcher would exist only to write a fixture, and the two views the E2E test was
+  to compare are one function now. The rule is checked by a table test of `findTaskPanes` and
+  `findTaskPane` and a dashboard test with two panes on one tmux session.

@@ -208,6 +208,10 @@ or `local`/`ssh` panes matching `(host, pane_id)` for outside tasks.
   (`POST /api/workspaces` → `PUT /api/workspaces/{id}` → `POST /api/sessions` → layout save,
   retrying completed steps without duplication; concurrent opens for the same tmux session create
   one pane). Stopped/unknown/unattachable/unmatched tasks do not open.
+- **The pane of a task** is the one pane showing it (`findTaskPane`): a task whose tmux session
+  two or more panes show is bound to none of them, in every view (card, details, Attention queue,
+  workspace attention, notifications, a pane's approval notice); its card says how many panes
+  show it and offers neither `Go to pane` nor `Open`, which would add another.
 - **Type in pane (`POST /api/tasks/attach`)**: offered on `wait`/`idle` tasks in attachable tmux
   sessions only (never outside tmux—no second view on a pane PTY—never daemon tasks). Runs
   `tmux has-session -t =<name>` before `tmux attach-session -t =<name>` (never creates sessions);
