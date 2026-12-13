@@ -233,14 +233,15 @@ Codex turn and its permission hook lived in one `switch`). Now the vendor code r
   state), hook (only turns `busy` into its wait). Interpreting a vendor's format stays with the
   vendor: a Codex turn left over from before its process started is read as an idle state file,
   and whether a permission request belongs to the turn in progress is the Codex code's to say.
-- **One observation decides, from an empty `prev`**: within an observation the evidence of each
-  source observed last holds (a process seen running and exited at one time has exited; other
-  ties are broken field by field), so the order evidence is listed in, and repeats, do not change
-  the agent (a property test checks this). Folding a later observation into an earlier agent is
-  not promised: kept evidence cannot be taken back, so a Codex permission wait folded into an
-  agent would come back with the next turn's `busy` state file. Every collection today decides
-  each session from one observation, so nothing folds; the retraction rules (a newer state file
-  drops an older hook's evidence, and the like) come with stage 7, the first caller that folds.
+- **One observation decides, with no previous agent**: `Reduce(obs)` takes no earlier agent,
+  although the plan wrote `Reduce(prev, obs)`. Within an observation the evidence of each source
+  observed last holds (a process seen running and exited at one time has exited; other ties are
+  broken field by field), so the order evidence is listed in, and repeats, do not change the
+  agent (a property test checks this). Folding a later observation into an earlier agent would
+  need evidence to be taken back (a Codex permission wait would come back with the next turn's
+  `busy` state file), and every collection today decides each session from one observation, so
+  the previous agent becomes an argument together with those retraction rules in stage 7, the
+  first caller that folds.
 - **The wait signature moved with it**, unchanged byte for byte (a test pins one value), because
   it is made from the evidence that decided the wait.
 - **No self-report source yet**: the plan named self-reports as annotations that never change the
@@ -255,7 +256,10 @@ Codex turn and its permission hook lived in one `switch`). Now the vendor code r
   test type-checks every package (with and without the fixture agent's build tag) from
   `go list -export` data with the standard library's `go/types`, so a string literal assigned to a
   state, a conversion to `State` and a constant renaming a state are all seen; a grep or a
-  syntax-only check misses each of them. The empty string, the zero value, is not a state. Checking
+  syntax-only check misses each of them. The empty string, the zero value, is not a state. The
+  root package is left out: it is `main`, which wires the packages and names no state, and it
+  embeds `frontend/dist`, which a change to another package does not build before the pre-push
+  hook runs this test. Checking
   that the package imports only the standard library with `depguard` is added with the next
   stage-2 change, together with the other shared lint settings, because a `.golangci.yml` change
   makes the pre-push hook run the whole suite.

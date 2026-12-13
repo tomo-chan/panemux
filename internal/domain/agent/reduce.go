@@ -6,12 +6,11 @@ import "slices"
 // the newest evidence holds (see Evidence.newer), so the order the evidence
 // is listed in, and evidence listed twice, do not change the result.
 //
-// prev must be the zero Agent: today one observation carries all of a
-// session's evidence and decides it alone. Folding an observation into an
-// earlier agent cannot yet take evidence back (a hook's wait would outlive
-// the turn it belonged to), so that is not promised; the rules for retracting
-// evidence come with the first caller that folds, the host-side change
-// notifications. A prev with another key is ignored.
+// One observation carries all of a session's evidence and decides it alone.
+// Folding a later observation into an earlier agent needs rules for taking
+// evidence back (a hook's wait must not outlive its turn); a previous agent
+// is taken as an argument when the first caller that folds, the host-side
+// change notifications, brings those rules.
 //
 // The order of trust:
 //
@@ -21,11 +20,8 @@ import "slices"
 //   - A hook only turns a busy session into one waiting for what the hook
 //     asks: the state file still says the turn runs while it waits.
 //   - Without a state file the session is unknown.
-func Reduce(prev Agent, obs Observation) Agent {
-	evidence := slices.Clone(prev.Evidence)
-	if prev.Key != obs.Key {
-		evidence = nil
-	}
+func Reduce(obs Observation) Agent {
+	var evidence []Evidence
 	for _, e := range obs.Evidence {
 		i := slices.IndexFunc(evidence, func(old Evidence) bool { return old.Source == e.Source })
 		switch {

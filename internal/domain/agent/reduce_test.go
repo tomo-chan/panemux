@@ -61,7 +61,7 @@ func TestReduce_DecidesTheStateByTheOrderOfTrust(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Reduce(Agent{}, Observation{Key: key, Evidence: tt.evidence})
+			got := Reduce(Observation{Key: key, Evidence: tt.evidence})
 			got.Evidence = nil
 			want := *tt.want
 			want.Key = key
@@ -75,7 +75,7 @@ func TestReduce_LaterEvidenceOfASourceReplacesTheEarlier(t *testing.T) {
 	idle.Observed = 20
 	stale := file(ReadingBusy, 3)
 	stale.Observed = 5
-	got := Reduce(Agent{}, Observation{Key: key, Evidence: []Evidence{running(), idle, stale}})
+	got := Reduce(Observation{Key: key, Evidence: []Evidence{running(), idle, stale}})
 	assert.Equal(t, StateIdle, got.State, "evidence observed before another of its source does not hold")
 	assert.Equal(t, int64(8), got.Since)
 }
@@ -88,7 +88,7 @@ func TestReduce_AnExitObservedWithARunWins(t *testing.T) {
 		{running(), exited, file(ReadingBusy, 3)},
 		{exited, running(), file(ReadingBusy, 3)},
 	} {
-		got := Reduce(Agent{}, Observation{Key: key, Evidence: evidence})
+		got := Reduce(Observation{Key: key, Evidence: evidence})
 		assert.Equal(t, StateStop, got.State)
 		assert.Equal(t, int64(9), got.Since)
 	}
@@ -117,21 +117,13 @@ func TestReduce_OrderAndRepetitionWithinAnObservationDoNotMatter(t *testing.T) {
 		for i := range all {
 			all[i] = random()
 		}
-		want := Reduce(Agent{}, Observation{Key: key, Evidence: all})
+		want := Reduce(Observation{Key: key, Evidence: all})
 
 		shuffled := append([]Evidence(nil), all...)
 		for _, i := range rng.Perm(len(all))[:rng.IntN(len(all)+1)] {
 			shuffled = append(shuffled, all[i])
 		}
 		rng.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
-		require.Equal(t, want, Reduce(Agent{}, Observation{Key: key, Evidence: shuffled}), "evidence %+v", all)
+		require.Equal(t, want, Reduce(Observation{Key: key, Evidence: shuffled}), "evidence %+v", all)
 	}
-}
-
-func TestReduce_IgnoresAnotherSessionsPrev(t *testing.T) {
-	other := Reduce(Agent{}, Observation{Key: Key{Host: "h", Vendor: "codex", SessionID: "t"},
-		Evidence: []Evidence{running(), file(ReadingBusy, 3)}})
-	got := Reduce(other, Observation{Key: key})
-	assert.Equal(t, StateUnknown, got.State)
-	assert.Empty(t, got.Evidence)
 }

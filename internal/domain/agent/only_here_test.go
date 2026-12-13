@@ -39,6 +39,11 @@ const reexportFile = "internal/tasks/derive.go"
 // string, the zero value, is no state. The packages are type-checked, so a
 // literal or an alias is seen as the State it is. The fixture agent's tagged
 // files are checked in a second pass.
+//
+// The module's root package is not checked: it is main, which only wires
+// the packages together and names no state, and it embeds frontend/dist, so
+// building it would make this test need a frontend build that a change to
+// any other package does not get from the pre-push hook.
 func TestStatesAreDecidedOnlyHere(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	require.NoError(t, err)
@@ -196,34 +201,43 @@ type listedPackage struct {
 	DepOnly    bool
 }
 
-// listPackages lists the module's packages built with tags, and the export
-// data of every package they import, by `go list -export`.
+// listPackages lists the module's packages built with tags, but the root
+// package, and the export data of every package they import, by
+// `go list -export`.
 func listPackages(t *testing.T, root, tags string) ([]listedPackage, map[string]string) {
 	t.Helper()
-	args := []string{"list", "-e", "-export", "-deps", "-json", "-tags=" + tags, "./..."}
-	cmd := exec.Command("go", args...) //nolint:gosec // tags is one of the test's two literals
-	cmd.Dir = root
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	require.NoError(t, err, "go list: %s", stderr.String())
+	notRoot := "{{if ne .Dir .Root}}{{.ImportPath}}{{end}}"
+	patterns := strings.Fields(goList(t, root, "-e", "-tags="+tags, "-f", notRoot, "./..."))
+	require.NotEmpty(t, patterns)
+	out := goList(t, root, append([]string{"-e", "-export", "-deps", "-json", "-tags=" + tags}, patterns...)...)
 	var pkgs []listedPackage
 	exports := map[string]string{}
-	for dec := json.NewDecoder(bytes.NewReader(out)); ; {
+	for dec := json.NewDecoder(strings.NewReader(out)); ; {
 		var p listedPackage
 		err := dec.Decode(&p)
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		require.NoError(t, err)
-		require.Nil(t, p.Error, "%s does not build (the root package embeds frontend/dist: make build-frontend)",
-			p.ImportPath)
+		require.Nil(t, p.Error, "%s does not build", p.ImportPath)
 		exports[p.ImportPath] = p.Export
 		if !p.DepOnly && strings.HasPrefix(p.ImportPath, "panemux") {
 			pkgs = append(pkgs, p)
 		}
 	}
 	return pkgs, exports
+}
+
+// goList runs go list in root with args.
+func goList(t *testing.T, root string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("go", append([]string{"list"}, args...)...) //nolint:gosec // the test's own fixed arguments
+	cmd.Dir = root
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	require.NoError(t, err, "go list: %s", stderr.String())
+	return string(out)
 }
 
 func exportImporter(fset *token.FileSet, exports map[string]string) types.Importer {
