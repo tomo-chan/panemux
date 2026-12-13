@@ -230,7 +230,7 @@ export interface WaitScreen {
   layer: 'tasks' | 'workspaces'
   activeWorkspaceId: string | null
   maximizedPaneId: string | null
-  /** The tasks the dashboard lists right now, after its filters. */
+  /** The tasks the dashboard shows right now: its board after the filters, and its Attention queue. */
   dashboardTaskIds: ReadonlySet<string>
 }
 

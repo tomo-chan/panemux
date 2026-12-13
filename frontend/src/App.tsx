@@ -39,7 +39,7 @@ import {
   isShortcut,
   paneConfigForHost,
   paneConfigForTask,
-  waitingCount,
+  attentionQueue,
 } from './utils/taskBoard'
 import type { TaskOpenAction } from './utils/taskBoard'
 
@@ -400,7 +400,8 @@ export const App: React.FC = () => {
     if (taskEvents.status !== 'live' || !store || !tasksState.data) return tasksState
     return { ...tasksState, data: { ...tasksState.data, tasks: overlayTaskEvents(tasksState.data.tasks, store.tasks, answeredWaits) } }
   }, [answeredWaits, tasksState, taskEvents])
-  const tasksWaiting = waitingCount(dashboardTasksState.data?.tasks ?? [])
+  // The same count the Attention queue shows: waits on hosts that answer.
+  const tasksWaiting = attentionQueue(dashboardTasksState.data?.tasks ?? [], dashboardTasksState.data?.hosts ?? []).length
   const handleListedTasksChange = useCallback((taskIds: ReadonlySet<string>) => {
     dashboardTaskIdsRef.current = taskIds
   }, [])

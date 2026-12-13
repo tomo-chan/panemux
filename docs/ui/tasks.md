@@ -32,6 +32,38 @@ terminal keeps its connection and scrollback. While the dashboard is shown, the 
   `reconnecting`; until it is back the list is read every `30 s`.
   Those reads reuse full observations until a live observation makes them stale.
 
+## Attention queue
+
+The first thing below the top bar is the Attention queue: every task waiting for input on a host
+whose status is `ok`, the longest wait first (a wait of unknown age last), whatever the filters,
+grouping or view below show. A host that does not answer keeps its tasks as last observed, so their
+waits may be over and are left out. The heading reads `Attention` with `loading…` until the first
+list arrives (`unknown: tasks could not be read` when that read fails), then `n waiting` or
+`nothing waiting`, with `(as of last read)` while a later read has failed and the event stream is not
+live, followed by `· n hosts not answering` for hosts in error and `· n hosts connecting` for hosts
+still connecting (so an empty queue never claims more than panemux knows). The region is named
+`Attention` alone; the count beside it is announced politely when it changes. The `Tasks` button
+counts the same waits. A wait the queue shows counts as seen for browser notifications even when a
+filter hides its card.
+
+Each row is one button that opens the task the way its card's open action does (going to the pane
+that shows it, or opening a pane on its tmux session), written with the shared
+[state vocabulary](#agent-state-vocabulary), the task title, host, agent and wait time, and the
+agent's wait reason. A task that cannot be opened from here stays focusable, marked
+`aria-disabled`, and says why. `Type in pane` (the card's own button, showing `Connecting…` while it
+attaches) appears for a task the board can attach to, and `Input given` for a Codex permission wait
+([Codex permission requests](../backend/tasks/collection.md#codex-permission-requests)), disabled
+while its request is out; both name the task. One request per wait is sent at a time, whether it
+comes from the queue, the detail panel or the Type in pane popup; a press while it is out waits for
+that request and shows its answer. A failure is shown on the row for
+that wait only, until the wait is over. A row belongs to its task, so a task waiting again keeps its
+row and the focus in it.
+Answering happens in the agent's terminal: the queue only takes the person there.
+
+While the list has focus, `j` and `k` move between rows from whichever control of a row has focus
+(a single-key shortcut active only while its component has focus). The list scrolls within `30vh`
+so many waits never push the board out of view.
+
 ## Lists, filters, and cards
 
 [Task navigation](../backend/tasks/lifecycle.md#opening-a-task-view-state-and-temporary-attaches) owns view-state lifetime, browser

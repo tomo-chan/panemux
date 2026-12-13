@@ -5,6 +5,7 @@ import type { HostTerminalType, TasksState } from '../hooks/useTasks'
 import type { TaskEventConnectionStatus } from '../hooks/useTaskEvents'
 import { TERMINAL_FONT_FAMILY } from '../utils/fonts'
 import { NewTaskDialog } from './NewTaskDialog'
+import { AttentionQueue } from './AttentionQueue'
 import { LabelSuggestions } from './LabelSuggestions'
 import { DashboardHostsDialog } from './DashboardHostsDialog'
 import { useSSHConnections } from '../hooks/useSSHConnections'
@@ -33,6 +34,7 @@ import {
   filterTasks,
   listedTasks,
   findLaunchedTask,
+  attentionQueue,
   findTaskPane,
   isPermissionWait,
   formatElapsed,
@@ -165,8 +167,22 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
   onListedTasksChange,
   stream = 'live',
 }) => {
-  const { data, error, loading, updatedAt, refresh, reconnect, saveRecord, launch, resume, requestSummary, inputGiven } =
-    tasksState
+  const { data, error, loading, updatedAt, refresh, reconnect, saveRecord, launch, resume, requestSummary } = tasksState
+  // One Input given per wait at a time, whichever control sent it: the
+  // queue's button, the detail panel's and the popup's each have their own
+  // pending state, so the guard is here.
+  // A second press while the first is out gets the first's answer, so it
+  // stays pending and shows that answer's failure too.
+  const inputGivenSending = useRef(new Map<string, Promise<string | null>>())
+  const sendInputGiven = tasksState.inputGiven
+  const inputGiven = useCallback((task: Task) => {
+    const key = task.wait_signature ?? task.id
+    const pending = inputGivenSending.current.get(key)
+    if (pending) return pending
+    const sent = sendInputGiven(task).finally(() => inputGivenSending.current.delete(key))
+    inputGivenSending.current.set(key, sent)
+    return sent
+  }, [sendInputGiven])
   const { query, laneMode, hostFilter, labelFilter, showDone, viewMode, sort } = viewState
   const updateViewState = <K extends keyof TaskDashboardViewState>(key: K, value: TaskDashboardViewState[K]) => {
     onViewStateChange((previous) => ({ ...previous, [key]: value }))
@@ -223,6 +239,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
   const tasks = useMemo(() => data?.tasks ?? [], [data])
   const summariesEnabled = data?.summaries_enabled ?? false
   const hosts = data?.hosts ?? []
+  const queued = useMemo(() => attentionQueue(tasks, data?.hosts ?? []), [tasks, data])
   const agents = data?.agents
   const unreadableCount = unreadableRows(hosts).length
 
@@ -263,8 +280,9 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
   )
   useEffect(() => {
     if (!onListedTasksChange) return
-    onListedTasksChange(new Set(visible.map((task) => task.id)))
-  }, [onListedTasksChange, visible])
+    // A wait the Attention queue shows is seen even when a filter hides it.
+    onListedTasksChange(new Set([...visible, ...queued].map((task) => task.id)))
+  }, [onListedTasksChange, visible, queued])
   useEffect(() => () => onListedTasksChange?.(new Set()), [onListedTasksChange])
   const panes = useMemo(() => {
     const byTask = new Map<string, TaskPaneRef | null>()
@@ -524,6 +542,21 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
           {actionError}
         </div>
       )}
+      <AttentionQueue
+        queue={queued}
+        hosts={hosts}
+        panes={panes}
+        nowMs={nowMs}
+        onOpen={open}
+        loaded={data !== null}
+        failed={data === null && Boolean(error)}
+        stale={data !== null && Boolean(error) && stream !== 'live'}
+        typeInButton={(task) => (
+          <TypeInButton task={task} action={taskInputAction(task, panes.get(task.id) ?? null)} mark={inputMark(task)}
+            origin="card" onTypeIn={typeIn} small />
+        )}
+        onInputGiven={inputGiven}
+      />
       {pendingLaunch && (
         <div role="status" className="td-notice">
           {pendingLaunch.message}

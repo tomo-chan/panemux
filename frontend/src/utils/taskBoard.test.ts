@@ -39,7 +39,6 @@ import {
   taskOpenAction,
   taskTitle,
   visibleColumns,
-  waitingCount,
 } from './taskBoard'
 
 function task(overrides: Partial<Task> = {}): Task {
@@ -780,10 +779,6 @@ describe('counts', () => {
     expect(runningCount(tasks, '')).toBe(2)
     expect(runningCount(tasks, 'dev-server')).toBe(2)
     expect(runningCount(tasks, 'gpu-box')).toBe(0)
-  })
-
-  it('counts every task waiting for input', () => {
-    expect(waitingCount(tasks)).toBe(2)
   })
 
   it('treats only process-backed states as live', () => {
