@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 )
 
 // claudeCollect is Claude Code's collect adapter. Its live section is
@@ -180,25 +181,22 @@ func (c *claudeCollected) liveSessionTasks(b *taskBuilder) []Task {
 		}
 		sinceMillis[st.SessionID] = since
 
-		state := claudeStatusState(st.Status)
 		task := Task{
-			Host:        b.host,
-			ID:          b.id(AgentClaude, st.SessionID),
-			Agent:       AgentClaude,
-			SessionID:   st.SessionID,
-			CWD:         st.CWD,
-			State:       state,
-			PID:         st.PID,
-			StatusSince: b.hostMillis(since),
-			StartedAt:   b.hostMillis(st.StartedAt),
-			Location:    b.locate(st.PID),
+			Host:      b.host,
+			ID:        b.id(AgentClaude, st.SessionID),
+			Agent:     AgentClaude,
+			SessionID: st.SessionID,
+			CWD:       st.CWD,
+			PID:       st.PID,
+			StartedAt: b.hostMillis(st.StartedAt),
+			Location:  b.locate(st.PID),
 		}
-		if state == StateWait {
-			task.WaitingFor = st.WaitingFor
+		b.decide(&task, running(), domainagent.Evidence{
+			Source: domainagent.SourceStateFile, Reading: claudeStatusReading(st.Status), Since: since,
 			// statusUpdatedAt is when the status became waiting; updatedAt
 			// and startedAt are not, so they do not stand in for it.
-			task.WaitSignature = waitSignature(b.host, AgentClaude, st.SessionID, st.StatusUpdatedAt, st.WaitingFor)
-		}
+			WaitingFor: st.WaitingFor, WaitStart: st.StatusUpdatedAt, WaitKind: st.WaitingFor,
+		})
 		bySession[st.SessionID] = task
 	}
 
@@ -263,15 +261,16 @@ func (c *claudeCollected) unexplainedTasks(b *taskBuilder, known []Task) []Task 
 		if explained[p.PID] || !isInteractiveClaude(p.Command) {
 			continue
 		}
-		tasks = append(tasks, Task{
+		task := Task{
 			Host:     b.host,
 			ID:       b.id(AgentClaude, "pid-"+strconv.Itoa(p.PID)),
 			Agent:    AgentClaude,
 			CWD:      b.raw.ProcessCWDs[p.PID],
-			State:    StateUnknown,
 			PID:      p.PID,
 			Location: b.locate(p.PID),
-		})
+		}
+		b.decide(&task, running())
+		tasks = append(tasks, task)
 	}
 	return tasks
 }
@@ -339,7 +338,7 @@ func parseTranscriptRow(line string) (transcript, bool) {
 // formats are the live sessions' state files in a format this build does
 // not know: one that cannot be read (counted by its reason, unless it is a
 // leftover of a process that is gone), and one whose status is not one
-// claudeStatusState knows. A missing status is read as an older Claude
+// claudeStatusReading knows. A missing status is read as an older Claude
 // Code's, not a new format. The versions are the live sessions'.
 func (c *claudeCollected) formats(b *taskBuilder) formatReport {
 	var r formatReport
@@ -355,7 +354,7 @@ func (c *claudeCollected) formats(b *taskBuilder) formatReport {
 		if !b.isLiveClaude(st.PID) {
 			continue
 		}
-		if st.Status != "" && claudeStatusState(st.Status) == StateUnknown {
+		if st.Status != "" && claudeStatusReading(st.Status) == domainagent.ReadingUnrecognized {
 			r.add(formatUnknownStatus, "status "+strconv.Quote(st.Status))
 		}
 		r.observeVersion(st.Version, firstNonZero(st.StatusUpdatedAt, st.UpdatedAt, st.StartedAt))
@@ -370,15 +369,15 @@ const (
 	claudeStatusIdle    = "idle"
 )
 
-func claudeStatusState(status string) State {
+func claudeStatusReading(status string) domainagent.Reading {
 	switch status {
 	case claudeStatusBusy:
-		return StateBusy
+		return domainagent.ReadingBusy
 	case claudeStatusWaiting:
-		return StateWait
+		return domainagent.ReadingWaiting
 	case claudeStatusIdle:
-		return StateIdle
+		return domainagent.ReadingIdle
 	default:
-		return StateUnknown
+		return domainagent.ReadingUnrecognized
 	}
 }

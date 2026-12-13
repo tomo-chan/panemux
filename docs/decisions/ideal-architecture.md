@@ -220,3 +220,33 @@ now enforces that these do not.
   left of the step.
 - **The Makefile is not changed**: a change to it makes the pre-push hook run the whole suite, so
   the build lives in a script CI calls.
+
+## One reducer decides every state (2026-12-13)
+
+Each agent's collection code used to return a state of its own (`claude.go`, `codex.go` and
+`fixture_agent.go` each mapped statuses to `busy`, `wait` and `idle`, and the order between a
+Codex turn and its permission hook lived in one `switch`). Now the vendor code reads its files into
+`Evidence` and `Reduce` in `internal/domain/agent` alone decides the state
+([How a state is decided](../backend/tasks/collection.md#how-a-state-is-decided)).
+
+- **Three sources, one order of trust**: process (decides `stop` only), state file (decides the
+  state), hook (only turns `busy` into its wait). Interpreting a vendor's format stays with the
+  vendor: a Codex turn left over from before its process started is read as an idle state file,
+  and whether a permission request belongs to the turn in progress is the Codex code's to say.
+- **Newest evidence of each source holds**: `Reduce(prev, obs)` keeps, per source, the evidence
+  observed last, with a field-by-field tie-break, so observations split, reordered or repeated
+  give the same agent (a property test checks this). Collections today send everything at once
+  with an empty `prev`; the fold is what host-side change notifications will send into.
+- **The wait signature moved with it**, unchanged byte for byte (a test pins one value), because
+  it is made from the evidence that decided the wait.
+- **No self-report source yet**: the plan named self-reports as annotations that never change the
+  state. `internal/board` still decodes status self-reports for its relay, but since the Agent
+  Board's panel was removed none reaches a task, so the source is added with its first consumer
+  rather than as an unused case.
+- **`tasks.State` stays as an alias** of the domain type, with its constants, so the API, the event
+  model and the characterization tests keep their names until the task core is replaced.
+- **A test, not a grep, keeps states in one place**: outside `internal/domain/agent`, non-test Go
+  code may name a state constant only to compare with it or to re-export it. A plain grep could
+  not tell a comparison from an assignment. Checking that the package imports only the standard
+  library with `depguard` is added with the next stage-2 change, together with the other shared
+  lint settings, because a `.golangci.yml` change makes the pre-push hook run the whole suite.

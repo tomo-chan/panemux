@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 )
 
 // The fixture agent's adapters exist only in a build with the
@@ -156,20 +157,18 @@ func (c *fixtureCollected) liveTasks(b *taskBuilder) []Task {
 		}
 		seen[st.SessionID] = true
 		task := Task{
-			Host:        b.host,
-			ID:          b.id(fixtureAgentName, st.SessionID),
-			Agent:       fixtureAgentName,
-			SessionID:   st.SessionID,
-			CWD:         st.CWD,
-			State:       fixtureStatusState(st.Status),
-			PID:         st.PID,
-			StatusSince: b.hostMillis(st.StatusUpdatedAt),
-			Location:    b.locate(st.PID),
+			Host:      b.host,
+			ID:        b.id(fixtureAgentName, st.SessionID),
+			Agent:     fixtureAgentName,
+			SessionID: st.SessionID,
+			CWD:       st.CWD,
+			PID:       st.PID,
+			Location:  b.locate(st.PID),
 		}
-		if task.State == StateWait {
-			task.WaitingFor = st.WaitingFor
-			task.WaitSignature = waitSignature(b.host, fixtureAgentName, st.SessionID, st.StatusUpdatedAt, st.WaitingFor)
-		}
+		b.decide(&task, running(), domainagent.Evidence{
+			Source: domainagent.SourceStateFile, Reading: fixtureStatusReading(st.Status), Since: st.StatusUpdatedAt,
+			WaitingFor: st.WaitingFor, WaitStart: st.StatusUpdatedAt, WaitKind: st.WaitingFor,
+		})
 		tasks = append(tasks, task)
 	}
 	return tasks
@@ -182,16 +181,16 @@ const (
 	fixtureStatusIdle    = "idle"
 )
 
-func fixtureStatusState(status string) State {
+func fixtureStatusReading(status string) domainagent.Reading {
 	switch status {
 	case fixtureStatusBusy:
-		return StateBusy
+		return domainagent.ReadingBusy
 	case fixtureStatusWaiting:
-		return StateWait
+		return domainagent.ReadingWaiting
 	case fixtureStatusIdle:
-		return StateIdle
+		return domainagent.ReadingIdle
 	default:
-		return StateUnknown
+		return domainagent.ReadingUnrecognized
 	}
 }
 

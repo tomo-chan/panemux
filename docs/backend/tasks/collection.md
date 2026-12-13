@@ -191,6 +191,23 @@ thread history and stopped sessions outside `$HOME/.codex` are not found).
 - State time uses `statusUpdatedAt` → `updatedAt` → `startedAt` (mtime for stopped), converted by
   age against the host's own clock (future times clamped to now).
 
+## How a state is decided
+
+The collection code of each agent reads its files into evidence and decides no state itself;
+`Reduce` in `internal/domain/agent` decides every state from that evidence, in one order of trust:
+
+| Source | What it reads | What it decides |
+|---|---|---|
+| Process | Whether the session's process runs | `stop` when it exited (since the log's last write); nothing else |
+| State file | Claude's `status`, Codex's newest turn, the fixture agent's `status` | `busy`, `wait`, `idle`, `run` (no session yet) or `unknown` (a status this build does not know) |
+| Hook | An unanswered Codex permission request of the turn in progress | Turns `busy` into `wait`; never wakes an `idle` session or decides without a state file |
+
+- A running process without a state file is `unknown`.
+- A state file's own wait (a Claude `waiting` status, a Codex question) wins over the hook's.
+- The wait signature is made in the same place, from the evidence that decided the wait.
+- Of each source the newest evidence holds, so evidence that arrives in another order, or twice,
+  decides the same state.
+
 ## Unreadable state files
 
 Dashboard and pane headers share `session.ParseClaudeSessionState`: under `~/.claude/sessions`, a

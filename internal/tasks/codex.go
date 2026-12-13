@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 )
 
 // Codex tasks (issue #264). Codex writes no file that says which process
@@ -712,9 +713,12 @@ func (c *codexCollected) tuiTasks(b *taskBuilder) []Task {
 			// A process whose open rollout could not be read may well have
 			// a session: what state it is in is not known.
 			task.ID = b.id(AgentCodex, "pid-"+strconv.Itoa(p.PID))
-			task.State = StateRun
 			if c.unreadable[p.PID] {
-				task.State = StateUnknown
+				b.decide(&task, running())
+			} else {
+				b.decide(&task, running(), domainagent.Evidence{
+					Source: domainagent.SourceStateFile, Reading: domainagent.ReadingNoSession,
+				})
 			}
 			tasks = append(tasks, task)
 			continue
@@ -737,32 +741,36 @@ func (c *codexCollected) tuiTasks(b *taskBuilder) []Task {
 // rollout's last turn event. A turn that started before the process did is
 // left over from a codex that was killed mid-turn — such a turn stays
 // inProgress for good, and resuming the session writes no new turn until it
-// is given one — so the session is idle.
+// is given one — so the session is idle. An approval request the permission
+// hook recorded for the turn in progress is the hook's evidence.
 func (c *codexCollected) codexState(b *taskBuilder, task *Task, o codexOpenRollout) {
 	inProgress, finished, startedMillis := codexTurnStatus(o.Turn)
-	modTime := b.hostMillis(o.Rollout.ModTime * 1000)
+	modTime := o.Rollout.ModTime * 1000
+	turn := domainagent.Evidence{Source: domainagent.SourceStateFile, Reading: domainagent.ReadingUnrecognized}
 	switch {
 	case inProgress && o.Elapsed >= 0 && startedMillis > 0 &&
 		startedMillis < (b.raw.Now-o.Elapsed-codexLeftoverMargin)*1000:
-		task.State, task.StatusSince = StateIdle, modTime
+		turn.Reading, turn.Since = domainagent.ReadingIdle, modTime
 	case inProgress && o.Turn.LastItem == codexItemFunctionCall && o.Turn.LastItemName == codexToolAskUser:
-		task.State, task.StatusSince = StateWait, modTime
-		task.WaitingFor = codexWaitingForQuestion
+		turn.Reading, turn.Since = domainagent.ReadingWaiting, modTime
+		turn.WaitingFor = codexWaitingForQuestion
 		// The question's own time, which a second question in the same
 		// turn does not share; the rollout's mtime moves with every write.
-		task.WaitSignature = waitSignature(b.host, AgentCodex, task.SessionID, o.Turn.LastItemAt, codexToolAskUser)
-	case inProgress && codexPermissionOfTurn(c.Permissions[task.SessionID], o.Turn.TurnID, startedMillis):
-		at := c.Permissions[task.SessionID].At
-		task.State, task.StatusSince = StateWait, b.hostMillis(at)
-		task.WaitingFor = codexWaitingForPermission
-		task.WaitSignature = codexPermissionSignature(b.host, task.SessionID, at)
+		turn.WaitStart, turn.WaitKind = o.Turn.LastItemAt, codexToolAskUser
 	case inProgress:
-		task.State, task.StatusSince = StateBusy, b.hostMillis(startedMillis)
+		turn.Reading, turn.Since = domainagent.ReadingBusy, startedMillis
 	case finished:
-		task.State, task.StatusSince = StateIdle, modTime
-	default:
-		task.State = StateUnknown
+		turn.Reading, turn.Since = domainagent.ReadingIdle, modTime
 	}
+	evidence := []domainagent.Evidence{running(), turn}
+	if inProgress && codexPermissionOfTurn(c.Permissions[task.SessionID], o.Turn.TurnID, startedMillis) {
+		at := c.Permissions[task.SessionID].At
+		evidence = append(evidence, domainagent.Evidence{
+			Source: domainagent.SourceHook, Reading: domainagent.ReadingWaiting, Since: at,
+			WaitingFor: codexWaitingForPermission, WaitStart: at, WaitKind: codexWaitPermission,
+		})
+	}
+	b.decide(task, evidence...)
 }
 
 // formats are the codex rows that could not be read, and the thread_turns
@@ -806,7 +814,7 @@ func codexPermissionOfTurn(record codexPermission, turnID string, startedMillis 
 // request recorded at at (Unix milliseconds): the same record signs the
 // same, and a newer one differently.
 func codexPermissionSignature(host, sessionID string, at int64) string {
-	return waitSignature(host, AgentCodex, sessionID, at, codexWaitPermission)
+	return domainagent.WaitSignature(domainagent.Key{Host: host, Vendor: AgentCodex, SessionID: sessionID}, at, codexWaitPermission)
 }
 
 // codexTurnStatus reads whether the newest turn is in progress or finished,

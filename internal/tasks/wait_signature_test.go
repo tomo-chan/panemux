@@ -151,23 +151,3 @@ func TestBuildTasks_CodexWaitSignatureNeedsTheQuestionsOwnTime(t *testing.T) {
 	assert.Equal(t, StateIdle, task.State)
 	assert.Empty(t, task.WaitSignature)
 }
-
-// The same session ID and wait start under the two agents are two waits.
-func TestWaitSignature_DependsOnEveryPart(t *testing.T) {
-	base := waitSignature("h", AgentClaude, "s", 1000, "k")
-	require.NotEmpty(t, base)
-	assert.Equal(t, base, waitSignature("h", AgentClaude, "s", 1000, "k"))
-	for name, sig := range map[string]string{
-		"agent":   waitSignature("h", AgentCodex, "s", 1000, "k"),
-		"host":    waitSignature("g", AgentClaude, "s", 1000, "k"),
-		"session": waitSignature("h", AgentClaude, "t", 1000, "k"),
-		"start":   waitSignature("h", AgentClaude, "s", 1001, "k"),
-		"kind":    waitSignature("h", AgentClaude, "s", 1000, "l"),
-		// A separator inside one part must not let two parts trade bytes.
-		"shifted": waitSignature("h", AgentClaude, "s\x00", 1000, "k"),
-	} {
-		assert.NotEqual(t, base, sig, name)
-	}
-	assert.Empty(t, waitSignature("h", AgentClaude, "s", 0, "k"), "no wait start")
-	assert.Empty(t, waitSignature("h", AgentClaude, "", 1000, "k"), "no session")
-}

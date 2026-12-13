@@ -119,11 +119,10 @@ type summaryTask struct {
 	log       LogVersion
 }
 
-// automaticSummaryStates are the states in which a running task is
-// summarized without being asked. A task in an unknown state is not one of
-// them: it may be working, its log changing at every poll, as a busy one's
-// does.
-var automaticSummaryStates = map[State]bool{StateWait: true, StateIdle: true}
+// summarizedUnasked reports whether a running task in state is summarized
+// without being asked. A task in an unknown state is not: it may be working,
+// its log changing at every poll, as a busy one's does.
+func summarizedUnasked(state State) bool { return state == StateWait || state == StateIdle }
 
 // rememberSummaryTasks records the tasks a host's collection listed with a
 // log, which RequestSummary may summarize. The summaries of tasks no longer
@@ -178,7 +177,7 @@ func (s *Service) Summaries(tasks []Task) map[string]*SummaryView {
 			continue
 		}
 		key := summaryKey{host: task.Host, agent: task.Agent, sessionID: task.SessionID}
-		if automaticSummaryStates[task.State] {
+		if summarizedUnasked(task.State) {
 			s.startSummaryLocked(key, *task.Log, false)
 		}
 		if entry := s.summaries[key]; entry != nil {
