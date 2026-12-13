@@ -51,8 +51,10 @@ const (
 //   - nothing of the vendor there once PendingLabelsGrace has passed drops
 //     them.
 //
-// sessionIDs are the distinct session IDs of the vendor found there: the
-// one that gets them, or the ones that make them ambiguous.
+// sessionIDs are the distinct session IDs of the vendor found there,
+// whatever the claim: with ClaimRecord the one that gets them, with
+// ClaimAmbiguous the ones that make them ambiguous, and with ClaimWait any
+// found beside a session without an ID.
 func ClaimLabels(target Placement, age time.Duration, sessions []Placement) (claim Claim, sessionIDs []string) {
 	var ids []string
 	waiting := false

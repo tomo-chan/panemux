@@ -16,8 +16,10 @@ func (s *Service) agentObservation(ctx context.Context, name string, full bool) 
 	if err != nil || result.Status != HostOK {
 		return HostResult{}, nil, false
 	}
-	// A dismissed permission needs the normal derivation without its permission
-	// record; keep that behavior in the existing collector until this wait ends.
+	// panemux-agent decides its tasks without this service's answered waits,
+	// so a wait marked "Input given" still shows there. The exec collection
+	// passes them to Reduce (rawSnapshot.Answered); use it while such a wait
+	// lasts.
 	s.mu.Lock()
 	dismissed := false
 	for _, task := range list {
