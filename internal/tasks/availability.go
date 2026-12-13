@@ -189,10 +189,7 @@ type probeEntry struct {
 // sameProbeResult is whether two probes found the same agents and failed the
 // same way: only a different answer changes what the task list shows.
 func sameProbeResult(a, b probeEntry) bool {
-	if (a.err == nil) != (b.err == nil) || a.err != nil && a.err.Error() != b.err.Error() {
-		return false
-	}
-	return maps.Equal(a.found, b.found)
+	return fmt.Sprint(a.err) == fmt.Sprint(b.err) && maps.Equal(a.found, b.found)
 }
 
 // startProbe starts probing a host after its full collection, unless the
