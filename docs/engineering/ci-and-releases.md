@@ -31,8 +31,11 @@ For runtime version pins and local toolchain behavior, see
   `make coverage-go-report`. The frontend's `test:ci` script measures coverage in the same Vitest
   run and fails below the thresholds `make coverage-frontend` enforces.
 - **Code metrics reporting (`octocov`)**: `.octocov.yml` configures Go coverage (`coverage.out`),
-  code-to-test ratio, and test execution time across the four `ci` test steps (`Test (Go)`,
-  `Test (Go, fixture agent)`, `Test (Frontend)`, and `Test (E2E)`). `ci.yml` downloads the
+  code-to-test ratio, and test execution time across all test steps in the `ci` job (`Test (Go)`,
+  `Test (Go, fixture agent)`, `Test (Frontend)`, `Test (runtime contracts)`,
+  `Test (agent hooks)`, `Test (sandbox-safe scripts)`,
+  `Test and validate the OKF documentation bundle`,
+  `Test (pre-push selector, red-check, model-check exporter)`, and `Test (E2E)`). `ci.yml` downloads the
   pinned `octocov` `v0.83.5` release tarball, verifies its SHA256 checksum
   (`OCTOCOV_TARBALL_SHA256`, matching `model-check.yml` so the repository's selected-actions
   allowlist stays unchanged), and runs `octocov --config=.octocov.yml` after `Coverage (Go)` when

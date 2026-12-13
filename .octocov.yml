@@ -28,6 +28,11 @@ testExecutionTime:
     - Test (Go)
     - Test (Go, fixture agent)
     - Test (Frontend)
+    - Test (runtime contracts)
+    - Test (agent hooks)
+    - Test (sandbox-safe scripts)
+    - Test and validate the OKF documentation bundle
+    - Test (pre-push selector, red-check, model-check exporter)
     - Test (E2E)
 
 comment:
