@@ -21,6 +21,7 @@ on:
       - 'scripts/npm.sh'
       - 'scripts/check-node.sh'
       - '.github/workflows/ci.yml'
+      - '.octocov.yml'
       - 'scripts/**'
       - '.githooks/**'
   pull_request:
@@ -41,6 +42,7 @@ on:
       - 'scripts/npm.sh'
       - 'scripts/check-node.sh'
       - '.github/workflows/ci.yml'
+      - '.octocov.yml'
       - 'scripts/**'
       - '.githooks/**'
       - '.github/workflows/**'
@@ -74,6 +76,10 @@ jobs:
 
   ci:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -202,6 +208,15 @@ jobs:
       - name: Coverage (Go)
         if: ${{ !cancelled() && steps.gotest.outcome != 'skipped' && hashFiles('coverage.out') != '' }}
         run: make coverage-go-report
+
+      # Post/update PR diff comments and store main's baseline report artifact
+      # via octocov (configured in .octocov.yml). Kept reporting-only; coverage
+      # gating stays in `Coverage (Go)` and Vitest thresholds above.
+      - name: Run octocov
+        if: ${{ !cancelled() && steps.gotest.outcome == 'success' && hashFiles('coverage.out') != '' }}
+        uses: k1LoW/octocov-action@a167dc0dee441b7ffc45e1b862ab55ec0d87f278
+        with:
+          version: v0.83.5
 
       - name: Generate summary
         if: always()

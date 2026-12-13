@@ -30,6 +30,16 @@ For runtime version pins and local toolchain behavior, see
   `make coverage-go`; the `Coverage (Go)` step then only applies the threshold with
   `make coverage-go-report`. The frontend's `test:ci` script measures coverage in the same Vitest
   run and fails below the thresholds `make coverage-frontend` enforces.
+- **Code metrics reporting (`octocov`)**: `.octocov.yml` configures Go coverage (`coverage.out`),
+  code-to-test ratio, and test execution time across the four `ci` test steps (`Test (Go)`,
+  `Test (Go, fixture agent)`, `Test (Frontend)`, and `Test (E2E)`). `ci.yml` runs SHA-pinned
+  `k1LoW/octocov-action` with pinned `octocov` `v0.83.5` after `Coverage (Go)` when `Test (Go)`
+  succeeds and `coverage.out` exists. Baseline reports are stored in GitHub Actions Artifacts
+  (`artifact://${GITHUB_REPOSITORY}`) on `main` (`is_default_branch`); pull requests compare against
+  `main` and update a single PR comment (`updatePrevious: true`). The `ci` job grants
+  `pull-requests: write` and `actions: read` while the workflow default and `sshd` stay at
+  `contents: read`. The existing `Generate summary` job summary and `Makefile`/Vitest coverage
+  gates remain authoritative (`.octocov.yml` sets no `acceptable:` thresholds).
 - **One failure does not hide the rest**: after `Build frontend`, every check step in `ci` runs
   even when an earlier one failed (`if: !cancelled()` and a successful build); the job still
   fails.
