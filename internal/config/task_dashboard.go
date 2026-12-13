@@ -14,13 +14,6 @@ import (
 // when display.task_dashboard_shortcut is not set.
 const defaultTaskDashboardShortcut = "S"
 
-// reservedShortcutKeys are the Cmd/Ctrl+Shift letters panemux already binds:
-// K opens the command center palette and B the Agent Board dashboard.
-var reservedShortcutKeys = map[string]string{
-	"K": "the command center palette",
-	"B": "the Agent Board dashboard",
-}
-
 var shortcutLetterRe = regexp.MustCompile(`^[A-Za-z]$`)
 
 // TaskDashboardShortcutKey is the effective layer-switching letter, in upper
@@ -40,10 +33,6 @@ func validateDisplay(d DisplayConfig) []string {
 	if !shortcutLetterRe.MatchString(d.TaskDashboardShortcut) {
 		return []string{fmt.Sprintf(
 			"display.task_dashboard_shortcut %q must be a single letter A-Z", d.TaskDashboardShortcut)}
-	}
-	if owner, taken := reservedShortcutKeys[strings.ToUpper(d.TaskDashboardShortcut)]; taken {
-		return []string{fmt.Sprintf(
-			"display.task_dashboard_shortcut %q is already used by %s", d.TaskDashboardShortcut, owner)}
 	}
 	return nil
 }

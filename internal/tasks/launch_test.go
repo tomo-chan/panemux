@@ -697,6 +697,9 @@ func TestResume_AHostStillConnectingIsNotResumed(t *testing.T) {
 // where tmux is not installed.
 func newRealTmuxHost(t *testing.T) stubHost {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("skipping real tmux test in -short mode")
+	}
 	tmux, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Skip("tmux is not installed")

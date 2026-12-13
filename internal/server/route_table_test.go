@@ -12,8 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/api"
-	"panemux/internal/board"
-	"panemux/internal/commandcenter"
 	"panemux/internal/session"
 )
 
@@ -21,8 +19,8 @@ import (
 // exist because the api package's handler tests used to build their own copy
 // of the router, so a route could be renamed, reordered, or moved behind
 // different middleware in internal/server without a single one of them
-// failing — and the /api/board/* routes had already drifted apart, registered
-// flat and unauthenticated in the test copy. See
+// failing — and one route group had already drifted apart, registered flat
+// and unauthenticated in the test copy. See
 // docs/engineering/quality-gates.md's gate G3, and issue #178.
 //
 // Adding a route to the server is now expected to fail these tests until the
@@ -49,8 +47,7 @@ func walkRoutes(t *testing.T, srv *Server) []string {
 	return routes
 }
 
-// expectedRoutes is every route registered when the command center is
-// disabled. Keep it sorted; the comparison is order-independent but a sorted
+// expectedRoutes is every route the server registers. Keep it sorted; the comparison is order-independent but a sorted
 // literal is easier to diff by eye.
 var expectedRoutes = []string{
 	"DELETE /api/config/ssh-connections/{name}",
@@ -59,9 +56,6 @@ var expectedRoutes = []string{
 	"DELETE /api/tasks/attach/{id}",
 	"DELETE /api/workspaces/{id}",
 	"GET /*",
-	"GET /api/board/command/history",
-	"GET /api/board/messages",
-	"GET /api/board/status",
 	"GET /api/config/ssh-connections",
 	"GET /api/detect-shell",
 	"GET /api/directories",
@@ -83,7 +77,6 @@ var expectedRoutes = []string{
 	"GET /ws/{sessionID}",
 	"POST /api/auth/codes",
 	"POST /api/auth/exchange",
-	"POST /api/board/broadcast",
 	"POST /api/config/ssh-connections",
 	"POST /api/hosts/agent",
 	"POST /api/hosts/agmsg",
@@ -115,23 +108,10 @@ var expectedRoutes = []string{
 	"PUT /api/workspaces/{id}/layout",
 }
 
-func TestServer_RouteTable_CommandCenterDisabled(t *testing.T) {
-	srv := New(testConfig(), session.NewManager(), nil, nil, nil, emptyFS)
+func TestServer_RouteTable(t *testing.T) {
+	srv := New(testConfig(), session.NewManager(), emptyFS)
 
 	assert.Equal(t, expectedRoutes, walkRoutes(t, srv))
-}
-
-// With a runner present the table gains exactly one route. Asserting the
-// difference rather than a second full literal keeps the two lists from
-// drifting against each other.
-func TestServer_RouteTable_CommandCenterEnabled_AddsOnlyBoardCommandWS(t *testing.T) {
-	runner := commandcenter.NewRunner(commandcenter.RunnerConfig{})
-	srv := New(testConfigWithToken("secret-token"), session.NewManager(), nil, nil, runner, emptyFS)
-
-	want := append(append([]string{}, expectedRoutes...), "GET /ws/board/command")
-	sort.Strings(want)
-
-	assert.Equal(t, want, walkRoutes(t, srv))
 }
 
 // routeRequestPath turns a chi pattern into a concrete request path.
@@ -151,8 +131,7 @@ func routeRequestPath(pattern string) string {
 // registered later is covered the day it appears: without the token each is
 // refused before its handler, and only the login-code exchange is reachable.
 func TestServer_EveryAPIAndWSRouteRequiresAuth(t *testing.T) {
-	runner := commandcenter.NewRunner(commandcenter.RunnerConfig{})
-	srv := New(testConfigWithToken("secret-token"), session.NewManager(), board.NewBoardCache(), nil, runner, emptyFS)
+	srv := New(testConfigWithToken("secret-token"), session.NewManager(), emptyFS)
 
 	var checked int
 	for _, route := range walkRoutes(t, srv) {

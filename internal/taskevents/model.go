@@ -44,8 +44,6 @@ type Topic string
 const (
 	// TopicTasks is the task list's records, summaries, launches and tools.
 	TopicTasks Topic = "tasks"
-	// TopicBoard is the Agent Board's statuses, participation and messages.
-	TopicBoard Topic = "board"
 	// TopicSessions is the panes' sessions and their state.
 	TopicSessions Topic = "sessions"
 )

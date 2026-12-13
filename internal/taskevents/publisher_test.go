@@ -410,7 +410,7 @@ func TestPublisher_HostAddedAsTheLastSubscriberIsDroppedIsNotObserved(t *testing
 // touch frame naming its topic, so receivers re-read it instead of polling.
 func TestPublisher_TouchNumbersATopicFrameForEverySubscriber(t *testing.T) {
 	p := newTestPublisher(t, newFakeSource())
-	p.Touch(TopicBoard) // no subscriber: nothing is kept or numbered
+	p.Touch(TopicSessions) // no subscriber: nothing is kept or numbered
 
 	snapA, a, cancelA := p.Subscribe()
 	defer cancelA()
@@ -433,7 +433,7 @@ func TestFrame_TouchMarshalsItsTopicOnly(t *testing.T) {
 	assert.JSONEq(t, `{"type":"touch","epoch":"e","seq":3,"topic":"sessions"}`, string(out))
 }
 
-// A burst of touches (a relay reading a thousand rows) is one frame per
+// A burst of touches (many changes at once) is one frame per
 // topic, not one per row, so no subscriber falls behind and is closed.
 func TestPublisher_TouchBurstIsOneFramePerTopic(t *testing.T) {
 	p := New(newFakeSource(), Options{Interval: time.Millisecond, Buffer: 4, TouchDelay: 20 * time.Millisecond})
@@ -442,7 +442,7 @@ func TestPublisher_TouchBurstIsOneFramePerTopic(t *testing.T) {
 	defer cancel()
 
 	for range 1000 {
-		p.Touch(TopicBoard)
+		p.Touch(TopicSessions)
 	}
 	p.Touch(TopicTasks)
 
@@ -451,7 +451,7 @@ func TestPublisher_TouchBurstIsOneFramePerTopic(t *testing.T) {
 		f := nextFrame(t, frames)
 		got[f.Topic]++
 	}
-	assert.Equal(t, map[Topic]int{TopicBoard: 1, TopicTasks: 1}, got)
+	assert.Equal(t, map[Topic]int{TopicSessions: 1, TopicTasks: 1}, got)
 	assertNoFrame(t, frames)
 }
 
@@ -475,8 +475,8 @@ func TestPublisher_TouchesForASubscriberThatLeftAreDropped(t *testing.T) {
 	time.Sleep(30 * time.Millisecond)
 	snap, frames, cancel2 := p.Subscribe()
 	defer cancel2()
-	p.Touch(TopicBoard)
+	p.Touch(TopicSessions)
 	f := nextFrame(t, frames)
-	assert.Equal(t, TopicBoard, f.Topic)
+	assert.Equal(t, TopicSessions, f.Topic)
 	assert.Equal(t, snap.Seq+1, f.Seq, "nothing was numbered for the subscriber that left")
 }

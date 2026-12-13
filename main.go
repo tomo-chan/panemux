@@ -17,7 +17,6 @@ import (
 
 	"panemux/internal/api"
 	"panemux/internal/board"
-	"panemux/internal/commandcenter"
 	"panemux/internal/config"
 	"panemux/internal/hosttools"
 	"panemux/internal/server"
@@ -46,17 +45,6 @@ var frontendFS embed.FS
 
 //coverage:exempt process entry point; comment-only documentation path update
 func main() {
-	// __board-mcp-server is a hidden subcommand, not an ordinary flag: the
-	// command center's own claude -p subprocess re-invokes this same binary
-	// as its MCP server (see docs/backend/agent-board/command-center.md),
-	// so it must be recognized before flag.Parse ever runs.
-	if len(os.Args) > 1 && os.Args[1] == commandcenter.BoardMCPServerSubcommand {
-		if err := runBoardMCPServer(context.Background(), os.Getenv, os.Stdin, os.Stdout); err != nil {
-			log.Fatalf("board mcp server: %v", err)
-		}
-		return
-	}
-
 	//coverage:exempt process entry point; runLoginURL is tested directly
 	if len(os.Args) > 1 && os.Args[1] == loginURLSubcommand {
 		os.Exit(runLoginURL(os.Args[2:], defaultConfigLoader, http.DefaultClient, os.Stdout, os.Stderr))
@@ -117,16 +105,14 @@ func main() {
 func buildServerServices(
 	cfg *config.Config, manager *session.Manager,
 ) (*server.Server, *board.Relay, *bootstrapWatcher) {
-	handler := api.NewHandler(cfg, manager, nil, nil)
-	boardCache, boardRelay, boardBootstrap := setupBoard(
+	handler := api.NewHandler(cfg, manager)
+	_, boardRelay, boardBootstrap := setupBoard(
 		cfg, manager, handler.HostExecution(), handler.HostTools(), handler.ReadBoardConfig,
 	)
-	handler.SetBoard(boardCache, boardRelay)
 	handler.SetHostObserver(boardBootstrap.ObserveHost)
 	handler.HostTools().StartAutoUpdates(hosttools.AgmsgTool)
-	commandRunner := setupCommandCenter(cfg)
 
-	srv := server.New(cfg, manager, boardCache, boardRelay, commandRunner, frontendFS, handler)
+	srv := server.New(cfg, manager, frontendFS, handler)
 	return srv, boardRelay, boardBootstrap
 }
 

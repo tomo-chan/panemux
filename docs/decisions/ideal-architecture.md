@@ -92,12 +92,12 @@ Neither was built, because the code already meets both goals in a stronger form:
 
 The browser read the task list every 10 seconds, the Agent Board every 5 and the sessions overview
 every 10, each on its own timer, while the task event stream already reached every tab. The stream
-now also carries `touch` frames that name what changed outside task observation (`tasks`, `board`,
+now also carries `touch` frames that name what changed outside task observation (`tasks`,
 `sessions`), and each screen reads its REST resource again when its topic is touched
 ([touch frames](../backend/tasks/events.md#touch-frames)).
 
-- **Announce, then read; do not copy every payload into the stream.** Records, summaries, Git
-  context and board messages keep their REST shapes, schemas and contract fixtures. Moving each into
+- **Announce, then read; do not copy every payload into the stream.** Records, summaries and Git
+  context keep their REST shapes, schemas and contract fixtures. Moving each into
   the stream would duplicate those contracts for no fresher data, since a touch arrives as soon as
   the change does.
 - **Mutations are announced by one middleware on the route table**, from an explicit list of request
@@ -110,6 +110,9 @@ now also carries `touch` frames that name what changed outside task observation 
   stream, and a list read asks every host for a full collection, so a change within one state is
   only overlaid. A state change still re-reads it: the list read starts automatic summaries and
   answers which actions the new state allows.
+- **No `board` topic**: this change was planned with one for the Agent Board panel, which was
+  removed before it landed ([below](#removing-the-unused-agent-board-surfaces-2026-12-12)); with no
+  reader left, the stream names only `tasks` and `sessions`.
 - **Touches are gathered per topic for `100 ms`** so a burst cannot close subscribers.
 - **Pane session state is compared in memory once a second** on the server. Sessions report state
   only when asked, and adding a change callback to every session type would touch all four
@@ -136,3 +139,84 @@ added to the dashboard instead of rebuilding the dashboard under a new name.
 - **Its height is capped** so many waits never hide the board.
 - **Not measured:** drawing 200 agents within one frame. The queue and the board render from the
   same task list as before; a benchmark belongs with the observation changes of stage 6.
+
+## Removing the unused Agent Board surfaces (2026-12-12)
+
+The Agent Board's panel, its REST routes, the Command Center and the Board MCP server are removed;
+the relay that forwards agmsg messages between hosts stays. The operator uses agmsg directly, so
+the surfaces were not used, and they carried about a fifth of the test code (Go tests fell from
+70,538 to 65,072 lines) and the slowest contract fixture.
+
+- **Kept**: the relay, its cursors, the own-send ledger and its model check, the agmsg adapter, and
+  the host menu's agmsg Install / Update. `GET /api/session` stays and now reports only
+  `agent_board_enabled`, which gates that host tool. `BoardCache`'s readers and `Relay.Broadcast`
+  stay without a production caller, because the planned cross-host send and subscribe API is their
+  consumer; deleting and rewriting them would lose their tests.
+- **The host observation generations**, which drop a collection result older than the host's last
+  accepted one or from a replaced connection, stay as `internal/api/host_observation.go`: the relay's
+  bootstrap watcher still receives each host's result through them.
+- **The Claude summarizer** owned no tool list of its own and borrowed the Command Center's; it now
+  keeps its own (`summaryDisallowedTools`).
+- **Freed shortcuts**: `Cmd/Ctrl+Shift+K` and `B` are no longer reserved, so
+  `display.task_dashboard_shortcut` accepts them.
+- **Old configuration**: a `command_center` block is ignored on load and dropped on the next save,
+  like any unknown key; it does not fail startup, because nothing it set has an effect any more.
+- **The task-to-pane matching** recorded under
+  [Stale actions and the pane binding](#stale-actions-and-the-pane-binding-2026-12-10) now has one
+  definition, the browser's `findTaskPane`, since the server-side Agent Board matching went with
+  its route.
+
+## Characterization tests before the rebuild (2026-12-12)
+
+The task core (`internal/tasks`, `internal/taskevents` and the `/api` handlers) is rebuilt rather
+than moved, so its current behavior is pinned first by tests that see it from outside. Each lives
+in an external test package (`tasks_test`, `taskevents_test`, `api_test`) and so can use only the
+exported API: a test that names an unexported function cannot outlive the rebuild, and the compiler
+now enforces that these do not.
+
+- **The boundaries pinned** are the inputs that stay when the code behind them changes: the text a
+  host's collection script prints (answered by a stand-in `RunLocal` that reads the section names
+  from the script it is given), the sequence of host observations a `taskevents.Source` returns,
+  and HTTP requests to the router `Mount` builds.
+- **What is pinned** is the current behavior, including statuses that look arbitrary (`422` for an
+  out-of-range tab position, `404` from the agmsg routes while `agent_board` is disabled). A
+  rebuild that changes one changes the test in the same pull request, on purpose.
+- **What is not sent**: requests that would start a process or write the configuration file are
+  sent only in forms the handler refuses first; `POST /api/workspaces`, which takes no body and
+  starts a shell, is not sent at all. `GET /api/tasks` and a host reconnect do try to connect to
+  the configured host, through a `Dial` stub that fails without reaching the network.
+- **Every route has a row**: the API table is checked against the routes `Mount` registers
+  (`chi.Walk`), with `POST /api/workspaces` the one named exception, and each row names the route
+  pattern its request must reach, so a pinned `404` cannot come from a route that is gone or from
+  another route that happens to match. A cross-site request is sent to every other `/api` route,
+  with a body no handler can decode, so a lost refusal still writes nothing; the home and cache
+  directories and `HOME` point at the test's own.
+- **Next**, tests bound to internal names whose behavior these tables cover are deleted, with a
+  table of which characterization test takes over each, rather than rewritten when their code
+  moves.
+
+## Deleting tests the characterization tables cover (2026-12-13)
+
+- **Only full overlap is deleted**: a test goes when a characterization test asserts everything it
+  asserts, through the public API. Five did: the service's dismissal of a codex permission wait and
+  its refusal of an empty signature, the event model's stopped task that is never published (a
+  stopped task later seen busy is `added`, so it was never kept), `Input given` over HTTP, and the
+  host reconnect's `204` and `404`.
+- **Most internal-bound tests stay**: the tests classified for rewriting cover what the tables do
+  not reach (host agents, summaries, git and VS Code lookups, terminal forwarding, the Agent Board
+  wiring in `main`), and the internal derivation and event-model tests also check fields the
+  tables leave out (process IDs, start and status times, working directories, multiple hosts, the
+  documented `e1-<epoch>-<seq>` wait ID). They are rewritten when their code moves, as planned.
+
+## A shorter E2E step (2026-12-13)
+
+- **The time was in starting servers**: Playwright starts the fixture servers one after another,
+  and each built the frontend and ran `go run` with a cold build cache; the tests themselves took
+  about 40 of the step's 110 seconds. CI now builds both binaries once and each server starts one.
+  Playwright keeps its default two workers: four shortened the tests by about 5 seconds (27
+  against 32) but ran more specs at once against the server several of them change.
+- **No E2E test is deleted or merged**: no spec repeats another's flow closely enough to merge
+  without losing what it checks; with the servers no longer building, the 46 tests are what is
+  left of the step.
+- **The Makefile is not changed**: a change to it makes the pre-push hook run the whole suite, so
+  the build lives in a script CI calls.

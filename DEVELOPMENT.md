@@ -111,7 +111,8 @@ for scope, justified exclusions, and required exemption reasons.
 
 ### Mutation (`make mutation`)
 
-Run `MUTATION_BASE=origin/main make mutation` for PRs. Follow [Mutation testing](docs/engineering/quality-gates.md#mutation-testing-make-mutation)
+Run `MUTATION_BASE=origin/main make mutation` for PRs; it measures the directories in
+`mutation_scope.txt`. Follow [Mutation testing](docs/engineering/quality-gates.md#mutation-testing-make-mutation)
 for gremlins setup, failing outcomes, and typed, justified exemptions.
 
 ### Model checking (`make model-check`, issue #168)
@@ -121,7 +122,7 @@ Never hand-edit transition JSON: update .tla/.cfg, run `make model-check-write`,
 
 ### Red-check (`make efficacy`)
 
-Changed tests must fail without their implementation diff. Run the PR-only `make efficacy`;
+Changed tests must fail without their implementation diff. Run `make efficacy` for `fix` PRs;
 follow [Red-check](docs/engineering/quality-gates.md#red-check-make-efficacy) for justified exemptions and scope.
 
 ### Quality gate
@@ -148,7 +149,7 @@ follow [Red-check](docs/engineering/quality-gates.md#red-check-make-efficacy) fo
 ### Push protection
 
 - `make install-deps` configures the repo-local Git hooks path to `.githooks`.
-- The tracked `pre-push` hook runs only the checks the pushed change touches (`scripts/pre_push_check.sh`), and blocks `git push` when one fails. The whole suite is CI's job; run `make check` yourself to run all of it locally.
+- The tracked `pre-push` hook runs only the checks the pushed change touches (`scripts/pre_push_check.sh`, using `go test -short` for changed Go packages so slow real-tmux integration tests stay in `make check` and CI), and blocks `git push` when one fails. The whole suite is CI's job; run `make check` yourself to run all of it locally.
 - See [Pre-push check selection](docs/engineering/quality-gates.md#pre-push-check-selection) for diff bases, selected checks, and full-suite fallback.
 - Do not bypass the hook for ordinary development. Fix the failing checks instead.
 

@@ -37,7 +37,6 @@ func TestBoardDetectionNeverWritesToPTY(t *testing.T) {
 				watcher.pollOnce(context.Background())
 			}
 			require.Empty(t, pane.writes, "Board must never write to Session.Write")
-			require.False(t, cache.ParticipationSnapshot()["pane-a"].Instructed)
 			// Recovery and a restarted session must also remain read-only.
 			participant.present, participant.availableErr, participant.addressErr = true, nil, nil
 			replacement := &fakeAgentSession{id: "pane-a", detectType: "claude", detectOK: true}
@@ -47,7 +46,6 @@ func TestBoardDetectionNeverWritesToPTY(t *testing.T) {
 			}
 			require.Empty(t, replacement.writes)
 			require.Equal(t, "claude", cache.ParticipationSnapshot()["pane-a"].AgentType)
-			require.False(t, cache.ParticipationSnapshot()["pane-a"].Instructed)
 		})
 	}
 }

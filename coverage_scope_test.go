@@ -11,12 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The coverage gate's scope is a hand-written list in the Makefile, which
-// makes it exactly the kind of duplicated knowledge principle P1 warns about
-// (docs/engineering/quality-gates.md): a package added to this repository later is
-// silently outside the gate, and — worse than the failure this scope widening
-// was closing — the reported percentage goes UP, because the new, untested
-// code is invisible to the measurement rather than dragging it down.
+// The coverage gate's scope is a hand-written list in coverage_packages.txt,
+// which makes it exactly the kind of duplicated knowledge principle P1 warns
+// about (docs/engineering/quality-gates.md): a package added to this repository
+// later is silently outside the gate, and — worse than the failure this scope
+// widening was closing — the reported percentage goes UP, because the new,
+// untested code is invisible to the measurement rather than dragging it down.
 //
 // So the list is checked against the source of truth instead of trusted. This
 // is the same move internal/server/route_table_test.go makes for the HTTP
@@ -24,10 +24,10 @@ import (
 //
 // A package that genuinely should not be gated is excluded BY NAME below, with
 // its reason. That is the point: skipping a package stays possible, but only
-// as a visible edit to this file, never by forgetting the Makefile.
+// as a visible edit to this file, never by forgetting coverage_packages.txt.
 
 // ungatedPackages are deliberately outside the coverage gate. Keep the reasons
-// here in step with the comment block above COVERAGE_PKGS in the Makefile.
+// here in step with the comment block above coverage-go in the Makefile.
 var ungatedPackages = map[string]string{
 	// Its lifecycle methods drive a real PTY (local, tmux), a live SSH
 	// connection (ssh, ssh_tmux) and a real tmux server. `make check` is
@@ -43,7 +43,7 @@ var ungatedPackages = map[string]string{
 }
 
 func TestCoverageScopeCoversEveryPackage(t *testing.T) {
-	covered := coveragePkgsFromMakefile(t)
+	covered := coveragePkgsFromFile(t)
 	all := modulePackages(t)
 
 	var want []string
@@ -62,20 +62,94 @@ func TestCoverageScopeCoversEveryPackage(t *testing.T) {
 	sort.Strings(got)
 
 	assert.Equal(t, want, got,
-		"COVERAGE_PKGS in the Makefile no longer matches this module's packages.\n"+
-			"Add the new package to COVERAGE_PKGS (and to the go test argument list in the\n"+
-			"coverage-go recipe), or, if it genuinely should not be gated, add it to\n"+
-			"ungatedPackages above with the reason.")
+		"coverage_packages.txt no longer matches this module's packages.\n"+
+			"Add the new package to coverage_packages.txt, or, if it genuinely\n"+
+			"should not be gated, add it to ungatedPackages above with the reason.")
 }
 
-// The Makefile states the package set twice — once as COVERAGE_PKGS for
-// -coverpkg, and once as the go test argument list that decides which packages
-// are actually RUN. They mean different things and both matter: a package in
-// the first but not the second is measured but never exercised, and reports 0%.
-func TestCoverageRecipeRunsEveryGatedPackage(t *testing.T) {
-	assert.Equal(t, coveragePkgsFromMakefile(t), coverageRecipeArgsFromMakefile(t),
-		"the coverage-go recipe's package arguments must match COVERAGE_PKGS; "+
-			"a package measured but not run reports 0% and drags the gate down for no reason")
+// Both coverage recipes in the Makefile — coverage-go, run by hand and by
+// coverage-blocks, and test-go-ci, which CI's gate reads — must derive their
+// `go test` package arguments and their `-coverpkg` list from
+// coverage_packages.txt through the one COVERAGE_PKGS_SH fragment, never from
+// a second hand-written list or a copy of the fragment that could drift.
+func TestCoverageRecipeUsesCoveragePackagesFile(t *testing.T) {
+	raw := makefile(t)
+	assert.Contains(t, raw, "COVERAGE_PKGS_FILE := coverage_packages.txt",
+		"Makefile must point COVERAGE_PKGS_FILE at coverage_packages.txt")
+
+	fragment := makeVariable(raw, "COVERAGE_PKGS_SH")
+	require.NotEmpty(t, fragment, "COVERAGE_PKGS_SH not found in Makefile")
+	assert.Contains(t, fragment, "pkgs=$$(awk", "COVERAGE_PKGS_SH must load pkgs with awk")
+	assert.Contains(t, fragment, "'$(COVERAGE_PKGS_FILE)'", "COVERAGE_PKGS_SH must read $(COVERAGE_PKGS_FILE)")
+	assert.Contains(t, fragment, `coverpkg=$$(printf '%s\n' "$$pkgs" | paste -sd, -)`,
+		"COVERAGE_PKGS_SH must derive coverpkg from $$pkgs")
+	assert.Equal(t, 1, strings.Count(raw, "pkgs=$$(awk"),
+		"the package list must be built in COVERAGE_PKGS_SH alone, not copied into a recipe")
+
+	for _, target := range []string{"coverage-go", "test-go-ci"} {
+		recipeLines := makeRecipe(raw, target)
+		recipe := strings.Join(recipeLines, "\n")
+		require.NotEmpty(t, recipe, "%s recipe not found in Makefile", target)
+		assert.Contains(t, recipe, "$(COVERAGE_PKGS_SH)", "%s must take its packages from COVERAGE_PKGS_SH", target)
+		assert.Regexp(t, `go test [^
+]*\$\$pkgs`, recipe, "%s must pass $$pkgs to go test", target)
+		assert.Contains(t, recipe, `-coverpkg="$$coverpkg"`, "%s must pass $$coverpkg to -coverpkg", target)
+		assert.Contains(t, recipe, "-coverprofile=coverage.out", "%s must write coverage.out", target)
+		assert.Contains(t, recipe, "-timeout", "%s must bound a hanging package", target)
+		for _, line := range recipeLines {
+			field := strings.TrimSpace(strings.TrimSuffix(line, "\\"))
+			assert.NotEqual(t, ".", field, "%s recipe must not list hand-written package arguments", target)
+			assert.False(t, strings.HasPrefix(field, "./"),
+				"%s recipe must not list hand-written package argument %q", target, field)
+		}
+	}
+}
+
+// makeRecipe returns the trimmed, non-comment recipe lines of target.
+func makeRecipe(raw, target string) []string {
+	var (
+		lines    []string
+		inRecipe bool
+	)
+	for _, line := range strings.Split(raw, "\n") {
+		if strings.HasPrefix(line, target+":") {
+			inRecipe = true
+			continue
+		}
+		if !inRecipe {
+			continue
+		}
+		if line != "" && !strings.HasPrefix(line, "\t") && !strings.HasPrefix(line, "#") {
+			break
+		}
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "\t") || trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		lines = append(lines, trimmed)
+	}
+	return lines
+}
+
+// makeVariable returns a recursively expanded variable's value, joining its
+// backslash-continued lines.
+func makeVariable(raw, name string) string {
+	var value []string
+	in := false
+	for _, line := range strings.Split(raw, "\n") {
+		if !in {
+			if !strings.HasPrefix(line, name+" = ") {
+				continue
+			}
+			in = true
+			line = strings.TrimPrefix(line, name+" = ")
+		}
+		value = append(value, strings.TrimSpace(strings.TrimSuffix(line, "\\")))
+		if !strings.HasSuffix(line, "\\") {
+			break
+		}
+	}
+	return strings.Join(value, " ")
 }
 
 func makefile(t *testing.T) string {
@@ -85,59 +159,27 @@ func makefile(t *testing.T) string {
 	return string(raw)
 }
 
-// coveragePkgsFromMakefile reads the COVERAGE_PKGS assignment.
-func coveragePkgsFromMakefile(t *testing.T) []string {
+// coveragePkgsFromFile reads non-empty, non-comment package patterns from
+// coverage_packages.txt.
+func coveragePkgsFromFile(t *testing.T) []string {
 	t.Helper()
 
-	for _, line := range strings.Split(makefile(t), "\n") {
-		if !strings.HasPrefix(line, "COVERAGE_PKGS") {
+	raw, err := os.ReadFile("coverage_packages.txt")
+	require.NoError(t, err)
+
+	var out []string
+	seen := make(map[string]struct{})
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		_, value, ok := strings.Cut(line, ":=")
-		require.True(t, ok, "COVERAGE_PKGS must be a := assignment")
-
-		var out []string
-		for _, p := range strings.Split(strings.TrimSpace(value), ",") {
-			out = append(out, strings.TrimSpace(p))
-		}
-		sort.Strings(out)
-		return out
+		_, dup := seen[trimmed]
+		require.False(t, dup, "duplicate entry %q in coverage_packages.txt", trimmed)
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
 	}
-
-	t.Fatal("no COVERAGE_PKGS assignment in the Makefile — has the variable been renamed?")
-	return nil
-}
-
-// coverageRecipeArgsFromMakefile reads the package arguments of the go test
-// invocation in the coverage-go recipe.
-func coverageRecipeArgsFromMakefile(t *testing.T) []string {
-	t.Helper()
-
-	var (
-		out      []string
-		inRecipe bool
-	)
-	for _, line := range strings.Split(makefile(t), "\n") {
-		if strings.HasPrefix(line, "coverage-go:") {
-			inRecipe = true
-			continue
-		}
-		if !inRecipe {
-			continue
-		}
-		field := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(line), "\\"))
-		if field == "." || strings.HasPrefix(field, "./") {
-			out = append(out, field)
-			continue
-		}
-		// The package arguments are the leading run of the invocation; the
-		// first flag ends them.
-		if strings.HasPrefix(field, "-") {
-			break
-		}
-	}
-
-	require.NotEmpty(t, out, "no package arguments found in the coverage-go recipe")
+	require.NotEmpty(t, out, "coverage_packages.txt has no package entries")
 	sort.Strings(out)
 	return out
 }
@@ -160,7 +202,7 @@ func modulePackages(t *testing.T) []string {
 	return pkgs
 }
 
-// packagesMatching expands one COVERAGE_PKGS pattern ("." or "./x/...")
+// packagesMatching expands one coverage_packages.txt pattern ("." or "./x/...")
 // against the module's real package list.
 func packagesMatching(t *testing.T, pattern string, all []string) []string {
 	t.Helper()
@@ -172,7 +214,7 @@ func packagesMatching(t *testing.T, pattern string, all []string) []string {
 	}
 
 	require.True(t, strings.HasPrefix(pattern, "./"),
-		"unexpected COVERAGE_PKGS entry %q: expected \".\" or a \"./…\" pattern", pattern)
+		"unexpected coverage_packages.txt entry %q: expected \".\" or a \"./…\" pattern", pattern)
 	prefix := module + "/" + strings.TrimSuffix(strings.TrimPrefix(pattern, "./"), "/...")
 
 	var out []string
@@ -181,6 +223,6 @@ func packagesMatching(t *testing.T, pattern string, all []string) []string {
 			out = append(out, pkg)
 		}
 	}
-	require.NotEmpty(t, out, "COVERAGE_PKGS names %q, which matches no package in this module", pattern)
+	require.NotEmpty(t, out, "coverage_packages.txt names %q, which matches no package in this module", pattern)
 	return out
 }

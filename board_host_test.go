@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"io"
+	"maps"
 	"panemux/internal/agent"
 	"panemux/internal/agmsg"
 	"panemux/internal/board"
@@ -352,15 +353,11 @@ func TestGlobalBoardIncludesShellAddressesAndPublishesParticipation(t *testing.T
 	watcher.pollOnce(context.Background())
 	state := cache.ParticipationSnapshot()["agent"]
 	require.Equal(t, "codex", state.AgentType)
-	require.False(t, state.Instructed)
 	watcher.pollOnce(context.Background())
-	require.False(t, cache.ParticipationSnapshot()["agent"].Instructed)
-	require.False(t, cache.ParticipationSnapshot()["shell"].Instructed)
 	require.Empty(t, cache.ParticipationSnapshot()["shell"].AgentType)
 	watcher.ObserveHost(tasks.HostResult{Status: tasks.HostOK})
 	watcher.pollOnce(context.Background())
 	require.Empty(t, cache.ParticipationSnapshot()["agent"].AgentType)
-	require.False(t, cache.ParticipationSnapshot()["agent"].Instructed)
 	cfg.AgentBoard.Enabled = false
 	_, relay, disabled := setupTestBoard(t, cfg, manager)
 	require.False(t, relay.HasClients())
@@ -381,7 +378,6 @@ func TestBoardTracksPanesAddedAndRemovedAfterStartup(t *testing.T) {
 	watcher.pollOnce(context.Background())
 	watcher.pollOnce(context.Background())
 	require.Empty(t, added.writes)
-	require.False(t, cache.ParticipationSnapshot()["added"].Instructed)
 	cfg.Workspaces.Items[0].Layout.Children = nil
 	_, err := relay.Broadcast(context.Background(), board.SystemID, []string{"added"}, "removed")
 	require.ErrorContains(t, err, "unknown")
@@ -424,7 +420,9 @@ func TestBootstrapSkipsHostRemovedBetweenParticipationSnapshots(t *testing.T) {
 	read := func(visit func(*config.Config)) {
 		snapshots++
 		if snapshots == 2 {
-			delete(cfg.SSHConnections, "removed")
+			next := maps.Clone(cfg.SSHConnections)
+			delete(next, "removed")
+			cfg.SSHConnections = next
 		}
 		visit(cfg)
 	}
@@ -432,5 +430,5 @@ func TestBootstrapSkipsHostRemovedBetweenParticipationSnapshots(t *testing.T) {
 	watcher.pollOnce(context.Background())
 	require.Equal(t, 2, snapshots)
 	require.Empty(t, sess.writes)
-	require.False(t, cache.ParticipationSnapshot()["agent"].Instructed)
+	require.Empty(t, cache.ParticipationSnapshot()["agent"].AgentType)
 }

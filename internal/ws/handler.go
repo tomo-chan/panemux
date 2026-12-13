@@ -260,10 +260,12 @@ func (h *Handler) handleWebSocketMessage(
 	}
 }
 
+const terminalPipeGrace = 2 * time.Second
+
 func waitForTerminalPipe(done <-chan struct{}) {
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(terminalPipeGrace):
 	}
 }
 

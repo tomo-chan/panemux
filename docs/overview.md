@@ -26,7 +26,7 @@ structure, [Backend specifications](backend/index.md) for runtime contracts, or 
 - Browser notifications and attention indicators when a coding agent starts waiting for the
   operator, from a stream of the agents' state changes that the server publishes.
 - Loopback OAuth callback forwarding for CLI login flows running in SSH-backed panes.
-- Optional Agent Board status aggregation, cross-pane messaging, and a command center.
+- Optional Agent Board relay of status reports and messages between agents on different hosts.
 - A self-contained CLI binary with the React frontend embedded at build time.
 
 ## System at a glance

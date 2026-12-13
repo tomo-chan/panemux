@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTaskEvents, type TaskEventChange } from './useTaskEvents'
+import { onTopic, STREAM_DOWN_READ_MS } from '../utils/eventTopics'
 
 class MockWebSocket {
   static instances: MockWebSocket[] = []
@@ -138,6 +139,38 @@ describe('useTaskEvents', () => {
     expect(socket.closed).toBe(true)
     act(() => { vi.advanceTimersByTime(60000) })
     expect(MockWebSocket.instances).toHaveLength(1)
+  })
+
+  it('skips a frame of a type or topic it does not know, keeping its place in seq', () => {
+    const changes: TaskEventChange[] = []
+    const { result } = renderHook(() => useTaskEvents((change) => changes.push(change)))
+    act(() => latest().send(snapshot(3)))
+    act(() => latest().send({ type: 'diagnostics', epoch: 'e0', seq: 4, data: {} }))
+    act(() => latest().send({ type: 'touch', epoch: 'e0', seq: 5, topic: 'workspaces' }))
+    act(() => latest().send({ type: 'task', epoch: 'e0', seq: 6, op: 'added', task: task('b') }))
+    expect(MockWebSocket.instances).toHaveLength(1)
+    expect(result.current.store?.seq).toBe(6)
+    expect(changes.map((change) => change.frame.type)).toEqual(['snapshot', 'task'])
+  })
+
+  it('reads every topic on a slow timer only while the stream is not live', () => {
+    const seen: string[] = []
+    const leaves = (['tasks', 'sessions'] as const).map((t) => onTopic(t, () => seen.push(t)))
+    const { unmount } = renderHook(() => useTaskEvents(() => {}))
+    // Connecting, then offline and connecting again between retries: the
+    // timer runs on through them.
+    act(() => { vi.advanceTimersByTime(STREAM_DOWN_READ_MS / 2) })
+    act(() => latest().close())
+    act(() => { vi.advanceTimersByTime(STREAM_DOWN_READ_MS / 2) })
+    expect(seen).toEqual(['tasks', 'sessions'])
+
+    act(() => latest().send(snapshot(1)))
+    seen.length = 0
+    act(() => { vi.advanceTimersByTime(STREAM_DOWN_READ_MS * 3) })
+    expect(seen).toEqual([])
+
+    unmount()
+    leaves.forEach((leave) => leave())
   })
 
   it('treats an error as a close', () => {

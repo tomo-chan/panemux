@@ -24,7 +24,7 @@ connection resolution, and live pane Git/PR metadata. Wire contracts live in
 4. Create the in-memory session manager.
 5. Traverse every configured workspace layout and start each pane session, including panes in
    inactive workspaces.
-6. Start enabled Agent Board relay/bootstrap and Command Center services.
+6. Start the enabled Agent Board relay and bootstrap.
 7. Schedule enabled global agmsg automatic-update checks across hosts, then start the HTTP server
    and serve the embedded frontend. With `--open`, print a one-time login URL to the terminal and open the browser on the plain
    address.
@@ -39,7 +39,7 @@ The YAML config defines `server` (`host`, `port`, `auth_token`), `ssh_connection
 boards through the host execution port; name-only entries inherit from `~/.ssh/config`),
 `workspaces` (active ID, `tab_position`, `vertical_bar_width`, recursive layouts), optional
 `display`, `url_open`, `task_dashboard` (`autolinks`, `summary.enabled` defaulting to `false` and
-written back only when set), `agent_board`, and `command_center`. Legacy top-level `layout` is
+written back only when set), and `agent_board`. Legacy top-level `layout` is
 accepted at load time, normalized to one `default` workspace, and saved in `workspaces` shape on the
 next write. `~/` in SSH key paths and pane working directories is expanded at load time.
 
@@ -49,7 +49,7 @@ next write. `~/` in SSH key paths and pane working directories is expanded at lo
   are unique; `workspaces.active` (when set) names an existing workspace; `workspaces.tab_position`
   is `top`, `bottom`, `left`, or `right`.
 - **`display.task_dashboard_shortcut`**: one ASCII letter `A`–`Z` (any case) for
-  `Cmd/Ctrl+Shift+<letter>`; `K` and `B` are refused (reserved for command palette and Agent Board).
+  `Cmd/Ctrl+Shift+<letter>`.
   Omitted defaults to `S` (`GET /api/display` reports upper case) and is never written back on save.
 - **`url_open.browser_shim`**: tri-state gating browser-open interception; omitted means enabled and
   is never written back on save.

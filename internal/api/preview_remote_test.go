@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -315,21 +316,25 @@ func TestPreviewReachesTheHostThePaneIsOn(t *testing.T) {
 	first := relay("pane-a")
 	assert.Equal(t, first, relay("pane-a"), "the same host and port keep their relay")
 
-	h.cfg.SSHConnections["alpha"] = config.SSHConnection{Host: "moved.example.invalid", User: "demo"}
+	moved := maps.Clone(h.cfg.SSHConnections)
+	moved["alpha"] = config.SSHConnection{Host: "moved.example.invalid", User: "demo"}
+	h.cfg.SSHConnections = moved
 	assert.Equal(t, first, relay("pane-a"), "the pane is still on alpha")
 	assert.Equal(t, "alpha /", fetch(t, first))
 	rec := postPreview(t, h, "pane-a", `{"path":"index.html"}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	moved := sshCWDSession("pane-moved", "alpha", cwd)
-	moved.cfg.Host = "moved.example.invalid"
-	h.manager.Add(moved)
+	movedPane := sshCWDSession("pane-moved", "alpha", cwd)
+	movedPane.cfg.Host = "moved.example.invalid"
+	h.manager.Add(movedPane)
 	second := relay("pane-moved")
 	assert.NotEqual(t, first, second)
 	assert.Equal(t, "moved /", fetch(t, second))
 
 	// The entry is edited back, and a pane is dialed to alpha again.
-	delete(h.cfg.SSHConnections, "alpha")
+	back := maps.Clone(h.cfg.SSHConnections)
+	delete(back, "alpha")
+	h.cfg.SSHConnections = back
 	h.manager.Add(sshCWDSession("pane-back", "alpha", cwd))
 	assert.Equal(t, first, relay("pane-back"), "alpha's relay is the one it had")
 	assert.Equal(t, "alpha /", fetch(t, first))

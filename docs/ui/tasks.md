@@ -19,8 +19,7 @@ terminal keeps its connection and scrollback. While the dashboard is shown, the 
   with `"when last checked"` in its accessible name.
 - The dashboard's Workspaces button displays its shortcut; captured
   `Cmd/Ctrl+Shift+<display.task_dashboard_shortcut>` (default `S`) switches layers even from
-  terminal focus. On the dashboard, the command palette, history, and Agent Board close and their
-  `K`/`B` shortcuts do nothing because they belong to the inert workspace layer.
+  terminal focus.
 - The top bar contains the title and host chips (`Local`, running count; red error with `Reconnect`;
   or `connecting…`). Long errors truncate with full tooltips.
 - Right-aligned actions are `⚠ <n> unreadable`, last-updated time, `Refresh`, `Hosts…`, blue
@@ -29,6 +28,8 @@ terminal keeps its connection and scrollback. While the dashboard is shown, the 
   (`GET /api/tasks?refresh=1`); its updated time changes after the new response arrives. The
   last-updated text ends in `live`: the dashboard reads the list when shown and again when the event
   stream touches it ([touch frames](../backend/tasks/events.md#touch-frames)), never on a timer.
+  Before the stream's first snapshot it ends in `connecting`, and after the stream is lost in
+  `reconnecting`; until it is back the list is read every `30 s`.
   Those reads reuse full observations until a live observation makes them stale.
 
 ## Attention queue

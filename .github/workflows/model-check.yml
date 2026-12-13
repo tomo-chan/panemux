@@ -16,8 +16,6 @@ on:
       - 'Makefile'
       - '.github/workflows/model-check.yml'
   pull_request:
-    branches:
-      - main
     paths:
       - 'docs/models/**'
       - 'spec/**'

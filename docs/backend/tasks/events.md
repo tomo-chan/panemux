@@ -97,17 +97,18 @@ agent files publish as `unknown` or `run` without a wait ID.
 Changes panemux makes or learns outside task observation are announced on the same stream, so no
 screen polls for them. A `touch` frame names a topic and carries nothing else; it is numbered like
 every other frame and is kept nowhere, since a later subscriber reads the topic anyway. Touches of
-one topic within `100 ms` of the first are one frame, so a burst (a relay reading a thousand rows)
+one topic within `100 ms` of the first are one frame, so a burst (many changes at once)
 cannot outrun a subscriber's buffer.
 
 | Topic | Touched when |
 |---|---|
-| `tasks` | A successful launch, resume, record, Input given, host reconnect, Codex hook, agmsg or `panemux-agent` change, or connection setting change; each finished task summary; and each finished availability probe. Attaching a terminal, asking for a summary, and opening a host terminal do not touch it, since every tab answers a touch by asking every host for a full collection |
-| `board` | A successful `/api/board/*` mutation, and the Agent Board cache recording a status, a message, or a participation change |
+| `tasks` | A successful launch, resume, record, Input given, host reconnect, Codex hook, agmsg or `panemux-agent` change, or connection setting change; each finished task summary; each finished availability probe that found a different answer; and a task's Git context (branch, PR) refreshed behind a read that was served the stale one. Attaching a terminal, asking for a summary, and opening a host terminal do not touch it, since every tab answers a touch by asking every host for a full collection |
 | `sessions` | A successful session creation, deletion or restart, workspace creation or deletion, or layout change (not a URL, preview or tab-bar change), any pane session appearing, leaving or changing state (the server compares the sessions in memory once a second; it runs nothing on a host), and a pane's Git context changing in the server's cache, including a refresh that finished after the read that started it |
 
 The mutation rule is one middleware on the API route table with an explicit list of the requests
-that touch each topic; a request it does not name touches nothing.
+that touch each topic; a request it does not name touches nothing. `TestEveryChangingRouteIsClassified`
+walks every route that is not a `GET` and fails until each is given a topic or a reason it touches
+none, so a new route cannot be left out silently.
 
 ## Receiver
 
@@ -116,20 +117,25 @@ notifications, and dashboard live states.
 
 ### Store and connection
 
-- Holds `epoch`, `seq`, tasks by `id`, hosts by name, and stream status (`connecting`, `live`,
-  `offline`).
-- Every frame is Zod-validated; validation failures trigger reconnect like a `seq` gap.
+- Holds `epoch`, `seq`, tasks by `id`, hosts by name, and stream status (`connecting` until the
+  first snapshot, `live`, and `offline` from a lost stream until the next snapshot).
+- Every frame is Zod-validated; validation failures trigger reconnect like a `seq` gap. A frame of
+  a type, or a `touch` of a topic, this build does not know (a newer server's) still takes its
+  place in `seq` and is otherwise skipped, so adding one does not disconnect older tabs.
 - Reconnects after close with `2–30 s` backoff and **no attempt limit** so notifications recover
   across server restarts. Stays open while the tab is hidden.
 - After applying a frame it tells the screens which topics it touched: a `touch` frame its own
-  topic, a `host` frame `tasks`, and a `task` frame `board` (observed identities) and `sessions` (an
-  agent may have switched a pane's branch). A task that is `added`, `removed`, or `changed` to
+  topic, a `host` frame `tasks`, and a `task` frame `sessions` (an agent may have switched a pane's
+  branch). A task that is `added`, `removed`, or `changed` to
   another state also touches `tasks`: the list read is what starts automatic summaries and answers
   which actions the new state allows. A change within one state (its wait reason, its directory) is
-  only overlaid, since reading the task list asks every host for a full collection. A snapshot touches all three, so a
-  reconnect brings every screen up to date. The task list, the Agent Board and the sessions
+  only overlaid, since reading the task list asks every host for a full collection. A snapshot touches both, so a
+  reconnect brings every screen up to date. The task list and the sessions
   overview read their REST resource again on their topic while shown, and once when they are shown;
-  none of them reads on a timer. A touch that arrives while a read is in flight is kept for one
+  none of them reads on a timer while the stream is live. While it is not, every topic is touched
+  every `30 s`, so the screens keep up until it is back. A tab that makes a change whose route
+  touches the task list leaves the read to that touch while the stream is live, rather than reading
+  the list twice. A touch that arrives while a read is in flight is kept for one
   more read after it, since that read may have missed the change.
 
 ### Pane and workspace attention

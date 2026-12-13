@@ -314,7 +314,8 @@ func TestSWRCacheReportsAStoredChange(t *testing.T) {
 	cache := newSWRCache[string, []string](30*time.Second, func() time.Time { return now })
 	t.Cleanup(cache.Close)
 	var changed []string
-	cache.onChange = func(key string) { changed = append(changed, key) }
+	var replaced []bool
+	cache.onChange = func(key string, r bool) { changed, replaced = append(changed, key), append(replaced, r) }
 	refresh := func(val []string, ok bool) {
 		now = now.Add(31 * time.Second)
 		cache.ReadOrRefresh("k", func(context.Context, []string, bool) ([]string, bool) { return val, ok })
@@ -329,10 +330,11 @@ func TestSWRCacheReportsAStoredChange(t *testing.T) {
 	assert.Equal(t, []string{"k"}, changed, "a failed load stores nothing")
 	refresh([]string{"topic"}, true)
 	assert.Equal(t, []string{"k", "k"}, changed)
+	assert.Equal(t, []bool{false, true}, replaced, "only the first value replaced nothing")
 }
 
 func TestGitInfoCacheChangeTouchesSessions(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	var got []taskevents.Topic
 	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
 	h.gitInfoCache.ReadOrRefresh("pane", func(context.Context, gitInfoResponse, bool) (gitInfoResponse, bool) {
@@ -340,4 +342,32 @@ func TestGitInfoCacheChangeTouchesSessions(t *testing.T) {
 	})
 	h.gitInfoCache.Wait()
 	assert.Equal(t, []taskevents.Topic{taskevents.TopicSessions}, got)
+}
+
+// A task's Git context served stale and refreshed behind the read (a PR
+// opened since) touches the task list; the first load, which /api/tasks
+// waits for, and a refresh that finds the same answer, do not.
+func TestTaskGitCacheRefreshTouchesTasks(t *testing.T) {
+	h := NewHandler(defaultTestConfig(), session.NewManager())
+	t.Cleanup(h.Close)
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	h.nowFn = func() time.Time { return now }
+	var got []taskevents.Topic
+	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
+	read := func(pr string) {
+		h.taskGitCache.GetOrLoad(context.Background(), "k", nil,
+			func(context.Context, taskGitCacheEntry, bool) (taskGitCacheEntry, bool) {
+				return taskGitCacheEntry{info: &taskGitInfo{Branch: pr}}, true
+			})
+		h.taskGitCache.Wait()
+	}
+
+	read("main")
+	assert.Empty(t, got, "the first load is waited for")
+	now = now.Add(gitInfoCacheTTL + time.Second)
+	read("main")
+	assert.Empty(t, got, "the same answer again")
+	now = now.Add(gitInfoCacheTTL + time.Second)
+	read("topic")
+	assert.Equal(t, []taskevents.Topic{taskevents.TopicTasks}, got)
 }

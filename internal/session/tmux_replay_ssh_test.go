@@ -20,6 +20,12 @@ import (
 // neither the SSH channel nor tmux's initial drawing is replaced by a mock.
 func realTmuxSSHClient(t *testing.T, socket string, beforeExec func()) *ssh.Client {
 	t.Helper()
+	return realTmuxSSHClientWithLatency(t, socket, beforeExec, nil)
+}
+
+// latency, when set, delays every server-to-client byte to model a slow link's round trip.
+func realTmuxSSHClientWithLatency(t *testing.T, socket string, beforeExec func(), latency *atomic.Int64) *ssh.Client {
+	t.Helper()
 	cfg := &ssh.ServerConfig{NoClientAuth: true}
 	cfg.AddHostKey(testSSHSigner(t))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -29,6 +35,9 @@ func realTmuxSSHClient(t *testing.T, socket string, beforeExec func()) *ssh.Clie
 		raw, acceptErr := listener.Accept()
 		if acceptErr != nil {
 			return
+		}
+		if latency != nil {
+			raw = newLatencyConn(raw, latency)
 		}
 		conn, channels, requests, handshakeErr := ssh.NewServerConn(raw, cfg)
 		if handshakeErr != nil {
@@ -109,6 +118,7 @@ func serveRealTmuxSSH(channel ssh.Channel, requests <-chan *ssh.Request, socket 
 }
 
 func TestTmuxSSHReplayReusesConnectionAndRetiresAttach(t *testing.T) {
+	skipRealTmuxInShort(t)
 	socket := fmt.Sprintf("panemux-ssh-replay-%d", time.Now().UnixNano())
 	tmux := func(args ...string) ([]byte, error) {
 		return replayTmuxCommand(socket, args...).Output()
@@ -152,6 +162,7 @@ func TestTmuxSSHReplayReusesConnectionAndRetiresAttach(t *testing.T) {
 }
 
 func TestTmuxSSHReplayPreservesResizeDuringPreparation(t *testing.T) {
+	skipRealTmuxInShort(t)
 	socket := fmt.Sprintf("panemux-ssh-resize-%d", time.Now().UnixNano())
 	tmux := func(args ...string) ([]byte, error) { return replayTmuxCommand(socket, args...).Output() }
 	t.Cleanup(func() { _, _ = tmux("kill-server") })

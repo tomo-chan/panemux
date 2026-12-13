@@ -2,6 +2,7 @@ import { AGENT_STATE, agentStateText } from '../utils/agentState'
 import React, { useCallback, useId, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Task, TaskDashboardPrefs, TaskSort, TaskHost, TaskIssueLink, TaskLaunchResponse, Workspace } from '../schemas'
 import type { HostTerminalType, TasksState } from '../hooks/useTasks'
+import type { TaskEventConnectionStatus } from '../hooks/useTaskEvents'
 import { TERMINAL_FONT_FAMILY } from '../utils/fonts'
 import { NewTaskDialog } from './NewTaskDialog'
 import { AttentionQueue } from './AttentionQueue'
@@ -136,8 +137,8 @@ export interface TaskDashboardProps {
    * lists is one the person can see, and is not notified.
    */
   onListedTasksChange?: (taskIds: ReadonlySet<string>) => void
-  /** Whether the task event stream is connected, so the list follows it. */
-  live?: boolean
+  /** The task event stream's state: the list follows it while live. */
+  stream?: TaskEventConnectionStatus
 }
 
 // How long a task reached from a notification stays highlighted.
@@ -164,7 +165,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
   focusRequest = null,
   onFocusRequestHandled,
   onListedTasksChange,
-  live = true,
+  stream = 'live',
 }) => {
   const { data, error, loading, updatedAt, refresh, reconnect, saveRecord, launch, resume, requestSummary, inputGiven } =
     tasksState
@@ -495,7 +496,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
             </button>
           )}
           <span className="td-updated" aria-live="polite">
-            {updatedLabel(loading, updatedAt, nowMs, live)}
+            {updatedLabel(loading, updatedAt, nowMs, stream)}
           </span>
           <button type="button" className="td-btn" onClick={() => void refresh()} disabled={loading}>
             Refresh
@@ -769,11 +770,17 @@ function useMediaQuery(query: string): boolean {
   return matches
 }
 
-function updatedLabel(loading: boolean, updatedAt: number | null, nowMs: number, live: boolean): string {
+const STREAM_LABEL: Record<TaskEventConnectionStatus, string> = {
+  live: 'live',
+  connecting: 'connecting',
+  offline: 'reconnecting',
+}
+
+function updatedLabel(loading: boolean, updatedAt: number | null, nowMs: number, stream: TaskEventConnectionStatus): string {
   if (loading && updatedAt === null) return 'Loading…'
   if (updatedAt === null) return 'Not loaded yet'
   const age = formatElapsed(new Date(updatedAt).toISOString(), nowMs)
-  return `${loading ? 'Updating… · ' : ''}Updated ${age === 'just now' ? 'just now' : `${age} ago`} · ${live ? 'live' : 'reconnecting'}`
+  return `${loading ? 'Updating… · ' : ''}Updated ${age === 'just now' ? 'just now' : `${age} ago`} · ${STREAM_LABEL[stream]}`
 }
 
 interface HostChipProps {

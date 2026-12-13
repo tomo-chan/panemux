@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -81,7 +82,7 @@ func newSSHConnectionsEnv(t *testing.T, sshConfig string) *sshConnectionsEnv {
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
 
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	h.sshConfigPath = sshPath
 	return &sshConnectionsEnv{h: h, cfg: cfg, path: path, sshPath: sshPath}
 }
@@ -670,7 +671,9 @@ func TestConfigSSHConnectionKeyRuleAtWriteBoundaries(t *testing.T) {
 				path := sshConnectionsPath
 				if method == http.MethodPut {
 					if tc.valid {
-						e.cfg.SSHConnections[key] = config.SSHConnection{Host: "before.invalid"}
+						next := maps.Clone(e.cfg.SSHConnections)
+						next[key] = config.SSHConnection{Host: "before.invalid"}
+						e.cfg.SSHConnections = next
 					}
 					// Invalid path keys must fail validation even though no loaded entry can have them.
 					path += "/" + url.PathEscape(key)

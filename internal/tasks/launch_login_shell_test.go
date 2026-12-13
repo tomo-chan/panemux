@@ -496,6 +496,8 @@ func TestLaunchScript_RealTmuxCleansUpAndRefusesWhenRCExecsOrExits(t *testing.T)
 			require.NoError(t, os.WriteFile(filepath.Join(h.tmp, ".bashrc"),
 				[]byte("case $- in *i*) "+tc.rc+" ;; esac\n"), 0o600))
 			p := newParams(t, t.TempDir(), "hello")
+			// The shell never hands over, so the whole wait runs: keep it short.
+			p.handoverTenths = 5
 			script, err := buildLaunchScript(p)
 			require.NoError(t, err)
 
@@ -521,6 +523,7 @@ func TestLaunchScript_RealTmuxCleansUpAndRefusesWhenRCExecsOrExits(t *testing.T)
 		p := newParams(t, t.TempDir(), "")
 		p.mode = launchResume
 		p.reuseSession = true
+		p.handoverTenths = 5
 		h.tmux(t, "new-session", "-d", "-s", p.tmuxSession, "--", sleep, "60")
 		script, err := buildLaunchScript(p)
 		require.NoError(t, err)
@@ -535,4 +538,16 @@ func TestLaunchScript_RealTmuxCleansUpAndRefusesWhenRCExecsOrExits(t *testing.T)
 		assert.NoFileExists(t, filepath.Join(h.log, "claude.args"))
 		assert.Empty(t, h.handoverFilesLeft(t))
 	})
+}
+
+func TestLaunchScript_WaitsFiveSecondsForTheHandoverUnlessShortened(t *testing.T) {
+	p := newParams(t, t.TempDir(), "hello")
+	script, err := buildLaunchScript(p)
+	require.NoError(t, err)
+	assert.Contains(t, script, `[ "$i" -ge 50 ] && break`)
+
+	p.handoverTenths = 5
+	script, err = buildLaunchScript(p)
+	require.NoError(t, err)
+	assert.Contains(t, script, `[ "$i" -ge 5 ] && break`)
 }

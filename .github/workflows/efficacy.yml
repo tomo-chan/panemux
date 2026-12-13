@@ -35,11 +35,20 @@ name: efficacy
 # STORED payload — in which the label is still absent — so the exemption could
 # never actually be applied to the pull request it was written for. The only
 # way out would have been an empty commit to fire `synchronize`.
+#
+# Bug fixes only (decision D16): a pull request whose title is a `fix` type
+# (`fix:`, `fix(scope):` or `fix!:`) claims a test that failed before it, which
+# is exactly what this gate checks. Elsewhere a test changed with a refactor or
+# a feature is held by coverage-blocks and by mutation inside
+# mutation_scope.txt. The title is read when a run starts. An `edited` event
+# starts none (D15), so the title takes effect at the next run, whatever starts
+# it: a push, adding or removing a label, or reopening. A title that is not
+# `fix` at that run takes the pull request out of scope, so a failed red-check
+# can turn green without a push. That is a declaration about the change, as
+# heavy as the `efficacy-exempt` label, and the reviewer checks it the same way.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
-    branches:
-      - main
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
@@ -52,7 +61,21 @@ jobs:
   efficacy:
     runs-on: ubuntu-latest
     steps:
+      # The title arrives through the environment, never into the script's
+      # text, so a title cannot run as shell.
+      - name: Is this a bug fix?
+        id: kind
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          case $TITLE in
+          fix:* | 'fix('* | 'fix!'*) echo fix=true >> "$GITHUB_OUTPUT" ;;
+          *) echo fix=false >> "$GITHUB_OUTPUT"
+             echo "Not a fix pull request: the red-check applies to fix: titles only (D16)." ;;
+          esac
+
       - name: Checkout
+        if: steps.kind.outputs.fix == 'true'
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           # The gate compares against the base branch, so the merge-base has to
@@ -61,11 +84,13 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Go
+        if: steps.kind.outputs.fix == 'true'
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version-file: go.mod
 
       - name: Set up Node.js
+        if: steps.kind.outputs.fix == 'true'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version-file: .node-version
@@ -76,18 +101,21 @@ jobs:
       # sh (issue #445), and fail in CI rather than skip when one is missing.
       # The runner image has no zsh.
       - name: Install zsh
+        if: steps.kind.outputs.fix == 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
 
       - name: Install dependencies
+        if: steps.kind.outputs.fix == 'true'
         run: make install-deps-ci
 
-      # The escape hatch, and the only one. A change whose tests genuinely
+      # The escape hatch on a fix pull request, and the only one there. A change whose tests genuinely
       # should not go red without it — a pure refactor, or a test-only
       # rename — carries the `efficacy-exempt` label, which is visible on the
       # pull request itself rather than buried in a config file. Applying it is
       # a deliberate, reviewable act; the reviewer sees the label in the same
       # place they see the diff.
       - name: Red-check (changed tests must fail without the implementation)
+        if: steps.kind.outputs.fix == 'true'
         env:
           EFFICACY_BASE: origin/${{ github.event.pull_request.base.ref }}
           EFFICACY_EXEMPT: ${{ contains(github.event.pull_request.labels.*.name, 'efficacy-exempt') && '1' || '0' }}

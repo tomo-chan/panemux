@@ -117,7 +117,7 @@ func newAttachEnv(t *testing.T, runLocal func(context.Context, string) ([]byte, 
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}
 	e := &attachEnv{timers: &fakeAttachTimers{}, created: map[string]*mockSession{}}
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	h.SetTaskService(tasks.New(tasks.Options{
 		Hosts:    h.taskHostNames,
 		Dial:     func(string) (tasks.Conn, error) { return nil, errors.New("i/o timeout") },

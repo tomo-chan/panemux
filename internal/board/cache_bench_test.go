@@ -9,8 +9,7 @@ import (
 // The relay's polling cost is the second thing docs/engineering/quality-gates.md lists
 // as unprotected under performance efficiency, and unlike terminal throughput
 // it is paid continuously: the relay polls every host every 5 seconds for as
-// long as panemux runs, and the dashboard polls GET /api/board/messages while
-// its panel is open. These benchmarks measure that steady cost.
+// long as panemux runs. These benchmarks measure that steady cost.
 //
 // Roadmap item 7 of issue #180 is explicit that this is measurement only. No
 // threshold is asserted here; the numbers exist so a threshold can be chosen
@@ -92,10 +91,9 @@ func BenchmarkBoardCacheMessagesSince(b *testing.B) {
 	}
 }
 
-// BenchmarkBoardCacheStatusSnapshot is what GET /api/board/status costs per
-// poll: the map is copied under a read lock so the handler never renders a
-// half-updated view. Pane counts here span a normal session and an unusually
-// large one.
+// BenchmarkBoardCacheStatusSnapshot is what one status read costs: the map
+// is copied under a read lock so a reader never sees a half-updated view.
+// Pane counts here span a normal session and an unusually large one.
 func BenchmarkBoardCacheStatusSnapshot(b *testing.B) {
 	for _, panes := range []int{4, 16, 64} {
 		b.Run(fmt.Sprintf("panes=%d", panes), func(b *testing.B) {

@@ -86,7 +86,7 @@ func summaryHandler(t *testing.T, enabled bool) (*Handler, *countingSummarizer) 
 	t.Helper()
 	cfg := defaultTestConfig()
 	cfg.TaskDashboard.Summary.Enabled = enabled
-	h := NewHandler(cfg, session.NewManager(), nil, nil)
+	h := NewHandler(cfg, session.NewManager())
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo { return nil }
 	useTaskRecords(t, h)
 	summarizer := &countingSummarizer{}
@@ -277,7 +277,7 @@ func TestPostTaskSummary_AfterCloseIsUnavailable(t *testing.T) {
 // The production collector saves its summaries (issue #352) in
 // ~/.config/panemux/task-summaries.json.
 func TestTaskServiceOptions_SavesSummaries(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	t.Cleanup(h.Close)
 	assert.NotNil(t, taskServiceOptions(h).SummaryStore)
 }

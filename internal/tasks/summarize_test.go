@@ -12,13 +12,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"panemux/internal/commandcenter"
 )
 
 const summarySessionID = "0f0e0d0c-0b0a-4908-8706-050403020100"
 
-// The argv is the command center's hardened shape: no settings, hooks or
+// The argv is hardened: no settings, hooks or
 // MCP servers of the operator's, no slash commands, every acting tool denied
 // by name, a session ID panemux minted and not persisted, and the fixed
 // instruction as the only prompt, after "--". The conversation goes on stdin.
@@ -31,7 +29,7 @@ func TestSummaryArgs(t *testing.T) {
 	assert.Contains(t, args, "--strict-mcp-config")
 	assert.Contains(t, args, "--disable-slash-commands")
 	assert.Contains(t, args, "--output-format=json")
-	assert.Contains(t, args, "--disallowedTools="+strings.Join(commandcenter.DisallowedTools(), ","))
+	assert.Contains(t, args, "--disallowedTools="+strings.Join(summaryDisallowedTools(), ","))
 	assertFollowedBy(t, args, "--setting-sources", "")
 	assertFollowedBy(t, args, "--session-id", summarySessionID)
 	assertFollowedBy(t, args, "--json-schema", summarySchema)
@@ -245,4 +243,14 @@ func TestParseSummaryOutput_ReportsAModelOtherThanHaiku(t *testing.T) {
 			assert.Equal(t, tc.want, got.UnexpectedModel)
 		})
 	}
+}
+
+// The list is the summarizer's only argv-level denial that survives a
+// permissions override; see summaryDisallowedTools for the experiment.
+func TestSummaryDisallowedToolsCoversActingTools(t *testing.T) {
+	deny := summaryDisallowedTools()
+	for _, tool := range []string{"Bash", "Write", "Edit", "Read", "Agent", "Task", "WebFetch", "Monitor"} {
+		assert.Contains(t, deny, tool, "%s can act and must be denied by name", tool)
+	}
+	assert.NotContains(t, deny, "*", "a wildcard was rejected on evidence")
 }

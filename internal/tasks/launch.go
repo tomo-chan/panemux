@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"panemux/internal/agent"
@@ -136,7 +137,14 @@ type launchParams struct {
 	// reuseSession lets a resume add its window to an existing tmux session
 	// of the task's name; see Resume.
 	reuseSession bool
+	// handoverTenths is how long, in tenths of a second, the script waits
+	// for the login shell to hand over before refusing; 0 means
+	// defaultHandoverTenths. Tests shorten it.
+	handoverTenths int
 }
+
+// defaultHandoverTenths gives a login shell's rc files 5 s to hand over.
+const defaultHandoverTenths = 50
 
 // launchScriptTemplate starts an agent in a detached tmux session. It
 // answers with one "::panemux-launch ok" or "::panemux-launch error <code>"
@@ -269,7 +277,7 @@ wait_handover() {
   i=0
   while [ -e "$mark" ]; do
     [ -n "$pane" ] && [ "$(tmux display-message -p -t "$pane" '#{pane_dead}' 2>/dev/null)" = 0 ] || break
-    [ "$i" -ge 50 ] && break
+    [ "$i" -ge {{HANDOVER_TENTHS}} ] && break
     if sleep 0.1 2>/dev/null; then
       i=$((i + 1))
     else
@@ -361,6 +369,7 @@ func buildLaunchScript(p launchParams) (string, error) {
 		"{{AGENT}}", p.agent,
 		"{{MODE}}", string(p.mode),
 		"{{REUSE}}", reuseWord(p.reuseSession),
+		"{{HANDOVER_TENTHS}}", strconv.Itoa(handoverTenths(p)),
 		"{{SESSION_ID}}", p.sessionID,
 		"{{TMUX_SESSION}}", p.tmuxSession,
 		"{{TAG}}", p.tag,
@@ -681,4 +690,11 @@ func resultError(result HostResult) string {
 		return "still connecting"
 	}
 	return result.Error
+}
+
+func handoverTenths(p launchParams) int {
+	if p.handoverTenths > 0 {
+		return p.handoverTenths
+	}
+	return defaultHandoverTenths
 }

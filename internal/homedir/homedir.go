@@ -9,7 +9,7 @@
 // callers do not line up with the tests. internal/api's handler tests drive
 // tilde expansion that happens inside internal/config, internal/server's
 // integration tests drive config, api and session at once, and the root
-// package's tests drive internal/commandcenter's default paths. A per-package
+// package's tests drive the board's default state paths. A per-package
 // variable cannot be substituted from another package's test, so those tests
 // would have had to keep mutating $HOME — which is what this exists to stop.
 //

@@ -371,7 +371,7 @@ unmeasured_note() {
 	echo "  does not cover, so this gate says nothing about them:"
 	sed 's/^/    /' "$tmp/unmeasured"
 	echo
-	echo "  What is excluded, and why, is recorded next to COVERAGE_PKGS in the Makefile."
+	echo "  What is excluded, and why, is recorded in coverage_scope_test.go (ungatedPackages) and the Makefile."
 }
 
 if [ ! -s "$tmp/findings" ]; then

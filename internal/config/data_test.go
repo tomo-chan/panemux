@@ -51,7 +51,6 @@ func TestWritePersistsEveryDomainSection(t *testing.T) {
 	cfg := Default()
 	cfg.filePath = path
 	cfg.SSHConnections = map[string]SSHConnection{"host1": {Host: "example.test", User: "demo"}}
-	cfg.CommandCenter = CommandCenterConfig{Enabled: true}
 	cfg.TaskDashboard = TaskDashboardConfig{Summary: TaskSummaryConfig{Enabled: true}}
 	shim := false
 	cfg.URLOpen = URLOpenConfig{BrowserShim: &shim}
@@ -85,7 +84,6 @@ func TestWriteKeepsSectionOrderStable(t *testing.T) {
 	cfg.filePath = path
 	cfg.SSHConnections = map[string]SSHConnection{"host1": {Host: "example.test", User: "demo"}}
 	cfg.Display = DisplayConfig{ShowHeader: true}
-	cfg.CommandCenter = CommandCenterConfig{Enabled: true}
 
 	require.NoError(t, cfg.write())
 
@@ -94,7 +92,7 @@ func TestWriteKeepsSectionOrderStable(t *testing.T) {
 
 	var order []int
 	sections := []string{
-		"server:", "ssh_connections:", "workspaces:", "display:", "agent_board:", "command_center:",
+		"server:", "ssh_connections:", "workspaces:", "display:", "agent_board:",
 	}
 	for _, key := range sections {
 		idx := strings.Index(string(written), "\n"+key)

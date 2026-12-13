@@ -18,9 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agent"
-	"panemux/internal/board"
 	"panemux/internal/cachedir"
-	"panemux/internal/commandcenter"
 	"panemux/internal/config"
 	"panemux/internal/homedir"
 	"panemux/internal/session"
@@ -40,7 +38,7 @@ import (
 // Until now that was covered by a handful of one-off "…RouteWired" tests
 // (internal/server) plus ~161 handler tests (internal/api) that go through
 // api.Handler.Mount but not through server.New(): they never see the
-// middleware stack, the mount precedence between /api and /api/board, or the
+// middleware stack, the mount precedence between /api route groups, or the
 // SPA catch-all that sits behind everything. A route could therefore answer
 // correctly in internal/api and be shadowed, wrapped, or 404'd in production
 // without a test failing. See docs/engineering/quality-gates.md's P1 and gate G3, and
@@ -75,11 +73,10 @@ type apiCase struct {
 
 // apiEnv is one hermetic server plus the state a case needs to reach it.
 type apiEnv struct {
-	srv   *Server
-	cfg   *config.Config
-	mgr   *session.Manager
-	cache *board.BoardCache
-	home  string
+	srv  *Server
+	cfg  *config.Config
+	mgr  *session.Manager
+	home string
 	// statuses is every status code do() has returned for this case, which
 	// is what lets the harness decide whether a case drove a success path
 	// rather than taking the author's word for it. See
@@ -93,7 +90,7 @@ const integrationToken = "integration-token"
 // deliberate hermeticity choices:
 //
 //   - the home-directory seam points at a temp directory, so ~/.ssh/config and
-//     the command center's history file resolve inside the test rather than
+//     the other default paths resolve inside the test rather than
 //     reading (or, for POST /api/ssh-config/hosts, writing) the developer's own
 //     files. It has to be set before New(), because api.NewHandler resolves
 //     sshconfig.DefaultPath() once at construction.
@@ -119,15 +116,12 @@ func newAPIEnv(t *testing.T) *apiEnv {
 
 	cfg := testConfigWithToken(integrationToken)
 	mgr := session.NewManager()
-	cache := board.NewBoardCache()
-	relay := board.NewRelay(cache, board.RelayConfig{})
 
 	e := &apiEnv{
-		srv:   New(cfg, mgr, cache, relay, nil, emptyFS),
-		cfg:   cfg,
-		mgr:   mgr,
-		cache: cache,
-		home:  home,
+		srv:  New(cfg, mgr, emptyFS),
+		cfg:  cfg,
+		mgr:  mgr,
+		home: home,
 	}
 	t.Cleanup(func() {
 		for _, s := range mgr.List() {
@@ -731,18 +725,6 @@ var apiCases = map[string]apiCase{
 		rr := e.do(t, http.MethodGet, "/api/session", "")
 		assert.Equal(t, http.StatusOK, rr.Code)
 		assert.NotContains(t, rr.Body.String(), integrationToken)
-		// Whether /ws/board/command is registered is known only to New(),
-		// which calls SetCommandCenterAvailable(commandRunner != nil); both
-		// states make this a wiring assertion.
-		assert.Contains(t, rr.Body.String(), `"command_center_enabled":false`)
-
-		enabled := &apiEnv{srv: New(
-			testConfigWithToken(integrationToken), session.NewManager(), e.cache, nil,
-			commandcenter.NewRunner(commandcenter.RunnerConfig{}), emptyFS,
-		)}
-		rr = enabled.do(t, http.MethodGet, "/api/session", "")
-		assert.Equal(t, http.StatusOK, rr.Code)
-		assert.Contains(t, rr.Body.String(), `"command_center_enabled":true`)
 	}},
 
 	"POST /api/auth/codes": {run: func(t *testing.T, e *apiEnv) {
@@ -762,45 +744,6 @@ var apiCases = map[string]apiCase{
 		e.statuses = append(e.statuses, rr.Code)
 		assert.Equal(t, http.StatusOK, rr.Code)
 		assert.Contains(t, rr.Body.String(), integrationToken)
-	}},
-
-	"GET /api/board/status": {run: func(t *testing.T, e *apiEnv) {
-		// A bare 200 is the one thing that does not distinguish this handler
-		// from chi's dispatch alone, and it matters here more than most:
-		// useBoardStatus polls this route and Zod-parses the body, so an
-		// empty or reshaped envelope takes the dashboard down.
-		e.cache.RecordStatus("pane-1", board.Status{State: "working", Summary: "integration"})
-
-		rr := e.do(t, http.MethodGet, "/api/board/status", "")
-		assert.Equal(t, http.StatusOK, rr.Code)
-		assert.Contains(t, rr.Body.String(), `"statuses":{"pane-1":`)
-		assert.Contains(t, rr.Body.String(), `"state":"working"`)
-	}},
-
-	"GET /api/board/messages": {run: func(t *testing.T, e *apiEnv) {
-		rr := e.do(t, http.MethodGet, "/api/board/messages", "")
-		assert.Equal(t, http.StatusOK, rr.Code)
-		assert.Contains(t, rr.Body.String(), `"messages":[]`)
-	}},
-
-	"POST /api/board/broadcast": {
-		notHappyPathReason: "delivery needs a reachable remote agmsg host over SSH; make check stays " +
-			"hermetic, so this asserts the relay rejected an unknown pane rather than a delivery",
-		run: func(t *testing.T, e *apiEnv) {
-			rr := e.do(t, http.MethodPost, "/api/board/broadcast", `{"to":["pane-1"],"body":"hello"}`)
-			assert.Equal(t, http.StatusUnprocessableEntity, rr.Code)
-			// The message comes from board.UnknownPaneError, so the request
-			// reached the real relay through the real handler.
-			assert.Contains(t, rr.Body.String(), "invalid or unknown recipient(s): pane-1")
-		},
-	},
-
-	"GET /api/board/command/history": {run: func(t *testing.T, e *apiEnv) {
-		// HOME is a temp directory, so the history file is legitimately
-		// absent — which the route reports as an empty list, not an error.
-		rr := e.do(t, http.MethodGet, "/api/board/command/history", "")
-		assert.Equal(t, http.StatusOK, rr.Code)
-		assert.Contains(t, rr.Body.String(), `"entries":[]`)
 	}},
 }
 
@@ -868,7 +811,6 @@ func TestServer_APIIntegration(t *testing.T) {
 // stopped asserting a 2xx without declaring it, and that one produces no
 // literal in the diff.
 var documentedIntegrationGaps = []string{
-	"POST /api/board/broadcast",
 	"POST /api/hosts/agmsg",
 	"POST /api/sessions/{id}/open-vscode",
 }
@@ -891,29 +833,16 @@ func TestServer_APIIntegration_DocumentedGaps(t *testing.T) {
 // registeredAPIRoutes is every /api route on the real router, as
 // "METHOD /pattern". It deliberately reuses walkRoutes so this test and the
 // route table cannot disagree about what "a route" is.
-//
-// Both runner states are walked, and that is load-bearing rather than
-// thorough: registerRoutes has an `if commandRunner != nil` block, so an /api
-// route registered inside it is one the frontend can reach and one this
-// table's exhaustiveness check would never see. Walking only the disabled
-// router made the file header above — and the original quality-gateway doc —
-// claim more than the code delivered. route_table_test.go pins both states
-// for the same reason.
 func registeredAPIRoutes(t *testing.T) []string {
 	t.Helper()
 
-	runners := []*commandcenter.Runner{nil, commandcenter.NewRunner(commandcenter.RunnerConfig{})}
-
 	seen := map[string]bool{}
-	for _, runner := range runners {
-		srv := New(testConfigWithToken(integrationToken), session.NewManager(), board.NewBoardCache(), nil, runner, emptyFS)
-		t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
-
-		for _, route := range walkRoutes(t, srv) {
-			_, pattern, _ := strings.Cut(route, " ")
-			if strings.HasPrefix(pattern, "/api/") {
-				seen[route] = true
-			}
+	srv := New(testConfigWithToken(integrationToken), session.NewManager(), emptyFS)
+	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
+	for _, route := range walkRoutes(t, srv) {
+		_, pattern, _ := strings.Cut(route, " ")
+		if strings.HasPrefix(pattern, "/api/") {
+			seen[route] = true
 		}
 	}
 

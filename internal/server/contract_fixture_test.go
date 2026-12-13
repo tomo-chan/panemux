@@ -26,8 +26,6 @@ import (
 
 	"panemux/internal/agent"
 	"panemux/internal/agmsg"
-	"panemux/internal/board"
-	"panemux/internal/commandcenter"
 	"panemux/internal/config"
 	"panemux/internal/preview"
 	"panemux/internal/session"
@@ -556,99 +554,9 @@ var contractFixtures = map[string]contractFixture{
 		return rr.Body.Bytes(), map[string]string{":" + relayed.Port() + "/": ":49152/"}
 	}},
 
-	"board-status": {capture: func(t *testing.T) ([]byte, map[string]string) {
-		e := newAPIEnv(t)
-		// One pane reporting everything an agent can report, one reporting
-		// only what it must, so the fixture covers both ends of a schema
-		// whose fields are all optional but one.
-		e.cfg.AgentBoard.Team = "panemux"
-		e.cfg.SSHConnections = map[string]config.SSHConnection{"build": {}}
-		e.cfg.Workspaces.Items[0].Layout = config.LayoutNode{Children: []config.LayoutChild{
-			{Pane: &config.PaneConfig{ID: "pane-editor", Type: "tmux", TmuxSession: "task-7c21"}},
-			{Pane: &config.PaneConfig{ID: "pane-detected", Type: "ssh", Connection: "build"}},
-		}}
-		e.srv.api.SetTaskService(tasks.New(tasks.Options{
-			Now:      func() time.Time { return time.Date(2026, 11, 15, 2, 0, 0, 0, time.UTC) },
-			RunLocal: func(context.Context, string) ([]byte, error) { return []byte(fixtureLocalTaskCollection), nil },
-		}))
-		_, _ = e.srv.api.TaskEventSource().CollectHostLive(context.Background(), "")
-		e.cache.RecordStatus("worker@local", board.Status{State: "working"})
-		e.cache.AppendMessage(board.Row{Host: "ssh:build",
-			Team: "panemux",
-			From: "worker",
-			To:   "pane-editor@local",
-			At:   time.Now()})
-		e.cache.RecordStatus("pane-editor@local", board.Status{
-			State:    "working",
-			CWD:      "/workspace/user/project",
-			Branch:   "feature/contract-fixtures",
-			Repo:     "user/project",
-			PRURL:    "https://example.invalid/user/project/pull/1",
-			LastTool: "Edit",
-			Summary:  "Adding the schema round-trip",
-		})
-		e.cache.RecordStatus("pane-build@local", board.Status{State: "idle"})
-		e.cache.RecordParticipation("pane-editor", "local", "claude", true)
-		e.cache.RecordParticipation("pane-detected", "ssh:build", "codex", false)
-		e.cache.RecordParticipation("pane-shell", "local", "", false)
-
-		rr := e.do(t, http.MethodGet, "/api/board/status", "")
-		require.Equal(t, http.StatusOK, rr.Code)
-		return rr.Body.Bytes(), nil
-	}},
-
-	"board-messages": {capture: func(t *testing.T) ([]byte, map[string]string) {
-		e := newAPIEnv(t)
-		e.cache.AppendMessage(board.Row{
-			At: time.Now(), ID: "01a02760-c340-7ec7-8f18-071cce739579", Host: "local",
-			Team: "panemux", From: "pane-editor", To: "pane-build",
-			Body: "the build is green",
-		})
-		// A status row: whether a message is one is computed server-side by
-		// board.IsStatusRow, and the frontend is required not to re-derive
-		// it (see BoardMessageSchema's own comment), so a fixture carrying
-		// only ordinary rows would leave that field's true case unproven.
-		statusRow := board.Row{
-			At: time.Now(), ID: "01a02760-c340-7ae0-81eb-31430e02886a", Host: "local",
-			Team: "panemux", From: "pane-build", To: board.SystemID,
-			Body: `{"kind":"board_status","state":"idle","summary":"waiting for review"}`,
-		}
-		// Asserted against board.IsStatusRow itself rather than against the
-		// response body: both halves of its rule matter (addressed to
-		// board.SystemID AND a body whose key is "kind", not "type"), and
-		// this fixture got the second one wrong first time round, capturing
-		// two ordinary rows while looking complete. Checking the row rather
-		// than the JSON keeps this from also pinning the response field's
-		// name — which is the contract the fixture exists to carry to the
-		// frontend, and would stop there if a rename failed here first.
-		_, isStatus := board.IsStatusRow(statusRow)
-		require.True(t, isStatus, "the seeded row must read as a status self-report")
-		e.cache.AppendMessage(statusRow)
-
-		rr := e.do(t, http.MethodGet, "/api/board/messages", "")
-		require.Equal(t, http.StatusOK, rr.Code)
-		return rr.Body.Bytes(), map[string]string{e.cache.Epoch(): fixtureEpoch}
-	}},
-
-	"board-command-history": {capture: func(t *testing.T) ([]byte, map[string]string) {
-		// The history is written by the Runner while it streams a query, and
-		// read back by the route from the operator's own config directory —
-		// so the two only meet when the Runner's HistoryPath is the path the
-		// route resolves. Pointing it anywhere else would have captured the
-		// empty-list shape and quietly proven nothing.
-		e := newAPIEnv(t)
-		runQueryThroughWS(t, e.home)
-
-		rr := e.do(t, http.MethodGet, "/api/board/command/history", "")
-		require.Equal(t, http.StatusOK, rr.Code)
-		return rr.Body.Bytes(), nil
-	}},
-
 	"ws-control-frames": {capture: func(t *testing.T) ([]byte, map[string]string) {
 		return captureWSControlFrames(t), nil
 	}},
-
-	"ws-board-command-frames": {capture: captureBoardCommandFrames},
 
 	"ws-task-events-frames": {capture: captureTaskEventFrames},
 }
@@ -964,27 +872,6 @@ func seedRichLayout(cfg *config.Config) {
 	})
 }
 
-// runQueryThroughWS drives one full command center query over
-// /ws/board/command, with the Runner persisting into the same history file
-// GET /api/board/command/history reads. home must be the HOME the caller
-// already set, since that is what DefaultHistoryFilePath resolves against.
-func runQueryThroughWS(t *testing.T, home string) {
-	t.Helper()
-
-	historyPath, err := commandcenter.DefaultHistoryFilePath()
-	require.NoError(t, err)
-	require.Contains(t, historyPath, home,
-		"the history file must resolve inside the test's own HOME, never the developer's")
-
-	e := newWSEnvIn(t, home, newFixtureRunnerAt(t, fixtureClaudeScript(t, ""), historyPath))
-	conn, _ := e.dial(t, "/ws/board/command", integrationToken)
-	require.NotNil(t, conn)
-
-	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"prompt":"which panes are working?"}`)))
-	require.Equal(t, "line", readControl(t, conn)["type"])
-	require.Equal(t, "done", readControl(t, conn)["type"])
-}
-
 // captureWSControlFrames returns every JSON control frame one pane's
 // lifetime produces over /ws/{sessionID}, in order: the connect status, the
 // replay bracket around buffered output, pause/resume acknowledgements and
@@ -993,7 +880,7 @@ func runQueryThroughWS(t *testing.T, home string) {
 func captureWSControlFrames(t *testing.T) []byte {
 	t.Helper()
 
-	e := newWSEnv(t, nil)
+	e := newWSEnv(t)
 	sess := e.addFakePane(t, "pane-editor")
 
 	sess.out <- []byte("prompt$ ")
@@ -1030,118 +917,6 @@ func captureWSControlFrames(t *testing.T) []byte {
 	return out
 }
 
-// captureBoardCommandFrames returns one of every server->client frame
-// /ws/board/command emits: error, busy, line and done — plus the second shape
-// `done` has, the one carrying `warnings`. The gate file is what makes `busy`
-// reachable without a timing assumption — see
-// TestWSIntegration_BoardCommandRoute_SecondConcurrentQueryIsBusy.
-//
-// The warning-bearing `done` needs a second connection because it needs a
-// second Runner: `warnings` is only populated when that Runner's own history
-// write fails, and the first one's has to succeed for the plain `done` above
-// it. Capturing both is what keeps the optional field from being declared
-// unexercised in frontend/src/schemas/contract.test.ts — a `warnings` key no
-// capture ever populates would prove nothing about whether Go emits it.
-func captureBoardCommandFrames(t *testing.T) ([]byte, map[string]string) {
-	t.Helper()
-
-	dir := t.TempDir()
-	started := filepath.Join(dir, "started")
-	release := filepath.Join(dir, "release")
-	gate := "touch " + shellQuote(started) + "\n" +
-		"while [ ! -f " + shellQuote(release) + " ]; do sleep 0.02; done\n"
-
-	e := newWSEnv(t, newFixtureRunner(t, fixtureClaudeScript(t, gate)))
-	first, _ := e.dial(t, "/ws/board/command", integrationToken)
-	require.NotNil(t, first)
-	second, _ := e.dial(t, "/ws/board/command", integrationToken)
-	require.NotNil(t, second)
-
-	require.NoError(t, second.WriteMessage(websocket.TextMessage, []byte("{not json")))
-	frames := []json.RawMessage{readRawControl(t, second)} // error
-
-	require.NoError(t, first.WriteMessage(websocket.TextMessage, []byte(`{"prompt":"which panes are working?"}`)))
-	require.Eventually(t, func() bool {
-		_, err := os.Stat(started)
-		return err == nil
-	}, wsReadTimeout, 10*time.Millisecond, "the first query's subprocess never started")
-
-	require.NoError(t, second.WriteMessage(websocket.TextMessage, []byte(`{"prompt":"the impatient one"}`)))
-	frames = append(frames, readRawControl(t, second)) // busy
-
-	require.NoError(t, os.WriteFile(release, nil, 0o600))
-	frames = append(frames,
-		readRawControl(t, first), // line
-		readRawControl(t, first), // done
-	)
-
-	warningFrame, brokenDir := captureBoardCommandDoneWithWarnings(t)
-	frames = append(frames, warningFrame) // done, carrying a warning
-
-	out, err := json.Marshal(frames)
-	require.NoError(t, err)
-	return out, map[string]string{brokenDir: fixtureHomePath}
-}
-
-// captureBoardCommandDoneWithWarnings runs one query whose history write
-// cannot succeed, and returns the `done` frame it produced plus the temp
-// directory that appears inside the warning text, for the caller to normalize
-// away. A failed history write does not fail the turn — see #214 and
-// commandcenter.Event's doc comment — so what the client receives is still a
-// single terminal `done`, with the failure attached to it.
-func captureBoardCommandDoneWithWarnings(t *testing.T) (json.RawMessage, string) {
-	t.Helper()
-
-	dir := t.TempDir()
-	notADir := filepath.Join(dir, "notadir")
-	require.NoError(t, os.WriteFile(notADir, []byte("not a directory\n"), 0o600))
-	mcpPath := filepath.Join(dir, "mcp.json")
-	require.NoError(t, os.WriteFile(mcpPath, []byte(`{"mcpServers":{}}`), 0o600))
-
-	runner := commandcenter.NewRunner(commandcenter.RunnerConfig{
-		ClaudeBin:    fixtureClaudeScript(t, ""),
-		SessionPath:  filepath.Join(dir, "session.json"),
-		HistoryPath:  filepath.Join(notADir, "history.jsonl"),
-		AllowedTools: commandcenter.AllowedTools(),
-		BuildMCPConfig: func() (string, func(), error) {
-			return mcpPath, func() {}, nil
-		},
-	})
-
-	e := newWSEnv(t, runner)
-	conn, _ := e.dial(t, "/ws/board/command", integrationToken)
-	require.NotNil(t, conn)
-
-	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"prompt":"which panes are working?"}`)))
-	readRawControl(t, conn) // line
-	frame := readRawControl(t, conn)
-
-	// readRawControl returns whatever text frame arrived next, so without this
-	// the only thing claiming the returned frame is the warning-bearing `done`
-	// is the comment above the caller. A Runner that errored earlier — a
-	// BuildMCPConfig or LoadSessionFile failure, a fixtureClaudeScript that
-	// grew a second stream-json line — would write an `error` frame into the
-	// slot the fixture documents as `done`, with the Go suite green because it
-	// asserts nothing about these bytes. The same gap hides the regression this
-	// capture exists to catch: Go silently dropping `warnings` writes a second
-	// plain `{"type":"done"}` here and surfaces one suite and one language away,
-	// as an unexercised optional in frontend/src/schemas/contract.test.ts.
-	//
-	// Decoded rather than substring-matched, so that `warnings` present but
-	// empty fails too — `omitempty` is the only reason that shape cannot reach
-	// the wire today, and it is one struct-tag edit away from being able to.
-	var decoded struct {
-		Type     string   `json:"type"`
-		Warnings []string `json:"warnings"`
-	}
-	require.NoError(t, json.Unmarshal(frame, &decoded))
-	require.Equal(t, "done", decoded.Type,
-		"the terminal frame must be done, not an error from an earlier arm")
-	require.NotEmpty(t, decoded.Warnings,
-		"the whole point of this capture is the populated optional; see #214")
-	return frame, dir
-}
-
 // readRawControl reads one text frame and returns it byte for byte, so the
 // fixture records what the server wrote rather than a re-encoding of it.
 func readRawControl(t *testing.T, conn *websocket.Conn) json.RawMessage {
@@ -1149,37 +924,15 @@ func readRawControl(t *testing.T, conn *websocket.Conn) json.RawMessage {
 
 	// The deadline is this function's own, not inherited. captureWSControlFrames
 	// happens to survive without it — its one readFrame call sets an absolute
-	// deadline the later reads reuse — but that is an accident of frame order,
-	// and captureBoardCommandFrames never calls readFrame at all. Without this,
-	// a regression that stops one of the four board-command frames being emitted
-	// blocks here forever and the package dies on its own 10-minute timeout with
-	// a goroutine dump, instead of failing in 5s naming the missing frame.
+	// deadline the later reads reuse — but that is an accident of frame order.
+	// Without this, a regression that stops a frame being emitted blocks here
+	// forever and the package dies on its own 10-minute timeout with a
+	// goroutine dump, instead of failing in 5s naming the missing frame.
 	require.NoError(t, conn.SetReadDeadline(time.Now().Add(wsReadTimeout)))
 	msgType, data, err := conn.ReadMessage()
 	require.NoError(t, err)
 	require.Equal(t, websocket.TextMessage, msgType)
 	return append(json.RawMessage(nil), data...)
-}
-
-// newFixtureRunnerAt is newFixtureRunner with the history file placed
-// somewhere the caller chooses.
-func newFixtureRunnerAt(t *testing.T, claudeBin, historyPath string) *commandcenter.Runner {
-	t.Helper()
-
-	dir := t.TempDir()
-	mcpPath := filepath.Join(dir, "mcp.json")
-	require.NoError(t, os.WriteFile(mcpPath, []byte(`{"mcpServers":{}}`), 0o600))
-	require.NoError(t, os.MkdirAll(filepath.Dir(historyPath), 0o750))
-
-	return commandcenter.NewRunner(commandcenter.RunnerConfig{
-		ClaudeBin:    claudeBin,
-		SessionPath:  filepath.Join(dir, "session.json"),
-		HistoryPath:  historyPath,
-		AllowedTools: commandcenter.AllowedTools(),
-		BuildMCPConfig: func() (string, func(), error) {
-			return mcpPath, func() {}, nil
-		},
-	})
 }
 
 // fixtureAgentTasksFixture is the fixture only the panemux_fixture_agent run
@@ -1460,7 +1213,7 @@ func captureTaskEventFrames(t *testing.T) ([]byte, map[string]string) {
 	previous := taskEventOptions
 	taskEventOptions = taskevents.Options{Interval: 10 * time.Millisecond}
 	t.Cleanup(func() { taskEventOptions = previous })
-	e := newWSEnv(t, nil)
+	e := newWSEnv(t)
 	var observations atomic.Int32
 	later := strings.Replace(fixtureLocalTaskCollection, `"status":"waiting"`, `"status":"busy"`, 1)
 	later = strings.Replace(later, `"cwd":"/workspace/user/panemux-docs","status":"busy"`,

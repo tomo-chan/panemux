@@ -17,14 +17,12 @@ import (
 	"time"
 
 	"panemux/internal/agent"
-	"panemux/internal/commandcenter"
 )
 
 // Summarizing a task with `claude -p` on the panemux host (issue #258).
 //
-// The argv follows the command center's (internal/commandcenter/runner.go
-// and docs/security/agent-board.md), whose every flag was checked against
-// the real CLI there: no user, project or local settings (so none of the
+// Every flag of the argv was checked against the real CLI
+// (docs/security/tasks.md): no user, project or local settings (so none of the
 // operator's hooks run and no CLAUDE.md is read), no MCP server, no slash
 // commands, and every tool that can act denied by name. On top of it, no
 // tool is offered at all, the CLI's own system prompt is replaced by a fixed
@@ -105,8 +103,7 @@ func summaryArgs(sessionID string) []string {
 	return []string{
 		"-p",
 		// A session ID of panemux's own, and nothing written to disk:
-		// without --session-id the CLI reports the ambient session's ID
-		// (see internal/commandcenter/context.go).
+		// without --session-id the CLI reports the ambient session's ID.
 		"--session-id", sessionID,
 		"--no-session-persistence",
 		"--output-format=json",
@@ -115,8 +112,8 @@ func summaryArgs(sessionID string) []string {
 		"--setting-sources", "",
 		"--disable-slash-commands",
 		// No tool is needed to summarize text; every tool that can act is
-		// refused, as the command center refuses them.
-		"--disallowedTools=" + strings.Join(commandcenter.DisallowedTools(), ","),
+		// refused by name.
+		"--disallowedTools=" + strings.Join(summaryDisallowedTools(), ","),
 		// Nor is any tool offered: --tools "" leaves the request without
 		// their definitions, and --system-prompt without the CLI's own
 		// coding-agent prompt (issue #353).

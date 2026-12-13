@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -216,28 +217,22 @@ func TestHandleControlLogsAFailedResize(t *testing.T) {
 // goroutine after the read loop ends. Both arms matter and they fail in
 // opposite directions: without the timeout a pane whose goroutine is wedged
 // holds the HTTP handler open for the life of the process, and without the
-// done arm every single disconnect costs two seconds.
-//
-// The bound below pins that a timeout exists, not what it is. A perturbation
-// that lengthens the two seconds is caught only by the suite's own timeout
-// rather than promptly, because the test has to wait it out — pinning the
-// duration quickly would need it injectable. The done arm is the half that
-// is verified fast, and it is the one an ordinary disconnect takes.
+// done arm every single disconnect costs two seconds. The bubble's clock
+// shows the time each arm takes, exactly and without waiting for it.
 func TestWaitForTerminalPipeReturnsOnWhicheverComesFirst(t *testing.T) {
-	closed := make(chan struct{})
-	close(closed)
+	synctest.Test(t, func(t *testing.T) {
+		closed := make(chan struct{})
+		close(closed)
 
-	start := time.Now()
-	waitForTerminalPipe(closed)
-	assert.Less(t, time.Since(start), time.Second,
-		"a goroutine that has already finished must not cost the timeout")
+		start := time.Now()
+		waitForTerminalPipe(closed)
+		assert.Zero(t, time.Since(start), "a goroutine that has already finished must not cost the timeout")
 
-	start = time.Now()
-	waitForTerminalPipe(make(chan struct{}))
-	elapsed := time.Since(start)
-	assert.GreaterOrEqual(t, elapsed, 2*time.Second,
-		"a goroutine that never finishes must be given up on rather than waited for forever")
-	assert.Less(t, elapsed, 10*time.Second, "and given up on promptly, not eventually")
+		start = time.Now()
+		waitForTerminalPipe(make(chan struct{}))
+		assert.Equal(t, 2*time.Second, time.Since(start),
+			"a goroutine that never finishes is given up on after two seconds")
+	})
 }
 
 // A browser offers the token as its subprotocol and fails the handshake

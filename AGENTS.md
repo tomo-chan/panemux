@@ -29,7 +29,7 @@ This installs npm packages, downloads Go modules, and configures the repo-local 
 7. Read [docs/ui/overview.md](docs/ui/overview.md) and [docs/ui/](docs/ui/) when changing frontend interaction or presentation, and [docs/api/](docs/api/) when changing REST or WebSocket contracts.
 8. Read [docs/engineering/ci-and-releases.md](docs/engineering/ci-and-releases.md) when touching CI, release automation, or GitHub workflow operations.
 9. Read [docs/backend/agent-board/](docs/backend/agent-board/) before implementing cross-pane
-   messaging/status features (`internal/board`, `internal/agmsg`, `internal/commandcenter`).
+   messaging/status features (`internal/board`, `internal/agmsg`).
 10. Read [docs/scenarios.md](docs/scenarios.md) when adding or changing a user-facing feature: it
    maps each use case to where it is verified, and every feature change is expected to update it.
 11. Read [docs/engineering/quality-gates.md](docs/engineering/quality-gates.md) when changing what the test suite,

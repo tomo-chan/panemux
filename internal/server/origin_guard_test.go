@@ -50,7 +50,7 @@ func TestServer_OriginGuardRealRouter(t *testing.T) {
 	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} {
 		paths := []string{
 			"/api/layout", "/api/session", "/api/sessions",
-			"/api/board/broadcast", "/ws/missing", "/ws/tasks/events",
+			"/api/tasks/records", "/ws/missing", "/ws/tasks/events",
 		}
 		for _, path := range paths {
 			t.Run(method+path, func(t *testing.T) {
@@ -91,7 +91,7 @@ func TestServer_OriginGuardProxyAndCLI(t *testing.T) {
 		{"Origin": {"http://localhost:5173"}, "Sec-Fetch-Site": {"same-site"}},
 		{"Origin": {"http://localhost:5173"}, "Referer": {"http://localhost:8080/tasks"}},
 	} {
-		for _, path := range []string{"/api/layout", "/api/session", "/api/board/status"} {
+		for _, path := range []string{"/api/layout", "/api/session", "/api/tasks"} {
 			req := httptest.NewRequest("GET", "http://localhost:5173"+path, nil)
 			req.Header = headers
 			rec := httptest.NewRecorder()

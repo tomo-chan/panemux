@@ -8,14 +8,14 @@ const task = { id: 't', host: '', agent: 'claude', state: 'busy' as const, locat
 describe('event topics', () => {
   it('tells each listener of its topic, until it leaves', () => {
     const tasks = vi.fn()
-    const board = vi.fn()
+    const sessions = vi.fn()
     const leave = onTopic('tasks', tasks)
-    onTopic('board', board)()
+    onTopic('sessions', sessions)()
 
     touchTopicsFor({ type: 'touch', ...at, topic: 'tasks' })
-    touchTopicsFor({ type: 'touch', ...at, topic: 'board' })
+    touchTopicsFor({ type: 'touch', ...at, topic: 'sessions' })
     expect(tasks).toHaveBeenCalledTimes(1)
-    expect(board).not.toHaveBeenCalled()
+    expect(sessions).not.toHaveBeenCalled()
 
     leave()
     touchTopicsFor({ type: 'touch', ...at, topic: 'tasks' })
@@ -23,16 +23,16 @@ describe('event topics', () => {
   })
 
   it.each<[string, TaskEventFrame, EventTopic[]]>([
-    ['snapshot', { type: 'snapshot', ...at, hosts: [], tasks: [] }, ['tasks', 'board', 'sessions']],
-    ['task added', { type: 'task', ...at, op: 'added', task }, ['tasks', 'board', 'sessions']],
-    ['task removed', { type: 'task', ...at, op: 'removed', task }, ['tasks', 'board', 'sessions']],
-    ['task state changed', { type: 'task', ...at, op: 'changed', prev_state: 'wait', task }, ['tasks', 'board', 'sessions']],
-    ['task changed in its state', { type: 'task', ...at, op: 'changed', prev_state: 'busy', task }, ['board', 'sessions']],
+    ['snapshot', { type: 'snapshot', ...at, hosts: [], tasks: [] }, ['tasks', 'sessions']],
+    ['task added', { type: 'task', ...at, op: 'added', task }, ['tasks', 'sessions']],
+    ['task removed', { type: 'task', ...at, op: 'removed', task }, ['tasks', 'sessions']],
+    ['task state changed', { type: 'task', ...at, op: 'changed', prev_state: 'wait', task }, ['tasks', 'sessions']],
+    ['task changed in its state', { type: 'task', ...at, op: 'changed', prev_state: 'busy', task }, ['sessions']],
     ['host', { type: 'host', ...at, op: 'changed', host: { name: '', status: 'ok' } }, ['tasks']],
     ['touch', { type: 'touch', ...at, topic: 'sessions' }, ['sessions']],
   ])('a %s frame touches what it can change', (_name, frame, topics) => {
     const seen: string[] = []
-    const leaves = (['tasks', 'board', 'sessions'] as const).map((t) => onTopic(t, () => seen.push(t)))
+    const leaves = (['tasks', 'sessions'] as const).map((t) => onTopic(t, () => seen.push(t)))
     touchTopicsFor(frame)
     leaves.forEach((leave) => leave())
     expect(seen).toEqual(topics)

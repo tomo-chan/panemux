@@ -1,4 +1,4 @@
-import { onTopic } from '../utils/eventTopics'
+import { isStreamLive, onTopic } from '../utils/eventTopics'
 import { usePageVisibility } from './usePageVisibility'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
@@ -64,7 +64,8 @@ export interface TasksState {
   resume: (task: Task) => Promise<TaskActionResult<TaskLaunched>>
   /**
    * Asks the server to summarize a task (issue #258) and shows where its
-   * summary stands at once; the summary itself arrives with a later poll.
+   * summary stands at once; the summary itself arrives with the read its
+   * finishing touch starts.
    * Resolves to why it failed, or null.
    */
   requestSummary: (task: Task) => Promise<string | null>
@@ -158,11 +159,12 @@ export function useTasks(enabled: boolean): TasksState {
   const inFlight = useRef(false)
   // Counts record saves. A collection that was running when a save landed
   // read the records before it, so its answer is dropped rather than allowed
-  // to put the old record back; the next poll brings the new one.
+  // to put the old record back; the save's touch starts the read that brings
+  // the new one.
   const recordSaves = useRef(0)
   // Coalesces explicit refreshes and mutations while a collection is running.
   // That collection began before the task existed, so another one runs as
-  // soon as it finishes instead of the task waiting for the next poll.
+  // soon as it finishes instead of the task waiting for a later read.
   const collectAgain = useRef<'read' | 'refresh' | null>(null)
 
   const refresh = useCallback(async (force = false) => {
@@ -206,6 +208,12 @@ export function useTasks(enabled: boolean): TasksState {
     await refresh(force)
   }, [refresh])
 
+  // After a change whose route touches the task list: with the stream live
+  // that touch reads the list, so reading here too would read it twice.
+  const readAfterChange = useCallback(async () => {
+    if (!isStreamLive()) await refreshAfterAction()
+  }, [refreshAfterAction])
+
   const reconnect = useCallback(async (host: string) => {
     try {
       const res = await apiFetch(`/api/tasks/hosts/${encodeURIComponent(host)}/reconnect`, { method: 'POST' })
@@ -217,8 +225,8 @@ export function useTasks(enabled: boolean): TasksState {
       setError(err instanceof Error ? err.message : `Reconnect ${host} failed`)
       return
     }
-    await refreshAfterAction()
-  }, [refreshAfterAction])
+    await readAfterChange()
+  }, [readAfterChange])
 
   const saveRecord = useCallback(async (task: Task, record: { done: boolean; labels: string[] }) => {
     if (!task.session_id) return 'This task has no session ID to record against'
@@ -262,9 +270,9 @@ export function useTasks(enabled: boolean): TasksState {
       { host: input.host, agent: input.agent, cwd: input.cwd, prompt: input.prompt, labels: input.labels },
       TaskLaunchResponseSchema,
     )
-    if (result.ok) await refreshAfterAction()
+    if (result.ok) await readAfterChange()
     return result
-  }, [refreshAfterAction])
+  }, [readAfterChange])
 
   const resume = useCallback(async (task: Task): Promise<TaskActionResult<TaskLaunched>> => {
     if (!task.session_id) return { ok: false, error: 'This task has no session ID to resume' }
@@ -273,9 +281,9 @@ export function useTasks(enabled: boolean): TasksState {
       { host: task.host, agent: task.agent, session_id: task.session_id },
       TaskLaunchedSchema,
     )
-    if (result.ok) await refreshAfterAction()
+    if (result.ok) await readAfterChange()
     return result
-  }, [refreshAfterAction])
+  }, [readAfterChange])
 
   const requestSummary = useCallback(async (task: Task) => {
     if (!task.session_id) return 'This task has no session ID to summarize'
@@ -301,9 +309,9 @@ export function useTasks(enabled: boolean): TasksState {
     const failure = await postInputGiven(signature, task.host)
     if (failure) return failure
     setInputGivenWaits((current) => new Set(current).add(signature))
-    await refreshAfterAction()
+    await readAfterChange()
     return null
-  }, [refreshAfterAction])
+  }, [readAfterChange])
 
   const attach = useCallback(
     (task: Task) => postTaskAction('/api/tasks/attach', { id: task.id }, TaskAttachSchema),

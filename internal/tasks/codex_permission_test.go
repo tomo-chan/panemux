@@ -233,38 +233,6 @@ func permissionOutput(at int64) []byte {
 	)
 }
 
-// "Input given" clears the wait it names, on every collection, until the
-// turn asks again.
-func TestService_DismissWaitClearsThatPermissionRequestOnly(t *testing.T) {
-	at := hostNow - 40
-	svc := New(Options{
-		RunLocal: func(context.Context, string) ([]byte, error) { return permissionOutput(at), nil },
-		Now:      (&clock{now: collectedAt}).Now,
-	})
-	defer svc.Close()
-
-	waiting := findTask(t, svc.CollectAttention(context.Background()).Tasks, "local:codex:"+codexSessionA)
-	require.Equal(t, StateWait, waiting.State)
-	require.NoError(t, svc.DismissWait(waiting.WaitSignature))
-
-	for _, snapshot := range []Snapshot{svc.CollectAttention(context.Background()), collectAndProbe(svc)} {
-		task := findTask(t, snapshot.Tasks, "local:codex:"+codexSessionA)
-		assert.Equal(t, StateBusy, task.State)
-		assert.Empty(t, task.WaitSignature)
-	}
-
-	at = hostNow - 5
-	again := findTask(t, svc.CollectAttention(context.Background()).Tasks, "local:codex:"+codexSessionA)
-	assert.Equal(t, StateWait, again.State, "the next request in the same turn waits again")
-	assert.NotEqual(t, waiting.WaitSignature, again.WaitSignature)
-}
-
-func TestService_DismissWaitRefusesAnEmptySignature(t *testing.T) {
-	svc := New(Options{})
-	defer svc.Close()
-	assert.ErrorIs(t, svc.DismissWait(""), ErrInvalidWait)
-}
-
 // finishedPermissionOutput is permissionOutput after turn A has completed:
 // the record is still on the host, as nothing removes it when a turn ends.
 func finishedPermissionOutput(at int64) []byte {

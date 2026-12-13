@@ -117,9 +117,13 @@ excerpt on stdin, compile-time instruction after `--`) with:
 
 - `--session-id <minted UUID>`, `--no-session-persistence`, `--setting-sources ""`,
   `--strict-mcp-config`, `--disable-slash-commands`, `--tools ""`,
-  `--disallowedTools=<commandcenter.DisallowedTools()>`, `--output-format=json`,
+  `--disallowedTools=<summaryDisallowedTools()>`, `--output-format=json`,
   `--json-schema <schema>`, `--system-prompt <literal>`, `--model=haiku` (non-Haiku model IDs from
   `modelUsage` are validated before logging/display; `--bare` is omitted to preserve signed-in auth).
+- Because settings such as `permissions.defaultMode: acceptEdits` can nullify a tool allowlist
+  (reproduced on CLI v2.1.233, where `Bash` ran with empty `permission_denials`), the denial list
+  names every executing, writing, network, agent-spawning, or external tool
+  (`TestSummaryDisallowedToolsCoversActingTools`); drift as the CLI adds tools is an accepted weakness.
 - Only recognized user/assistant text is extracted (excluding tool calls/results, thinking, and
   attachments): 4 KiB first message, 24 KiB recent messages (≤2 KiB each). Secrets in text are
   unmasked (hence opt-in). Output is bounded to 1 KiB summary and 10×300B remaining-work items;

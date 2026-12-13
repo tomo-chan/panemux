@@ -13,9 +13,11 @@
 # What the changed files select:
 #
 #   .go files           gofmt -s on each; go vet, golangci-lint and go test
-#                       (no -race) on the packages that hold them, never on
-#                       their importers
-#   <pkg>/testdata/...  that package's go vet, golangci-lint and go test
+#                       -short (no -race) on the packages that hold them, never
+#                       on their importers
+#   <pkg>/testdata/...  that package's go vet, golangci-lint and go test -short
+#   coverage_packages.txt  the root package's go vet, golangci-lint and go test
+#                       -short (runs TestCoverageScopeCoversEveryPackage)
 #   panemux_fixture_agent files  their package's go vet with that tag, and
 #                       make test-go-fixture-agent (internal packages only)
 #   frontend/src TS     tsc --noEmit, vitest related on the changed modules
@@ -159,6 +161,9 @@ else
 			add "vitest src/schemas/contract.test.ts"
 			add tsc
 			;;
+		coverage_packages.txt)
+			add_go_pkg .
+			;;
 		*.go)
 			[ -f "$f" ] && add "gofmt $f"
 			add_go_pkg "$(dirname "$f")"
@@ -273,7 +278,7 @@ if [ -n "$go_pkgs" ]; then
 	# shellcheck disable=SC2086 # one argument per package
 	run "golangci-lint run $lint_pkgs" golangci_lint $lint_pkgs
 	# shellcheck disable=SC2086 # one argument per package
-	run "go test $go_pkgs" go test $go_pkgs
+	run "go test -short $go_pkgs" go test -short $go_pkgs
 fi
 fixture_vet_pkgs=$(args go-vet-fixture-agent | tr '\n' ' ')
 if [ -n "$fixture_vet_pkgs" ]; then

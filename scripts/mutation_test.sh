@@ -514,6 +514,127 @@ else
 	pass "a test-only branch is left to the red-check"
 fi
 
+# ── 9b. mutation_scope.txt narrows the gate to the packages it lists ─────────
+#
+# The gate measures the code whose behavior the plan says must be pinned: the
+# domain, the use cases and the security boundaries. A change outside the
+# listed directories is left to the other gates, and the run says so.
+
+checks=$((checks + 1))
+repo=$(new_repo) || exit 1
+commit_on_main "$repo" "empty base"
+mkdir -p "$repo/other"
+printf 'pkg/\n# a comment, and a blank line below\n\n' > "$repo/mutation_scope.txt"
+cat > "$repo/other/x.go" <<'EOF'
+package other
+
+func Big(n int) bool { return n > 10 }
+EOF
+write_report "$repo/rep.json" '{"go_module":"example","files":[]}'
+commit_on_branch "$repo" "outside the scope"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -ne 0 ]; then
+	fail "a change outside mutation_scope.txt exits 0" "exit $rc: $out"
+elif ! printf '%s' "$out" | grep -q 'outside mutation_scope.txt: other/x.go'; then
+	fail "a change outside mutation_scope.txt is named" "$out"
+elif ! printf '%s' "$out" | grep -q 'no Go implementation changed'; then
+	fail "a change outside mutation_scope.txt leaves nothing to check" "$out"
+else
+	pass "a change outside mutation_scope.txt is left out, and named"
+fi
+
+checks=$((checks + 1))
+repo=$(new_repo) || exit 1
+commit_on_main "$repo" "empty base"
+printf 'pkg/\n' > "$repo/mutation_scope.txt"
+cat > "$repo/pkg/x.go" <<'EOF'
+package pkg
+
+func Big(n int) bool { return n > 10 }
+EOF
+write_report "$repo/rep.json" '{"go_module":"example","files":[{"file_name":"pkg/x.go","mutations":[{"line":3,"column":33,"type":"CONDITIONALS_BOUNDARY","status":"LIVED"}]}]}'
+commit_on_branch "$repo" "inside the scope"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -ne 1 ]; then
+	fail "a survivor inside mutation_scope.txt still fails the gate" "exit $rc: $out"
+else
+	pass "a survivor inside mutation_scope.txt still fails the gate"
+fi
+
+checks=$((checks + 1))
+repo=$(new_repo) || exit 1
+commit_on_main "$repo" "empty base"
+printf 'pkg\n' > "$repo/mutation_scope.txt"
+mkdir -p "$repo/pkgextra"
+cat > "$repo/pkgextra/x.go" <<'EOF'
+package pkgextra
+
+func Big(n int) bool { return n > 10 }
+EOF
+write_report "$repo/rep.json" '{"go_module":"example","files":[]}'
+commit_on_branch "$repo" "a sibling sharing the prefix"
+out=$(run_checker "$repo" --base main --report rep.json)
+if ! printf '%s' "$out" | grep -q 'outside mutation_scope.txt: pkgextra/x.go'; then
+	fail "a scope entry names a directory, not a string prefix" "$out"
+else
+	pass "a scope entry names a directory, not a string prefix"
+fi
+
+checks=$((checks + 1))
+repo=$(new_repo) || exit 1
+mkdir -p "$repo/pkg"
+printf 'package pkg\n' > "$repo/pkg/keep.go"
+printf 'package pkg\n' > "$repo/pkg/skip.go"
+commit_on_main "$repo" "base files"
+printf 'pkg/keep.go\n' > "$repo/mutation_scope.txt"
+printf 'package pkg\n\nfunc Keep(n int) bool { return n > 1 }\n' > "$repo/pkg/keep.go"
+printf 'package pkg\n\nfunc Skip(n int) bool { return n > 1 }\n' > "$repo/pkg/skip.go"
+write_report "$repo/rep.json" '{"go_module":"example","files":[{"file_name":"pkg/keep.go","mutations":[{"line":3,"column":33,"type":"CONDITIONALS_BOUNDARY","status":"LIVED"}]}]}'
+commit_on_branch "$repo" "a file entry"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -ne 1 ]; then
+	fail "a file entry in mutation_scope.txt keeps that file in scope" "exit $rc: $out"
+elif ! printf '%s' "$out" | grep -q 'outside mutation_scope.txt: pkg/skip.go'; then
+	fail "a file entry leaves its sibling out" "$out"
+else
+	pass "a scope entry can name one file"
+fi
+
+checks=$((checks + 1))
+repo=$(new_repo) || exit 1
+commit_on_main "$repo" "empty base"
+printf './pkg/\r\n' > "$repo/mutation_scope.txt"
+printf 'package pkg\n\nfunc Big(n int) bool { return n > 10 }\n' > "$repo/pkg/x.go"
+write_report "$repo/rep.json" '{"go_module":"example","files":[{"file_name":"pkg/x.go","mutations":[{"line":3,"column":33,"type":"CONDITIONALS_BOUNDARY","status":"LIVED"}]}]}'
+commit_on_branch "$repo" "a CRLF entry with ./"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -ne 1 ]; then
+	fail "a scope entry written ./pkg/ with CRLF still matches pkg/" "exit $rc: $out"
+else
+	pass "a scope entry's ./ prefix and CRLF are ignored"
+fi
+
+checks=$((checks + 1))
+repo=$(new_repo) || exit 1
+commit_on_main "$repo" "empty base"
+printf 'pkg\ninternal/renamed\n' > "$repo/mutation_scope.txt"
+printf 'package pkg\n\nfunc Big(n int) bool { return n > 10 }\n' > "$repo/pkg/x.go"
+write_report "$repo/rep.json" '{"go_module":"example","files":[]}'
+commit_on_branch "$repo" "a stale entry"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -ne 1 ]; then
+	fail "a scope entry naming no path fails the gate" "exit $rc: $out"
+elif ! printf '%s' "$out" | grep -q 'ERROR: mutation_scope.txt names internal/renamed, which does not exist'; then
+	fail "a scope entry naming no path is named" "$out"
+else
+	pass "a scope entry naming no path fails rather than matching nothing"
+fi
+
 # ── 10. Could not run: missing base ref ───────────────────────────────────────
 #
 # "Could not check" is a failure, never a skip — the rule scripts/efficacy.sh

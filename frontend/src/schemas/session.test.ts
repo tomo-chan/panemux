@@ -3,13 +3,12 @@ import { AuthExchangeResponseSchema, SessionResponseSchema } from './index'
 
 describe('SessionResponseSchema', () => {
   it('accepts a full response', () => {
-    expect(SessionResponseSchema.safeParse({ command_center_enabled: true, agent_board_enabled: true }).success).toBe(true)
+    expect(SessionResponseSchema.safeParse({ agent_board_enabled: true }).success).toBe(true)
   })
 
   it.each([
-    [{ command_center_enabled: true }],
-    [{ agent_board_enabled: true }],
-    [{ command_center_enabled: true, agent_board_enabled: 'true' }],
+    [{}],
+    [{ agent_board_enabled: 'true' }],
   ])('rejects %j', (value) => {
     expect(SessionResponseSchema.safeParse(value).success).toBe(false)
   })

@@ -17,7 +17,7 @@ host key handling, authentication, preview isolation, or `gosec`-sensitive code.
 | Bearer auth, loopback bootstrap, MCP token file, shared browser request guard | [auth.md](auth.md) |
 | Shell paths, tmux targets/attaches, SSH paths/keys/`ProxyCommand`, host execution, `--open` | [process-and-ssh.md](process-and-ssh.md) |
 | Task collection, availability probe, launch/resume, Claude/Codex summaries, Codex permission hook | [tasks.md](tasks.md) |
-| Agent Board trust/relay/remote writes, dashboard values, pinned agmsg install, command center subprocess | [agent-board.md](agent-board.md) |
+| Agent Board trust/relay/remote writes, pinned agmsg install, host observation agent | [agent-board.md](agent-board.md) |
 | Split preview (local/SSH, localhost, Mermaid, relays), pane URL-open, loopback forwarding, browser shim | [preview-and-urls.md](preview-and-urls.md) |
 
 ## General rules
