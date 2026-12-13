@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { describe, expect, it, vi } from 'vitest'
 import type { Task, TaskHost } from '../schemas'
 import { AttentionQueue } from './AttentionQueue'
+import { attentionQueue } from '../utils/taskBoard'
 
 function task(overrides: Partial<Task>): Task {
   return {
@@ -23,7 +24,7 @@ function renderQueue(tasks: Task[], props: Partial<React.ComponentProps<typeof A
   const handlers = { onOpen: vi.fn(), onInputGiven: vi.fn(async () => null as string | null) }
   const view = (t: Task[], p: Partial<React.ComponentProps<typeof AttentionQueue>> = props) => (
     <AttentionQueue
-      tasks={t} hosts={hosts} loaded panes={new Map()} nowMs={now}
+      queue={attentionQueue(t, p.hosts ?? hosts)} hosts={hosts} loaded panes={new Map()} nowMs={now}
       typeInButton={(row) => <button type="button" aria-label={`Type in pane: ${row.id}`}>Type in pane</button>}
       {...handlers} {...p}
     />
@@ -44,6 +45,41 @@ describe('AttentionQueue', () => {
     rerender([task({ state: 'busy' })], { loaded: true })
     expect(heading()).toHaveTextContent('nothing waiting · 1 host not answering')
     expect(screen.queryByRole('list')).toBeNull()
+  })
+
+  it('names the region by its title alone, whatever the count says', () => {
+    renderQueue([task({})])
+    expect(screen.getByRole('region', { name: 'Attention' })).toBeInTheDocument()
+  })
+
+  it('says a count may be out of date once a read failed and the stream is down', () => {
+    const { rerender } = renderQueue([task({})], { stale: true })
+    expect(heading()).toHaveTextContent('1 waiting (as of last read)')
+    rerender([], { stale: true })
+    expect(heading()).toHaveTextContent('nothing waiting (as of last read)')
+    rerender([], { stale: false })
+    expect(heading()).not.toHaveTextContent('as of last read')
+  })
+
+  it('tells a host still connecting from one that does not answer, and leaves out the waits of both', () => {
+    const mixed: TaskHost[] = [{ name: '', status: 'ok' }, { name: 'down', status: 'error' }, { name: 'new', status: 'connecting' }]
+    renderQueue([task({ host: 'new' }), task({ id: 'x', host: 'down' })], { hosts: mixed })
+    expect(heading()).toHaveTextContent('nothing waiting · 1 host not answering · 1 host connecting')
+  })
+
+  it('keeps a row, and the focus in it, when its task waits again with a new wait', () => {
+    const wait = task({ agent: 'codex', wait_signature: 'w1-x', waiting_for: 'a permission request from codex' })
+    const { rerender } = renderQueue([wait])
+    const open = screen.getAllByRole('button')[0]
+    open.focus()
+    rerender([{ ...wait, wait_signature: 'w1-y' }])
+    expect(screen.getAllByRole('button')[0]).toBe(open)
+    expect(open).toHaveFocus()
+  })
+
+  it('shows no age, and no dangling separator, for a wait of unreadable time', () => {
+    renderQueue([task({ status_since: 'not a time' })])
+    expect(screen.getByText(/^Local · claude$/)).toBeInTheDocument()
   })
 
   it('says the queue is unknown when the first list could not be read', () => {

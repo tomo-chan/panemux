@@ -290,6 +290,16 @@ describe('codex permission waits in a pane', () => {
     expect(approval('main')).toBe('a')
   })
 
+  it('counts in the Tasks button only the waits the Attention queue shows', () => {
+    const state = tasksStateWith([
+      paneTask('a', 'main', 'wait'),
+      { ...paneTask('b', 'side', 'wait'), host: 'dev-server' },
+    ])
+    mockUseTasks.mockReturnValue({ ...state, data: { ...state.data, hosts: [{ name: '', status: 'ok' }, { name: 'dev-server', status: 'error' }] } })
+    render(<App />)
+    expect(screen.getByRole('button', { name: /^Tasks, 1 waiting/ })).toBeInTheDocument()
+  })
+
   it('stops offering a wait the dashboard marked input given', () => {
     mockUseTasks.mockReturnValue({ ...tasksStateWith([]), inputGivenWaits: new Set(['w1-a']) })
     render(<App />)

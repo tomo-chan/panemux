@@ -167,8 +167,22 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
   onListedTasksChange,
   stream = 'live',
 }) => {
-  const { data, error, loading, updatedAt, refresh, reconnect, saveRecord, launch, resume, requestSummary, inputGiven } =
-    tasksState
+  const { data, error, loading, updatedAt, refresh, reconnect, saveRecord, launch, resume, requestSummary } = tasksState
+  // One Input given per wait at a time, whichever control sent it: the
+  // queue's button, the detail panel's and the popup's each have their own
+  // pending state, so the guard is here.
+  const inputGivenSending = useRef(new Set<string>())
+  const sendInputGiven = tasksState.inputGiven
+  const inputGiven = useCallback(async (task: Task) => {
+    const key = task.wait_signature ?? task.id
+    if (inputGivenSending.current.has(key)) return null
+    inputGivenSending.current.add(key)
+    try {
+      return await sendInputGiven(task)
+    } finally {
+      inputGivenSending.current.delete(key)
+    }
+  }, [sendInputGiven])
   const { query, laneMode, hostFilter, labelFilter, showDone, viewMode, sort } = viewState
   const updateViewState = <K extends keyof TaskDashboardViewState>(key: K, value: TaskDashboardViewState[K]) => {
     onViewStateChange((previous) => ({ ...previous, [key]: value }))
@@ -529,13 +543,14 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
         </div>
       )}
       <AttentionQueue
-        tasks={tasks}
+        queue={queued}
         hosts={hosts}
         panes={panes}
         nowMs={nowMs}
         onOpen={open}
         loaded={data !== null}
         failed={data === null && Boolean(error)}
+        stale={data !== null && Boolean(error) && stream !== 'live'}
         typeInButton={(task) => (
           <TypeInButton task={task} action={taskInputAction(task, panes.get(task.id) ?? null)} mark={inputMark(task)}
             origin="card" onTypeIn={typeIn} small />

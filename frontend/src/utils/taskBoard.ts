@@ -506,10 +506,6 @@ export function attentionQueue(tasks: Task[], hosts: TaskHost[]): Task[] {
   return tasks.filter((t) => t.state === 'wait' && !down.has(t.host)).sort((a, b) => since(a) - since(b) || 0)
 }
 
-export function waitingCount(tasks: Task[]): number {
-  return tasks.filter((task) => task.state === 'wait').length
-}
-
 /** Elapsed state seconds; unknown timestamps stay distinct from zero. */
 export function elapsedSeconds(since: string | undefined, now: number): number | null {
   if (!since) return null

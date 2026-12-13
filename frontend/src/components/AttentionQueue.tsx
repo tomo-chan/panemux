@@ -1,8 +1,7 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import type { Task, TaskHost } from '../schemas'
 import { agentStateText } from '../utils/agentState'
 import {
-  attentionQueue,
   formatElapsed,
   hostLabel,
   isPermissionWait,
@@ -12,12 +11,18 @@ import {
 } from '../utils/taskBoard'
 
 export interface AttentionQueueProps {
-  tasks: Task[]
+  /** attentionQueue(tasks, hosts): the waits to show, in order. */
+  queue: Task[]
   hosts: TaskHost[]
   /** False until the first list has arrived: nothing is known yet. */
   loaded: boolean
   /** True when the first list could not be read: it is not still coming. */
   failed?: boolean
+  /**
+   * True when the list shown is the last one read: a read failed since and
+   * the event stream is not live, so the waits may have changed.
+   */
+  stale?: boolean
   panes: ReadonlyMap<string, TaskPaneRef | null>
   nowMs: number
   onOpen: (task: Task) => void
@@ -38,12 +43,23 @@ const waitKey = (task: Task) => `${task.id}\u0000${task.wait_signature ?? ''}`
  * docs/ui/tasks.md#attention-queue.
  */
 export const AttentionQueue: React.FC<AttentionQueueProps> = ({
-  tasks, hosts, loaded, failed = false, panes, nowMs, onOpen, typeInButton, onInputGiven,
+  queue, hosts, loaded, failed = false, stale = false, panes, nowMs, onOpen, typeInButton, onInputGiven,
 }) => {
-  const queue = attentionQueue(tasks, hosts)
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map())
   const [giving, setGiving] = useState<ReadonlySet<string>>(new Set())
-  const silent = hosts.filter((h) => h.status !== 'ok').length
+  // A host still connecting has not answered yet; one in error does not.
+  // The waits of both are left out alike, since they may be over.
+  const connecting = hosts.filter((h) => h.status === 'connecting').length
+  const silent = hosts.filter((h) => h.status === 'error').length
+
+  // An error belongs to its wait: once the wait is over it is dropped.
+  const waitKeys = queue.map(waitKey).join('\u0001')
+  useEffect(() => {
+    const live = new Set(waitKeys.split('\u0001'))
+    setErrors((current) => ([...current.keys()].every((key) => live.has(key))
+      ? current
+      : new Map([...current].filter(([key]) => live.has(key)))))
+  }, [waitKeys])
 
   const giveInput = async (task: Task) => {
     const key = waitKey(task)
@@ -77,20 +93,17 @@ export const AttentionQueue: React.FC<AttentionQueueProps> = ({
     next.focus()
   }
 
+  const hostsNote = (count: number, what: string) => (count > 0 ? ` · ${count} host${count === 1 ? '' : 's'} ${what}` : '')
   const status = !loaded
     ? (failed ? 'unknown: tasks could not be read' : 'loading…')
-    : `${queue.length === 0 ? 'nothing waiting' : `${queue.length} waiting`}${
-      silent > 0 ? ` · ${silent} host${silent === 1 ? '' : 's'} not answering` : ''}`
+    : `${queue.length === 0 ? 'nothing waiting' : `${queue.length} waiting`}${stale ? ' (as of last read)' : ''}${
+      hostsNote(silent, 'not answering')}${hostsNote(connecting, 'connecting')}`
 
   return (
-    <section
-      className="td-attention"
-      aria-labelledby="td-attention-title"
-      data-empty={queue.length === 0}
-      data-unknown={!loaded || silent > 0}
-    >
-      <h2 id="td-attention-title" className="td-attention-title">
-        Attention <span className="td-attention-count" aria-live="polite">{status}</span>
+    <section className="td-attention" aria-labelledby="td-attention-title" data-empty={queue.length === 0}>
+      <h2 className="td-attention-title">
+        <span id="td-attention-title">Attention</span>{' '}
+        <span className="td-attention-count" aria-live="polite">{status}</span>
       </h2>
       {queue.length > 0 && (
         <ol className="td-attention-list" onKeyDown={onKeyDown}>
@@ -100,8 +113,11 @@ export const AttentionQueue: React.FC<AttentionQueueProps> = ({
             const error = errors.get(key)
             const title = taskTitle(task)
             const blocked = open.kind === 'unavailable'
+            const elapsed = task.status_since ? formatElapsed(task.status_since, nowMs) : ''
+            // Keyed by task, not by wait, so a wait replaced by the next one
+            // keeps the row, and the focus in it.
             return (
-              <li key={key} className="td-attention-row">
+              <li key={task.id} className="td-attention-row">
                 <button
                   type="button"
                   className="td-attention-open"
@@ -113,7 +129,7 @@ export const AttentionQueue: React.FC<AttentionQueueProps> = ({
                   <span className="td-attention-name">{title}</span>
                   <span className="td-attention-meta">
                     {hostLabel(task.host)} · {task.agent}
-                    {task.status_since && ` · ${formatElapsed(task.status_since, nowMs)}`}
+                    {elapsed && ` · ${elapsed}`}
                   </span>
                   {task.waiting_for && <span className="td-attention-why">{task.waiting_for}</span>}
                   {blocked && <span className="td-attention-why">Cannot open from here: {open.reason}</span>}

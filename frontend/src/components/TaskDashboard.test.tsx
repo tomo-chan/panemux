@@ -1551,6 +1551,18 @@ describe('TaskDashboard Input given', () => {
     expect(inputGiven).toHaveBeenCalledWith(expect.objectContaining({ id: 'approval' }))
   })
 
+  it('sends one Input given for a wait however many of its buttons are pressed', async () => {
+    let answer: ((failure: string | null) => void) | undefined
+    const inputGiven = vi.fn(() => new Promise<string | null>((resolve) => { answer = resolve }))
+    renderDashboard(tasksState({ data, inputGiven }))
+    fireEvent.click(screen.getByTestId('task-card-approval'))
+
+    fireEvent.click(screen.getByRole('button', { name: /^Input given: / }))
+    fireEvent.click(within(detail()).getByRole('button', { name: 'Input given' }))
+    expect(inputGiven).toHaveBeenCalledTimes(1)
+    await act(async () => { answer?.(null) })
+  })
+
   it('shows why Input given failed', async () => {
     renderDashboard(tasksState({ data, inputGiven: vi.fn().mockResolvedValue('no wait signature') }))
     fireEvent.click(screen.getByTestId('task-card-approval'))

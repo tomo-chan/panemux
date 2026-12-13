@@ -767,7 +767,7 @@ test('the Attention queue lists waits on answering hosts, longest first, above t
   await page.route(/\/api\/tasks(?:\?.*)?$/, route => route.fulfill({ json: { ...data, tasks, hosts } }))
   await openDashboard(page)
 
-  const queue = page.getByRole('region', { name: /Attention/ })
+  const queue = page.getByRole('region', { name: 'Attention' })
   await expect(queue.getByRole('heading')).toContainText('2 waiting')
   const rows = queue.getByRole('listitem')
   await expect(rows).toHaveCount(2)
@@ -784,7 +784,7 @@ test('an Attention queue row opens its task onto the pane that shows it', async 
   await page.route(/\/api\/tasks(?:\?.*)?$/, route => route.fulfill({ json: { ...data, tasks: [wait] } }))
   await openDashboard(page)
 
-  const row = page.getByRole('region', { name: /Attention/ }).getByRole('listitem').first()
+  const row = page.getByRole('region', { name: 'Attention' }).getByRole('listitem').first()
   await row.getByRole('button').first().click()
   await expect(page.getByRole('region', { name: 'Task dashboard' })).toBeHidden()
   await expect(page.locator('[data-pane-id="task-dashboard-main"]')).toBeVisible()
