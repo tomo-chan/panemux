@@ -11,6 +11,7 @@ run:
 linters:
   default: standard
   enable:
+    - depguard
     - dupl
     - errcheck
     - errname
@@ -32,6 +33,18 @@ linters:
     - whitespace
     - wrapcheck
   settings:
+    depguard:
+      rules:
+        # The agent domain decides every agent state from evidence alone: it
+        # does no I/O and knows no other panemux package, so the drivers,
+        # the use cases and the transports can each depend on it and it on
+        # none of them (docs/architecture.md). Its tests may use testify.
+        domain:
+          files:
+            - "**/internal/domain/**"
+            - "!$test"
+          allow:
+            - $gostd
     dupl:
       threshold: 100
     forbidigo:

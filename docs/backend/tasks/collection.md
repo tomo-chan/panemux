@@ -204,6 +204,8 @@ The collection code of each agent reads its files into evidence and decides no s
 
 - A running process without a state file is `unknown`.
 - A state file's own wait (a Claude `waiting` status, a Codex question) wins over the hook's.
+- A hook's wait marked `Input given` no longer waits: the hook's record stays after its request
+  was answered, while a state file says itself when its wait ends.
 - The wait signature is made in the same place, from the evidence that decided the wait.
 - Each collection decides a session from one observation. Within it the newest evidence of each
   source holds (a process seen running and exited at once has exited), so the order the evidence
