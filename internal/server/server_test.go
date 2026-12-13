@@ -49,14 +49,14 @@ func testConfig() *config.Config {
 func TestNew_ReturnsServer(t *testing.T) {
 	cfg := testConfig()
 	mgr := session.NewManager()
-	srv := New(cfg, mgr, nil, nil, nil, emptyFS)
+	srv := New(cfg, mgr, emptyFS)
 	require.NotNil(t, srv)
 }
 
 func TestAddr_ReturnsConfiguredAddress(t *testing.T) {
 	cfg := testConfig()
 	mgr := session.NewManager()
-	srv := New(cfg, mgr, nil, nil, nil, emptyFS)
+	srv := New(cfg, mgr, emptyFS)
 	assert.Equal(t, "127.0.0.1:8080", srv.Addr())
 }
 
@@ -151,7 +151,7 @@ func TestSecurityHeadersMiddleware_SetsHeaders(t *testing.T) {
 func TestServer_WorkspaceTabPositionRouteWiredBeforeWorkspaceIDRoute(t *testing.T) {
 	cfg := testConfigWithToken(integrationToken)
 	mgr := session.NewManager()
-	srv := New(cfg, mgr, nil, nil, nil, emptyFS)
+	srv := New(cfg, mgr, emptyFS)
 	require.NotNil(t, srv)
 
 	performWorkspaceSettingUpdate(t, srv, "/api/workspaces/tab-position", `{"tab_position":"right"}`)
@@ -162,7 +162,7 @@ func TestServer_WorkspaceTabPositionRouteWiredBeforeWorkspaceIDRoute(t *testing.
 func TestServer_WorkspaceVerticalBarWidthRouteWiredBeforeWorkspaceIDRoute(t *testing.T) {
 	cfg := testConfigWithToken(integrationToken)
 	mgr := session.NewManager()
-	srv := New(cfg, mgr, nil, nil, nil, emptyFS)
+	srv := New(cfg, mgr, emptyFS)
 	require.NotNil(t, srv)
 
 	performWorkspaceSettingUpdate(t, srv, "/api/workspaces/vertical-bar-width", `{"vertical_bar_width":320}`)
@@ -185,7 +185,7 @@ func performWorkspaceSettingUpdate(t *testing.T, srv *Server, path string, body 
 // must release; this is about the server's lifecycle, not about any route, so
 // it is not something the integration table can express.
 func TestServer_ShutdownClosesPortForwards(t *testing.T) {
-	srv := New(testConfig(), session.NewManager(), nil, nil, nil, emptyFS)
+	srv := New(testConfig(), session.NewManager(), emptyFS)
 	require.NotNil(t, srv.forwards)
 
 	require.NoError(t, srv.Shutdown(context.Background()))

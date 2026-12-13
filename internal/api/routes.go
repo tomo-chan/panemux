@@ -12,9 +12,6 @@ import (
 	"panemux/internal/taskevents"
 )
 
-// BoardRoutePrefix is the path prefix of the Agent Board API.
-const BoardRoutePrefix = "/api/board"
-
 // Mount registers the whole /api surface on r.
 //
 // This function is the single definition of the route table. Production
@@ -22,7 +19,7 @@ const BoardRoutePrefix = "/api/board"
 // through it, so a route cannot be renamed, moved, or added in one place and
 // silently missed in the other. That used to be possible: the handler tests
 // built their own chi router listing the routes by hand, and the two had
-// already drifted — /api/board/* was registered there flat and with no
+// already drifted — a route group was registered there flat and with no
 // middleware, a shape that never existed in production. See
 // docs/engineering/quality-gates.md's gate G3, and issue #178.
 //
@@ -86,14 +83,6 @@ func (h *Handler) Mount(r chi.Router) {
 	// page runs in an opaque origin (see internal/preview), so every request
 	// it makes is cross-site, including those for its own stylesheets.
 	r.Get(preview.RoutePrefix+"/{token}/*", h.ServePreview)
-	r.Route(BoardRoutePrefix, func(r chi.Router) {
-		r.Use(requestsecurity.Middleware)
-		r.Use(h.touchAfter)
-		r.Get("/status", h.GetBoardStatus)
-		r.Get("/messages", h.GetBoardMessages)
-		r.Post("/broadcast", h.PostBoardBroadcast)
-		r.Get("/command/history", h.GetBoardCommandHistory)
-	})
 }
 
 func (h *Handler) mountAgmsgRoutes(r chi.Router) {
@@ -140,8 +129,6 @@ func touchedTopic(r *http.Request) (taskevents.Topic, bool) {
 	}
 	p := r.URL.Path
 	switch {
-	case strings.HasPrefix(p, BoardRoutePrefix+"/"):
-		return taskevents.TopicBoard, true
 	case p == "/api/sessions" || p == apiLayoutPath || p == apiWorkspacesPath,
 		r.Method == http.MethodDelete && (strings.HasPrefix(p, "/api/sessions/") || strings.HasPrefix(p, "/api/workspaces/")),
 		strings.HasPrefix(p, "/api/sessions/") && strings.HasSuffix(p, "/restart"),

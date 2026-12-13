@@ -22,7 +22,6 @@ func TestTouchedTopic(t *testing.T) {
 		{http.MethodHead, "/api/tasks", "", false},
 		{http.MethodOptions, "/api/tasks", "", false},
 		{http.MethodPost, "/api/auth/codes", "", false},
-		{http.MethodPost, "/api/board/broadcast", taskevents.TopicBoard, true},
 		{http.MethodPost, "/api/sessions", taskevents.TopicSessions, true},
 		{http.MethodDelete, "/api/sessions/p1", taskevents.TopicSessions, true},
 		{http.MethodPost, "/api/sessions/p1/restart", taskevents.TopicSessions, true},
@@ -60,7 +59,7 @@ func TestTouchedTopic(t *testing.T) {
 
 // Only a change that succeeded is announced, through the real route table.
 func TestTouchAfter_AnnouncesSuccessfulChangesOnly(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	var got []taskevents.Topic
 	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
 	r := setupRouterWithHandler(h)
@@ -88,7 +87,7 @@ func TestTouchAfter_AnnouncesSuccessfulChangesOnly(t *testing.T) {
 }
 
 func TestTaskServiceOptions_FinishedSummaryTouchesTasks(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	var got []taskevents.Topic
 	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
 

@@ -59,7 +59,7 @@ func TestSessionStates_ListsIDAndStateInOrder(t *testing.T) {
 }
 
 func TestServer_TouchSessionsReachesSubscribers(t *testing.T) {
-	srv := New(testConfigWithToken(integrationToken), session.NewManager(), nil, nil, nil, emptyFS)
+	srv := New(testConfigWithToken(integrationToken), session.NewManager(), emptyFS)
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 	_, frames, cancel := srv.taskEvents.Subscribe()
 	defer cancel()

@@ -88,7 +88,7 @@ func TestIsStatusRow_AddressedToOtherPane_False(t *testing.T) {
 func TestIsStatusRow_AddressedToSystemButPlainMessage_False(t *testing.T) {
 	row := Row{
 		To:   SystemID,
-		Body: "just chatting with the command center",
+		Body: "just chatting with panemux",
 	}
 	_, ok := IsStatusRow(row)
 	assert.False(t, ok)

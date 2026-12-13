@@ -100,10 +100,10 @@ describe('applyTaskEventFrame', () => {
 
   it('takes a touch frame as the next position and changes nothing else', () => {
     const before = storeOf([snapshot(10, [view('a')])])
-    const result = applyTaskEventFrame(before, { type: 'touch', epoch: EPOCH, seq: 11, topic: 'board' })
+    const result = applyTaskEventFrame(before, { type: 'touch', epoch: EPOCH, seq: 11, topic: 'sessions' })
     expect(result.ok && result.store.seq).toBe(11)
     expect(result.ok && result.store.tasks).toBe(before.tasks)
-    expect(applyTaskEventFrame(before, { type: 'touch', epoch: EPOCH, seq: 12, topic: 'board' }).ok).toBe(false)
+    expect(applyTaskEventFrame(before, { type: 'touch', epoch: EPOCH, seq: 12, topic: 'sessions' }).ok).toBe(false)
   })
 
   it('replaces everything it held when a snapshot arrives', () => {

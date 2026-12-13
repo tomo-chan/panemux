@@ -1,7 +1,7 @@
 ---
 type: Security Requirement
 title: "Authentication and browser request guard"
-description: "Token authentication of every API and WebSocket, one-time login URLs, MCP token files, transport encryption, and the shared browser request guard."
+description: "Token authentication of every API and WebSocket, one-time login URLs, transport encryption, and the shared browser request guard."
 ---
 
 # Authentication and browser request guard
@@ -92,18 +92,10 @@ Wildcard (`0.0.0.0`, `::`) and non-loopback binds apply no listener-wide Host re
 token requirement is what keeps a rebound page out, since that page cannot read this origin's
 storage.
 
-### MCP token file
-
-`BuildMCPConfig` temporarily writes `PANEMUX_BOARD_TOKEN` in the MCP JSON `env` block for
-`panemux __board-mcp-server`. Create it via `fileops.CreateTemp`, `fileops.Chmod` to `0600`, remove
-it on subprocess exit, and clean up on every post-creation failure
-(`TestBuildMCPConfigReportsEachFailedStepAndLeavesNoFileBehind`). Never write it to `config.yaml`.
-
 ## Shared browser request guard
 
-`internal/requestsecurity` guards every `/api/*` route (including `/api/board/*` and
-`/api/auth/exchange`) and all three WebSockets (`/ws/{sessionID}`, `/ws/board/command`,
-`/ws/tasks/events`) before CORS, `OPTIONS`, routing, authentication, and side effects:
+`internal/requestsecurity` guards every `/api/*` route (including
+`/api/auth/exchange`) and both WebSockets (`/ws/{sessionID}`, `/ws/tasks/events`) before CORS, `OPTIONS`, routing, authentication, and side effects:
 
 - `Sec-Fetch-Site: same-site` or `cross-site` returns `403`.
 - When `Origin` is present, it must be a single `http`/`https` origin without credentials, path,

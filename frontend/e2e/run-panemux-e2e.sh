@@ -15,6 +15,15 @@
 # copied out of the repository into a temp directory first: panemux rewrites
 # its own config file on some API calls, and a tracked fixture must never be
 # mutated by a test run.
+#
+# PANEMUX_E2E_BIN_DIR, when set, names a directory build-e2e-binaries.sh built
+# both binaries into, after the frontend: each server then starts its binary.
+# Playwright starts its webServer entries one after another, so building in
+# each of them costs a frontend build and a `go run` per entry. CI sets it, so
+# the unset path (the build lock and `go run`) runs only locally, where
+# make test-e2e takes it; running one CI server through it would cost the
+# build and `go run` back. Set it only in CI: locally it starts whatever
+# binaries and dist were last built, without checking they are current.
 set -eu
 
 # Pin direct execution and every Go subprocess to this checkout's go.mod.
@@ -41,55 +50,20 @@ cp "frontend/e2e/$E2E_CONFIG_NAME" "$E2E_CONFIG_PATH"
 # `go run .` then embeds, possibly mid-write. mkdir is atomic on every POSIX
 # filesystem, so it is the portable lock primitive here (flock is not
 # available everywhere this suite runs).
-E2E_BUILD_LOCK="${TMPDIR:-/tmp}/panemux-playwright-build.lock"
-while ! mkdir "$E2E_BUILD_LOCK" 2>/dev/null; do
-    sleep 1
-done
-trap 'rmdir "$E2E_BUILD_LOCK" 2>/dev/null || true' EXIT INT TERM
-make build-frontend >/dev/null
-rmdir "$E2E_BUILD_LOCK"
-trap - EXIT INT TERM
-
-E2E_OWNED_HOME=""
-E2E_SERVER_PID=""
-E2E_BOARD_FIXTURE=""
-e2e_cleanup() {
-    if [ -n "$E2E_SERVER_PID" ]; then
-        kill -TERM "$E2E_SERVER_PID" 2>/dev/null || true
-        wait "$E2E_SERVER_PID" 2>/dev/null || true
-    fi
-    if [ -n "$E2E_OWNED_HOME" ]; then
-        find "$E2E_OWNED_HOME" -depth -delete
-    fi
-}
-
-# Board fixtures must not discover the developer's real agmsg installation.
-case "$E2E_CONFIG_NAME" in
-    agent-board*.yml|command-center.yml)
-        E2E_BOARD_FIXTURE=1
-        trap e2e_cleanup EXIT
-        trap 'exit 130' INT
-        trap 'exit 143' TERM
-        export GOPATH="$(go env GOPATH)"
-        export GOMODCACHE="$(go env GOMODCACHE)"
-        if [ -z "${E2E_HOME:-}" ]; then
-            E2E_HOME=$(mktemp -d "${TMPDIR:-/tmp}/panemux-e2e-home.XXXXXX") || exit 1
-            E2E_OWNED_HOME="$E2E_HOME"
-        fi
-        export HOME="$E2E_HOME"
-        unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM
-        ;;
-esac
+if [ -z "${PANEMUX_E2E_BIN_DIR:-}" ]; then
+    E2E_BUILD_LOCK="${TMPDIR:-/tmp}/panemux-playwright-build.lock"
+    while ! mkdir "$E2E_BUILD_LOCK" 2>/dev/null; do
+        sleep 1
+    done
+    trap 'rmdir "$E2E_BUILD_LOCK" 2>/dev/null || true' EXIT INT TERM
+    make build-frontend >/dev/null
+    rmdir "$E2E_BUILD_LOCK"
+    trap - EXIT INT TERM
+fi
 
 . frontend/e2e/stand-ins.sh
 e2e_stand_ins_first "${E2E_STAND_INS:-}" || exit 1
-# Keep the owning shell alive so EXIT cleans its HOME after the child exits.
-if [ -n "$E2E_BOARD_FIXTURE" ]; then
-    go run ${E2E_TAGS:+-tags "$E2E_TAGS"} . --config "$E2E_CONFIG_PATH" --port "$E2E_PORT" &
-    E2E_SERVER_PID=$!
-    status=0
-    wait "$E2E_SERVER_PID" || status=$?
-    E2E_SERVER_PID=""
-    exit "$status"
+if [ -n "${PANEMUX_E2E_BIN_DIR:-}" ]; then
+    exec "$PANEMUX_E2E_BIN_DIR/panemux${E2E_TAGS:+-$E2E_TAGS}" --config "$E2E_CONFIG_PATH" --port "$E2E_PORT"
 fi
 exec go run ${E2E_TAGS:+-tags "$E2E_TAGS"} . --config "$E2E_CONFIG_PATH" --port "$E2E_PORT"

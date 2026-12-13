@@ -70,7 +70,7 @@ for command in rm mkdir cp chmod date; do
  chmod +x "$work/sideeffects/$command"
 done
 export SIDE_EFFECT_TRACE="$work/sideeffects.trace"
-for entry in scripts/efficacy.sh scripts/mutation.sh .claude/hooks/post-edit-check.sh .claude/hooks/stop-check.sh frontend/e2e/run-panemux-e2e.sh frontend/e2e/run-panemux-agent-board-e2e.sh frontend/e2e/run-panemux-command-center-e2e.sh frontend/e2e/run-panemux-task-dashboard-e2e.sh frontend/screenshots/run-panemux-screenshots.sh; do
+for entry in scripts/efficacy.sh scripts/mutation.sh .claude/hooks/post-edit-check.sh .claude/hooks/stop-check.sh frontend/e2e/run-panemux-e2e.sh frontend/e2e/run-panemux-task-dashboard-e2e.sh frontend/screenshots/run-panemux-screenshots.sh; do
  status=0
  PATH="$work/sideeffects:$PATH" sh "$scripts_dir/../$entry" < /dev/null > "$work/output" 2>&1 || status=$?
  case "$entry" in .claude/hooks/*) expected=2 ;; *) expected=1 ;; esac

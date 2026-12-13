@@ -23,7 +23,7 @@ which the server echoes. Missing or wrong credentials return `401` before routin
 |---|---|
 | `POST /api/auth/codes` | Token required. Returns `{"code": "<32 hex>"}`, a one-time login code valid for 60 seconds. `panemux login-url` calls it. |
 | `POST /api/auth/exchange` | No token. Body `{"code": "..."}`. Returns `{"token": "..."}` once per code; `400` without a code, `401` for an unknown, used, or expired one. |
-| `GET /api/session` | Returns `{"command_center_enabled": bool, "agent_board_enabled": bool}` (`command_center.enabled` once its runner started, `agent_board.enabled`); the frontend shows the two surfaces independently. It never contains the token. |
+| `GET /api/session` | Returns `{"agent_board_enabled": bool}` (`agent_board.enabled`); the frontend offers the agmsg host tool only when it is true. It never contains the token. |
 
 How a browser obtains and keeps the token is in
 [Signing a browser in](../security/auth.md#signing-a-browser-in).
@@ -344,7 +344,6 @@ block.
 ## Related endpoint groups
 
 - Task and host terminal REST routes plus `/ws/tasks/events`: [Task API](tasks.md).
-- Agent Board REST routes and `/ws/board/command`: [Agent Board API](agent-board.md).
 - Manual and global automatic agmsg host tool routes (`GET`/`POST /api/hosts/agmsg`,
   `POST /api/hosts/agmsg/auto-update`): [Host tool coordination](../backend/agent-board/agmsg.md#host-tool-coordination-and-agmsg-management).
 
@@ -380,7 +379,21 @@ Endpoint: `GET /ws/{sessionID}`
   resume, or output queue overflow, a new client attaches to the same exact tmux session, using
   the existing SSH transport for `ssh_tmux`. Its initial synchronized redraw restores screen,
   cursor, alternate screen and terminal modes. Only after replay delivery does the old client close.
-  Missing synchronization markers fail within 5 seconds and close the WebSocket for recovery.
+  If the new client cannot start or finish its redraw within 5 seconds (missing synchronization
+  markers, or an SSH link too slow to open the channel and redraw in time), it is closed and the
+  old client's recorded output is replayed instead; the server logs the session ID and the cause.
+  For 60 seconds after such a failure, replays skip the new client and use the recorded output at
+  once. The WebSocket and the old client stay in use.
+- The recorded replay is the last completed redraw, then the output that followed it. That output
+  is kept up to 256 KiB. When more has followed, only the newest 256 KiB is replayed, preceded by
+  the final state of the DEC private modes (`CSI ? Pm h/l`, such as the alternate screen, mouse
+  tracking, cursor-key mode and bracketed paste) and keypad mode that the dropped output changed;
+  a reset (RIS) in the dropped output discards the changes before it. Only `tmux` and
+  `ssh_tmux` histories track these modes. Other state the dropped output set is not restored:
+  screen contents, cursor position, cursor shape (DECSCUSR), scroll region, character sets and
+  colors (SGR). tmux remembers that state and sends only differences, so later output can be
+  drawn at the wrong place or in the wrong colors; the view is misdrawn until tmux's next full
+  redraw.
 - Plain `local` / `ssh` replay only the latest 256 KiB history, trimming incomplete leading
   UTF-8 and escape sequences. This is recent history, not complete terminal state restoration.
 - Binary frames carry raw terminal input (browser → server) and output (server → browser).

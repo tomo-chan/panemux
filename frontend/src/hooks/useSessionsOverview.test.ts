@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSessionsOverview } from './useSessionsOverview'
 import { touchTopicsFor } from '../utils/eventTopics'
 // The event stream touching a topic, as useTaskEvents does on a frame.
-function touch(topic: 'tasks' | 'board' | 'sessions') {
+function touch(topic: 'tasks' | 'sessions') {
   touchTopicsFor({ type: 'touch', epoch: 'e', seq: 1, topic })
 }
 

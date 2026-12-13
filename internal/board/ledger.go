@@ -25,7 +25,7 @@ type ownSendKey struct {
 }
 
 // ownSendLedger is a short-lived, in-memory record of Send calls panemux
-// itself has issued (the broadcast handler and the command center), used
+// itself has issued through Relay.Broadcast, used
 // only to verify a row the relay later observes with From == SystemID
 // actually corresponds to one of panemux's own sends — the message transport
 // never checks From against a roster, so an ordinary board pane could

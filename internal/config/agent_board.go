@@ -21,8 +21,8 @@ const (
 	agentBoardModeBoth    = "both"
 	agentBoardModeOff     = "off"
 
-	// reservedSystemID is the sentinel identity panemux's own relay and
-	// command center use as their message from/to. It is deliberately not
+	// reservedSystemID is the sentinel identity panemux's own relay uses as
+	// its message from/to. It is deliberately not
 	// derived from the product name, since the application could be
 	// renamed without this reserved identity needing to change.
 	reservedSystemID = "_system"
@@ -39,11 +39,6 @@ type AgentBoardConfig struct {
 	Team            string `yaml:"team,omitempty" json:"team"`
 	Enabled         bool   `yaml:"enabled" json:"enabled"`
 	AgmsgAutoUpdate bool   `yaml:"agmsg_auto_update" json:"agmsg_auto_update"`
-}
-
-// CommandCenterConfig holds the top-level command_center settings.
-type CommandCenterConfig struct {
-	Enabled bool `yaml:"enabled" json:"enabled"`
 }
 
 func (c *Data) normalizeAgentBoard() {

@@ -17,8 +17,7 @@ function touch(topic: EventTopic) {
   for (const listener of [...(listeners.get(topic) ?? [])]) listener()
 }
 
-// A task frame moves the Agent Board's observed identities and may follow a
-// branch switch in a pane. A task arriving, leaving or changing state also
+// A task frame may follow a branch switch in a pane. A task arriving, leaving or changing state also
 // changes the task list beyond what the stream overlays on it: the list read
 // is what starts summaries and answers which actions the new state allows.
 // A change within one state (its wait reason, its directory) is overlaid, so
@@ -28,6 +27,6 @@ export function touchTopicsFor(frame: TaskEventFrame) {
   if (frame.type === 'touch') touch(frame.topic)
   else if (frame.type === 'host') touch('tasks')
   else if (frame.type === 'task' && frame.op === 'changed' && frame.prev_state === frame.task.state) {
-    (['board', 'sessions'] as const).forEach(touch)
-  } else (['tasks', 'board', 'sessions'] as const).forEach(touch)
+    touch('sessions')
+  } else (['tasks', 'sessions'] as const).forEach(touch)
 }

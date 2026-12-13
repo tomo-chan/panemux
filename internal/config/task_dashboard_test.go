@@ -32,8 +32,8 @@ func TestValidate_TaskDashboardShortcut(t *testing.T) {
 		{"S", true},
 		{"s", true},
 		{"Z", true},
-		{"K", false}, // the command palette's key
-		{"b", false}, // the Agent Board dashboard's key
+		{"K", true},
+		{"b", true},
 		{"SS", false},
 		{"1", false},
 		{" ", false},

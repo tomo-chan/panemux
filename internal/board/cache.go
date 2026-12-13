@@ -16,9 +16,9 @@ import (
 const defaultBoardCacheHistoryLimit = 2000
 
 // CachedRow pairs a Row with the BoardCache-local Seq it was assigned when
-// appended. Exported because GET /api/board/messages?since=<seq> needs the
-// Seq back from every returned row to use as its next since cursor — a bare
-// []Row would discard exactly the value the caller needs.
+// appended. Exported because a reader of MessagesSince needs the Seq back
+// from every returned row to use as its next cursor — a bare []Row would
+// discard exactly the value the caller needs.
 type CachedRow struct {
 	Row Row
 	Seq int64
@@ -35,7 +35,6 @@ type BoardCache struct {
 	participation map[string]PaneParticipation
 	status        map[string]Status
 	now           func() time.Time
-	changed       func()
 	epoch         string
 	history       []CachedRow
 	nextSeq       int64
@@ -84,27 +83,9 @@ func newCacheEpoch() string {
 // caller, to when the write actually happened.
 func (c *BoardCache) RecordStatus(paneID string, s Status) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	s.UpdatedAt = c.now()
 	c.status[paneID] = s
-	c.mu.Unlock()
-	c.notify()
-}
-
-// OnChange sets fn to run after every change a reader would see: a status,
-// a message, or participation. It runs outside the cache's lock.
-func (c *BoardCache) OnChange(fn func()) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.changed = fn
-}
-
-func (c *BoardCache) notify() {
-	c.mu.RLock()
-	fn := c.changed
-	c.mu.RUnlock()
-	if fn != nil {
-		fn()
-	}
 }
 
 // AppendMessage appends r to the history ring buffer, assigning it the next
@@ -112,7 +93,6 @@ func (c *BoardCache) notify() {
 // the same accepted truncation tradeoff the relay's own bounded polling
 // already makes (see docs/backend/agent-board/relay.md).
 func (c *BoardCache) AppendMessage(r Row) {
-	defer c.notify()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.nextSeq++

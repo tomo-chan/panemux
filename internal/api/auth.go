@@ -109,8 +109,7 @@ func (h *Handler) PostAuthExchange(w http.ResponseWriter, r *http.Request) {
 }
 
 type sessionResponse struct {
-	CommandCenterEnabled bool `json:"command_center_enabled"`
-	AgentBoardEnabled    bool `json:"agent_board_enabled"`
+	AgentBoardEnabled bool `json:"agent_board_enabled"`
 }
 
 // GetSession tells an authenticated dashboard which optional features this
@@ -120,7 +119,6 @@ func (h *Handler) GetSession(w http.ResponseWriter, _ *http.Request) {
 	agentBoardEnabled := h.cfg.AgentBoard.Enabled
 	h.cfgMu.RUnlock()
 	writeJSON(w, sessionResponse{
-		CommandCenterEnabled: h.commandCenterAvailable,
-		AgentBoardEnabled:    agentBoardEnabled,
+		AgentBoardEnabled: agentBoardEnabled,
 	})
 }

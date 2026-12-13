@@ -6,10 +6,10 @@ description: "Ownership boundaries, YAML configuration, pane agent detection, st
 
 # Agent Board Architecture, Detection, and Cross-Host Relay
 
-Agent Board adds self-reported agent status, cross-host messaging via agmsg, a read-only dashboard,
-and an optional headless Command Center. It is additive: missing or unreachable agmsg disables board
-features on that host without affecting terminal panes, and untested agmsg versions warn without
-blocking startup. Wire contracts live in [Agent Board API](../../api/agent-board.md); UI lives in
+Agent Board relays agmsg messages between hosts and records agents' self-reported status. It is
+additive: missing or unreachable agmsg disables relaying on that host without affecting terminal
+panes, and untested agmsg versions warn without blocking startup. It has no REST routes and no
+panel of its own; the agmsg host menu lives in
 [Agent Board UI](../../ui/agent-board.md); security rules live in
 [Agent Board security](../../security/agent-board.md); historical rationale lives in
 [Agent Board decisions](../../decisions/agent-board.md).
@@ -18,14 +18,9 @@ blocking startup. Wire contracts live in [Agent Board API](../../api/agent-board
 
 ```mermaid
 flowchart TB
-    Browser["Browser<br/>dashboard + command center"]
-
     subgraph PanemuxHost["panemux host"]
-        API["Authenticated REST / WebSocket"]
         Cache[("In-memory board cache")]
         Relay["Relay"]
-        Command["Headless command center"]
-        MCP["Board MCP server"]
         LocalAgmsg[("Local agmsg, optional")]
     end
 
@@ -34,10 +29,6 @@ flowchart TB
         Agent["Agent pane"]
     end
 
-    Browser <--> API
-    API --> Cache
-    API --> Command
-    Command --> MCP --> API
     Relay --> Cache
     Relay -->|message port| Adapter["internal/agmsg adapter"]
     Adapter --> LocalAgmsg
@@ -53,25 +44,23 @@ Only `internal/agmsg` invokes agmsg scripts (`internal/board` depends on `Messag
 `Participation` ports), and panemux never reads or modifies agmsg's database or team files.
 
 - **Panemux owns**: configuration, authentication, host polling, cross-host routing, relay cursors,
-  in-memory cache, dashboard, Command Center, and the single agmsg script adapter.
+  in-memory cache, and the single agmsg script adapter.
 - **agmsg owns**: team membership, identities, durable message storage, delivery, and script
   behavior.
 - **State & persistence**: `Relay` is the sole writer to `BoardCache` (broadcasts send immediately
-  but appear in history only once polled back). Dashboard reads never block on local processes or
-  SSH. Cache sequences are panemux-local and unrelated to agmsg's opaque host-local row IDs. Panemux
-  persists only local private (`0600`) operational metadata—one relay cursor per host/team and the
-  Command Center session (atomically replaced) plus append-only JSONL command history (skips any
-  crash-truncated line)—never a second message store.
+  but appear in history only once polled back). Cache sequences are panemux-local and unrelated to
+  agmsg's opaque host-local row IDs. Panemux persists only local private (`0600`) operational
+  metadata—one relay cursor per host/team—never a second message store.
 - **Package layout**: `internal/board` (ports, relay, cache, cursors, participation snapshots,
   own-send ledger), `internal/agmsg` (script adapter, paths, versions, parsing, availability, agent
   type mapping), `internal/host` & `internal/hostexec` (host identity, shared execution pool),
   `internal/session` (terminal sessions, workdir lookup, SSH command transport), `internal/api`/`ws`/
-  `server` (authenticated surfaces), `internal/commandcenter`, `internal/boardmcp`.
+  `server` (authenticated surfaces).
 
 | Resource | Panemux host | SSH-reached host |
 |---|---:|---:|
 | panemux server and browser API | yes | never |
-| board cache, cursors, command history | yes | never |
+| board cache, cursors | yes | never |
 | agmsg | optional | installed separately by operator |
 | agent process | optional | yes |
 
@@ -82,9 +71,6 @@ server:
   host: "127.0.0.1"
   port: 8080
   auth_token: ""   # empty: generate and persist a private token
-
-command_center:
-  enabled: true     # default: false; independent of agmsg availability
 
 agent_board:
   enabled: false # opt in for the whole instance
@@ -98,9 +84,7 @@ agent_board:
   errors; each host uses `~/.agents/skills/agmsg`.
 - `agent_board.mode` accepts `monitor`, `turn`, `both`, `off`, or empty for one release, warns once
   per load, has no runtime effect, and is omitted on save (loading without it keeps the in-memory
-  API default `monitor` without warning).
-- `command_center` is a sibling of `agent_board` and works without enabling Agent Board or local
-  agmsg.
+  default `monitor` without warning).
 - An SSH pane participates only when its `connection` exactly matches an `ssh_connections` key; a
   `~/.ssh/config`-only pane warns at startup and is excluded (add a name-only `ssh_connections`
   entry to include it).
@@ -114,8 +98,7 @@ into configured panes whose hosts resolve, using the registry's Board rules (`cl
 explicit-only and desktop agents are not guessed).
 
 - **No PTY writes**: the watcher never writes to a pane's PTY, never joins agents, never claims
-  identities, and never sends onboarding instructions. `instructed` stays `false` for API
-  compatibility. `board-bootstrap-state.json` is neither read, written, nor deleted.
+  identities, and never sends onboarding instructions. `board-bootstrap-state.json` is neither read, written, nor deleted.
 - **Shared detection**: each live or full host snapshot includes Board-rule matches located through the
   same process ancestry, tmux mapping, and validated pane environment used by task collection.
   For tmux, only descendants of the active pane in the session's active window are eligible; the
@@ -174,8 +157,7 @@ sequenceDiagram
 ```
 
 The relay stores latest status per `name@BoardID` in the configured team (retaining source host/team
-in bounded history with `is_status: true`, filtered out of conversation history) and projects
-matching reports onto pane-ID keys for compatibility ([identity entries](../../api/agent-board.md#identity-entries)).
+in bounded history with `is_status: true`, filtered out of conversation history).
 
 ## Cross-host relay
 
@@ -245,7 +227,6 @@ attribution is not same-user authentication: any same-user process on `H` can im
 - SSH dials for polling and bootstrap start in the background (returning connecting state rather
   than consuming the pass timeout); repeated identical poll errors log only on each host's failure-state transitions, even when
   concurrent ticks skip that host while it is still polling.
-  Operator sends wait for an establishing SSH connection within the send context.
 
 ## Known limitations
 
@@ -253,8 +234,7 @@ attribution is not same-user authentication: any same-user process on `H` can im
   host-menu Reconnect clears cooldown); confirmed missing agmsg caches as absent until a managed
   installer attempt; updates pause only panemux calls (restart agents after Install/Update; failed
   installers may need manual recovery); `~/.ssh/config`-only panes are excluded unless listed in
-  `ssh_connections`; cache is memory-only; broadcasts appear in dashboard history up to one poll
-  interval later; current UI lists only detected agents or reporting configured panes.
+  `ssh_connections`; cache is memory-only.
 - **Delivery guarantees**: cross-host forwarding is best-effort (failed sends advance cursor and
   never retry); crash between forward and cursor persist can duplicate; bursts exceeding the poll
   window drop oldest overflow rows; no message claim/lease semantics; same-user impersonation is
@@ -269,8 +249,6 @@ attribution is not same-user authentication: any same-user process on `H` can im
   (`f5898f49eb3d3c079c446dab4bca715b832da313`) and panemux's command-substitution wrapper normalize
   trailing newlines (`TestAgmsgContract_TrailingNewlinesAreNormalized`). agmsg promises
   compatibility only for its read API, not write scripts; untested versions warn and continue.
-- **Command center**: single conversation per panemux instance (no per-workspace or concurrent
-  sessions); each query spawns a fresh `claude -p` process.
 - **Detection cost**: Board uses the task observer's lightweight live script only on hosts referenced by
   configured panes and performs pane matching in memory. Connecting hosts are undetected without
   detection warnings. Optional messaging availability probes still wait for two detections and

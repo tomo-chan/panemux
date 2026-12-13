@@ -332,7 +332,7 @@ func TestSWRCacheReportsAStoredChange(t *testing.T) {
 }
 
 func TestGitInfoCacheChangeTouchesSessions(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	var got []taskevents.Topic
 	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
 	h.gitInfoCache.ReadOrRefresh("pane", func(context.Context, gitInfoResponse, bool) (gitInfoResponse, bool) {

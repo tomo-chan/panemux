@@ -178,7 +178,11 @@ jobs:
       - name: Test (E2E)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         id: e2e
-        run: make test-e2e
+        # The fixture servers start the binaries built here, embedding the
+        # Build frontend step's dist, rather than each building its own.
+        run: |
+          sh frontend/e2e/build-e2e-binaries.sh "$PWD/.cache/e2e"
+          PANEMUX_E2E_BIN_DIR="$PWD/.cache/e2e" make test-e2e
 
       # Keep what Playwright wrote when the E2E step failed: the retry's trace
       # (playwright.config.ts records one on the first retry) and the HTML

@@ -6,9 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,9 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"panemux/internal/board"
 	"panemux/internal/cachedir"
-	"panemux/internal/commandcenter"
 	"panemux/internal/homedir"
 	"panemux/internal/session"
 	"panemux/internal/tasks"
@@ -29,17 +25,15 @@ import (
 // issue #191's item (a). api_integration_test.go closed the /api half: every
 // HTTP route is driven through the router server.New() actually builds. The
 // two WebSocket routes had nothing equivalent — route_table_test.go reported
-// that /ws/{sessionID} and /ws/board/command were *registered*, but no test
+// that /ws/{sessionID} and /ws/tasks/events were *registered*, but no test
 // ever completed a handshake or exchanged a frame through the production
 // wiring.
 //
 // internal/ws has handler tests, and they are good ones, but they mount the
 // handler on a router they build themselves. That is exactly the shape issue
 // #178 found: 161 tests passing against a router that does not exist in
-// production. A handler test cannot see the middleware stack, the separation
-// between /ws/board/command and /ws/{sessionID}, or the
-// `if commandRunner != nil` block that decides whether the second route
-// exists at all.
+// production. A handler test cannot see the middleware stack or the separation
+// between /ws/tasks/events and /ws/{sessionID}.
 //
 // Everything here goes through httptest.NewServer over a real TCP listener
 // rather than httptest.ResponseRecorder: a WebSocket upgrade needs
@@ -59,26 +53,14 @@ type wsEnv struct {
 	home string
 }
 
-// newWSEnv builds a server from the same New() the binary calls. runner may
-// be nil, which is what command_center.enabled: false produces — see
-// setupCommandCenter in command_center.go.
+// newWSEnv builds a server from the same New() the binary calls.
 //
 // The home- and cache-directory seams point into a temp directory for the
 // same reason newAPIEnv does it: nothing here may read or write the
 // developer's own files.
-func newWSEnv(t *testing.T, runner *commandcenter.Runner) *wsEnv {
+func newWSEnv(t *testing.T) *wsEnv {
 	t.Helper()
-	return newWSEnvIn(t, t.TempDir(), runner)
-}
-
-// newWSEnvIn is newWSEnv with the home directory chosen by the caller. The
-// contract fixture for GET /api/board/command/history needs it: that route
-// resolves its file path from the home directory at request time, so a second
-// env pointing it somewhere else would have the Runner writing one history
-// file and the route reading another — and would have captured an empty list
-// while looking like it had captured a real conversation.
-func newWSEnvIn(t *testing.T, home string, runner *commandcenter.Runner) *wsEnv {
-	t.Helper()
+	home := t.TempDir()
 
 	homedir.SetForTest(t, home)
 	// A second seam, not a second spelling of the same one: os.UserCacheDir
@@ -86,7 +68,7 @@ func newWSEnvIn(t *testing.T, home string, runner *commandcenter.Runner) *wsEnv 
 	cachedir.SetForTest(t, filepath.Join(home, ".cache"))
 
 	mgr := session.NewManager()
-	srv := New(testConfigWithToken(integrationToken), mgr, board.NewBoardCache(), nil, runner, emptyFS)
+	srv := New(testConfigWithToken(integrationToken), mgr, emptyFS)
 	ts := httptest.NewServer(srv.httpSrv.Handler)
 
 	t.Cleanup(func() {
@@ -275,7 +257,7 @@ func (e *wsEnv) waitForBufferedOutput(t *testing.T, id string) {
 // ── /ws/{sessionID} ───────────────────────────────────────────────────────
 
 func TestWSIntegration_TerminalRoute_UnknownPane_404(t *testing.T) {
-	e := newWSEnv(t, nil)
+	e := newWSEnv(t)
 
 	resp, err := e.get(t, "/ws/missing")
 	require.NoError(t, err)
@@ -290,7 +272,7 @@ func TestWSIntegration_TerminalRoute_UnknownPane_404(t *testing.T) {
 }
 
 func TestWSIntegration_TerminalRoute_StreamsBothDirections(t *testing.T) {
-	e := newWSEnv(t, nil)
+	e := newWSEnv(t)
 	sess := e.addFakePane(t, "pane-stream")
 
 	conn, resp := e.dial(t, "/ws/pane-stream")
@@ -330,7 +312,7 @@ func TestWSIntegration_TerminalRoute_StreamsBothDirections(t *testing.T) {
 // load-bearing rather than pedantic — without it the client sees a truncated
 // prefix and nothing reports an error.
 func TestWSIntegration_TerminalRoute_StreamsOutputLargerThanThePumpBuffer(t *testing.T) {
-	e := newWSEnv(t, nil)
+	e := newWSEnv(t)
 	sess := e.addFakePane(t, "pane-bulk")
 
 	conn, _ := e.dial(t, "/ws/pane-bulk")
@@ -355,7 +337,7 @@ func TestWSIntegration_TerminalRoute_StreamsOutputLargerThanThePumpBuffer(t *tes
 }
 
 func TestWSIntegration_TerminalRoute_ReplaysBufferedOutputOnReconnect(t *testing.T) {
-	e := newWSEnv(t, nil)
+	e := newWSEnv(t)
 	sess := e.addFakePane(t, "pane-replay")
 
 	// Output produced while no browser is attached is what the replay
@@ -377,7 +359,7 @@ func TestWSIntegration_TerminalRoute_ReplaysBufferedOutputOnReconnect(t *testing
 }
 
 func TestWSIntegration_TerminalRoute_ReportsFinalStateWhenThePaneExits(t *testing.T) {
-	e := newWSEnv(t, nil)
+	e := newWSEnv(t)
 	sess := e.addFakePane(t, "pane-exit")
 
 	conn, _ := e.dial(t, "/ws/pane-exit")
@@ -390,225 +372,6 @@ func TestWSIntegration_TerminalRoute_ReportsFinalStateWhenThePaneExits(t *testin
 	require.NoError(t, sess.Close())
 
 	assert.Equal(t, map[string]any{"type": "status", "state": "exited"}, readControl(t, conn))
-}
-
-// A configured board-command pane remains a terminal regardless of the command center.
-func TestWSIntegration_BoardCommandPane_DoesNotCollide(t *testing.T) {
-	for _, enabled := range []bool{false, true} {
-		t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
-			var runner *commandcenter.Runner
-			if enabled {
-				runner = newFixtureRunner(t, fixtureClaudeScript(t, ""))
-			}
-			e := newWSEnv(t, runner)
-			sess := e.addFakePane(t, "board-command")
-			conn, resp := e.dial(t, "/ws/board-command")
-			require.NotNil(t, conn)
-			assert.Equal(t, http.StatusSwitchingProtocols, resp.StatusCode)
-			assert.Equal(t, "connected", readControl(t, conn)["state"])
-			require.NoError(t, conn.WriteMessage(websocket.BinaryMessage, []byte("input")))
-			select {
-			case input := <-sess.in:
-				assert.Equal(t, []byte("input"), input)
-			case <-time.After(wsReadTimeout):
-				t.Fatal("terminal input not delivered")
-			}
-			sess.out <- []byte("output")
-			kind, data := readFrame(t, conn)
-			assert.Equal(t, websocket.BinaryMessage, kind)
-			assert.Equal(t, []byte("output"), data)
-		})
-	}
-}
-
-// ── /ws/board/command ─────────────────────────────────────────────────────
-
-// The command center's route is absent, not present-and-rejecting, when no
-// runner is configured — see docs/security/auth.md's "Auth token and transport
-// encryption". A 404 here and a 401 in the tests below is the difference
-// between "there is nothing to probe" and "there is something here".
-//
-//efficacy:exempt Both absent new command and unknown legacy pane return 404; enabled separation is tested separately.
-func TestWSIntegration_BoardCommandRoute_AbsentWhenCommandCenterDisabled(t *testing.T) {
-	e := newWSEnv(t, nil)
-
-	resp, err := e.get(t, "/ws/board/command")
-	require.NoError(t, err)
-	defer resp.Body.Close() //nolint:errcheck
-
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
-
-	// Not the handler's own 401 body, and not an upgrade: the route simply
-	// is not there. registerFrontend's SPA catch-all only claims GET /*,
-	// which /ws/board/command does not match.
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	assert.NotContains(t, string(body), "unauthorized")
-}
-
-func TestWSIntegration_BoardCommandRoute_RejectsWrongOrMissingToken(t *testing.T) {
-	e := newWSEnv(t, newFixtureRunner(t, fixtureClaudeScript(t, "")))
-
-	for name, subprotocols := range map[string][]string{
-		"wrong token": {"not-the-token"},
-		"empty token": {""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			conn, resp := e.dial(t, "/ws/board/command", subprotocols...)
-			assert.Nil(t, conn, "the handshake must not complete")
-			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-		})
-	}
-}
-
-// A client that can set Authorization (a CLI) reaches the command center
-// like every other WebSocket, without offering a subprotocol.
-func TestWSIntegration_BoardCommandRoute_AcceptsTheBearerHeader(t *testing.T) {
-	e := newWSEnv(t, newFixtureRunner(t, fixtureClaudeScript(t, "")))
-	dialer := websocket.Dialer{HandshakeTimeout: wsReadTimeout}
-	header := http.Header{"Authorization": {"Bearer " + integrationToken}}
-	conn, resp, err := dialer.Dial(e.wsURL("/ws/board/command"), header)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
-	assert.Equal(t, http.StatusSwitchingProtocols, resp.StatusCode)
-	assert.Empty(t, resp.Header.Get("Sec-WebSocket-Protocol"), "nothing offered, nothing echoed")
-}
-
-func TestWSIntegration_BoardCommandRoute_AcceptsTheTokenAsASubprotocol(t *testing.T) {
-	e := newWSEnv(t, newFixtureRunner(t, fixtureClaudeScript(t, "")))
-
-	conn, resp := e.dial(t, "/ws/board/command", integrationToken)
-	require.NotNil(t, conn)
-
-	assert.Equal(t, http.StatusSwitchingProtocols, resp.StatusCode)
-	// Echoing the offered subprotocol is required by the WebSocket spec: a
-	// browser closes a connection whose handshake response does not name one
-	// of the protocols it offered, so dropping this would break the palette
-	// even though the token was accepted.
-	assert.Equal(t, integrationToken, resp.Header.Get("Sec-WebSocket-Protocol"))
-	assert.Equal(t, integrationToken, conn.Subprotocol())
-}
-
-func TestWSIntegration_BoardCommandRoute_MalformedPromptGetsAnErrorFrame(t *testing.T) {
-	e := newWSEnv(t, newFixtureRunner(t, fixtureClaudeScript(t, "")))
-
-	conn, _ := e.dial(t, "/ws/board/command", integrationToken)
-	require.NotNil(t, conn)
-
-	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte("{not json")))
-
-	frame := readControl(t, conn)
-	assert.Equal(t, "error", frame["type"])
-	assert.Contains(t, frame["message"], "invalid request")
-}
-
-func TestWSIntegration_BoardCommandRoute_StreamsAQueryToCompletion(t *testing.T) {
-	e := newWSEnv(t, newFixtureRunner(t, fixtureClaudeScript(t, "")))
-
-	conn, _ := e.dial(t, "/ws/board/command", integrationToken)
-	require.NotNil(t, conn)
-
-	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"prompt":"which panes are working?"}`)))
-
-	line := readControl(t, conn)
-	assert.Equal(t, "line", line["type"])
-	assert.NotNil(t, line["raw"], "a line frame carries the subprocess's own stream-json line")
-
-	assert.Equal(t, map[string]any{"type": "done"}, readControl(t, conn))
-}
-
-// Two palette connections against one Runner: the second query is refused
-// rather than queued, because two concurrent `claude -p --resume <same-id>`
-// invocations have no ordering guarantee. See commandcenter.ErrBusy.
-func TestWSIntegration_BoardCommandRoute_SecondConcurrentQueryIsBusy(t *testing.T) {
-	dir := t.TempDir()
-	started := filepath.Join(dir, "started")
-	release := filepath.Join(dir, "release")
-
-	// The gate makes this deterministic rather than timing-based: the first
-	// query blocks inside the subprocess until the test releases it, so the
-	// second prompt provably arrives while the first is still in flight.
-	gate := "touch " + shellQuote(started) + "\n" +
-		"while [ ! -f " + shellQuote(release) + " ]; do sleep 0.02; done\n"
-	e := newWSEnv(t, newFixtureRunner(t, fixtureClaudeScript(t, gate)))
-
-	first, _ := e.dial(t, "/ws/board/command", integrationToken)
-	require.NotNil(t, first)
-	second, _ := e.dial(t, "/ws/board/command", integrationToken)
-	require.NotNil(t, second)
-
-	require.NoError(t, first.WriteMessage(websocket.TextMessage, []byte(`{"prompt":"the slow one"}`)))
-	require.Eventually(t, func() bool {
-		_, err := os.Stat(started)
-		return err == nil
-	}, wsReadTimeout, 10*time.Millisecond, "the first query's subprocess never started")
-
-	require.NoError(t, second.WriteMessage(websocket.TextMessage, []byte(`{"prompt":"the impatient one"}`)))
-	assert.Equal(t, map[string]any{"type": "busy"}, readControl(t, second))
-
-	require.NoError(t, os.WriteFile(release, nil, 0o600))
-	assert.Equal(t, "line", readControl(t, first)["type"])
-	assert.Equal(t, map[string]any{"type": "done"}, readControl(t, first))
-}
-
-// ── A `claude` stand-in ───────────────────────────────────────────────────
-
-// fixtureStreamJSONLine is the one stream-json line the stand-in below
-// emits. Its shape is the CLI's, not panemux's: the Runner only requires a
-// JSON object per line, and the WS handler forwards it verbatim as a line
-// frame's `raw`.
-const fixtureStreamJSONLine = `{"type":"assistant","subtype":"text",` +
-	`"session_id":"00000000-0000-4000-8000-000000000000",` +
-	`"message":{"role":"assistant","content":[{"type":"text","text":"pane-1 is working."}]}}`
-
-// fixtureClaudeScript writes a POSIX-shell stand-in for the `claude` binary
-// and returns its path. prelude, when non-empty, is shell run before the
-// line is emitted, which is how the busy test above blocks a query.
-//
-// A stand-in rather than a fake commandFactory because RunnerConfig.NewCommand
-// is typed with unexported types (commandFactory, cmdRunner), so only
-// internal/commandcenter's own tests can substitute one. That is the right
-// boundary for that package — and it means an integration test in this one
-// reaches the subprocess path the same way production does, through
-// RunnerConfig.ClaudeBin, which docs/security/agent-board.md already documents as the
-// operator's own override.
-func fixtureClaudeScript(t *testing.T, prelude string) string {
-	t.Helper()
-
-	path := filepath.Join(t.TempDir(), "claude-stand-in")
-	script := "#!/bin/sh\n" + prelude + "printf '%s\\n' " + shellQuote(fixtureStreamJSONLine) + "\n"
-	require.NoError(t, os.WriteFile(path, []byte(script), 0o700)) //nolint:gosec // G306: it has to be executable
-	return path
-}
-
-// shellQuote single-quotes a value for the stand-in script, mirroring
-// internal/session's shellQuotePath. Nothing user-supplied reaches it — the
-// inputs are this file's own literals and temp paths — but the script is
-// still shell, and quoting it is cheaper than reasoning about whether a
-// temp path can contain a space.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-// newFixtureRunner builds a real commandcenter.Runner — the same type
-// server.New() takes in production — pointed at the stand-in binary, with
-// every path it persists to inside a temp directory.
-func newFixtureRunner(t *testing.T, claudeBin string) *commandcenter.Runner {
-	t.Helper()
-
-	dir := t.TempDir()
-	mcpPath := filepath.Join(dir, "mcp.json")
-	require.NoError(t, os.WriteFile(mcpPath, []byte(`{"mcpServers":{}}`), 0o600))
-
-	return commandcenter.NewRunner(commandcenter.RunnerConfig{
-		ClaudeBin:    claudeBin,
-		SessionPath:  filepath.Join(dir, "session.json"),
-		HistoryPath:  filepath.Join(dir, "history.jsonl"),
-		AllowedTools: commandcenter.AllowedTools(),
-		BuildMCPConfig: func() (string, func(), error) {
-			return mcpPath, func() {}, nil
-		},
-	})
 }
 
 // ── /ws/tasks/events ──────────────────────────────────────────────────────
@@ -626,7 +389,7 @@ func (e *wsEnv) useLocalTaskCollection(out string) {
 // snapshot. A pane whose id is "tasks" cannot take it: /ws/{sessionID}
 // matches one segment, and the stream's path has two.
 func TestWSIntegration_TaskEventsRoute_StreamsASnapshotBesideAPaneNamedTasks(t *testing.T) {
-	e := newWSEnv(t, nil)
+	e := newWSEnv(t)
 	e.useLocalTaskCollection(fixtureLocalTaskCollection)
 	e.addFakePane(t, "tasks")
 
@@ -641,7 +404,7 @@ func TestWSIntegration_TaskEventsRoute_StreamsASnapshotBesideAPaneNamedTasks(t *
 
 // Cross-site requests are refused before upgrading, through the real router.
 func TestWSIntegration_TaskEventsRoute_RefusesCrossSite(t *testing.T) {
-	e := newWSEnv(t, nil)
+	e := newWSEnv(t)
 	e.useLocalTaskCollection(fixtureLocalTaskCollection)
 
 	dialer := websocket.Dialer{HandshakeTimeout: wsReadTimeout}
@@ -657,10 +420,10 @@ func TestWSIntegration_TaskEventsRoute_RefusesCrossSite(t *testing.T) {
 }
 
 func TestWSIntegration_AllStreams_OriginGuard(t *testing.T) {
-	e := newWSEnv(t, newFixtureRunner(t, fixtureClaudeScript(t, "")))
+	e := newWSEnv(t)
 	e.addFakePane(t, "pane-demo")
 	e.useLocalTaskCollection(fixtureLocalTaskCollection)
-	for _, path := range []string{"/ws/pane-demo", "/ws/board/command", "/ws/tasks/events"} {
+	for _, path := range []string{"/ws/pane-demo", "/ws/tasks/events"} {
 		for name, headers := range map[string]http.Header{
 			"own":                               {"Origin": {e.http.URL}},
 			"CLI":                               {},

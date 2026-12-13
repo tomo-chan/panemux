@@ -24,7 +24,7 @@ const (
 // waits on an approval request its hook recorded.
 func inputGivenHandler(t *testing.T) *Handler {
 	t.Helper()
-	h := NewHandler(defaultTestConfig(), session.NewManager(), nil, nil)
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo { return nil }
 	useTaskRecords(t, h)
 	out := strings.Join([]string{
@@ -58,20 +58,6 @@ func postInputGiven(h *Handler, body string, crossSite bool) *httptest.ResponseR
 	rec := httptest.NewRecorder()
 	setupRouterWithHandler(h).ServeHTTP(rec, req)
 	return rec
-}
-
-// "Input given" takes the codex task out of its approval wait.
-func TestPostTaskInputGiven(t *testing.T) {
-	h := inputGivenHandler(t)
-	id := "local:codex:" + inputGivenSession
-	waiting := findTaskResponse(t, getTasks(t, h), id)
-	require.Equal(t, tasks.StateWait, waiting.State)
-	require.NotEmpty(t, waiting.WaitSignature)
-
-	rec := postInputGiven(h, `{"wait_signature":"`+waiting.WaitSignature+`"}`, false)
-	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
-
-	assert.Equal(t, tasks.StateBusy, findTaskResponse(t, getTasks(t, h), id).State)
 }
 
 func TestPostTaskInputGiven_Refusals(t *testing.T) {

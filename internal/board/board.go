@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// SystemID is the reserved message transport identity panemux's own relay and command
-// center use as their from/to for status reports and broadcasts. It is
+// SystemID is the reserved message transport identity panemux's own relay uses
+// as its from/to for status reports and broadcasts. It is
 // deliberately not derived from the product name so a future rename of the
 // application would not need to change it. internal/config independently
 // rejects this same literal as a pane ID (see its own reservedSystemID);

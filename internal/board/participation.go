@@ -3,25 +3,18 @@ package board
 import "time"
 
 // PaneParticipation records detection and self-reports.
-// Instructed remains false for API compatibility; Board never writes instructions.
 type PaneParticipation struct {
 	LastReport *time.Time `json:"last_report,omitempty"`
 	PaneID     string     `json:"pane_id"`
 	Host       string     `json:"host"`
 	AgentType  string     `json:"agent_type"`
-	Instructed bool       `json:"instructed"`
 }
 
 // RecordParticipation publishes a bootstrap snapshot for concurrent API readers.
-func (c *BoardCache) RecordParticipation(paneID, host, agentType string, _ bool) {
-	next := PaneParticipation{PaneID: paneID, Host: host, AgentType: agentType, Instructed: false}
+func (c *BoardCache) RecordParticipation(paneID, host, agentType string) {
 	c.mu.Lock()
-	old, had := c.participation[paneID]
-	c.participation[paneID] = next
-	c.mu.Unlock()
-	if !had || old != next {
-		c.notify()
-	}
+	defer c.mu.Unlock()
+	c.participation[paneID] = PaneParticipation{PaneID: paneID, Host: host, AgentType: agentType}
 }
 
 func (c *BoardCache) ParticipationSnapshot() map[string]PaneParticipation {
@@ -43,22 +36,16 @@ func (c *BoardCache) ParticipationSnapshot() map[string]PaneParticipation {
 
 // SyncParticipation follows eligible panes while preserving historical reports.
 func (c *BoardCache) SyncParticipation(panes map[string]string) {
-	changed := false
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	for id := range c.participation {
 		if _, ok := panes[id]; !ok {
 			delete(c.participation, id)
-			changed = true
 		}
 	}
 	for id, host := range panes {
 		if old, ok := c.participation[id]; !ok || old.Host != host {
 			c.participation[id] = PaneParticipation{PaneID: id, Host: host}
-			changed = true
 		}
-	}
-	c.mu.Unlock()
-	if changed {
-		c.notify()
 	}
 }

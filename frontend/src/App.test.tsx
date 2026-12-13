@@ -145,10 +145,10 @@ vi.mock('./hooks/useGitInfo', () => ({
   useGitInfoSnapshotMap: mockUseGitInfoSnapshotMap,
 }))
 
-const mockUseBoardSessionToken = vi.hoisted(() => vi.fn())
+const mockUseAgentBoardEnabled = vi.hoisted(() => vi.fn())
 
-vi.mock('./hooks/useBoardSessionToken', () => ({
-  useBoardSessionToken: mockUseBoardSessionToken,
+vi.mock('./hooks/useAgentBoardEnabled', () => ({
+  useAgentBoardEnabled: mockUseAgentBoardEnabled,
 }))
 
 // Held in a box rather than returned literally so a test can open the settings
@@ -215,7 +215,7 @@ describe('codex permission waits in a pane', () => {
     mockUseBrowserNotificationPermission.mockImplementation(() => {})
     mockUseSessionsOverview.mockReturnValue({})
     mockUseGitInfoSnapshotMap.mockReturnValue({})
-    mockUseBoardSessionToken.mockReturnValue({ token: '', commandCenterEnabled: false, agentBoardEnabled: false })
+    mockUseAgentBoardEnabled.mockReturnValue(false)
     mockTerminalPane.mockImplementation(({ pane }: { pane: { id: string } }) => {
       const ctx = useContext(LayoutActionsContext)
       const waits = ctx?.approval?.waits(pane.id) ?? []
@@ -233,7 +233,7 @@ describe('codex permission waits in a pane', () => {
     mockUseBrowserNotificationPermission.mockReset()
     mockUseSessionsOverview.mockReset()
     mockUseGitInfoSnapshotMap.mockReset()
-    mockUseBoardSessionToken.mockReset()
+    mockUseAgentBoardEnabled.mockReset()
     mockTerminalPane.mockReset()
     mockTerminalPane.mockImplementation(({ pane }: { pane: { id: string } }) => <div data-pane-id={pane.id} />)
     vi.unstubAllGlobals()
@@ -342,7 +342,7 @@ describe('App workspace deletion', () => {
     mockUseBrowserNotificationPermission.mockImplementation(() => {})
     mockUseSessionsOverview.mockReturnValue({})
     mockUseGitInfoSnapshotMap.mockReturnValue({})
-    mockUseBoardSessionToken.mockReturnValue({ token: '', commandCenterEnabled: false, agentBoardEnabled: false })
+    mockUseAgentBoardEnabled.mockReturnValue(false)
     notificationInstance = null
     vi.stubGlobal('Notification', vi.fn(function MockNotification(this: Notification) {
       notificationInstance = {
@@ -378,7 +378,7 @@ describe('App workspace deletion', () => {
     mockUseBrowserNotificationPermission.mockReset()
     mockUseSessionsOverview.mockReset()
     mockUseGitInfoSnapshotMap.mockReset()
-    mockUseBoardSessionToken.mockReset()
+    mockUseAgentBoardEnabled.mockReset()
     currentWorkspaces = workspaces
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -1050,65 +1050,6 @@ describe('App workspace deletion', () => {
 
     expect(screen.getByRole('tab', { name: /^Dev\b/ })).not.toHaveAttribute('data-attention')
   })
-
-  it('does not show the Agent Board button when agent_board is disabled', () => {
-    mockUseBoardSessionToken.mockReturnValue({ token: 'tok', commandCenterEnabled: false, agentBoardEnabled: false })
-
-    render(<App />)
-
-    expect(screen.queryByRole('button', { name: 'Open agent board' })).toBeNull()
-  })
-
-  it('does not show the Agent Board button when there is no token yet', () => {
-    mockUseBoardSessionToken.mockReturnValue({ token: '', commandCenterEnabled: false, agentBoardEnabled: true })
-
-    render(<App />)
-
-    expect(screen.queryByRole('button', { name: 'Open agent board' })).toBeNull()
-  })
-
-  //efficacy:exempt Only board response mocks gain required identities; App behavior is unchanged.
-  it('shows the Agent Board button and opens the panel when agent_board is enabled with a token', () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ identities: {}, participation: {}, statuses: {}, messages: [] }),
-    }))
-    mockUseBoardSessionToken.mockReturnValue({ token: 'tok', commandCenterEnabled: false, agentBoardEnabled: true })
-
-    render(<App />)
-
-    const button = screen.getByRole('button', { name: 'Open agent board' })
-    fireEvent.click(button)
-
-    expect(screen.getByRole('dialog', { name: 'Agent board' })).toBeInTheDocument()
-  })
-
-  //efficacy:exempt Only board response mocks gain required identities; App behavior is unchanged.
-  it('toggles the agent board panel with Cmd/Ctrl+Shift+B even while a pane has focus', () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ identities: {}, participation: {}, statuses: {}, messages: [] }),
-    }))
-    mockUseBoardSessionToken.mockReturnValue({ token: 'tok', commandCenterEnabled: false, agentBoardEnabled: true })
-
-    render(<App />)
-
-    fireEvent.keyDown(window, { key: 'B', shiftKey: true, ctrlKey: true })
-    expect(screen.getByRole('dialog', { name: 'Agent board' })).toBeInTheDocument()
-
-    fireEvent.keyDown(window, { key: 'B', shiftKey: true, ctrlKey: true })
-    expect(screen.queryByRole('dialog', { name: 'Agent board' })).toBeNull()
-  })
-
-  it('does not register the agent board shortcut when agent_board is disabled', () => {
-    mockUseBoardSessionToken.mockReturnValue({ token: 'tok', commandCenterEnabled: false, agentBoardEnabled: false })
-
-    render(<App />)
-
-    fireEvent.keyDown(window, { key: 'B', shiftKey: true, ctrlKey: true })
-
-    expect(screen.queryByRole('dialog', { name: 'Agent board' })).toBeNull()
-  })
 })
 
 describe('App adding an SSH host from the pane settings dialog', () => {
@@ -1118,7 +1059,7 @@ describe('App adding an SSH host from the pane settings dialog', () => {
     mockUseBrowserNotificationPermission.mockImplementation(() => {})
     mockUseSessionsOverview.mockReturnValue({})
     mockUseGitInfoSnapshotMap.mockReturnValue({})
-    mockUseBoardSessionToken.mockReturnValue({ token: '', commandCenterEnabled: false, agentBoardEnabled: false })
+    mockUseAgentBoardEnabled.mockReturnValue(false)
 
     addSSHConfigHost = vi.fn().mockResolvedValue('prod-web')
     paneSettings.value = {
@@ -1136,7 +1077,7 @@ describe('App adding an SSH host from the pane settings dialog', () => {
     mockUseBrowserNotificationPermission.mockReset()
     mockUseSessionsOverview.mockReset()
     mockUseGitInfoSnapshotMap.mockReset()
-    mockUseBoardSessionToken.mockReset()
+    mockUseAgentBoardEnabled.mockReset()
     vi.restoreAllMocks()
   })
 
@@ -1303,7 +1244,7 @@ describe('App task dashboard layer', () => {
     mockUseBrowserNotificationPermission.mockImplementation(() => {})
     mockUseSessionsOverview.mockReturnValue({})
     mockUseGitInfoSnapshotMap.mockReturnValue({})
-    mockUseBoardSessionToken.mockReturnValue({ token: '', commandCenterEnabled: false, agentBoardEnabled: false })
+    mockUseAgentBoardEnabled.mockReturnValue(false)
     mockCreatePane.mockClear()
     mockCreatePane.mockResolvedValue(undefined)
     mockSetActiveWorkspace.mockClear()
@@ -1466,35 +1407,6 @@ describe('App task dashboard layer', () => {
     } finally {
       currentDisplayConfig = { show_header: false, show_status_bar: false }
     }
-  })
-
-  // The palette, the history panel and the board live in the workspace
-  // layer, which is inert while the dashboard is shown: opened there they
-  // would be drawn above the dashboard and take no input.
-  //efficacy:exempt Only board response mocks gain required identities; App behavior is unchanged.
-  it('does not open the palette or the board over the dashboard, and closes them when it opens', () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ identities: {}, participation: {}, statuses: {}, messages: [] }) }))
-    mockUseBoardSessionToken.mockReturnValue({ token: 'tok', commandCenterEnabled: true, agentBoardEnabled: true })
-    render(<App />)
-
-    fireEvent.keyDown(window, { key: 'S', ctrlKey: true, shiftKey: true })
-    fireEvent.keyDown(window, { key: 'K', ctrlKey: true, shiftKey: true })
-    fireEvent.keyDown(window, { key: 'B', ctrlKey: true, shiftKey: true })
-    expect(screen.queryByRole('dialog', { name: 'Command center' })).toBeNull()
-    expect(screen.queryByRole('dialog', { name: 'Agent board' })).toBeNull()
-
-    fireEvent.keyDown(window, { key: 'S', ctrlKey: true, shiftKey: true })
-    fireEvent.keyDown(window, { key: 'K', ctrlKey: true, shiftKey: true })
-    fireEvent.click(screen.getByRole('button', { name: 'Open agent board' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Open command center history' }))
-    expect(screen.getByRole('dialog', { name: 'Command center' })).toBeInTheDocument()
-
-    fireEvent.keyDown(window, { key: 'S', ctrlKey: true, shiftKey: true })
-    expect(screen.getByRole('region', { name: 'Task dashboard' })).toBeInTheDocument()
-    expect(screen.queryByRole('dialog', { name: 'Command center' })).toBeNull()
-    expect(screen.queryByRole('dialog', { name: 'Agent board' })).toBeNull()
-    expect(screen.queryByRole('dialog', { name: 'Command center history' })).toBeNull()
-    vi.unstubAllGlobals()
   })
 
   it('opens one pane when confirm is pressed twice before the first one exists', async () => {
