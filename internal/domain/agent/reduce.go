@@ -18,7 +18,8 @@ import "slices"
 //   - Otherwise the state file decides: busy, waiting, idle, no session yet
 //     (run) or a status this build does not know (unknown).
 //   - A hook only turns a busy session into one waiting for what the hook
-//     asks: the state file still says the turn runs while it waits.
+//     asks: the state file still says the turn runs while it waits. A
+//     hook's wait the operator marked answered (obs.Answered) does not.
 //   - Without a state file the session is unknown.
 func Reduce(obs Observation) Agent {
 	var evidence []Evidence
@@ -32,18 +33,23 @@ func Reduce(obs Observation) Agent {
 		}
 	}
 	slices.SortFunc(evidence, func(a, b Evidence) int { return int(a.Source) - int(b.Source) })
-	a := decide(obs.Key, evidence)
+	a := decide(obs.Key, evidence, obs.Answered)
 	a.Key, a.Evidence = obs.Key, evidence
 	return a
 }
 
 // Observation is evidence about one session.
 type Observation struct {
+	// Answered are the waits the operator marked answered ("Input given",
+	// issue #384), by wait ID. Only a hook's wait is ended this way: a
+	// vendor's state file says when its own wait ends, but the record a
+	// hook leaves stays after its request was answered.
+	Answered map[string]bool
 	Key      Key
 	Evidence []Evidence
 }
 
-func decide(key Key, evidence []Evidence) Agent {
+func decide(key Key, evidence []Evidence, answered map[string]bool) Agent {
 	of := func(s Source) (Evidence, bool) {
 		i := slices.IndexFunc(evidence, func(e Evidence) bool { return e.Source == s })
 		if i < 0 {
@@ -61,7 +67,9 @@ func decide(key Key, evidence []Evidence) Agent {
 	switch file.Reading {
 	case ReadingBusy:
 		if hook, ok := of(SourceHook); ok && hook.Reading == ReadingWaiting {
-			return waiting(key, hook)
+			if w := waiting(key, hook); !answered[w.WaitID] {
+				return w
+			}
 		}
 		return Agent{State: StateBusy, Since: file.Since}
 	case ReadingWaiting:

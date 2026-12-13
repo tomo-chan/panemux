@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"panemux/internal/agent"
 	"panemux/internal/homedir"
 )
 
@@ -292,15 +291,4 @@ func TestService_SSHHostCodexPermissionWaitsAndClearsLikeLocal(t *testing.T) {
 	ended := findTask(t, svc.CollectAttention(context.Background()).Tasks, "ssh:build-box:codex:"+codexSessionA)
 	assert.Equal(t, StateIdle, ended.State, "the turn ending clears the host's wait")
 	assert.Empty(t, ended.WaitingFor)
-}
-
-// A collection without codex's part — codex not collected — has no approval
-// requests to drop, and dropping them does not fail.
-func TestService_DropDismissedPermissionsWithoutACodexPart(t *testing.T) {
-	svc := New(Options{})
-	defer svc.Close()
-	require.NoError(t, svc.DismissWait(codexPermissionSignature("h", codexSessionA, 1000)))
-	raw := rawSnapshot{Agents: map[agent.ID]agentCollected{agent.Claude: &claudeCollected{}}}
-	assert.NotPanics(t, func() { svc.dropDismissedPermissions("h", &raw) })
-	assert.Len(t, raw.Agents, 1)
 }

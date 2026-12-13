@@ -283,7 +283,7 @@ func (b *taskBuilder) stoppedTasks(live []Task) []Task {
 	for _, c := range candidates {
 		task := Task{
 			Host:      b.host,
-			ID:        b.id(c.agent, c.sessionID),
+			ID:        b.id(c.agent, c.sessionID, 0),
 			Agent:     c.agent,
 			SessionID: c.sessionID,
 			CWD:       c.cwd,
@@ -328,6 +328,7 @@ func (b *taskBuilder) decide(task *Task, evidence ...domainagent.Evidence) {
 	a := domainagent.Reduce(domainagent.Observation{
 		Key:      domainagent.Key{Host: b.host, Vendor: task.Agent, SessionID: task.SessionID},
 		Evidence: evidence,
+		Answered: b.raw.Answered,
 	})
 	task.State, task.StatusSince = a.State, b.hostMillis(a.Since)
 	task.WaitingFor, task.WaitSignature = a.WaitingFor, a.WaitID
@@ -344,8 +345,10 @@ func (t Task) Key() agent.SessionKey {
 	return agent.SessionKey{Host: t.Host, Agent: agent.ID(t.Agent), SessionID: t.SessionID}
 }
 
-func (b *taskBuilder) id(agent, key string) string {
-	return taskID(b.host, agent, key)
+// id is the ID of the session of agent on this host: by its session ID, or
+// by its process, pid, while it has none.
+func (b *taskBuilder) id(agent, sessionID string, pid int) string {
+	return domainagent.Key{Host: b.host, Vendor: agent, SessionID: sessionID}.ID(pid)
 }
 
 // locate walks from pid up its parents until one is a tmux pane's process.

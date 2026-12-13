@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	domainagent "panemux/internal/domain/agent"
 )
 
 // ErrTaskNotFound is returned by FindTask for an ID that no host reports.
@@ -35,20 +37,14 @@ func (s *Service) FindTask(ctx context.Context, id string) (Task, error) {
 
 // hostsOfTaskID lists the hosts whose taskID prefix id carries.
 func (s *Service) hostsOfTaskID(id string) []string {
-	if strings.HasPrefix(id, hostPrefixOfTaskID("")) {
+	if strings.HasPrefix(id, domainagent.HostIDPrefix("")) {
 		return []string{""}
 	}
 	var hosts []string
 	for _, name := range s.hostNames() {
-		if strings.HasPrefix(id, hostPrefixOfTaskID(name)) {
+		if strings.HasPrefix(id, domainagent.HostIDPrefix(name)) {
 			hosts = append(hosts, name)
 		}
 	}
 	return hosts
-}
-
-// hostPrefixOfTaskID is the start every taskID of host shares: "local:" or
-// "ssh:<host>:".
-func hostPrefixOfTaskID(host string) string {
-	return strings.TrimSuffix(taskID(host, "", ""), ":")
 }

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	domainagent "panemux/internal/domain/agent"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -76,7 +78,7 @@ func TestPendingLabels_AnotherAgentNeitherClaimsNorHoldsThem(t *testing.T) {
 	assert.Empty(t, log.puts)
 	assert.Equal(t, 1, p.Len(), "kept while young")
 
-	c.advance(pendingLabelsGrace)
+	c.advance(domainagent.PendingLabelsGrace)
 	p.Apply(pendingSnapshot(okHosts, claude), log.put)
 	assert.Empty(t, log.puts)
 	assert.Equal(t, 0, p.Len(), "another agent does not keep them waiting")
@@ -183,7 +185,7 @@ func TestPendingLabels_DroppedWhenTheTmuxSessionHoldsNoTask(t *testing.T) {
 	p.Add("", AgentCodex, "task-0a1b2c3d", []string{"x"})
 	log := &putLog{}
 
-	c.advance(pendingLabelsGrace - time.Second)
+	c.advance(domainagent.PendingLabelsGrace - time.Second)
 	p.Apply(pendingSnapshot(okHosts), log.put)
 	c.advance(time.Second)
 	p.Apply(pendingSnapshot([]HostResult{{Name: "", Status: HostError}}), log.put)

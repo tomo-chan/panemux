@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"sort"
 	"sync"
 	"time"
@@ -465,7 +466,7 @@ func (s *Service) collectRaw(
 		result.Error = err.Error()
 		return result, rawSnapshot{}, time.Time{}, false
 	}
-	s.dropDismissedPermissions(name, &raw)
+	raw.Answered = s.answeredWaits()
 	if s.opts.AfterCollection != nil {
 		s.opts.AfterCollection(host.Host(name))
 	}
@@ -510,23 +511,12 @@ func (s *Service) DismissWait(signature string, hosts ...string) error {
 	return nil
 }
 
-// dropDismissedPermissions removes from a host's collection the approval
-// requests marked answered.
-func (s *Service) dropDismissedPermissions(host string, raw *rawSnapshot) {
+// answeredWaits is a copy of the waits marked answered, for a collection to
+// decide its sessions with (internal/domain/agent's Observation.Answered).
+func (s *Service) answeredWaits() map[string]bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// A parsed collection carries a part for each collect adapter; codex's
-	// is missing only when codex is not collected, and then there is no
-	// request to drop.
-	codex, ok := raw.Agents[agent.Codex].(*codexCollected)
-	if !ok {
-		return
-	}
-	for sessionID, record := range codex.Permissions {
-		if s.dismissedWaits[codexPermissionSignature(host, sessionID, record.At)] {
-			delete(codex.Permissions, sessionID)
-		}
-	}
+	return maps.Clone(s.dismissedWaits)
 }
 
 // runHostScript runs script with `sh -s` on a host: locally through

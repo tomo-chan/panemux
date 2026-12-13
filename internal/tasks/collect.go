@@ -180,7 +180,10 @@ type rawSnapshot struct {
 	// already limited to validPaneID.
 	PaneIDs map[int]string
 	// Agents is each collect adapter's own part of the output, by agent.
-	Agents    map[agent.ID]agentCollected
+	Agents map[agent.ID]agentCollected
+	// Answered are the waits marked answered ("Input given") when the
+	// output arrived, by wait ID; not part of the host's output.
+	Answered  map[string]bool
 	Processes []process
 	TmuxPanes []tmuxPane
 	Now       int64

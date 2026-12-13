@@ -263,3 +263,26 @@ Codex turn and its permission hook lived in one `switch`). Now the vendor code r
   that the package imports only the standard library with `depguard` is added with the next
   stage-2 change, together with the other shared lint settings, because a `.golangci.yml` change
   makes the pre-push hook run the whole suite.
+
+## The rest of the agent rules in the domain (2026-12-13)
+
+The second stage-2 change moves the remaining agent rules into `internal/domain/agent` and makes
+the package's boundary a lint rule.
+
+- **`Input given` is an input to `Reduce`, not an edit of the host's output**: the collection used
+  to delete answered Codex permission records from what the host printed before deciding. Now the
+  answered wait IDs travel in `Observation.Answered`, and `Reduce` ignores a hook's wait among them.
+  Only a hook's wait can be answered this way, because a hook leaves its record after the request
+  is answered, while a state file reports the end of its own wait. The set of answered waits stays
+  in `internal/tasks`, in memory, as before.
+- **Pending labels split into a rule and a store**: `ClaimLabels` decides, from the sessions one
+  collection found, whether labels held for a task started without a session ID are recorded,
+  keep waiting, are ambiguous or expired. `internal/tasks` keeps holding them, writing the record
+  and logging; a host that was not collected, or is gone, is still handled there, because it is a
+  fact about the collection rather than about an agent.
+- **The session ID format moved, `agent.SessionKey` did not**: `Key.ID` and `HostIDPrefix` give
+  the `local:` / `ssh:<host>:` IDs the API carries. The registry's `agent.SessionKey` stays where it
+  is: `internal/session` uses it for working directories, and the registry must not depend on the
+  domain's evolution. The two keys hold the same three fields.
+- **`depguard` keeps the domain to the standard library**: a rule on `internal/domain/**`, test
+  files excepted (they use testify), allows only `$gostd`.

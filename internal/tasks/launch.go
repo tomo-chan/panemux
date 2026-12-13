@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/session"
 )
 
@@ -496,14 +497,6 @@ func newHeredocTag(r io.Reader) (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-func taskID(host, agent, key string) string {
-	prefix := "local"
-	if host != "" {
-		prefix = "ssh:" + host
-	}
-	return prefix + ":" + agent + ":" + key
-}
-
 // Launch starts a new task of an agent that declares launch on a host.
 func (s *Service) Launch(ctx context.Context, req LaunchRequest) (Launched, error) {
 	id := req.Agent
@@ -600,7 +593,7 @@ func (s *Service) launch(ctx context.Context, host string, p launchParams) (Laun
 	}
 	launched := Launched{SessionID: p.sessionID, TmuxSession: p.tmuxSession}
 	if p.sessionID != "" {
-		launched.TaskID = taskID(host, p.agent, p.sessionID)
+		launched.TaskID = domainagent.Key{Host: host, Vendor: p.agent, SessionID: p.sessionID}.ID(0)
 	}
 	s.invalidateObservation(host)
 	return launched, nil
