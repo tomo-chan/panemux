@@ -127,3 +127,31 @@ func TestReduce_OrderAndRepetitionWithinAnObservationDoNotMatter(t *testing.T) {
 		require.Equal(t, want, Reduce(Observation{Key: key, Evidence: shuffled}), "evidence %+v", all)
 	}
 }
+
+// "Input given" on a hook's wait ends it: the hook's record stays after the
+// request was answered. A state file's own wait is not ended this way.
+func TestReduce_AnAnsweredHookWaitNoLongerWaits(t *testing.T) {
+	permission := Evidence{
+		Source: SourceHook, Reading: ReadingWaiting, Observed: 10, Since: 7,
+		WaitingFor: "a permission", WaitStart: 7, WaitKind: "permission",
+	}
+	question := Evidence{
+		Source: SourceStateFile, Reading: ReadingWaiting, Observed: 10, Since: 5,
+		WaitingFor: "a question", WaitStart: 4, WaitKind: "ask",
+	}
+	answered := map[string]bool{WaitSignature(key, 7, "permission"): true, WaitSignature(key, 4, "ask"): true}
+
+	busy := file(ReadingBusy, 3)
+	got := Reduce(Observation{Key: key, Answered: answered, Evidence: []Evidence{running(), busy, permission}})
+	assert.Equal(t, StateBusy, got.State)
+	assert.Equal(t, int64(3), got.Since)
+	assert.Empty(t, got.WaitID)
+
+	newer := permission
+	newer.WaitStart, newer.Since = 9, 9
+	got = Reduce(Observation{Key: key, Answered: answered, Evidence: []Evidence{running(), busy, newer}})
+	assert.Equal(t, StateWait, got.State, "a later request of the turn waits again")
+
+	got = Reduce(Observation{Key: key, Answered: answered, Evidence: []Evidence{running(), question}})
+	assert.Equal(t, StateWait, got.State, "a state file's wait ends when the vendor writes its next status")
+}
