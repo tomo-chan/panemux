@@ -282,6 +282,9 @@ export const TaskInputPopup: React.FC<TaskInputPopupProps> = ({
             {' '}the window takes the size of the client that was used last.
           </p>
         )}
+        {openAction.kind === 'unavailable' && (
+          <p className="td-input-note">Cannot open in a pane: {openAction.reason}.</p>
+        )}
         {notSent && (
           <div role="alert" className="td-input-note" data-tone="error">
             {notSent.text} Input is not being sent.

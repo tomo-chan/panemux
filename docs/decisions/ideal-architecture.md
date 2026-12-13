@@ -296,13 +296,17 @@ agree when two panes show one tmux session.
 
 - **The rule changed in the browser, the only definition left**: the Agent Board's server-side
   matcher (`internal/api/board_identities.go`) was removed with its route in #615, so
-  `findTaskPane` in `frontend/src/utils/taskBoard.ts` is now the one place that binds a task to a
-  pane, and every view asks it. It took the first match; it now binds only the one pane showing a
-  task. `findTaskPanes` lists every match, so a view can say how many panes show a task.
-- **Two panes: no Go to pane, no Open**: which pane is meant cannot be told, and Open would add a
-  third. The card says `in <n> panes` and the details why. Attention, notifications and a pane's
-  approval notice bind to no pane either; a notification then reveals the task on the dashboard.
+  `frontend/src/utils/taskBoard.ts` is now the one place that matches a task to panes, and every
+  view asks it. `findTaskPanes` lists every pane showing a task; `findTaskPane`, which took the
+  first match, now returns a pane only when exactly one shows the task.
+- **Only going to a pane needs one pane**: workspace attention, a pane's approval notice and the
+  check whether a wait is on screen use every pane showing the task, since marking or watching two
+  panes is not ambiguous. `Go to pane` and a notification click must pick one, which cannot be told
+  when two panes show one tmux session: the card then says `in <n> panes` and offers neither
+  `Go to pane` nor `Open` (which would add a third), the details and the Type in pane popup say
+  why, and a notification click reveals the task on the dashboard.
 - **No Go function, no contract fixture, no E2E for two views**: no server code binds tasks to
   panes, so a Go matcher would exist only to write a fixture, and the two views the E2E test was
-  to compare are one function now. The rule is checked by a table test of `findTaskPanes` and
-  `findTaskPane` and a dashboard test with two panes on one tmux session.
+  to compare are one function now. The rule is checked by table tests of `findTaskPanes`,
+  `findTaskPane`, `taskOpenAction` and `isWaitVisible`, and by dashboard, popup and `App` tests
+  with two panes on one tmux session.

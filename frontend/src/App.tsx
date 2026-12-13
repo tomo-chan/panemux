@@ -35,6 +35,7 @@ import { postInputGiven } from './utils/inputGiven'
 import {
   DEFAULT_TASK_DASHBOARD_SHORTCUT,
   findTaskPane,
+  findTaskPanes,
   formatShortcut,
   isShortcut,
   paneConfigForHost,
@@ -131,9 +132,9 @@ export const App: React.FC = () => {
   const [clearedWaits] = useState(() => createWaitIdRecord('panemux.taskWaits.cleared'))
   const attentionPaneIds = useMemo(() => {
     const paneIds = new Set<string>()
+    // Every pane showing the task: attention needs no single pane.
     for (const task of attentionTasks.values()) {
-      const pane = findTaskPane(task, workspaces?.items ?? [])
-      if (pane) paneIds.add(pane.paneId)
+      for (const pane of findTaskPanes(task, workspaces?.items ?? [])) paneIds.add(pane.paneId)
     }
     return paneIds
   }, [attentionTasks, workspaces?.items])
@@ -270,8 +271,8 @@ export const App: React.FC = () => {
     const current = attentionTasksRef.current
     let next: Map<string, TaskEventTask> | null = null
     for (const [taskId, task] of current) {
-      const pane = findTaskPane(task, workspaces?.items ?? [])
-      if (!pane || !matches(pane.paneId, pane.workspaceId)) continue
+      const panes = findTaskPanes(task, workspaces?.items ?? [])
+      if (!panes.some((pane) => matches(pane.paneId, pane.workspaceId))) continue
       next ??= new Map(current)
       next.delete(taskId)
       if (task.wait_id) clearedWaits.add(task.wait_id)
@@ -351,8 +352,7 @@ export const App: React.FC = () => {
     for (const task of taskWaitStarts(before, frame, after)) {
       const waitId = task.wait_id
       if (!waitId || notifiedWaits.has(waitId) || clearedWaits.has(waitId)) continue
-      const pane = findTaskPane(task, shownWorkspaces)
-      const visible = isWaitVisible(task.id, pane, {
+      const visible = isWaitVisible(task.id, findTaskPanes(task, shownWorkspaces), {
         browserActive: document.visibilityState === 'visible' && document.hasFocus(),
         layer: screen.layer,
         activeWorkspaceId: screen.activeWorkspaceId,
@@ -362,7 +362,8 @@ export const App: React.FC = () => {
       if (visible) continue
       const { title, body } = taskWaitNotification(task)
       const shown = showBrowserNotification(title, body, waitId, () => {
-        // Where the task is shown now, not where it was when notified.
+        // Where the task is shown now, not where it was when notified: its
+        // one pane, or the dashboard when no pane or two panes show it.
         const current = findTaskPane(taskStoreRef.current?.tasks.get(task.id) ?? task, screenRef.current.workspaces ?? [])
         if (current) screenRef.current.revealPane(current.workspaceId, current.paneId)
         else screenRef.current.revealTask(task.id)
@@ -386,8 +387,9 @@ export const App: React.FC = () => {
     const byPane = new Map<string, TaskEventTask[]>()
     if (!taskEvents.store) return byPane
     for (const task of permissionWaitsFromStore(taskEvents.store, answeredWaits)) {
-      const pane = findTaskPane(task, workspaces?.items ?? [])
-      if (pane) byPane.set(pane.paneId, [...(byPane.get(pane.paneId) ?? []), task])
+      for (const pane of findTaskPanes(task, workspaces?.items ?? [])) {
+        byPane.set(pane.paneId, [...(byPane.get(pane.paneId) ?? []), task])
+      }
     }
     return byPane
   }, [answeredWaits, taskEvents.store, workspaces?.items])

@@ -236,15 +236,15 @@ export interface WaitScreen {
 
 /**
  * Whether the person can see a wait now, in which case it is not notified:
- * the browser is active and either the task's pane is on screen, or the task
- * dashboard is on screen and lists the task. A task no pane shows is visible
- * only on the dashboard.
+ * the browser is active and either one of the panes showing the task
+ * (findTaskPanes) is on screen, or the task dashboard is on screen and lists
+ * the task. A task no pane shows is visible only on the dashboard.
  */
-export function isWaitVisible(taskId: string, pane: TaskPaneRef | null, screen: WaitScreen): boolean {
+export function isWaitVisible(taskId: string, panes: readonly TaskPaneRef[], screen: WaitScreen): boolean {
   if (!screen.browserActive) return false
   if (screen.layer === 'tasks') return screen.dashboardTaskIds.has(taskId)
-  if (!pane || pane.workspaceId !== screen.activeWorkspaceId) return false
-  return !screen.maximizedPaneId || screen.maximizedPaneId === pane.paneId
+  return panes.some((pane) => pane.workspaceId === screen.activeWorkspaceId &&
+    (!screen.maximizedPaneId || screen.maximizedPaneId === pane.paneId))
 }
 
 /**

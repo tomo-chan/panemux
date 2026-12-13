@@ -133,6 +133,19 @@ function waitingTask(id: string, paneId: string, waitId: string) {
   return paneTask(id, paneId, 'wait', { waiting_for: 'input needed', wait_id: waitId })
 }
 
+// Plan stage 3: two panes, one in each workspace, show one tmux session.
+const sharedSessionWorkspaces: WorkspacesResponse = {
+  ...workspaces,
+  items: [
+    { id: 'dev', title: 'Dev', layout: { direction: 'vertical', children: [{ size: 100, pane: { id: 'tm-dev', type: 'tmux', tmux_session: 'shared' } }] } },
+    { id: 'ops', title: 'Ops', layout: { direction: 'vertical', children: [{ size: 100, pane: { id: 'tm-ops', type: 'tmux', tmux_session: 'shared' } }] } },
+  ],
+}
+
+function sharedSessionTask(id: string, state = 'busy', extra: Record<string, unknown> = {}) {
+  return { ...paneTask(id, '', state, extra), location: { kind: 'tmux', tmux_session: 'shared', attachable: true } }
+}
+
 vi.mock('./hooks/useBrowserNotificationPermission', () => ({
   useBrowserNotificationPermission: mockUseBrowserNotificationPermission,
 }))
@@ -237,6 +250,7 @@ describe('codex permission waits in a pane', () => {
     mockTerminalPane.mockReset()
     mockTerminalPane.mockImplementation(({ pane }: { pane: { id: string } }) => <div data-pane-id={pane.id} />)
     vi.unstubAllGlobals()
+    currentWorkspaces = workspaces
   })
 
   const approval = (paneId: string) => document.querySelector(`[data-pane-id="${paneId}"]`)?.getAttribute('data-approval')
@@ -253,6 +267,22 @@ describe('codex permission waits in a pane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear main' }))
     expect(approval('main')).toBe('a,b')
+  })
+
+  it('gives every pane showing the task its permission wait when two panes show its tmux session', () => {
+    currentWorkspaces = {
+      ...workspaces,
+      items: [{ id: 'dev', title: 'Dev', layout: { direction: 'horizontal', children: [
+        { size: 50, pane: { id: 'tm-left', type: 'tmux', tmux_session: 'shared' } },
+        { size: 50, pane: { id: 'tm-right', type: 'tmux', tmux_session: 'shared' } },
+      ] } }],
+    }
+    render(<App />)
+    emitTaskSnapshot([sharedSessionTask('a', 'wait', {
+      agent: 'codex', waiting_for: 'a permission request from codex', wait_id: 'w1-a',
+    })])
+    expect(approval('tm-left')).toBe('a')
+    expect(approval('tm-right')).toBe('a')
   })
 
   it('goes when the turn ends', () => {
@@ -763,6 +793,42 @@ describe('App workspace deletion', () => {
 
     expect(screen.getByRole('tab', { name: /^Dev\b/ })).toHaveAttribute('data-attention', 'true')
     expect(screen.getByRole('tab', { name: /^Ops\b/ })).not.toHaveAttribute('data-attention')
+  })
+
+  it('marks every pane and workspace showing a task two panes show, and notifies only when neither is on screen', () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    mockTerminalPane.mockImplementation(({ pane }: { pane: { id: string } }) => {
+      const ctx = useContext(LayoutActionsContext)
+      return <div data-pane-id={pane.id} data-attention={ctx?.hasPaneAttention(pane.id) ? 'true' : undefined} />
+    })
+    currentWorkspaces = sharedSessionWorkspaces
+    render(<App />)
+    emitTaskSnapshot([sharedSessionTask('a')])
+    emitTaskChange('changed', sharedSessionTask('a', 'wait', { waiting_for: 'input needed', wait_id: 'w1-a' }), 'busy')
+
+    // tm-dev is on screen: not notified, and the pane is marked.
+    expect(window.Notification).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-pane-id="tm-dev"]')).toHaveAttribute('data-attention', 'true')
+    // tm-ops, in the inactive workspace, is marked too.
+    expect(screen.getByRole('tab', { name: /^Ops\b/ })).toHaveAttribute('data-attention', 'true')
+  })
+
+  it('notifies a wait of a task two panes show when neither pane is on screen', () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    currentWorkspaces = {
+      ...sharedSessionWorkspaces,
+      active: 'logs',
+      items: [...sharedSessionWorkspaces.items, {
+        id: 'logs', title: 'Logs', layout: { direction: 'vertical', children: [{ size: 100, pane: { id: 'logs-main', type: 'local' } }] },
+      }],
+    }
+    render(<App />)
+    emitTaskSnapshot([sharedSessionTask('a')])
+    emitTaskChange('changed', sharedSessionTask('a', 'wait', { waiting_for: 'input needed', wait_id: 'w1-a' }), 'busy')
+
+    expect(window.Notification).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('tab', { name: /^Dev\b/ })).toHaveAttribute('data-attention', 'true')
+    expect(screen.getByRole('tab', { name: /^Ops\b/ })).toHaveAttribute('data-attention', 'true')
   })
 
   it('notifies a hidden wait once, tagged with its wait ID and without what it waits for', () => {

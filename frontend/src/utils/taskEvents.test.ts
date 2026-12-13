@@ -362,19 +362,23 @@ describe('isWaitVisible', () => {
   }
 
   it.each([
-    ['its pane is on screen', pane, {}, true],
-    ['its pane is the maximized one', pane, { maximizedPaneId: 'p' }, true],
-    ['the browser is not active', pane, { browserActive: false }, false],
-    ['its pane is in another workspace', pane, { activeWorkspaceId: 'other' }, false],
-    ['another pane is maximized over it', pane, { maximizedPaneId: 'q' }, false],
-    ['the dashboard covers its pane', pane, { layer: 'tasks' as const }, false],
-    ['the dashboard lists it', pane, { layer: 'tasks' as const, dashboardTaskIds: new Set(['t']) }, true],
-    ['it has no pane and the dashboard lists it', null, { layer: 'tasks' as const, dashboardTaskIds: new Set(['t']) }, true],
-    ['it has no pane and the workspaces are shown', null, {}, false],
-    ['the dashboard lists it but the browser is not active', null, { layer: 'tasks' as const, dashboardTaskIds: new Set(['t']), browserActive: false }, false],
-    ['stale dashboard ids while the workspaces are shown', null, { dashboardTaskIds: new Set(['t']) }, false],
-  ])('when %s: %s', (_name, paneRef, overrides, visible) => {
-    expect(isWaitVisible('t', paneRef, { ...screen, ...overrides })).toBe(visible)
+    ['its pane is on screen', [pane], {}, true],
+    ['its pane is the maximized one', [pane], { maximizedPaneId: 'p' }, true],
+    ['the browser is not active', [pane], { browserActive: false }, false],
+    ['its pane is in another workspace', [pane], { activeWorkspaceId: 'other' }, false],
+    ['another pane is maximized over it', [pane], { maximizedPaneId: 'q' }, false],
+    ['the dashboard covers its pane', [pane], { layer: 'tasks' as const }, false],
+    ['the dashboard lists it', [pane], { layer: 'tasks' as const, dashboardTaskIds: new Set(['t']) }, true],
+    ['it has no pane and the dashboard lists it', [], { layer: 'tasks' as const, dashboardTaskIds: new Set(['t']) }, true],
+    ['it has no pane and the workspaces are shown', [], {}, false],
+    ['the dashboard lists it but the browser is not active', [], { layer: 'tasks' as const, dashboardTaskIds: new Set(['t']), browserActive: false }, false],
+    ['stale dashboard ids while the workspaces are shown', [], { dashboardTaskIds: new Set(['t']) }, false],
+    // Two panes show its tmux session: it is seen if either is.
+    ['one of its two panes is on screen', [{ ...pane, paneId: 'o', workspaceId: 'other' }, pane], {}, true],
+    ['the other of its two panes is maximized', [pane, { ...pane, paneId: 'q' }], { maximizedPaneId: 'q' }, true],
+    ['neither of its two panes is on screen', [pane, { ...pane, paneId: 'q' }], { activeWorkspaceId: 'other' }, false],
+  ])('when %s: %s', (_name, panes, overrides, visible) => {
+    expect(isWaitVisible('t', panes, { ...screen, ...overrides })).toBe(visible)
   })
 })
 
