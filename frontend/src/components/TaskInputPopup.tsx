@@ -62,8 +62,8 @@ export interface TaskInputPopupProps {
   listed: boolean
   /** The column the task has moved to since the popup opened, by title, or null. */
   movedTo: string | null
-  /** The workspace pane already showing the task, if any. */
-  pane: TaskPaneRef | null
+  /** The workspace panes already showing the task (findTaskPanes). */
+  panes: readonly TaskPaneRef[]
   attach: TaskAttachPhase
   /** Bumped by each retry, so a reconnect to the same attach opens a new WebSocket. */
   attempt: number
@@ -88,7 +88,7 @@ export const TaskInputPopup: React.FC<TaskInputPopupProps> = ({
   task,
   listed,
   movedTo,
-  pane,
+  panes,
   attach,
   attempt,
   terminal,
@@ -108,7 +108,7 @@ export const TaskInputPopup: React.FC<TaskInputPopupProps> = ({
   const chip = taskInputChip(attach, terminal)
   const title = taskTitle(task)
   const tmuxSession = attach.phase === 'ready' ? attach.tmuxSession : task.location.tmux_session ?? ''
-  const openAction = taskOpenAction(task, pane)
+  const openAction = taskOpenAction(task, panes)
   const isMaximized = maximized && !sheet
   // Paths open beside the terminal (issue #385), read from the task's host
   // when it is an SSH host, and a localhost URL of a task on an SSH host
@@ -274,11 +274,16 @@ export const TaskInputPopup: React.FC<TaskInputPopupProps> = ({
             {notice}
           </div>
         )}
-        {pane && (
+        {panes.length > 0 && (
           <p className="td-input-note">
-            Pane {pane.paneTitle} shows this tmux session too. Input from either reaches the same session, and
-            the window takes the size of the client that was used last.
+            {panes.length === 1
+              ? `Pane ${panes[0].paneTitle} shows this tmux session too. Input from either reaches the same session, and`
+              : `Panes ${panes.map((p) => p.paneTitle).join(', ')} show this tmux session too. Input from any of them reaches the same session, and`}
+            {' '}the window takes the size of the client that was used last.
           </p>
+        )}
+        {openAction.kind === 'unavailable' && (
+          <p className="td-input-note">Cannot open in a pane: {openAction.reason}.</p>
         )}
         {notSent && (
           <div role="alert" className="td-input-note" data-tone="error">

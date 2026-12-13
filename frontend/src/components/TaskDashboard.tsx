@@ -35,7 +35,8 @@ import {
   listedTasks,
   findLaunchedTask,
   attentionQueue,
-  findTaskPane,
+  findTaskPanes,
+  onlyPane,
   isPermissionWait,
   formatElapsed,
   groupIntoLanes,
@@ -285,10 +286,11 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
   }, [onListedTasksChange, visible, queued])
   useEffect(() => () => onListedTasksChange?.(new Set()), [onListedTasksChange])
   const panes = useMemo(() => {
-    const byTask = new Map<string, TaskPaneRef | null>()
-    for (const task of tasks) byTask.set(task.id, findTaskPane(task, workspaces))
+    const byTask = new Map<string, TaskPaneRef[]>()
+    for (const task of tasks) byTask.set(task.id, findTaskPanes(task, workspaces))
     return byTask
   }, [tasks, workspaces])
+  const panesOf = (task: Task): TaskPaneRef[] => panes.get(task.id) ?? []
   const selected = tasks.find((task) => task.id === selectedId) ?? null
 
   const launchedTask = pendingLaunch ? findLaunchedTask(tasks, pendingLaunch.ref) : null
@@ -378,7 +380,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
     }
     select(task)
   }
-  const open = (task: Task) => onOpenTask(task, taskOpenAction(task, panes.get(task.id) ?? null))
+  const open = (task: Task) => onOpenTask(task, taskOpenAction(task, panesOf(task)))
 
   const inputTaskId = input.session?.task.id ?? null
   const inputPhase = input.session?.attach.phase ?? null
@@ -552,7 +554,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
         failed={data === null && Boolean(error)}
         stale={data !== null && Boolean(error) && stream !== 'live'}
         typeInButton={(task) => (
-          <TypeInButton task={task} action={taskInputAction(task, panes.get(task.id) ?? null)} mark={inputMark(task)}
+          <TypeInButton task={task} action={taskInputAction(task, onlyPane(panesOf(task)))} mark={inputMark(task)}
             origin="card" onTypeIn={typeIn} small />
         )}
         onInputGiven={inputGiven}
@@ -637,7 +639,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
             board is a tab stop of its own for scrolling it from the keyboard. */}
         <div className="td-board" role="region" aria-label="Task board" tabIndex={0} data-task-view="cards" hidden={viewMode !== 'cards'}>
           <TaskBoard groups={cardGroups} grouped={laneMode !== 'none'} renderCard={(task) => (
-            <TaskCard key={task.id} task={task} pane={panes.get(task.id) ?? null}
+            <TaskCard key={task.id} task={task} panes={panesOf(task)}
               selected={task.id === selectedId} flashing={task.id === flashTaskId}
               nowMs={nowMs} onSelect={pick} onOpen={open} onResume={(t) => void resumeTask(t)}
               resuming={resumingIds.has(task.id)} onTypeIn={typeIn} inputMark={inputMark(task)}
@@ -662,7 +664,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
               <tbody key={group.key}>
                 {laneMode !== 'none' && <tr className="td-table-group"><th scope="rowgroup" colSpan={9}>{group.title} · {group.tasks.length} {group.tasks.length === 1 ? 'session' : 'sessions'}</th></tr>}
                 {group.tasks.map((task) => (
-                  <TaskTableRow key={task.id} task={task} pane={panes.get(task.id) ?? null}
+                  <TaskTableRow key={task.id} task={task} panes={panesOf(task)}
                     selected={task.id === selectedId} flashing={task.id === flashTaskId} nowMs={nowMs}
                     onSelect={pick} onOpen={open} onResume={(t) => void resumeTask(t)} resuming={resumingIds.has(task.id)}
                     onTypeIn={typeIn} inputMark={inputMark(task)} knownAgent={isKnownAgent(agents, task.agent)}
@@ -675,7 +677,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
         <TaskDetail
           task={selected}
           knownAgent={selected ? isKnownAgent(agents, selected.agent) : true}
-          pane={selected ? panes.get(selected.id) ?? null : null}
+          panes={selected ? panesOf(selected) : []}
           open={detailOpen}
           nowMs={nowMs}
           onOpen={open}
@@ -719,7 +721,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
             task={shownInputTask}
             listed={inputTask !== null}
             movedTo={movedTo}
-            pane={panes.get(shownInputTask.id) ?? null}
+            panes={panesOf(shownInputTask)}
             attach={input.session.attach}
             attempt={input.session.attempt}
             terminal={input.session.terminal}
@@ -958,7 +960,8 @@ const TaskBoard: React.FC<{
 
 interface TaskCardProps {
   task: Task
-  pane: TaskPaneRef | null
+  /** The panes showing the task (findTaskPanes). */
+  panes: readonly TaskPaneRef[]
   selected: boolean
   /** Highlighted briefly after a notification led here. */
   flashing?: boolean
@@ -974,9 +977,10 @@ interface TaskCardProps {
 }
 
 const TaskCard: React.FC<TaskCardProps> = ({
-  task, pane, selected, flashing = false, nowMs, onSelect, onOpen, onResume, resuming, onTypeIn, inputMark, knownAgent,
+  task, panes, selected, flashing = false, nowMs, onSelect, onOpen, onResume, resuming, onTypeIn, inputMark, knownAgent,
 }) => {
-  const action = taskOpenAction(task, pane)
+  const pane = onlyPane(panes)
+  const action = taskOpenAction(task, panes)
   const inputAction = taskInputAction(task, pane)
   const age = formatElapsed(task.status_since, nowMs)
   return (
@@ -1033,7 +1037,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
       <LabelChips labels={task.labels ?? []} />
       <div className="td-foot">
         <span className="td-where" data-miss={action.kind !== 'goto'}>
-          {whereLabel(task, pane)}
+          {whereLabel(task, panes)}
         </span>
         <TypeInButton task={task} action={inputAction} mark={inputMark} origin="card" onTypeIn={onTypeIn} small />
         <OpenButton task={task} action={action} onOpen={onOpen} small />
@@ -1051,9 +1055,10 @@ const TABLE_COLUMNS: { key: TaskSort['key']; title: string }[] = [
 ]
 
 const TaskTableRow: React.FC<TaskCardProps & { agentName?: string }> = ({
-  task, pane, selected, flashing, nowMs, onSelect, onOpen, onResume, resuming, onTypeIn, inputMark, knownAgent, agentName,
+  task, panes, selected, flashing, nowMs, onSelect, onOpen, onResume, resuming, onTypeIn, inputMark, knownAgent, agentName,
 }) => {
-  const action = taskOpenAction(task, pane)
+  const pane = onlyPane(panes)
+  const action = taskOpenAction(task, panes)
   const column = columnForTask(task)
   const summary = task.state === 'wait' ? task.waiting_for || 'waiting' : task.summary?.text
   return (
@@ -1081,7 +1086,7 @@ const TaskTableRow: React.FC<TaskCardProps & { agentName?: string }> = ({
       <td className="td-table-branch" title={task.git?.branch}>{task.git?.branch || '—'}</td>
       <td><LabelChips labels={task.labels ?? []} /></td>
       <td><div className="td-table-actions">
-        {action.kind === 'unavailable' && <span className="td-where">{whereLabel(task, pane)}</span>}
+        {action.kind === 'unavailable' && <span className="td-where">{whereLabel(task, panes)}</span>}
         <TypeInButton task={task} action={taskInputAction(task, pane)} mark={inputMark} origin="card" onTypeIn={onTypeIn} small />
         <OpenButton task={task} action={action} onOpen={onOpen} small />
         <ResumeButton task={task} resuming={resuming} onResume={onResume} small />
@@ -1177,8 +1182,10 @@ function agentLabel(agent: string, known: boolean): string {
   return known ? agent : `${agent} (unknown agent)`
 }
 
-function whereLabel(task: Task, pane: TaskPaneRef | null): string {
+function whereLabel(task: Task, panes: readonly TaskPaneRef[]): string {
+  const pane = onlyPane(panes)
   if (pane) return `pane ${pane.paneTitle} · ${pane.workspaceTitle}`
+  if (panes.length > 1) return `tmux ${task.location.tmux_session} · in ${panes.length} panes`
   switch (task.location.kind) {
     case 'tmux':
       return task.location.attachable
@@ -1277,7 +1284,8 @@ const ResumeButton: React.FC<ResumeButtonProps> = ({ task, resuming, onResume, s
 
 interface TaskDetailProps {
   task: Task | null
-  pane: TaskPaneRef | null
+  /** The panes showing the task (findTaskPanes). */
+  panes: readonly TaskPaneRef[]
   open: boolean
   nowMs: number
   onOpen: (task: Task) => void
@@ -1300,7 +1308,7 @@ interface TaskDetailProps {
 
 const TaskDetail: React.FC<TaskDetailProps> = ({
   task,
-  pane,
+  panes,
   open,
   nowMs,
   onOpen,
@@ -1348,7 +1356,8 @@ const TaskDetail: React.FC<TaskDetailProps> = ({
     )
   }
 
-  const action = taskOpenAction(task, pane)
+  const pane = onlyPane(panes)
+  const action = taskOpenAction(task, panes)
   const inputAction = taskInputAction(task, pane)
   const age = formatElapsed(task.status_since, nowMs)
   const started = formatElapsed(task.started_at, nowMs)
@@ -1617,7 +1626,13 @@ const TaskDetail: React.FC<TaskDetailProps> = ({
             </li>
             <li data-on={pane !== null}>
               <span className="td-k">Pane</span>
-              <span>{pane ? pane.paneTitle : action.kind === 'open' ? 'none yet (Open creates one)' : 'none'}</span>
+              <span>
+                {pane
+                  ? pane.paneTitle
+                  : panes.length > 1
+                    ? `${panes.length} panes, so none is chosen`
+                    : action.kind === 'open' ? 'none yet (Open creates one)' : 'none'}
+              </span>
             </li>
             {pane && (
               <li data-on="true">

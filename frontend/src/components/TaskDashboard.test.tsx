@@ -273,6 +273,25 @@ describe('TaskDashboard', () => {
     expect(onOpenHost).toHaveBeenNthCalledWith(1, 'dev-server', 'ssh', undefined)
   })
 
+  // Plan stage 3: a task is bound to a pane only when exactly one pane shows
+  // it. With two, the card names neither and offers neither Go to pane nor a
+  // third pane.
+  it('goes to no pane when two panes show the same tmux session', () => {
+    const twice: Workspace[] = [...workspaces, {
+      id: 'more', title: 'More',
+      layout: {
+        direction: 'horizontal',
+        children: [{ size: 100, pane: { id: 'p-infra-2', type: 'ssh_tmux', connection: 'dev-server', tmux_session: 'infra', title: 'infra 2' } }],
+      },
+    }]
+    const onOpenTask = vi.fn()
+    render(<TaskDashboard tasksState={tasksState()} workspaces={twice} onOpenTask={onOpenTask}
+      onShowWorkspaces={vi.fn()} now={() => NOW} />)
+    const busy = screen.getByTestId('task-card-busy-1')
+    expect(busy).toHaveTextContent('tmux infra · in 2 panes')
+    expect(within(busy).queryByRole('button', { name: /^(Go to pane|Open)/ })).toBeNull()
+  })
+
   it('says when it was last updated and refreshes on request', () => {
     const state = tasksState()
     const { onShowWorkspaces } = renderDashboard(state)

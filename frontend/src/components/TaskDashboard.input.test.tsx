@@ -146,12 +146,12 @@ function tasksState(overrides: Partial<TasksState> = {}, tasks: Task[] = ALL): T
   }
 }
 
-function view(state: TasksState, onOpenTask = vi.fn()) {
+function view(state: TasksState, onOpenTask = vi.fn(), shown: Workspace[] = workspaces) {
   return (
     <TaskDashboard
       tasksState={state}
       hostsState={hostsState()}
-      workspaces={workspaces}
+      workspaces={shown}
       onOpenTask={onOpenTask}
       onShowWorkspaces={vi.fn()}
       now={() => NOW}
@@ -799,6 +799,21 @@ describe('TaskDashboard Type in pane: while open', () => {
     expect(onOpenTask).toHaveBeenCalledWith(withPane, expect.objectContaining({ kind: 'goto' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(state.detach).toHaveBeenCalled()
+  })
+})
+
+describe('TaskDashboard Type in pane: two panes show the session', () => {
+  it('lists both panes and says why it goes to neither', async () => {
+    const twice: Workspace[] = [...workspaces, {
+      id: 'more', title: 'More',
+      layout: { direction: 'horizontal', children: [{ size: 100, pane: { id: 'p-infra-2', type: 'tmux', tmux_session: 'infra', title: 'infra 2' } }] },
+    }]
+    render(view(tasksState(), vi.fn(), twice))
+    await openPopup('wait-pane')
+    expect(dialog()).toHaveTextContent('Panes infra, infra 2 show this tmux session too')
+    expect(within(dialog()).queryByRole('button', { name: /^(Go to pane|Open)/ })).toBeNull()
+    expect(dialog()).toHaveTextContent(
+      'Cannot open in a pane: shown in 2 panes (infra · Main, infra 2 · More); close all but one to go to it.')
   })
 })
 

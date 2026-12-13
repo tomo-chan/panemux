@@ -22,6 +22,7 @@ import {
   filterTasks,
   labelColor,
   findTaskPane,
+  findTaskPanes,
   formatElapsed,
   formatShortcut,
   isShortcut,
@@ -643,6 +644,26 @@ describe('findTaskPane', () => {
     })
   })
 
+  // Plan stage 3: a task is bound to a pane only when exactly one pane shows
+  // it. Every view (board, attention, notifications, a pane's approval
+  // notice) asks findTaskPane, so they agree.
+  it('binds a task only when exactly one pane shows it', () => {
+    const twice = [
+      workspace('main', [{ id: 'p-a', type: 'tmux', tmux_session: 'docs', title: 'a' }]),
+      workspace('more', [
+        { id: 'p-b', type: 'tmux', tmux_session: 'docs', title: 'b' },
+        { id: 'p-c', type: 'ssh_tmux', connection: 'gpu-box', tmux_session: 'docs' },
+      ]),
+    ]
+    const docs = task({ location: { kind: 'tmux', tmux_session: 'docs', attachable: true } })
+    expect(findTaskPanes(docs, twice).map((pane) => pane.paneId)).toEqual(['p-a', 'p-b'])
+    expect(findTaskPane(docs, twice)).toBeNull()
+    expect(findTaskPanes(docs, twice.slice(0, 1)).map((pane) => pane.paneId)).toEqual(['p-a'])
+    expect(findTaskPane(docs, twice.slice(0, 1))?.paneId).toBe('p-a')
+    expect(findTaskPanes(task({ location: { kind: 'tmux', tmux_session: 'none', attachable: true } }), twice))
+      .toEqual([])
+  })
+
   it('uses the pane id as the title when the pane has none', () => {
     const found = findTaskPane(
       task({ host: 'dev-server', location: { kind: 'tmux', tmux_session: 'infra', attachable: true } }),
@@ -657,20 +678,28 @@ describe('taskOpenAction', () => {
   // describe block appended below this one onto this test.
   it('goes to an existing pane, opens a new one, or says why it cannot', () => {
     const pane = { paneId: 'p', paneTitle: 'p', workspaceId: 'w', workspaceTitle: 'W' }
-    expect(taskOpenAction(task(), pane)).toEqual({ kind: 'goto', pane })
-    expect(taskOpenAction(task(), null)).toEqual({ kind: 'open' })
-    expect(taskOpenAction(task({ location: { kind: 'tmux', tmux_session: 'my work', attachable: false } }), null))
+    expect(taskOpenAction(task(), [pane])).toEqual({ kind: 'goto', pane })
+    expect(taskOpenAction(task(), [])).toEqual({ kind: 'open' })
+    expect(taskOpenAction(task({ location: { kind: 'tmux', tmux_session: 'my work', attachable: false } }), []))
       .toEqual({ kind: 'unavailable', reason: 'tmux session name cannot be attached from a pane' })
-    expect(taskOpenAction(task({ location: { kind: 'outside', attachable: false } }), null))
+    expect(taskOpenAction(task({ location: { kind: 'outside', attachable: false } }), []))
       .toEqual({ kind: 'unavailable', reason: 'running outside tmux, not in a panemux pane' })
-    expect(taskOpenAction(task({ location: { kind: 'outside', pane_id: 'pane-closed', attachable: false } }), null))
+    expect(taskOpenAction(task({ location: { kind: 'outside', pane_id: 'pane-closed', attachable: false } }), []))
       .toEqual({ kind: 'unavailable', reason: 'running outside tmux, in a pane no workspace holds' })
-    expect(taskOpenAction(task({ location: { kind: 'outside', pane_id: 'p', attachable: false } }), pane))
+    expect(taskOpenAction(task({ location: { kind: 'outside', pane_id: 'p', attachable: false } }), [pane]))
       .toEqual({ kind: 'goto', pane })
-    expect(taskOpenAction(task({ state: 'stop', location: { kind: 'none', attachable: false } }), null))
+    expect(taskOpenAction(task({ state: 'stop', location: { kind: 'none', attachable: false } }), []))
       .toEqual({ kind: 'unavailable', reason: 'not running' })
-    expect(taskOpenAction(task({ agent: 'codex', location: { kind: 'daemon', attachable: false } }), null))
+    expect(taskOpenAction(task({ agent: 'codex', location: { kind: 'daemon', attachable: false } }), []))
       .toEqual({ kind: 'unavailable', reason: "run by codex's shared daemon, in a pane it cannot tell" })
+  })
+
+  it('goes to no pane when two show the task, and opens no third one', () => {
+    const a = { paneId: 'a', paneTitle: 'docs', workspaceId: 'w', workspaceTitle: 'W' }
+    const b = { paneId: 'b', paneTitle: 'docs 2', workspaceId: 'v', workspaceTitle: 'V' }
+    expect(taskOpenAction(task(), [a, b])).toEqual({
+      kind: 'unavailable', reason: 'shown in 2 panes (docs · W, docs 2 · V); close all but one to go to it',
+    })
   })
 })
 

@@ -23,7 +23,8 @@ export interface AttentionQueueProps {
    * the event stream is not live, so the waits may have changed.
    */
   stale?: boolean
-  panes: ReadonlyMap<string, TaskPaneRef | null>
+  /** The panes showing each task, by task ID (findTaskPanes). */
+  panes: ReadonlyMap<string, readonly TaskPaneRef[]>
   nowMs: number
   onOpen: (task: Task) => void
   /** The board's own Type in pane button for a task, or nothing. */
@@ -108,7 +109,7 @@ export const AttentionQueue: React.FC<AttentionQueueProps> = ({
       {queue.length > 0 && (
         <ol className="td-attention-list" onKeyDown={onKeyDown}>
           {queue.map((task) => {
-            const open = taskOpenAction(task, panes.get(task.id) ?? null)
+            const open = taskOpenAction(task, panes.get(task.id) ?? [])
             const key = waitKey(task)
             const error = errors.get(key)
             const title = taskTitle(task)
