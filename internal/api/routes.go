@@ -94,8 +94,9 @@ func (h *Handler) mountAgmsgRoutes(r chi.Router) {
 }
 
 // touchAfter tells event subscribers which topic a successful change made,
-// so no screen polls for it. Every change goes through this table, so a new
-// route cannot forget it. See docs/backend/tasks/events.md.
+// so no screen polls for it. touchedTopic is an allow list: a route it does
+// not name touches nothing, and TestEveryChangingRouteIsClassified fails until
+// a new route is given a topic or a reason. See docs/backend/tasks/events.md.
 func (h *Handler) touchAfter(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		topic, ok := touchedTopic(r)

@@ -557,6 +557,16 @@ func TestAvailability_AFinishedProbeIsReported(t *testing.T) {
 	defer svc.Close()
 
 	collectAndProbe(svc)
-
 	assert.Equal(t, 1, reported)
+
+	svc.reprobe("")
+	svc.probeRuns.Wait()
+	assert.Equal(t, 1, reported, "the same answer again changes nothing")
+
+	host.mu.Lock()
+	host.probe = probeAnswer("cli claude found", "cli codex missing")
+	host.mu.Unlock()
+	svc.reprobe("")
+	svc.probeRuns.Wait()
+	assert.Equal(t, 2, reported)
 }

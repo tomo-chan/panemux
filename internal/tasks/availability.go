@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os/exec"
 	"sort"
 	"strings"
@@ -185,6 +186,15 @@ type probeEntry struct {
 	err   error
 }
 
+// sameProbeResult is whether two probes found the same agents and failed the
+// same way: only a different answer changes what the task list shows.
+func sameProbeResult(a, b probeEntry) bool {
+	if (a.err == nil) != (b.err == nil) || a.err != nil && a.err.Error() != b.err.Error() {
+		return false
+	}
+	return maps.Equal(a.found, b.found)
+}
+
 // startProbe starts probing a host after its full collection, unless the
 // probe of its current connection is younger than probeTTL or one is
 // already running. The probe runs beside the collection, which does not
@@ -240,7 +250,7 @@ func (s *Service) probeHost(name string, conn Conn, at time.Time) {
 	}
 	s.probes[name] = entry
 	s.mu.Unlock()
-	if s.opts.ListChanged != nil {
+	if s.opts.ListChanged != nil && (!known || !sameProbeResult(previous, entry)) {
 		s.opts.ListChanged()
 	}
 

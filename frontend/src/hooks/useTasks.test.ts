@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useTasks } from './useTasks'
-import { touchTopicsFor } from '../utils/eventTopics'
+import { endStream, setStreamLive, touchTopicsFor } from '../utils/eventTopics'
 // The event stream touching a topic, as useTaskEvents does on a frame.
 function touch(topic: 'tasks' | 'sessions') {
   touchTopicsFor({ type: 'touch', epoch: 'e', seq: 1, topic })
@@ -373,6 +373,31 @@ describe('useTasks launch and resume', () => {
       body: JSON.stringify({ host: 'build-box', agent: 'claude', cwd: '/workspace/user/project', prompt: 'go', labels: ['payment'] }),
     })
     expect(fetchMock).toHaveBeenNthCalledWith(3, '/api/tasks')
+  })
+
+  // With the stream live the launch's own touch reads the list, so the tab
+  // that launched does not read it a second time.
+  it('leaves the read after a launch to the touch while the stream is live', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(ok(payload))
+      .mockResolvedValueOnce({ ...ok({ ...launched, labels: [] }), status: 201 } as Response)
+      .mockResolvedValueOnce(ok(payload))
+    window.fetch = fetchMock
+    setStreamLive(true)
+    try {
+      const { result } = renderHook(() => useTasks(true))
+      await waitFor(() => expect(result.current.data).not.toBeNull())
+      await act(async () => {
+        await result.current.launch({ host: '', agent: 'claude', cwd: '/w', prompt: 'go', labels: [] })
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+
+      await act(async () => { touch('tasks') })
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
+      expect(fetchMock).toHaveBeenLastCalledWith('/api/tasks')
+    } finally {
+      endStream()
+    }
   })
 
   // efficacy:exempt only the input's new agent field changed; a claude launch sent agent claude before this branch too

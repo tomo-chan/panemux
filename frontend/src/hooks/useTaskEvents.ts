@@ -2,8 +2,9 @@ import { wsProtocols } from '../utils/auth'
 import { useEffect, useRef, useState } from 'react'
 import type { TaskEventFrame } from '../schemas'
 import { applyTaskEventFrame, type TaskEventStore } from '../utils/taskEvents'
-import { touchTopicsFor } from '../utils/eventTopics'
+import { endStream, setStreamLive, touchTopicsFor } from '../utils/eventTopics'
 
+/** connecting until the first snapshot; offline from a lost stream until the next one. */
 export type TaskEventConnectionStatus = 'connecting' | 'live' | 'offline'
 
 /** One applied frame, with what the tab held before it and after it. */
@@ -41,6 +42,13 @@ export function useTaskEvents(onChange: (change: TaskEventChange) => void): Task
     onChangeRef.current = onChange
   }, [onChange])
 
+  // The screens read on a slow timer only while the stream is down. The timer
+  // is kept across connecting and offline, which alternate faster than it runs.
+  useEffect(() => {
+    setStreamLive(state.status === 'live')
+  }, [state.status])
+  useEffect(() => endStream, [])
+
   useEffect(() => {
     let socket: WebSocket | null = null
     let retryTimer: number | null = null
@@ -73,7 +81,6 @@ export function useTaskEvents(onChange: (change: TaskEventChange) => void): Task
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
       const opened = new WebSocket(`${protocol}//${location.host}/ws/tasks/events`, wsProtocols())
       socket = opened
-      setState((current) => (current.status === 'connecting' ? current : { ...current, status: 'connecting' }))
 
       opened.onmessage = (event) => {
         let raw: unknown
@@ -89,8 +96,9 @@ export function useTaskEvents(onChange: (change: TaskEventChange) => void): Task
           return
         }
         store = result.store
-        if (result.frame.type === 'snapshot') retryMs = FIRST_RETRY_MS
         setState({ store: result.store, status: 'live' })
+        if (!result.frame) return
+        if (result.frame.type === 'snapshot') retryMs = FIRST_RETRY_MS
         onChangeRef.current({ before, frame: result.frame, after: result.store })
         touchTopicsFor(result.frame)
       }

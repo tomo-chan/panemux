@@ -1786,9 +1786,12 @@ it('writes each state in the table and on each card with the shared vocabulary',
   expect(state('stop-1')).toHaveTextContent('■ Stopped')
 })
 
-// Without the event stream nothing re-reads the list, so it does not claim
-// to be live.
-it('says it is reconnecting rather than live while the stream is down', () => {
+// Without the event stream the list is read only on a slow timer, so it
+// does not claim to be live.
+it.each([
+  ['connecting', 'connecting'],
+  ['offline', 'reconnecting'],
+] as const)('says %s stream is %s rather than live', (stream, label) => {
   render(
     <TaskDashboard
       tasksState={tasksState()}
@@ -1796,8 +1799,8 @@ it('says it is reconnecting rather than live while the stream is down', () => {
       onOpenTask={vi.fn()}
       onShowWorkspaces={vi.fn()}
       now={() => NOW}
-      live={false}
+      stream={stream}
     />,
   )
-  expect(screen.getByText(/Updated just now · reconnecting/)).toBeInTheDocument()
+  expect(screen.getByText(new RegExp(`Updated just now · ${label}`))).toBeInTheDocument()
 })

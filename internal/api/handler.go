@@ -202,8 +202,16 @@ func NewHandler(
 	h.gitInfoCache = newSWRCache[string, gitInfoResponse](gitInfoCacheTTL, now)
 	// A pane's Git context computed in the background reaches the sessions
 	// overview through a touch, since no reader waits for it.
-	h.gitInfoCache.onChange = func(string) { h.touched(taskevents.TopicSessions) }
+	h.gitInfoCache.onChange = func(string, bool) { h.touched(taskevents.TopicSessions) }
 	h.taskGitCache = newSWRCache[string, taskGitCacheEntry](gitInfoCacheTTL, now)
+	// A task's Git context is served stale while it refreshes (a PR just
+	// opened, a branch switched); the refreshed answer reaches the task list
+	// through a touch. A first load is not announced: /api/tasks waits for it.
+	h.taskGitCache.onChange = func(_ string, replaced bool) {
+		if replaced {
+			h.touched(taskevents.TopicTasks)
+		}
+	}
 	h.taskGitSemaphore()
 	options := taskServiceOptions(h)
 	h.execution = hostexec.New(hostexec.Options{Hosts: options.Hosts, Dial: options.Dial})

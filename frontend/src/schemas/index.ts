@@ -631,6 +631,10 @@ export const TaskEventFrameSchema = z.discriminatedUnion('type', [
 
 export type TaskEventFrame = z.infer<typeof TaskEventFrameSchema>
 
+// Any frame's place in the stream. A frame of a type, or a touch of a topic,
+// this build does not know (a newer server's) is read only this far.
+export const TaskEventPositionSchema = z.object({ type: z.string(), ...taskEventPosition })
+
 // ── Task dashboard: PUT /api/tasks/records ─────────────────────────────────
 //
 // The request body and the response have the same shape. The response always

@@ -122,7 +122,9 @@ describe('applyTaskEventFrame', () => {
     ['seq going back', 'store', taskFrame(10, 'added', view('b'))],
     ['the same seq again', 'store', taskFrame(10, 'added', view('b'))],
     ['a different epoch', 'store', taskFrame(11, 'added', view('b'), undefined, 'other')],
-    ['an unknown type', 'store', { type: 'heartbeat', epoch: EPOCH, seq: 11 }],
+    ['an unknown type out of place', 'store', { type: 'heartbeat', epoch: EPOCH, seq: 12 }],
+    ['an unknown type of another epoch', 'store', { type: 'heartbeat', epoch: 'other', seq: 11 }],
+    ['an unknown type before the snapshot', null, { type: 'heartbeat', epoch: EPOCH, seq: 11 }],
     ['a frame failing its schema', 'store', { type: 'task', epoch: EPOCH, seq: 11, op: 'added', task: { id: 'b' } }],
     ['a task state that is never published', 'store', taskFrame(11, 'added', view('b', { state: 'stop' as never }))],
     ['something that is not an object', 'store', 'nonsense'],
@@ -130,6 +132,15 @@ describe('applyTaskEventFrame', () => {
     const base = start === 'store' ? storeOf([snapshot(10, [view('a')])]) : null
     const result = applyTaskEventFrame(base, frame)
     expect(result.ok).toBe(false)
+  })
+
+  it.each([
+    ['a type this build does not know', { type: 'heartbeat', epoch: EPOCH, seq: 11 }],
+    ['a touch of a topic this build does not know', { type: 'touch', epoch: EPOCH, seq: 11, topic: 'workspaces' }],
+  ])('skips %s, taking its place in seq', (_name, frame) => {
+    const before = storeOf([snapshot(10, [view('a')])])
+    const result = applyTaskEventFrame(before, frame)
+    expect(result).toEqual({ ok: true, store: { ...before, seq: 11 }, frame: null })
   })
 })
 
@@ -148,18 +159,18 @@ describe('taskWaitStarts', () => {
     ['a host change', { type: 'host', epoch: EPOCH, seq: 2, op: 'changed', host: { name: '', status: 'error' } }, []],
   ])('finds %s', (_name, frame, ids) => {
     const result = applyTaskEventFrame(before, frame)
-    if (!result.ok) throw new Error(result.reason)
+    if (!result.ok || !result.frame) throw new Error('frame not applied')
     expect(taskWaitStarts(before, result.frame, result.store).map((task) => task.id)).toEqual(ids)
   })
 
   it.each(['pending', 'connecting', 'error'])('finds no wait in a snapshot whose host is %s, nor when the host answers', (status) => {
     const snap = snapshot(1, [waiting('a', 'w1-a', { host: 'gpu' }), waiting('b', 'w1-b')], [{ name: '', status: 'ok' }, { name: 'gpu', status }])
     const first = applyTaskEventFrame(null, snap)
-    if (!first.ok) throw new Error(first.reason)
+    if (!first.ok || !first.frame) throw new Error('frame not applied')
     expect(taskWaitStarts(null, first.frame, first.store).map((task) => task.id)).toEqual(['b'])
 
     const answered = applyTaskEventFrame(first.store, { type: 'host', epoch: EPOCH, seq: 2, op: 'changed', host: { name: 'gpu', status: 'ok' } })
-    if (!answered.ok) throw new Error(answered.reason)
+    if (!answered.ok || !answered.frame) throw new Error('frame not applied')
     expect(taskWaitStarts(first.store, answered.frame, answered.store)).toEqual([])
   })
 })
