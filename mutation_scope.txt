@@ -1,7 +1,10 @@
 # Directories and files the mutation gate (scripts/mutation.sh) measures, one
 # per line; an entry must exist. Decision D16: the domain, the use cases, and
-# the security boundaries docs/security/overview.md maps. Add internal/domain
-# and internal/app here as they are created.
+# the security boundaries docs/security/overview.md maps. Add internal/app
+# here when it is created.
+
+# The agent domain: the one place agent states are decided.
+internal/domain
 
 # Bearer auth and the shared browser request guard (docs/security/auth.md).
 internal/requestsecurity
