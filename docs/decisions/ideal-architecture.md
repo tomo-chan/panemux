@@ -233,10 +233,14 @@ Codex turn and its permission hook lived in one `switch`). Now the vendor code r
   state), hook (only turns `busy` into its wait). Interpreting a vendor's format stays with the
   vendor: a Codex turn left over from before its process started is read as an idle state file,
   and whether a permission request belongs to the turn in progress is the Codex code's to say.
-- **Newest evidence of each source holds**: `Reduce(prev, obs)` keeps, per source, the evidence
-  observed last, with a field-by-field tie-break, so observations split, reordered or repeated
-  give the same agent (a property test checks this). Collections today send everything at once
-  with an empty `prev`; the fold is what host-side change notifications will send into.
+- **One observation decides, from an empty `prev`**: within an observation the evidence of each
+  source observed last holds (a process seen running and exited at one time has exited; other
+  ties are broken field by field), so the order evidence is listed in, and repeats, do not change
+  the agent (a property test checks this). Folding a later observation into an earlier agent is
+  not promised: kept evidence cannot be taken back, so a Codex permission wait folded into an
+  agent would come back with the next turn's `busy` state file. Every collection today decides
+  each session from one observation, so nothing folds; the retraction rules (a newer state file
+  drops an older hook's evidence, and the like) come with stage 7, the first caller that folds.
 - **The wait signature moved with it**, unchanged byte for byte (a test pins one value), because
   it is made from the evidence that decided the wait.
 - **No self-report source yet**: the plan named self-reports as annotations that never change the
@@ -245,8 +249,13 @@ Codex turn and its permission hook lived in one `switch`). Now the vendor code r
   rather than as an unused case.
 - **`tasks.State` stays as an alias** of the domain type, with its constants, so the API, the event
   model and the characterization tests keep their names until the task core is replaced.
-- **A test, not a grep, keeps states in one place**: outside `internal/domain/agent`, non-test Go
-  code may name a state constant only to compare with it or to re-export it. A plain grep could
-  not tell a comparison from an assignment. Checking that the package imports only the standard
-  library with `depguard` is added with the next stage-2 change, together with the other shared
-  lint settings, because a `.golangci.yml` change makes the pre-push hook run the whole suite.
+- **A type-checked test, not a grep, keeps states in one place**: outside `internal/domain/agent`,
+  non-test Go code may use a value of type `State` it did not read from elsewhere only to compare
+  with it; `internal/tasks/derive.go` alone may declare constants re-exporting the states. The
+  test type-checks every package (with and without the fixture agent's build tag) from
+  `go list -export` data with the standard library's `go/types`, so a string literal assigned to a
+  state, a conversion to `State` and a constant renaming a state are all seen; a grep or a
+  syntax-only check misses each of them. The empty string, the zero value, is not a state. Checking
+  that the package imports only the standard library with `depguard` is added with the next
+  stage-2 change, together with the other shared lint settings, because a `.golangci.yml` change
+  makes the pre-push hook run the whole suite.

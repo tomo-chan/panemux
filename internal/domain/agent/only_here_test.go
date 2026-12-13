@@ -1,12 +1,20 @@
 package agent
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"go/ast"
+	"go/constant"
+	"go/importer"
 	"go/parser"
 	"go/token"
-	"io/fs"
+	"go/types"
+	"io"
+	"os"
+	"os/exec"
 	"path/filepath"
-	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,116 +23,245 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// stateName is a state constant's name, in this package or re-exported.
-var stateName = regexp.MustCompile(`^State(Busy|Wait|Idle|Run|Unknown|Stop)$`)
+// domainPath is this package's import path, which names its State type.
+const domainPath = "panemux/internal/domain/agent"
 
-// Outside this package a state constant is only compared with (==, != or a
-// switch case) or re-exported (a const declaration): Reduce is the one place
-// that gives a session a state. Tests are not checked: they build states as
-// fixtures.
+// reexportFile is the one file outside this package that may declare
+// constants of type State: internal/tasks's names for the states, kept until
+// the task core is replaced.
+const reexportFile = "internal/tasks/derive.go"
+
+// Outside this package, non-test code may use a value of type State that it
+// did not read from somewhere else only to compare with it (==, != or a
+// switch case). Assigning, returning, passing or declaring a constant of the
+// type, a string literal standing for one, or a conversion to State all give
+// a session a state, and Reduce is the one place that does. The empty
+// string, the zero value, is no state. The packages are type-checked, so a
+// literal or an alias is seen as the State it is. The fixture agent's tagged
+// files are checked in a second pass.
 func TestStatesAreDecidedOnlyHere(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	require.NoError(t, err)
-	here, err := filepath.Abs(".")
-	require.NoError(t, err)
 	var found []string
 	checked := 0
-	require.NoError(t, filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			name := d.Name()
-			if path == here || name == "node_modules" || name == "testdata" || (path != root && strings.HasPrefix(name, ".")) {
-				return filepath.SkipDir
+	for _, tags := range []string{"", "panemux_fixture_agent"} {
+		pkgs, exports := listPackages(t, root, tags)
+		for _, pkg := range pkgs {
+			if pkg.ImportPath == domainPath {
+				continue
 			}
-			return nil
+			fset := token.NewFileSet()
+			files := make([]*ast.File, 0, len(pkg.GoFiles))
+			for _, name := range pkg.GoFiles {
+				f, err := parser.ParseFile(fset, filepath.Join(pkg.Dir, name), nil, parser.SkipObjectResolution)
+				require.NoError(t, err)
+				files = append(files, f)
+			}
+			info := typeCheck(t, fset, pkg.ImportPath, files, exportImporter(fset, exports))
+			checked++
+			for _, pos := range stateProducers(fset, files, info, domainPath, func(file string) bool {
+				rel, err := filepath.Rel(root, file)
+				return err == nil && filepath.ToSlash(rel) == reexportFile
+			}) {
+				rel, _ := filepath.Rel(root, pos.Filename)
+				found = append(found, rel+":"+strconv.Itoa(pos.Line))
+			}
 		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		checked++
-		rel, _ := filepath.Rel(root, path)
-		for _, line := range stateProducers(t, path, nil) {
-			found = append(found, rel+":"+strconv.Itoa(line))
-		}
-		return nil
-	}))
-	require.Greater(t, checked, 100, "the walk reached the repository's Go files")
-	assert.Empty(t, found, "state constants used other than in a comparison, outside internal/domain/agent")
+	}
+	require.Greater(t, checked, 30, "the module's packages were checked")
+	assert.Empty(t, dedupe(found), "values of type State made outside internal/domain/agent")
 }
 
-// stateProducers is the lines where a file, read from path or given as src,
-// uses a state constant other than to compare with it or to re-export it.
-func stateProducers(t *testing.T, path string, src any) []int {
+func TestStateProducers_SeesThroughLiteralsConversionsAndConstants(t *testing.T) {
+	src := `package p
+
+type State string
+
+const (
+	StateBusy State = "busy"
+	StateWait State = "wait"
+)
+
+type Alias = State
+
+type Task struct{ State Alias }
+
+func f(task Task, s string) State {
+	if task.State == StateWait || task.State != "idle" {
+	}
+	switch task.State {
+	case StateBusy, "run":
+	}
+	task.State = "wait"
+	task.State = State("idle")
+	task.State = State(s)
+	task = Task{State: StateBusy}
+	g(StateBusy); g("")
+	task.State = sneaky
+	return StateBusy
+}
+
+const sneaky = StateBusy
+
+func g(State) {}
+`
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution)
+	f, err := parser.ParseFile(fset, "p.go", src, parser.SkipObjectResolution)
 	require.NoError(t, err)
-	allowed := map[ast.Node]bool{}
-	ast.Inspect(f, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.BinaryExpr:
-			if n.Op == token.EQL || n.Op == token.NEQ {
-				allowed[n.X], allowed[n.Y] = true, true
-			}
-		case *ast.CaseClause:
-			for _, e := range n.List {
-				allowed[e] = true
-			}
-		case *ast.GenDecl:
-			if n.Tok == token.CONST {
-				for _, spec := range n.Specs {
-					vs := spec.(*ast.ValueSpec)
-					for _, name := range vs.Names {
-						allowed[name] = true
-					}
-					for _, v := range vs.Values {
-						allowed[v] = true
+	files := []*ast.File{f}
+	info := typeCheck(t, fset, "p", files, importer.Default())
+	lines := func(reexport bool) []int {
+		var got []int
+		for _, pos := range stateProducers(fset, files, info, "p", func(string) bool { return reexport }) {
+			got = append(got, pos.Line)
+		}
+		return dedupeLines(got)
+	}
+	// 6 and 7 declare the constants; 20 to 26 make states, through a
+	// field whose type is an alias; 29 renames one.
+	assert.Equal(t, []int{6, 7, 20, 21, 22, 23, 24, 25, 26, 29}, lines(false))
+	assert.Equal(t, []int{20, 21, 22, 23, 24, 25, 26}, lines(true), "a re-export may declare constants")
+}
+
+// stateProducers is where files make a value of the State type declared in
+// statePkg: a constant (named or a literal) or a conversion, anywhere but an
+// operand of == or != or a switch case. Constants declared in a file reexport
+// allows are not reported.
+func stateProducers(
+	fset *token.FileSet, files []*ast.File, info *types.Info, statePkg string, reexport func(string) bool,
+) []token.Position {
+	isState := func(t types.Type) bool {
+		named, ok := types.Unalias(t).(*types.Named)
+		return ok && named.Obj().Name() == "State" && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == statePkg
+	}
+	var found []token.Position
+	for _, f := range files {
+		allowed := map[ast.Expr]bool{}
+		declared := reexport(fset.Position(f.Pos()).Filename)
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.BinaryExpr:
+				if n.Op == token.EQL || n.Op == token.NEQ {
+					allowed[n.X], allowed[n.Y] = true, true
+				}
+			case *ast.CaseClause:
+				for _, e := range n.List {
+					allowed[e] = true
+				}
+			case *ast.GenDecl:
+				if n.Tok == token.CONST && declared {
+					for _, spec := range n.Specs {
+						for _, v := range spec.(*ast.ValueSpec).Values {
+							allowed[v] = true
+						}
 					}
 				}
 			}
-		}
-		return true
-	})
-	var lines []int
-	ast.Inspect(f, func(n ast.Node) bool {
-		var name *ast.Ident
-		switch n := n.(type) {
-		case *ast.SelectorExpr:
-			if stateName.MatchString(n.Sel.Name) && !allowed[n] {
-				lines = append(lines, fset.Position(n.Pos()).Line)
-			}
-			return false
-		case *ast.Ident:
-			name = n
-		default:
 			return true
+		})
+		ast.Inspect(f, func(n ast.Node) bool {
+			e, ok := n.(ast.Expr)
+			if !ok {
+				return true
+			}
+			if allowed[e] {
+				return false
+			}
+			tv, ok := info.Types[e]
+			if !ok || !isState(tv.Type) {
+				return true
+			}
+			conversion := false
+			if call, ok := e.(*ast.CallExpr); ok {
+				conversion = info.Types[call.Fun].IsType()
+			}
+			// "" is the zero value, no state: what a caller passes for "none".
+			zero := tv.Value != nil && tv.Value.Kind() == constant.String && constant.StringVal(tv.Value) == ""
+			if (tv.Value != nil && !zero) || conversion {
+				found = append(found, fset.Position(e.Pos()))
+				return false
+			}
+			return true
+		})
+	}
+	return found
+}
+
+type listedPackage struct {
+	Error      *struct{ Err string }
+	ImportPath string
+	Dir        string
+	Export     string
+	GoFiles    []string
+	DepOnly    bool
+}
+
+// listPackages lists the module's packages built with tags, and the export
+// data of every package they import, by `go list -export`.
+func listPackages(t *testing.T, root, tags string) ([]listedPackage, map[string]string) {
+	t.Helper()
+	args := []string{"list", "-e", "-export", "-deps", "-json", "-tags=" + tags, "./..."}
+	cmd := exec.Command("go", args...) //nolint:gosec // tags is one of the test's two literals
+	cmd.Dir = root
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	require.NoError(t, err, "go list: %s", stderr.String())
+	var pkgs []listedPackage
+	exports := map[string]string{}
+	for dec := json.NewDecoder(bytes.NewReader(out)); ; {
+		var p listedPackage
+		err := dec.Decode(&p)
+		if errors.Is(err, io.EOF) {
+			break
 		}
-		if stateName.MatchString(name.Name) && !allowed[name] {
-			lines = append(lines, fset.Position(name.Pos()).Line)
+		require.NoError(t, err)
+		require.Nil(t, p.Error, "%s does not build (the root package embeds frontend/dist: make build-frontend)",
+			p.ImportPath)
+		exports[p.ImportPath] = p.Export
+		if !p.DepOnly && strings.HasPrefix(p.ImportPath, "panemux") {
+			pkgs = append(pkgs, p)
 		}
-		return true
+	}
+	return pkgs, exports
+}
+
+func exportImporter(fset *token.FileSet, exports map[string]string) types.Importer {
+	return importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
+		file, ok := exports[path]
+		if !ok || file == "" {
+			return nil, errors.New("no export data for " + path)
+		}
+		return os.Open(file) //nolint:gosec // a path go list printed for the module's own build
 	})
-	return lines
 }
 
-func TestStateProducers_FlagsEverythingButComparisonsAndReExports(t *testing.T) {
-	src := `package p
-
-const StateBusy = agent.StateBusy
-
-func f(task Task) {
-	if task.State == StateWait || agent.StateIdle != task.State {
-	}
-	switch task.State {
-	case agent.StateRun, StateStop:
-	}
-	task.State = StateBusy
-	task = Task{State: agent.StateWait}
-	g(StateUnknown)
+func typeCheck(t *testing.T, fset *token.FileSet, path string, files []*ast.File, imp types.Importer) *types.Info {
+	t.Helper()
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
+	_, err := (&types.Config{Importer: imp}).Check(path, fset, files, info)
+	require.NoError(t, err)
+	return info
 }
 
-func h() State { return agent.StateStop }
-`
-	assert.Equal(t, []int{11, 12, 13, 16}, stateProducers(t, "p.go", src))
+func dedupe(s []string) []string {
+	sort.Strings(s)
+	out := s[:0]
+	for i, v := range s {
+		if i == 0 || v != s[i-1] {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func dedupeLines(s []int) []int {
+	sort.Ints(s)
+	out := s[:0]
+	for i, v := range s {
+		if i == 0 || v != s[i-1] {
+			out = append(out, v)
+		}
+	}
+	return out
 }

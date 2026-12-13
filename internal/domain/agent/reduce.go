@@ -2,12 +2,16 @@ package agent
 
 import "slices"
 
-// Reduce folds obs into prev: of each source the newest evidence is kept,
-// and the state is decided from what is kept. The evidence of one source
-// replaces its older evidence whatever order it arrives in, and arriving
-// twice changes nothing, so the result depends only on the evidence, not on
-// how it was split into observations. A prev with another key is not folded
-// into: its evidence is about another session.
+// Reduce decides the session obs is about from its evidence. Of each source
+// the newest evidence holds (see Evidence.newer), so the order the evidence
+// is listed in, and evidence listed twice, do not change the result.
+//
+// prev must be the zero Agent: today one observation carries all of a
+// session's evidence and decides it alone. Folding an observation into an
+// earlier agent cannot yet take evidence back (a hook's wait would outlive
+// the turn it belonged to), so that is not promised; the rules for retracting
+// evidence come with the first caller that folds, the host-side change
+// notifications. A prev with another key is ignored.
 //
 // The order of trust:
 //

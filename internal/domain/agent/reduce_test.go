@@ -71,37 +71,39 @@ func TestReduce_DecidesTheStateByTheOrderOfTrust(t *testing.T) {
 }
 
 func TestReduce_LaterEvidenceOfASourceReplacesTheEarlier(t *testing.T) {
-	busy := Reduce(Agent{}, Observation{Key: key, Evidence: []Evidence{running(), file(ReadingBusy, 3)}})
 	idle := file(ReadingIdle, 8)
 	idle.Observed = 20
-	got := Reduce(busy, Observation{Key: key, Evidence: []Evidence{idle}})
-	assert.Equal(t, StateIdle, got.State)
-	assert.Equal(t, int64(8), got.Since)
-
 	stale := file(ReadingBusy, 3)
 	stale.Observed = 5
-	assert.Equal(t, StateIdle, Reduce(got, Observation{Key: key, Evidence: []Evidence{stale}}).State,
-		"evidence observed before the kept one does not replace it")
+	got := Reduce(Agent{}, Observation{Key: key, Evidence: []Evidence{running(), idle, stale}})
+	assert.Equal(t, StateIdle, got.State, "evidence observed before another of its source does not hold")
+	assert.Equal(t, int64(8), got.Since)
 }
 
-func TestReduce_DoesNotFoldAnotherSessionsEvidence(t *testing.T) {
-	other := Reduce(Agent{}, Observation{Key: Key{Host: "h", Vendor: "codex", SessionID: "t"},
-		Evidence: []Evidence{running(), file(ReadingBusy, 3)}})
-	got := Reduce(other, Observation{Key: key})
-	assert.Equal(t, StateUnknown, got.State)
-	assert.Empty(t, got.Evidence)
+// A process seen running and exited at the same time has exited, whichever
+// is listed first.
+func TestReduce_AnExitObservedWithARunWins(t *testing.T) {
+	exited := Evidence{Source: SourceProcess, Reading: ReadingExited, Since: 9, Observed: 10}
+	for _, evidence := range [][]Evidence{
+		{running(), exited, file(ReadingBusy, 3)},
+		{exited, running(), file(ReadingBusy, 3)},
+	} {
+		got := Reduce(Agent{}, Observation{Key: key, Evidence: evidence})
+		assert.Equal(t, StateStop, got.State)
+		assert.Equal(t, int64(9), got.Since)
+	}
 }
 
-// Evidence split into observations any way, in any order and with repeats,
-// reduces to the same agent as all of it at once.
-func TestReduce_OrderAndRepetitionDoNotMatter(t *testing.T) {
+// One observation decides the same agent whatever order its evidence is
+// listed in and whichever pieces are listed more than once.
+func TestReduce_OrderAndRepetitionWithinAnObservationDoNotMatter(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // a fixed seed makes the property test repeatable
 	readings := []Reading{
 		ReadingBusy, ReadingWaiting, ReadingIdle, ReadingNoSession, ReadingUnrecognized, ReadingRunning, ReadingExited,
 	}
 	random := func() Evidence {
 		return Evidence{
-			Source:     Source(rng.IntN(3)),
+			Source:     Source(1 + rng.IntN(3)),
 			Reading:    readings[rng.IntN(len(readings))],
 			Observed:   rng.Int64N(4),
 			Since:      rng.Int64N(4),
@@ -118,17 +120,10 @@ func TestReduce_OrderAndRepetitionDoNotMatter(t *testing.T) {
 		want := Reduce(Agent{}, Observation{Key: key, Evidence: all})
 
 		shuffled := append([]Evidence(nil), all...)
-		for _, i := range rng.Perm(len(all)) {
+		for _, i := range rng.Perm(len(all))[:rng.IntN(len(all)+1)] {
 			shuffled = append(shuffled, all[i])
 		}
 		rng.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
-		got := Reduce(Agent{}, Observation{Key: key})
-		for len(shuffled) > 0 {
-			n := 1 + rng.IntN(len(shuffled))
-			got = Reduce(got, Observation{Key: key, Evidence: shuffled[:n]})
-			shuffled = shuffled[n:]
-		}
-		require.Equal(t, want, got, "evidence %+v", all)
-		require.Equal(t, want, Reduce(want, Observation{Key: key, Evidence: all}), "reducing again changes nothing")
+		require.Equal(t, want, Reduce(Agent{}, Observation{Key: key, Evidence: shuffled}), "evidence %+v", all)
 	}
 }
