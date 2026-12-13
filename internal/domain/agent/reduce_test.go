@@ -127,3 +127,11 @@ func TestReduce_OrderAndRepetitionWithinAnObservationDoNotMatter(t *testing.T) {
 		require.Equal(t, want, Reduce(Agent{}, Observation{Key: key, Evidence: shuffled}), "evidence %+v", all)
 	}
 }
+
+func TestReduce_IgnoresAnotherSessionsPrev(t *testing.T) {
+	other := Reduce(Agent{}, Observation{Key: Key{Host: "h", Vendor: "codex", SessionID: "t"},
+		Evidence: []Evidence{running(), file(ReadingBusy, 3)}})
+	got := Reduce(other, Observation{Key: key})
+	assert.Equal(t, StateUnknown, got.State)
+	assert.Empty(t, got.Evidence)
+}
