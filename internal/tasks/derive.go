@@ -6,23 +6,22 @@ import (
 	"time"
 
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/session"
 )
 
-// State is a task's column on the dashboard.
-type State string
+// State is a task's column on the dashboard; internal/domain/agent decides
+// it, and these names are that package's.
+type State = domainagent.State
 
-// The states the dashboard shows. Only a running process yields busy, wait,
-// idle or run; stop means no process is handling the session, which covers a
-// host reboot, a crash and a normal exit alike. There is no "done": whether
-// a task's work is finished cannot be read off a process (issue #252).
+// The states; see internal/domain/agent.
 const (
-	StateBusy    State = "busy"
-	StateWait    State = "wait"
-	StateIdle    State = "idle"
-	StateRun     State = "run"
-	StateUnknown State = "unknown"
-	StateStop    State = "stop"
+	StateBusy    = domainagent.StateBusy
+	StateWait    = domainagent.StateWait
+	StateIdle    = domainagent.StateIdle
+	StateRun     = domainagent.StateRun
+	StateUnknown = domainagent.StateUnknown
+	StateStop    = domainagent.StateStop
 )
 
 // Agent kinds.
@@ -282,16 +281,20 @@ func (b *taskBuilder) stoppedTasks(live []Task) []Task {
 	}
 	tasks := make([]Task, 0, len(candidates))
 	for _, c := range candidates {
-		tasks = append(tasks, Task{
-			Host:        b.host,
-			ID:          b.id(c.agent, c.sessionID),
-			Agent:       c.agent,
-			SessionID:   c.sessionID,
-			CWD:         c.cwd,
-			State:       StateStop,
-			StatusSince: b.hostMillis(c.modTime * 1000),
-			Location:    Location{Kind: LocationNone},
+		task := Task{
+			Host:      b.host,
+			ID:        b.id(c.agent, c.sessionID),
+			Agent:     c.agent,
+			SessionID: c.sessionID,
+			CWD:       c.cwd,
+			Location:  Location{Kind: LocationNone},
+		}
+		// The log's last write is when the session stopped, as far as the
+		// host shows.
+		b.decide(&task, domainagent.Evidence{
+			Source: domainagent.SourceProcess, Reading: domainagent.ReadingExited, Since: c.modTime * 1000,
 		})
+		tasks = append(tasks, task)
 	}
 	return tasks
 }
@@ -313,6 +316,26 @@ func (b *taskBuilder) withLogVersions(tasks []Task) []Task {
 		}
 	}
 	return tasks
+}
+
+// decide sets task's state from evidence through internal/domain/agent's
+// Reduce: the vendor code reads its files into evidence, and decides no
+// state itself. Every piece is observed at this collection.
+func (b *taskBuilder) decide(task *Task, evidence ...domainagent.Evidence) {
+	for i := range evidence {
+		evidence[i].Observed = b.raw.Now * 1000
+	}
+	a := domainagent.Reduce(domainagent.Observation{
+		Key:      domainagent.Key{Host: b.host, Vendor: task.Agent, SessionID: task.SessionID},
+		Evidence: evidence,
+	})
+	task.State, task.StatusSince = a.State, b.hostMillis(a.Since)
+	task.WaitingFor, task.WaitSignature = a.WaitingFor, a.WaitID
+}
+
+// running is the evidence of a process the collection found running.
+func running() domainagent.Evidence {
+	return domainagent.Evidence{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning}
 }
 
 // Key is the task's session key; it is not Valid while the session ID is
