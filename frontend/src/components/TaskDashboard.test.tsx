@@ -276,7 +276,7 @@ describe('TaskDashboard', () => {
   it('says when it was last updated and refreshes on request', () => {
     const state = tasksState()
     const { onShowWorkspaces } = renderDashboard(state)
-    expect(screen.getByText(/Updated just now · every 10s while shown/)).toBeInTheDocument()
+    expect(screen.getByText(/Updated just now · live/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     expect(state.refresh).toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Workspaces' }))
@@ -1784,4 +1784,23 @@ it('writes each state in the table and on each card with the shared vocabulary',
   expect(state('idle-1')).toHaveTextContent('○ Idle')
   expect(state('run-1')).toHaveTextContent('◎ Running')
   expect(state('stop-1')).toHaveTextContent('■ Stopped')
+})
+
+// Without the event stream the list is read only on a slow timer, so it
+// does not claim to be live.
+it.each([
+  ['connecting', 'connecting'],
+  ['offline', 'reconnecting'],
+] as const)('says %s stream is %s rather than live', (stream, label) => {
+  render(
+    <TaskDashboard
+      tasksState={tasksState()}
+      workspaces={workspaces}
+      onOpenTask={vi.fn()}
+      onShowWorkspaces={vi.fn()}
+      now={() => NOW}
+      stream={stream}
+    />,
+  )
+  expect(screen.getByText(new RegExp(`Updated just now · ${label}`))).toBeInTheDocument()
 })

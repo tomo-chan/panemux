@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { __resetGitInfoCacheForTests, acceptOverviewGitInfo, getGitInfoRevision, useGitInfo, useGitInfoSnapshotMap } from './useGitInfo'
 import { useSessionsOverview } from './useSessionsOverview'
+import { touchTopicsFor } from '../utils/eventTopics'
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -27,7 +28,7 @@ it('updates multiple panes from one overview request and excludes background pan
   expect(window.fetch).toHaveBeenCalledWith('/api/sessions?git_info=a', { signal: expect.any(AbortSignal) })
   expect(panes.result.current.a.gitInfo.branch).toBe('topic')
   expect(panes.result.current.b.gitInfo.is_git).toBe(false)
-  await act(async () => { vi.advanceTimersByTime(10000) })
+  await act(async () => { touchTopicsFor({ type: 'touch', epoch: 'e', seq: 1, topic: 'sessions' }) })
   expect(window.fetch).toHaveBeenCalledTimes(2)
   owner.unmount()
 })
@@ -47,6 +48,25 @@ it('pauses all metadata polling when hidden and refreshes once on return', async
     document.dispatchEvent(new Event('visibilitychange'))
   })
   expect(window.fetch).toHaveBeenCalledTimes(2)
+})
+it('reads the overview again on a slow fallback timer while a pane header is shown', async () => {
+  // A plain shell pane gets no touch when its branch changes, so without this
+  // a branch read before `git checkout` finished would stay on the header.
+  window.fetch = vi.fn(async () => overview())
+  renderHook(() => { useGitInfo('a'); useSessionsOverview() })
+  await act(async () => {})
+  expect(window.fetch).toHaveBeenCalledTimes(1)
+  await act(async () => { vi.advanceTimersByTime(9999) })
+  expect(window.fetch).toHaveBeenCalledTimes(1)
+  await act(async () => { vi.advanceTimersByTime(1) })
+  expect(window.fetch).toHaveBeenCalledTimes(2)
+})
+it('runs no fallback timer when no pane header is shown', async () => {
+  window.fetch = vi.fn(async () => overview())
+  renderHook(() => { useGitInfo('a', false); useSessionsOverview() })
+  await act(async () => {})
+  await act(async () => { vi.advanceTimersByTime(30000) })
+  expect(window.fetch).toHaveBeenCalledTimes(1)
 })
 it('keeps the individual endpoint for explicit refresh and shares its result', async () => {
   let resolve!: (value: unknown) => void

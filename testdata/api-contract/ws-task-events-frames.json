@@ -202,5 +202,11 @@
       "state": "run"
     },
     "type": "task"
+  },
+  {
+    "epoch": "0000000000000000",
+    "seq": 8,
+    "topic": "sessions",
+    "type": "touch"
   }
 ]

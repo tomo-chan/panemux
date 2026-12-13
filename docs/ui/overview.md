@@ -85,15 +85,18 @@ Confirm sends the request. Confirm takes initial focus. Destructive confirmation
 
 ## Frontend runtime
 
-### Shared visibility and metadata polling
+### Shared visibility and metadata reads
 
-One native `visibilitychange` listener fans out to task and overview polling, shared Board polling,
-and terminal repaint callbacks. Pollers suspend while hidden and refresh on return; terminal
+One native `visibilitychange` listener fans out to the task list, the sessions overview, the shared
+Board reader, and terminal repaint callbacks. None of them reads on a timer: each reads when shown
+and when the event stream touches its topic
+([touch frames](../backend/tasks/events.md#touch-frames)). They suspend while hidden and refresh on
+return; terminal
 repainting stays separate from metadata requests. The task event WebSocket remains connected for
 background notifications. Pane Git metadata is selected in the single overview request; background
 panes retain cached metadata without starting periodic requests. If a selected session has no Git
-result in its initial overview, the client retries the overview once after `500 ms`; subsequent
-requests keep the normal `10 s` cadence. Hidden pages cancel this retry.
+result in its initial overview, the client retries the overview once after `500 ms`. Hidden pages
+cancel this retry.
 
 ### Initial page load
 

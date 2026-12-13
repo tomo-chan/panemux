@@ -832,6 +832,7 @@ export const App: React.FC = () => {
             focusRequest={taskFocusRequest}
             onFocusRequestHandled={clearTaskFocusRequest}
             onListedTasksChange={handleListedTasksChange}
+            stream={taskEvents.status}
           />
         )}
       </div>

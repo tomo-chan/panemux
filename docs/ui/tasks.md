@@ -25,8 +25,12 @@ terminal keeps its connection and scrollback. While the dashboard is shown, the 
 - Right-aligned actions are `⚠ <n> unreadable`, last-updated time, `Refresh`, `Hosts…`, blue
   `New task`, and `Workspaces`. The actions wrap together flush right and wrap internally only when
   too narrow for the group itself. `Refresh` explicitly requests fresh full host observations
-  (`GET /api/tasks?refresh=1`); its updated time changes after the new response arrives. Automatic
-  dashboard reads reuse full observations until a live observation makes them stale.
+  (`GET /api/tasks?refresh=1`); its updated time changes after the new response arrives. The
+  last-updated text ends in `live`: the dashboard reads the list when shown and again when the event
+  stream touches it ([touch frames](../backend/tasks/events.md#touch-frames)), never on a timer.
+  Before the stream's first snapshot it ends in `connecting`, and after the stream is lost in
+  `reconnecting`; until it is back the list is read every `30 s`.
+  Those reads reuse full observations until a live observation makes them stale.
 
 ## Lists, filters, and cards
 

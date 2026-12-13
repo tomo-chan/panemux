@@ -1,6 +1,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TASKS_POLL_INTERVAL_MS, useTasks } from './useTasks'
+import { useTasks } from './useTasks'
+import { endStream, setStreamLive, touchTopicsFor } from '../utils/eventTopics'
+// The event stream touching a topic, as useTaskEvents does on a frame.
+function touch(topic: 'tasks' | 'sessions') {
+  touchTopicsFor({ type: 'touch', epoch: 'e', seq: 1, topic })
+}
+
 
 const payload = {
   hosts: [{ name: '', status: 'ok', collected_at: '2026-09-25T12:00:00Z' }],
@@ -57,15 +63,33 @@ describe('useTasks', () => {
     expect(window.fetch).toHaveBeenCalledTimes(1)
 
     await act(async () => {
-      vi.advanceTimersByTime(TASKS_POLL_INTERVAL_MS)
+      touch('tasks')
     })
     expect(window.fetch).toHaveBeenCalledTimes(2)
 
     rerender({ enabled: false })
     await act(async () => {
-      vi.advanceTimersByTime(TASKS_POLL_INTERVAL_MS * 3)
+      touch('tasks'); touch('tasks'); touch('tasks')
     })
     expect(window.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  // A record saved or a summary finished while a read is out may not be in
+  // its answer, so a touch during the read is kept for one more read after it.
+  it('reads once more after a touch that arrived during a read', async () => {
+    let release: ((value: Response) => void) | undefined
+    window.fetch = vi.fn()
+      .mockResolvedValueOnce(ok(payload))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { release = resolve }))
+      .mockResolvedValue(ok(payload))
+    renderHook(() => useTasks(true))
+    await act(async () => {})
+    await act(async () => { touch('tasks') })
+    expect(window.fetch).toHaveBeenCalledTimes(2)
+    await act(async () => { touch('tasks'); touch('tasks') })
+    expect(window.fetch).toHaveBeenCalledTimes(2)
+    await act(async () => { release?.(ok(payload)) })
+    await waitFor(() => expect(window.fetch).toHaveBeenCalledTimes(3))
   })
 
   it('pauses while the page is hidden', async () => {
@@ -79,7 +103,7 @@ describe('useTasks', () => {
       document.dispatchEvent(new Event('visibilitychange'))
     })
     await act(async () => {
-      vi.advanceTimersByTime(TASKS_POLL_INTERVAL_MS * 2)
+      touch('tasks'); touch('tasks')
     })
     expect(window.fetch).toHaveBeenCalledTimes(1)
 
@@ -349,6 +373,31 @@ describe('useTasks launch and resume', () => {
       body: JSON.stringify({ host: 'build-box', agent: 'claude', cwd: '/workspace/user/project', prompt: 'go', labels: ['payment'] }),
     })
     expect(fetchMock).toHaveBeenNthCalledWith(3, '/api/tasks')
+  })
+
+  // With the stream live the launch's own touch reads the list, so the tab
+  // that launched does not read it a second time.
+  it('leaves the read after a launch to the touch while the stream is live', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(ok(payload))
+      .mockResolvedValueOnce({ ...ok({ ...launched, labels: [] }), status: 201 } as Response)
+      .mockResolvedValueOnce(ok(payload))
+    window.fetch = fetchMock
+    setStreamLive(true)
+    try {
+      const { result } = renderHook(() => useTasks(true))
+      await waitFor(() => expect(result.current.data).not.toBeNull())
+      await act(async () => {
+        await result.current.launch({ host: '', agent: 'claude', cwd: '/w', prompt: 'go', labels: [] })
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+
+      await act(async () => { touch('tasks') })
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
+      expect(fetchMock).toHaveBeenLastCalledWith('/api/tasks')
+    } finally {
+      endStream()
+    }
   })
 
   // efficacy:exempt only the input's new agent field changed; a claude launch sent agent claude before this branch too

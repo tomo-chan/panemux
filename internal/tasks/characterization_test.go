@@ -245,9 +245,16 @@ func TestCharacterization_InputGivenClearsOnlyThatWait(t *testing.T) {
 		}
 	}
 	svc := tasks.New(tasks.Options{
-		RunLocal: func(ctx context.Context, script string) ([]byte, error) { return answerScript(rows())(ctx, script) },
-		Now:      func() time.Time { return charCollectedAt },
-		Logf:     func(string, ...any) {},
+		RunLocal: func(ctx context.Context, script string) ([]byte, error) {
+			// The availability probe runs beside the test and has no sections:
+			// it must not read at, which the test moves between collections.
+			if !scriptSection.MatchString(script) {
+				return nil, context.Canceled
+			}
+			return answerScript(rows())(ctx, script)
+		},
+		Now:  func() time.Time { return charCollectedAt },
+		Logf: func(string, ...any) {},
 	})
 	defer svc.Close()
 

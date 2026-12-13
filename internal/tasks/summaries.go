@@ -311,6 +311,9 @@ func (s *Service) runSummary(key summaryKey, log LogVersion, reuse string) {
 	s.summaryMu.Unlock()
 	warn()
 	save()
+	if s.opts.ListChanged != nil {
+		s.opts.ListChanged()
+	}
 }
 
 // summarize reads the task's log on its host with its agent's source, and

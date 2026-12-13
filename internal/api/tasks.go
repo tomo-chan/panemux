@@ -245,6 +245,7 @@ func taskServiceOptions(h *Handler) tasks.Options {
 		},
 		SummaryStore:    tasks.NewSummaryStore(""),
 		AfterCollection: func(target host.Host) { h.hostTools.AfterCollection(target) },
+		ListChanged:     func() { h.touched(taskevents.TopicTasks) },
 	}
 }
 

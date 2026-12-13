@@ -9,6 +9,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"panemux/internal/session"
+	"panemux/internal/taskevents"
 )
 
 func waitSignal(t *testing.T, ch <-chan struct{}, msg string) {
@@ -301,4 +304,70 @@ func TestSWRCacheClosedCanceledAndSetInvalidatesInFlight(t *testing.T) {
 		return "", false
 	})
 	assert.False(t, ok)
+}
+
+// A load that stores a different value tells its readers, so an answer a
+// background refresh computed after the read that started it is not lost;
+// a load that finds the same value, or fails, says nothing.
+func TestSWRCacheReportsAStoredChange(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	cache := newSWRCache[string, []string](30*time.Second, func() time.Time { return now })
+	t.Cleanup(cache.Close)
+	var changed []string
+	var replaced []bool
+	cache.onChange = func(key string, r bool) { changed, replaced = append(changed, key), append(replaced, r) }
+	refresh := func(val []string, ok bool) {
+		now = now.Add(31 * time.Second)
+		cache.ReadOrRefresh("k", func(context.Context, []string, bool) ([]string, bool) { return val, ok })
+		cache.Wait()
+	}
+
+	refresh([]string{"main"}, true)
+	assert.Equal(t, []string{"k"}, changed, "a first value is a change")
+	refresh([]string{"main"}, true)
+	assert.Equal(t, []string{"k"}, changed, "the same value again is not")
+	refresh(nil, false)
+	assert.Equal(t, []string{"k"}, changed, "a failed load stores nothing")
+	refresh([]string{"topic"}, true)
+	assert.Equal(t, []string{"k", "k"}, changed)
+	assert.Equal(t, []bool{false, true}, replaced, "only the first value replaced nothing")
+}
+
+func TestGitInfoCacheChangeTouchesSessions(t *testing.T) {
+	h := NewHandler(defaultTestConfig(), session.NewManager())
+	var got []taskevents.Topic
+	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
+	h.gitInfoCache.ReadOrRefresh("pane", func(context.Context, gitInfoResponse, bool) (gitInfoResponse, bool) {
+		return gitInfoResponse{IsGit: true, Branch: "topic"}, true
+	})
+	h.gitInfoCache.Wait()
+	assert.Equal(t, []taskevents.Topic{taskevents.TopicSessions}, got)
+}
+
+// A task's Git context served stale and refreshed behind the read (a PR
+// opened since) touches the task list; the first load, which /api/tasks
+// waits for, and a refresh that finds the same answer, do not.
+func TestTaskGitCacheRefreshTouchesTasks(t *testing.T) {
+	h := NewHandler(defaultTestConfig(), session.NewManager())
+	t.Cleanup(h.Close)
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	h.nowFn = func() time.Time { return now }
+	var got []taskevents.Topic
+	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
+	read := func(pr string) {
+		h.taskGitCache.GetOrLoad(context.Background(), "k", nil,
+			func(context.Context, taskGitCacheEntry, bool) (taskGitCacheEntry, bool) {
+				return taskGitCacheEntry{info: &taskGitInfo{Branch: pr}}, true
+			})
+		h.taskGitCache.Wait()
+	}
+
+	read("main")
+	assert.Empty(t, got, "the first load is waited for")
+	now = now.Add(gitInfoCacheTTL + time.Second)
+	read("main")
+	assert.Empty(t, got, "the same answer again")
+	now = now.Add(gitInfoCacheTTL + time.Second)
+	read("topic")
+	assert.Equal(t, []taskevents.Topic{taskevents.TopicTasks}, got)
 }

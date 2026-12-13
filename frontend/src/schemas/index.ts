@@ -594,6 +594,10 @@ const taskEventPosition = {
   seq: z.number().int().nonnegative(),
 }
 
+export const EventTopicSchema = z.enum(['tasks', 'sessions'])
+
+export type EventTopic = z.infer<typeof EventTopicSchema>
+
 export const TaskEventFrameSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('snapshot'),
@@ -616,9 +620,20 @@ export const TaskEventFrameSchema = z.discriminatedUnion('type', [
     op: TaskEventOpSchema,
     host: TaskEventHostSchema,
   }),
+  // Something changed outside task observation: the receivers of the topic
+  // read it again (docs/backend/tasks/events.md).
+  z.object({
+    type: z.literal('touch'),
+    ...taskEventPosition,
+    topic: EventTopicSchema,
+  }),
 ])
 
 export type TaskEventFrame = z.infer<typeof TaskEventFrameSchema>
+
+// Any frame's place in the stream. A frame of a type, or a touch of a topic,
+// this build does not know (a newer server's) is read only this far.
+export const TaskEventPositionSchema = z.object({ type: z.string(), ...taskEventPosition })
 
 // ── Task dashboard: PUT /api/tasks/records ─────────────────────────────────
 //

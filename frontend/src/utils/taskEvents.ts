@@ -1,4 +1,4 @@
-import { TaskEventFrameSchema, type Task, type TaskEventFrame, type TaskEventHost, type TaskEventTask } from '../schemas'
+import { EventTopicSchema, TaskEventFrameSchema, TaskEventPositionSchema, type Task, type TaskEventFrame, type TaskEventHost, type TaskEventTask } from '../schemas'
 import { hostLabel, isPermissionWait, type TaskPaneRef } from './taskBoard'
 
 // The browser's side of the task event stream (issue #279,
@@ -16,19 +16,37 @@ export interface TaskEventStore {
 }
 
 export type TaskEventApplyResult =
-  | { ok: true; store: TaskEventStore; frame: TaskEventFrame }
+  /** frame is null for a frame of a kind this build does not know, skipped in place. */
+  | { ok: true; store: TaskEventStore; frame: TaskEventFrame | null }
   | { ok: false; reason: string }
+
+const KNOWN_FRAME_TYPES: ReadonlySet<string> = new Set(['snapshot', 'task', 'host', 'touch'])
+
+// A frame a newer server may send: a type this build does not know, or a
+// touch of a topic it does not know. Nothing reads it, so it is skipped.
+function isUnknownKind(raw: unknown, type: string): boolean {
+  if (!KNOWN_FRAME_TYPES.has(type)) return true
+  const topic = (raw as { topic?: unknown }).topic
+  return type === 'touch' && typeof topic === 'string' && !EventTopicSchema.safeParse(topic).success
+}
 
 /**
  * Applies one frame, as received, to what the tab holds (null before the
  * connection's snapshot). Anything that is not the next frame of the same
- * stream — a gap or a step back in seq, another epoch, a type this tab does
- * not know, a frame failing its schema — is refused: the caller discards
- * what it holds and reconnects, since recovery is always a fresh snapshot.
+ * stream — a gap or a step back in seq, another epoch, a frame of a known
+ * kind failing its schema — is refused: the caller discards what it holds and
+ * reconnects, since recovery is always a fresh snapshot. A frame of a kind
+ * this build does not know takes its place in seq and changes nothing else.
  */
 export function applyTaskEventFrame(store: TaskEventStore | null, raw: unknown): TaskEventApplyResult {
   const parsed = TaskEventFrameSchema.safeParse(raw)
-  if (!parsed.success) return { ok: false, reason: 'frame failed validation' }
+  if (!parsed.success) {
+    const position = TaskEventPositionSchema.safeParse(raw)
+    if (!position.success || !isUnknownKind(raw, position.data.type)) return { ok: false, reason: 'frame failed validation' }
+    const refused = outOfPlace(store, position.data)
+    if (refused || !store) return { ok: false, reason: refused ?? 'change before a snapshot' }
+    return { ok: true, store: { ...store, seq: position.data.seq }, frame: null }
+  }
   const frame = parsed.data
 
   if (frame.type === 'snapshot') {
@@ -43,11 +61,11 @@ export function applyTaskEventFrame(store: TaskEventStore | null, raw: unknown):
       },
     }
   }
-  if (!store) return { ok: false, reason: 'change before a snapshot' }
-  if (frame.epoch !== store.epoch) return { ok: false, reason: 'epoch changed' }
-  if (frame.seq !== store.seq + 1) return { ok: false, reason: `expected seq ${store.seq + 1}, got ${frame.seq}` }
+  const refused = outOfPlace(store, frame)
+  if (refused || !store) return { ok: false, reason: refused ?? 'change before a snapshot' }
 
   const next: TaskEventStore = { ...store, seq: frame.seq }
+  if (frame.type === 'touch') return { ok: true, store: next, frame }
   if (frame.type === 'task') {
     const tasks = new Map(store.tasks)
     if (frame.op === 'removed') tasks.delete(frame.task.id)
@@ -60,6 +78,14 @@ export function applyTaskEventFrame(store: TaskEventStore | null, raw: unknown):
     next.hosts = hosts
   }
   return { ok: true, store: next, frame }
+}
+
+// Why a frame after the snapshot is not the next one of the stream, if not.
+function outOfPlace(store: TaskEventStore | null, frame: { epoch: string; seq: number }): string | null {
+  if (!store) return 'change before a snapshot'
+  if (frame.epoch !== store.epoch) return 'epoch changed'
+  if (frame.seq !== store.seq + 1) return `expected seq ${store.seq + 1}, got ${frame.seq}`
+  return null
 }
 
 // A host the stream does not list is taken as answered.

@@ -547,3 +547,26 @@ func TestAvailability_AFailedCollectionMakesCollectUnknown(t *testing.T) {
 	collectAndProbe(svc)
 	assert.Equal(t, Available, availabilityOf(svc.Availability(""), agent.Claude, agent.Collect).Status)
 }
+
+// A probe finishes after the collection that started it was answered, so its
+// result reaches the task list only through ListChanged.
+func TestAvailability_AFinishedProbeIsReported(t *testing.T) {
+	host := &probeHost{collection: minimalOutput("s"), probe: probeAnswer("cli claude found", "cli codex found")}
+	reported := 0
+	svc := New(Options{RunLocal: host.run, ListChanged: func() { reported++ }})
+	defer svc.Close()
+
+	collectAndProbe(svc)
+	assert.Equal(t, 1, reported)
+
+	svc.reprobe("")
+	svc.probeRuns.Wait()
+	assert.Equal(t, 1, reported, "the same answer again changes nothing")
+
+	host.mu.Lock()
+	host.probe = probeAnswer("cli claude found", "cli codex missing")
+	host.mu.Unlock()
+	svc.reprobe("")
+	svc.probeRuns.Wait()
+	assert.Equal(t, 2, reported)
+}

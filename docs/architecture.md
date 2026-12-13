@@ -144,7 +144,8 @@ publishes the difference from what it last observed: tasks added, changed and re
 statuses, each numbered by `seq` within the server's `epoch`. A new subscriber first gets a snapshot.
 A host that fails publishes only its status; its tasks stay as last observed. Observation stops
 when no consumer needs the host, keeping the event model. Board alone observes only hosts referenced
-by configured panes; REST requests full collection through the same host loop. The server publishes every state change and decides
+by configured panes; REST requests full collection through the same host loop. The server publishes every state change, and a `touch` frame for every change made or learned
+outside task observation (records, summaries, board updates, pane sessions), and decides
 nothing about it: each tab's store feeds the task dashboard's states, the pane and workspace
 attention and the browser notifications, and the tab matches tasks to panes itself. Full behavior is
 in [Task events](backend/tasks/events.md).
