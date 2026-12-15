@@ -154,9 +154,19 @@ func collectAndSummarize(svc *Service) (Snapshot, map[string]*SummaryView) {
 	return snap, svc.Summaries(snap.Tasks)
 }
 
-// A running task that is not working — waiting for input, idle, or in an
-// unknown state — is summarized without being asked; the answer is kept.
-func TestSummaries_RunningTasksThatAreNotBusyAreSummarized(t *testing.T) {
+// A running task waiting for input or idle is summarized without being
+// asked; the answer is kept.
+
+func TestSummarizedUnasked(t *testing.T) {
+	for state, want := range map[State]bool{
+		StateBusy: false, StateWait: true, StateIdle: true,
+		StateRun: false, StateUnknown: false, StateStop: false,
+	} {
+		assert.Equal(t, want, summarizedUnasked(state), state)
+	}
+}
+
+func TestSummaries_WaitingAndIdleTasksAreSummarized(t *testing.T) {
 	host := &summaryHost{}
 	host.set(hostCollection(100, "waiting", "idle", "busy"), conversationLog("Fix the flaky test", "Found the race"))
 	summarizer := &fakeSummarizer{

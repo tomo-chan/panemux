@@ -139,7 +139,9 @@ func TestValidateLaunchAdapters_RejectsAMismatchedRegistration(t *testing.T) {
 func TestLaunchScript_ComposesEachAdapterUnderItsAgentAndMode(t *testing.T) {
 	script := launchPlan.script
 	assert.Contains(t, script, "case $agent:$mode in\n")
-	for _, c := range []string{"claude:new)", "claude:resume)", "codex:new)", "codex:resume)"} {
+	for _, c := range []string{
+		"claude:new)", "claude:resume)", "codex:new)", "codex:resume)", "devin:new)", "devin:resume)",
+	} {
 		assert.Equal(t, 1, strings.Count(script, "\n"+c+"\n"), c)
 	}
 	assert.Contains(t, script, "*) say 'error unsupported'; exit 0 ;;\nesac\n")
@@ -151,6 +153,7 @@ func TestLaunchError_AdapterAndAgentRefusals(t *testing.T) {
 	assert.Equal(t, "codex on the host is too old: it has no --no-daemon option",
 		(&LaunchError{Code: RefusedCodexTooOld}).Error())
 	assert.Equal(t, "claude was not found on the host", (&LaunchError{Code: refusedNoAgent(agent.Claude)}).Error())
+	assert.Equal(t, "devin was not found on the host", (&LaunchError{Code: RefusedNoDevin}).Error())
 	assert.Equal(t, `the host refused the launch ("no-cursor")`, (&LaunchError{Code: "no-cursor"}).Error(),
 		"an agent that cannot be launched has no message of its own")
 }
@@ -175,9 +178,10 @@ func TestLaunchAndResume_AnAgentWithoutTheCapabilityRunsNothing(t *testing.T) {
 func TestCanLaunch(t *testing.T) {
 	assert.True(t, CanLaunch(AgentClaude))
 	assert.True(t, CanLaunch(AgentCodex))
+	assert.True(t, CanLaunch(AgentDevin))
 	assert.False(t, CanLaunch(string(agent.Cursor)))
 	assert.False(t, CanLaunch(""))
-	assert.Equal(t, []string{AgentClaude, AgentCodex}, LaunchAgents())
+	assert.Equal(t, []string{AgentClaude, AgentCodex, AgentDevin}, LaunchAgents())
 }
 
 // probedLaunchHost is a panemux host whose collection, probe and launch

@@ -88,8 +88,8 @@ layout rendering, terminal emulation, interaction state, and presentation.
 - The API handler owns the shared `internal/hostexec` pool for its process-service lifetime; closing
   or replacing the task consumer does not close an injected pool. The pool owns one command
   connection per SSH host, shared by both boards and separate
-  from pane sessions. The task dashboard keeps the labels of codex tasks started but not
-  yet collected (in memory), and, on the panemux host, the done and
+  from pane sessions. The task dashboard keeps the labels of tasks whose agents choose their own
+  session IDs, started but not yet collected (in memory), and, on the panemux host, the done and
   label records a person set (`~/.config/panemux/tasks.json`) and, while summaries are enabled, the
   task summaries (`~/.config/panemux/task-summaries.json`, kept 30 days after a task was last listed);
   everything else is read from the agents' own files on every host again at each collection. The pane a task belongs to is derived in the browser from

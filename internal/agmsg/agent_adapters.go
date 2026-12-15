@@ -12,6 +12,7 @@ func boardAdapters() []registeredBoard {
 		{id: agent.Claude, agmsgType: "claude-code"},
 		{id: agent.Codex, agmsgType: string(agent.Codex)},
 		{id: agent.Cursor, agmsgType: string(agent.Cursor)},
+		{id: agent.Devin, agmsgType: string(agent.Devin)},
 		{id: agent.Gemini, agmsgType: string(agent.Gemini)},
 		{id: agent.GrokBuild, agmsgType: string(agent.GrokBuild)},
 		{id: agent.OpenCode, agmsgType: string(agent.OpenCode)},

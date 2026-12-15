@@ -201,6 +201,28 @@ var stateCases = []struct {
 		}},
 		id: "local:codex:" + charSession, state: tasks.StateStop, location: tasks.LocationNone,
 	},
+	{
+		name: "devin lock with no detailed turn state",
+		rows: map[string][]string{
+			"ps": {"41 1 devin"},
+			"devin/locks": {"41\tdevin-live\t" + strconv.FormatInt(charNow-3600, 10) + "\t" +
+				strconv.FormatInt(charNow-30, 10) + "\t/workspace/user/project"},
+		},
+		id: "local:devin:devin-live", state: tasks.StateRun, location: tasks.LocationOutside,
+	},
+	{
+		name: "devin process without a lock",
+		rows: map[string][]string{"ps": {"41 1 devin"}},
+		id:   "local:devin:pid-41", state: tasks.StateRun, location: tasks.LocationOutside,
+	},
+	{
+		name: "devin session row without a process is stopped",
+		rows: map[string][]string{"devin/sessions": {
+			strconv.FormatInt(charNow-60, 10) + "\tdevin-stopped\t" + strconv.FormatInt(charNow-3600, 10) +
+				"\t/workspace/user/project",
+		}},
+		id: "local:devin:devin-stopped", state: tasks.StateStop, location: tasks.LocationNone,
+	},
 }
 
 func TestCharacterization_HostOutputToTaskState(t *testing.T) {

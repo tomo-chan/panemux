@@ -16,7 +16,8 @@ import (
 func TestAdapterMapsRegisteredIDsToTransportTypes(t *testing.T) {
 	for id, want := range map[agent.ID]string{
 		agent.Claude: "claude-code", agent.Codex: "codex", agent.Cursor: "cursor",
-		agent.Gemini: "gemini", agent.GrokBuild: "grok-build", agent.OpenCode: "opencode",
+		agent.Devin: "devin", agent.Gemini: "gemini", agent.GrokBuild: "grok-build",
+		agent.OpenCode: "opencode",
 	} {
 		t.Run(string(id), func(t *testing.T) {
 			assert.Equal(t, want, boardAdaptersByID[id])

@@ -1117,7 +1117,8 @@ func TestTaskEventSource_ObservesTheCurrentCollector(t *testing.T) {
 // collectionSections are the sections internal/tasks's full collection
 // asks every host for (::panemux-tasks v2).
 var collectionSections = append([]string{
-	"claude/state", "codex/open", "codex/permission", "ps", "tmux", "cwd", "env", "claude/transcripts", "codex/rollouts",
+	"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "tmux", "cwd", "env",
+	"claude/transcripts", "codex/rollouts", "devin/sessions",
 }, fixtureAgentCollectionSections...)
 
 // withAllSections adds, empty and before "::end", every section of the
@@ -1159,7 +1160,7 @@ func TestGetTasks_CarriesAgentsAvailabilityAndTaskActions(t *testing.T) {
 		Dial:  func(string) (tasks.Conn, error) { return nil, errors.New("i/o timeout") },
 		RunLocal: func(_ context.Context, script string) ([]byte, error) {
 			if strings.Contains(script, "::panemux-probe v1") {
-				return []byte("::panemux-probe v1\ncli claude found\ncli codex missing\n::end\n"), nil
+				return []byte("::panemux-probe v1\ncli claude found\ncli codex missing\ncli devin found\n::end\n"), nil
 			}
 			return collection, nil
 		},

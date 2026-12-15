@@ -273,26 +273,10 @@ func TestCodexSummarizer_FixedFailures(t *testing.T) {
 }
 
 func TestCodexSummarizer_CancellationKillsProcessGroup(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "child.pid")
-	fakeCodex(t, "sleep 30 &\necho $! > '"+pidFile+"'\nwait")
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	go func() {
-		for ctx.Err() == nil {
-			if raw, err := os.ReadFile(pidFile); err == nil && strings.HasSuffix(string(raw), "\n") {
-				cancel()
-				return
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-	}()
-	_, err := newCodexSummarizer()(ctx, "x")
-	require.EqualError(t, err, "codex did not finish summarizing in time")
-	raw, err := os.ReadFile(pidFile)
-	require.NoError(t, err)
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	require.NoError(t, err)
-	assert.Eventually(t, func() bool { return !processRunning(pid) }, 5*time.Second, 20*time.Millisecond)
+	assertSummarizerCancellationKillsProcessGroup(t, func(pidFile string) SummarizeFunc {
+		fakeCodex(t, "sleep 30 &\necho $! > '"+pidFile+"'\nwait")
+		return newCodexSummarizer()
+	}, "codex did not finish summarizing in time")
 }
 
 func TestParseCodexSummaryOutput(t *testing.T) {

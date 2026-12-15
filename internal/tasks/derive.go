@@ -28,6 +28,7 @@ const (
 const (
 	AgentClaude = string(agent.Claude)
 	AgentCodex  = string(agent.Codex)
+	AgentDevin  = string(agent.Devin)
 )
 
 // LocationKind says where a task's agent runs.
@@ -196,8 +197,9 @@ func buildTasksWithDiagnostics(
 	return tasks, unreadable, formats
 }
 
-// buildLiveTasks is buildTasks without the stopped sessions and the log
+// buildLiveTasks is buildTasks without the stopped sessions and their log
 // versions: the running tasks alone, as the attention collection lists them.
+// A Devin lock's own metadata already carries the live session's activity.
 func buildLiveTasks(host string, raw rawSnapshot, collectedAt time.Time) []Task {
 	return newTaskBuilder(host, raw, collectedAt).liveTasks()
 }

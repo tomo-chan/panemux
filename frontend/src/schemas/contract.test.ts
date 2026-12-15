@@ -473,9 +473,9 @@ const unexercisedOptionals: Record<string, string> = {
   'task-launch.records_error': 'needs an unreadable task record file, and the capture records the labels instead',
   // A claude launch records its labels at once; the codex capture pins the
   // held ones (issue #264).
-  'task-launch.pending_labels': 'only a codex launch holds its labels; task-launch-codex pins them',
-  // A new codex task has no session yet, so no id; and its labels are held,
-  // not recorded. task-launch pins those fields.
+  'task-launch.pending_labels': 'only a launch whose agent picks the session ID holds labels; task-launch-codex pins them',
+  // A new task whose agent picks the session ID has no session yet, so no
+  // id; and its labels are held, not recorded. task-launch pins those fields.
   'task-launch-codex.id': 'a new codex task has no id until codex has chosen its session ID',
   'task-launch-codex.session_id': 'a new codex task has no session ID until codex has chosen one',
   'task-launch-codex.labels': "a codex task's labels are held (pending_labels), not recorded, at launch",

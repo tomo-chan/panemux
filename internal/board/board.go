@@ -1,4 +1,4 @@
-// Package board implements Agent Board: cross-pane Claude/Codex messaging
+// Package board implements Agent Board: cross-pane coding-agent messaging
 // and status aggregation through consumer-owned messaging ports.
 // See docs/backend/agent-board/index.md for the full design this package implements.
 package board

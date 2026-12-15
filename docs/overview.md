@@ -22,7 +22,7 @@ structure, [Backend specifications](backend/index.md) for runtime contracts, or 
 - A task dashboard listing the coding-agent sessions on the panemux host and every configured SSH
   host by state, independently of panes, opening one in a pane attached to its tmux session or
   going to the `local` / `ssh` pane an agent outside tmux was started from, and starting a new
-  claude task or resuming a stopped one in a tmux session on its host.
+  task of a launch-capable agent or resuming a stopped one in a tmux session on its host.
 - Browser notifications and attention indicators when a coding agent starts waiting for the
   operator, from a stream of the agents' state changes that the server publishes.
 - Loopback OAuth callback forwarding for CLI login flows running in SSH-backed panes.
@@ -78,15 +78,16 @@ backend and UI are released together.
 - Runtime pane creation is intentionally narrower than the full configuration format. It is used by
   browser pane splitting and by the task dashboard, which creates only `tmux` and `ssh_tmux` panes
   attaching to a task's existing tmux session.
-- The task dashboard depends on unpublished Claude Code and Codex state formats. See
+- The task dashboard depends on unpublished or versioned agent-private state formats used by
+  Claude Code, Codex, and Devin CLI. See
   [collection and states](backend/tasks/collection.md) for data sources, polling, unknown formats,
   wait signatures, and done/label eligibility. Codex command-approval waits require the
   [permission hook](backend/tasks/collection.md#codex-permission-requests).
 - Finding an agent's pane outside tmux has platform limits; see
   [task navigation](backend/tasks/lifecycle.md#the-pane-of-an-agent-outside-tmux), including the
   unverified macOS environment-reading support.
-- [Task launch and resume](backend/tasks/lifecycle.md#starting-and-resuming-tasks) starts Claude Code and Codex in detached tmux
-  sessions without creating a pane or pane config; a Codex task held at a startup screen waits
+- [Task launch and resume](backend/tasks/lifecycle.md#starting-and-resuming-tasks) starts Claude Code, Codex, and Devin CLI in detached tmux
+  sessions without creating a pane or pane config; a Codex or Devin task held at a startup screen waits
   for operator input in its tmux pane.
 
 ## Where to continue

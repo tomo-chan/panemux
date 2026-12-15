@@ -19,22 +19,24 @@ import (
 func TestCollectScripts_NameEverySectionInItsNamespace(t *testing.T) {
 	assert.True(t, strings.Contains(collectScript, "echo '"+collectHeader+"'"))
 	assert.Equal(t, "::panemux-tasks v2", collectHeader)
-	for _, name := range []string{"ps", "tmux", sectionCWD, "env", "claude/state", "codex/open", "codex/permission"} {
+	for _, name := range []string{
+		"ps", "tmux", sectionCWD, "env", "claude/state", "codex/open", "codex/permission", "devin/locks",
+	} {
 		assert.Contains(t, collectScript, "echo '::section "+name+"'", name)
 		assert.Contains(t, attentionScript, "echo '::section "+name+"'", name)
 	}
-	for _, name := range []string{"claude/transcripts", "codex/rollouts"} {
+	for _, name := range []string{"claude/transcripts", "codex/rollouts", "devin/sessions"} {
 		assert.Contains(t, collectScript, "echo '::section "+name+"'", name)
 		assert.NotContains(t, attentionScript, "::section "+name, name)
 	}
 	assert.Equal(t,
 		[]string{
-			"claude/state", "codex/open", "codex/permission", "ps", "tmux", sectionCWD, "env",
-			"claude/transcripts", "codex/rollouts",
+			"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "tmux", sectionCWD, "env",
+			"claude/transcripts", "codex/rollouts", "devin/sessions",
 		},
 		collectPlan.full.sections)
 	assert.Equal(t,
-		[]string{"claude/state", "codex/open", "codex/permission", "ps", "tmux", sectionCWD, "env"},
+		[]string{"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "tmux", sectionCWD, "env"},
 		collectPlan.live.sections)
 }
 
@@ -145,10 +147,11 @@ var taskRuleSampleCommands = []string{
 	"codex", "/usr/local/bin/codex --yolo", "codex exec 'fix it'", "codex app-server --listen unix://",
 	"/opt/homebrew/bin/codex resume 01a0e2b9-d054-7cc2-9278-000000000001", "codex -c model=o3 review",
 	"codex-helper", "/usr/local/bin/codexx", "node /opt/codex/cli.js",
+	"devin", "/usr/local/bin/devin --cloud", "devin -p hi", "devin acp", "devin-helper",
 	// The Task rules compare base names in lower case, so the prefilter does
 	// too (issue #375).
 	"/Applications/Claude.app/Contents/MacOS/CLAUDE", "/opt/Claude-Code/bin/x", "NODE /x/Claude/cli.js",
-	"/usr/local/bin/CODEX", "Codex resume",
+	"/usr/local/bin/CODEX", "Codex resume", "/usr/local/bin/DEVIN", "Devin --cloud",
 }
 
 func TestCollectPrefilter_CoversEveryTaskRule(t *testing.T) {
@@ -311,6 +314,7 @@ func parityOutput() (live, stopped []string) {
 			`"payload":{"type":"function_call","name":"request_user_input"}}` +
 			"\t\"cwd\":\"/workspace/user/api\"\t\"originator\":\"codex-tui\"\t" + rollout,
 		"::section codex/permission",
+		"::section devin/locks",
 		"::section ps",
 		"  89     1 bash",
 		"  121    89 claude",
@@ -332,6 +336,7 @@ func parityOutput() (live, stopped []string) {
 		"::section codex/rollouts",
 		"1790300000\t500\trollout-2026-10-15T00-00-00-01a0e2b9-d054-7cc2-9278-000000000009.jsonl" +
 			"\t\"cwd\":\"/w\"\t\"originator\":\"codex-tui\"",
+		"::section devin/sessions",
 	}
 	return live, stopped
 }

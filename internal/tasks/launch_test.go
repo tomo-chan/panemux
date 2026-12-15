@@ -397,6 +397,7 @@ func TestLaunchError_MessagesAreFixedPerCode(t *testing.T) {
 		RefusedNoCWD:           "the working directory does not exist on the host",
 		RefusedNoClaude:        "claude was not found on the host",
 		RefusedNoCodex:         "codex was not found on the host",
+		RefusedNoDevin:         "devin was not found on the host",
 		RefusedCodexTooOld:     "codex on the host is too old: it has no --no-daemon option",
 		RefusedTmuxExists:      "a tmux session with the task's name already exists on the host",
 		RefusedTmuxFailed:      "tmux could not start the session on the host",

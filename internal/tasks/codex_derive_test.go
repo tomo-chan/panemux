@@ -401,18 +401,21 @@ func TestIsCodexDaemon(t *testing.T) {
 	assert.False(t, isCodexDaemon("/usr/bin/app-server codex"))
 }
 
-func TestBuildTasks_StoppedClaudeAndCodexShareTheCap(t *testing.T) {
+func TestBuildTasks_StoppedAgentsShareTheCap(t *testing.T) {
 	raw := fixtureRaw{Now: 10_000}.snapshot()
 	for i := 0; i < maxStoppedTasks; i++ {
 		claude := claudeOf(raw)
-		claude.Transcripts = append(claude.Transcripts, transcript{ModTime: int64(2 * i), SessionID: fmt.Sprintf("c%03d", i)})
+		claude.Transcripts = append(claude.Transcripts, transcript{ModTime: int64(3 * i), SessionID: fmt.Sprintf("c%03d", i)})
 		codexOf(raw).Rollouts = append(codexOf(raw).Rollouts, codexRollout{
-			SessionID: fmt.Sprintf("01a0e2b9-d054-7cc2-9278-%012d", i), Originator: "codex-tui", ModTime: int64(2*i + 1),
+			SessionID: fmt.Sprintf("01a0e2b9-d054-7cc2-9278-%012d", i), Originator: "codex-tui", ModTime: int64(3*i + 1),
+		})
+		devinOf(raw).Sessions = append(devinOf(raw).Sessions, devinSession{
+			SessionID: fmt.Sprintf("d%03d", i), CWD: "/workspace/user/project", LastActivityAt: int64(3*i + 2),
 		})
 	}
 	tasks := buildTasks("", raw, collectedAt)
 	require.Len(t, tasks, maxStoppedTasks)
-	assert.Equal(t, "local:codex:01a0e2b9-d054-7cc2-9278-000000000049", tasks[0].ID, "newest first across agents")
-	assert.Equal(t, "local:claude:c049", tasks[1].ID)
-	assert.Equal(t, "local:claude:c025", tasks[len(tasks)-1].ID)
+	assert.Equal(t, "local:devin:d049", tasks[0].ID, "newest first across agents")
+	assert.Equal(t, "local:codex:01a0e2b9-d054-7cc2-9278-000000000049", tasks[1].ID)
+	assert.Equal(t, "local:codex:01a0e2b9-d054-7cc2-9278-000000000033", tasks[len(tasks)-1].ID)
 }

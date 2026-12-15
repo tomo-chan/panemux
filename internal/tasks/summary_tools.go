@@ -1,5 +1,7 @@
 package tasks
 
+const summaryToolBash = "Bash"
+
 // summaryDisallowedTools names the built-in tools the summarizing `claude -p`
 // is explicitly denied. --tools "" already offers it none; this list is the
 // layer that still holds if a settings key ever grants one back.
@@ -24,7 +26,7 @@ package tasks
 func summaryDisallowedTools() []string {
 	return []string{
 		// Execution.
-		"Bash", "BashOutput", "KillBash", "Monitor",
+		summaryToolBash, "BashOutput", "KillBash", "Monitor",
 		// Filesystem.
 		"Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep",
 		// Spawning more agents, which would not inherit this scoping.

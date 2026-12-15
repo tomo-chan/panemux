@@ -24,11 +24,13 @@ import (
 //
 //   - A running task that waits for input or is idle is summarized when a
 //     poll finds its log at a version not yet tried.
-//   - A busy task is not: its log changes all the time. Nor is one in an
-//     unknown state, which may be working too. Its last summary is shown,
-//     marked outdated.
+//   - A busy task is not: its log changes all the time. Nor is one in the
+//     run or unknown state, which may be working too. Its last summary is
+//     shown, marked outdated.
 //   - A stopped or unknown task is summarized when the dashboard asks
-//     (RequestSummary), which it does when the task is selected.
+//     (RequestSummary), which it does when the task is selected. Any other
+//     eligible task — a live Devin CLI session is always run — is summarized
+//     when the operator presses its Summarize button.
 //
 // A failed attempt is not retried by the poll for the same log version;
 // RequestSummary retries it. At most summaryConcurrency summaries run at once.
@@ -74,8 +76,8 @@ var ErrNoSummaryTask = errors.New("no task with a conversation log for that agen
 const (
 	// summaryConcurrency bounds the summaries running at once, across hosts.
 	summaryConcurrency = 2
-	// defaultSummaryTimeout bounds one `claude -p` run. The runs measured
-	// while this was built took 4.6 to 22 seconds.
+	// defaultSummaryTimeout bounds one summary run. The runs measured while
+	// this was built took 4.6 to 22 seconds.
 	defaultSummaryTimeout = 2 * time.Minute
 	// summaryRetention is how long a summary is kept after its task was
 	// last listed, and maxStoredSummaries how many are kept in all.
@@ -120,8 +122,8 @@ type summaryTask struct {
 }
 
 // summarizedUnasked reports whether a running task in state is summarized
-// without being asked. A task in an unknown state is not: it may be working,
-// its log changing at every poll, as a busy one's does.
+// without being asked. A task in the run or unknown state is not: it may be
+// working, its log changing at every poll, as a busy one's does.
 func summarizedUnasked(state State) bool { return state == StateWait || state == StateIdle }
 
 // rememberSummaryTasks records the tasks a host's collection listed with a

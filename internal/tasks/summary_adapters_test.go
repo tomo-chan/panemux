@@ -172,6 +172,7 @@ func TestSummaryAdapters_Contract(t *testing.T) {
 	samples := map[agent.ID]summaryContractSample{
 		agent.Claude: {sessionID: "s10", log: conversationLog("Fix the test")},
 		agent.Codex:  {sessionID: summarySessionID, log: codexTranscript("Fix the test")},
+		agent.Devin:  {sessionID: devinSummaryTestSession, log: devinTranscript("Fix the test")},
 		thirdAgent:   {sessionID: "t-1", log: []byte("Fix the test")},
 	}
 	maps.Copy(samples, fixtureSummaryContractSamples)
@@ -357,6 +358,8 @@ func TestSummarizers_ACLIMissingOnThePanemuxHost(t *testing.T) {
 	assert.EqualError(t, err, "claude CLI was not found on the panemux host")
 	_, err = newCodexSummarizer()(context.Background(), "excerpt")
 	assert.EqualError(t, err, "codex CLI was not found on the panemux host")
+	_, err = newDevinSummarizer()(context.Background(), "excerpt")
+	assert.EqualError(t, err, "devin CLI was not found on the panemux host")
 	_, err = exec.LookPath(claudeBin)
 	require.Error(t, err, "the test's PATH has no claude")
 }

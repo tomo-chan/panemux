@@ -61,8 +61,8 @@ import UnreadableStateDialog from './UnreadableStateDialog'
 // person says about a task — done, and its labels (issue #256) — through
 // tasksState.saveRecord, and starts new tasks and resumes stopped ones
 // (issue #257) through tasksState.launch and tasksState.resume, and shows
-// what `claude -p` made of each task's conversation (issue #258), asking for
-// a stopped task's summary through tasksState.requestSummary. Opening a
+// what each agent's summary runner made of a task's conversation (issue #258),
+// asking for a task's summary through tasksState.requestSummary. Opening a
 // task is App's job (onOpenTask), because that means creating or focusing a
 // pane. Typing into a task without leaving the board (issue #284) is the
 // dashboard's own: TaskInputPopup over tasksState.attach.
@@ -200,10 +200,11 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
   const ownHostsState = useSSHConnections()
   const hostsDialogState = hostsState ?? ownHostsState
   // A task that was started but is not listed yet: claude writes the state
-  // the collection reads only once it is running, and codex has no session
-  // until it has its first instruction. It is selected when it appears,
-  // unless another task was selected meanwhile; a codex task is selected as
-  // its process first and again once its session is listed.
+  // the collection reads only once it is running, and an agent choosing its
+  // own session ID has no session until it has its first instruction. It is
+  // selected when it appears, unless another task was selected meanwhile;
+  // such a task is selected as its process first and again once its session
+  // is listed.
   const [pendingLaunch, setPendingLaunch] = useState<{ ref: LaunchedTaskRef; message: string } | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   // Every task whose resume is in flight. Each is tracked on its own, so

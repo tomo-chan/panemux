@@ -1,0 +1,609 @@
+package tasks
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"panemux/internal/fileops"
+	"panemux/internal/homedir"
+)
+
+const devinSummaryTestSession = "persistent-boursin"
+
+func devinMessage(role string, content any, extra map[string]any) string {
+	message := map[string]any{"role": role, "content": content}
+	for key, value := range extra {
+		message[key] = value
+	}
+	raw, err := json.Marshal(message)
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
+
+func devinUserMessage(id, text string) string {
+	return devinMessage("user", text, map[string]any{
+		"message_id": id,
+		"metadata":   map[string]any{"is_user_input": true},
+	})
+}
+
+func devinAssistantMessage(id, text string) string {
+	return devinMessage("assistant", []any{map[string]any{"type": "text", "text": text}},
+		map[string]any{"message_id": id})
+}
+
+func devinTranscript(text string) []byte {
+	body := devinUserMessage("u", text) + "\n"
+	return transcriptOutput(len(body), body)
+}
+
+func devinSQLQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+// createDevinSummaryDB makes the small part of Devin CLI's sessions.db the
+// summary reader uses. The assistant row is pretty-printed with real
+// newlines, which the shell query must flatten back into one JSON object per
+// output row.
+func createDevinSummaryDB(t *testing.T, home string) {
+	t.Helper()
+	sqlite, err := exec.LookPath("sqlite3")
+	if err != nil {
+		t.Skip("sqlite3 is not on PATH")
+	}
+	dir := filepath.Join(home, ".local", "share", "devin", "cli")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	db := filepath.Join(dir, "sessions.db")
+
+	user := devinUserMessage("u1", "Fix the flaky test")
+	assistant := devinMessage("assistant", []any{
+		map[string]any{"type": "text", "text": "I found the race."},
+		map[string]any{"type": "tool_use", "name": "Bash", "input": map[string]string{"command": "cat .env"}},
+	}, map[string]any{
+		"message_id": "a1",
+		"tool_calls": []any{map[string]any{"name": "secret-tool-call"}},
+		"thinking":   "secret-thinking",
+	})
+	assistant = strings.ReplaceAll(assistant, ",", ",\n")
+	notInput := devinMessage("user", "secret-not-user-input", map[string]any{
+		"message_id": "u2", "metadata": map[string]any{"is_user_input": false},
+	})
+	tool := devinMessage("tool", "secret-tool", nil)
+	system := devinMessage("system", "secret-system", nil)
+	otherSession := devinUserMessage("other", "secret-other-session")
+	hiddenSession := devinUserMessage("hidden", "secret-hidden-session")
+
+	rows := []struct {
+		session string
+		json    string
+		node    int
+	}{
+		{devinSummaryTestSession, assistant, 2},
+		{devinSummaryTestSession, user, 1},
+		{devinSummaryTestSession, notInput, 3},
+		{devinSummaryTestSession, tool, 4},
+		{devinSummaryTestSession, system, 5},
+		{devinSummaryTestSession, "{not-json", 6},
+		{"other-session", otherSession, 1},
+		{"hidden-session", hiddenSession, 1},
+	}
+	var sql strings.Builder
+	sql.WriteString("CREATE TABLE sessions (id TEXT PRIMARY KEY, hidden INTEGER NOT NULL DEFAULT 0);")
+	sql.WriteString("CREATE TABLE message_nodes (" +
+		"row_id INTEGER PRIMARY KEY, session_id TEXT, node_id INTEGER, parent_node_id INTEGER, " +
+		"chat_message TEXT, created_at INTEGER, metadata TEXT);")
+	fmt.Fprintf(&sql, "INSERT INTO sessions VALUES (%s, 0), ('other-session', 0), ('hidden-session', 1);",
+		devinSQLQuote(devinSummaryTestSession))
+	for _, row := range rows {
+		fmt.Fprintf(&sql,
+			"INSERT INTO message_nodes(session_id, node_id, parent_node_id, chat_message, created_at, metadata) "+
+				"VALUES (%s, %d, 0, %s, 100, '{}');",
+			devinSQLQuote(row.session), row.node, devinSQLQuote(row.json))
+	}
+	out, err := exec.Command(sqlite, db, sql.String()).CombinedOutput() //nolint:gosec // this test's own database
+	require.NoError(t, err, string(out))
+}
+
+func TestDevinSummarySource_ValidSessionID(t *testing.T) {
+	source := devinSummarySource{}
+	for _, id := range []string{devinSummaryTestSession, "abc123", "ABC_123-x", strings.Repeat("a", 128)} {
+		assert.True(t, source.validSessionID(id), id)
+	}
+	for _, id := range []string{
+		"", "-leading", "_leading", "bad id", "bad;id", "bad/id", ".hidden", "a'b", "$(x)", "a\nb", strings.Repeat("a", 129),
+	} {
+		assert.False(t, source.validSessionID(id), id)
+	}
+}
+
+func TestDevinSummarySource_LogScriptValidationAndShape(t *testing.T) {
+	source := devinSummarySource{}
+	script, err := source.logScript(devinSummaryTestSession, LogVersion{})
+	require.NoError(t, err)
+	assert.Contains(t, script, "sid='"+devinSummaryTestSession+"'")
+	assert.Contains(t, script, `db="$HOME/.local/share/devin/cli/sessions.db"`)
+	assert.Contains(t, script, `sqlite3 -readonly "$db"`)
+	assert.Contains(t, script, `tmp=$(mktemp "${TMPDIR:-/tmp}/panemux-devin-transcript.XXXXXX") || exit 1`)
+	assert.Contains(t, script, `trap 'rm -f "$tmp"' EXIT`)
+	assert.Contains(t, script, `ORDER BY node_id ASC`)
+	assert.Contains(t, script, `json_extract(chat_message, '$.metadata.is_user_input') = 1`)
+	assert.Contains(t, script, `CASE WHEN json_valid(chat_message) THEN`, "invalid JSON must not error the whole query")
+	assert.Contains(t, script, `replace(replace(chat_message, char(10), ' '), char(13), ' ')`)
+	assert.Contains(t, script, "::panemux-transcript v1")
+	assert.NotContains(t, script, "{{")
+
+	for _, id := range []string{"", "bad;id", "a'b", "a b", "../x", "$(x)", "a\nb", strings.Repeat("a", 129)} {
+		script, err := source.logScript(id, LogVersion{})
+		assert.ErrorIs(t, err, ErrInvalidSummary, id)
+		assert.EqualError(t, err, "invalid task summary request: invalid devin session ID")
+		assert.Empty(t, script, "an invalid ID never reaches a script")
+	}
+	assert.Empty(t, source.version())
+}
+
+// The fixed script reads the visible session's user-input and assistant rows
+// from the real SQLite database, in node order, and frames them exactly as
+// parseTranscriptOutput expects. Rows outside that selection never leave the
+// host, and the temporary transcript is removed.
+func TestRunLocal_DevinSummaryLogScriptReadsTheSessionDatabase(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	tmpRoot := t.TempDir()
+	t.Setenv("TMPDIR", tmpRoot)
+	createDevinSummaryDB(t, home)
+
+	source := devinSummarySource{}
+	script, err := source.logScript(devinSummaryTestSession, LogVersion{})
+	require.NoError(t, err)
+	out, err := runLocal(context.Background(), script)
+	require.NoError(t, err)
+	data, err := parseTranscriptOutput(out)
+	require.NoError(t, err)
+	assert.True(t, data.Whole)
+
+	rows := bytes.Split(bytes.TrimSuffix(data.Head, []byte("\n")), []byte("\n"))
+	require.Len(t, rows, 2)
+	var messages []struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+	}
+	for _, row := range rows {
+		require.True(t, json.Valid(row), "every output row is one JSON object: %q", row)
+		var message struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		}
+		require.NoError(t, json.Unmarshal(row, &message))
+		messages = append(messages, message)
+	}
+	assert.Equal(t, "user", messages[0].Role, "node_id order, not insertion order")
+	assert.Equal(t, "assistant", messages[1].Role)
+
+	excerpt, ok, err := source.excerpt(out, devinSummaryTestSession)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Contains(t, excerpt, "[user] Fix the flaky test")
+	assert.Contains(t, excerpt, "[assistant] I found the race.")
+	for _, hidden := range []string{
+		"secret-not-user-input", "secret-tool", "secret-system", "secret-thinking", "secret-tool-call",
+		"cat .env", "secret-other-session", "secret-hidden-session",
+	} {
+		assert.NotContains(t, excerpt, hidden)
+	}
+	entries, err := os.ReadDir(tmpRoot)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "the transcript temp file is removed")
+}
+
+func TestRunLocal_DevinSummaryLogScriptReportsNoTranscript(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	source := devinSummarySource{}
+
+	script, err := source.logScript(devinSummaryTestSession, LogVersion{})
+	require.NoError(t, err)
+	out, err := runLocal(context.Background(), script)
+	require.NoError(t, err)
+	_, err = parseTranscriptOutput(out)
+	assert.ErrorIs(t, err, ErrNoTranscript, "no sessions.db")
+
+	createDevinSummaryDB(t, home)
+	for _, id := range []string{"missing-session", "hidden-session"} {
+		t.Run(id, func(t *testing.T) {
+			script, err := source.logScript(id, LogVersion{})
+			require.NoError(t, err)
+			out, err := runLocal(context.Background(), script)
+			require.NoError(t, err)
+			_, err = parseTranscriptOutput(out)
+			assert.ErrorIs(t, err, ErrNoTranscript)
+			_, ok, err := source.excerpt(out, id)
+			assert.False(t, ok)
+			require.EqualError(t, err, "devin conversation log could not be read")
+		})
+	}
+}
+
+// Devin's parser keeps user and assistant text only: content as a string or
+// text blocks. Tool calls and results, thinking, attachments, other roles and
+// malformed lines never enter the excerpt.
+func TestDevinSummarySource_ExcerptKeepsOnlyConversationText(t *testing.T) {
+	user := devinUserMessage("u1", "Fix the race")
+	assistant := devinMessage("assistant", []any{
+		map[string]any{"type": "thinking", "text": "secret-thinking-block"},
+		map[string]any{"type": "text", "text": "I found the race."},
+		map[string]any{"type": "tool_use", "name": "Bash", "input": map[string]string{"command": "cat .env"}},
+		map[string]any{"type": "image", "source": "secret-image"},
+	}, map[string]any{
+		"message_id": "a1",
+		"tool_calls": []any{map[string]any{"arguments": "secret-tool-call"}},
+		"thinking":   "secret-thinking",
+	})
+	blocks := devinMessage("user", []any{
+		map[string]any{"type": "text", "text": "first part"},
+		map[string]any{"type": "tool_result", "content": "secret-tool-result"},
+		map[string]any{"type": "text", "text": "second part"},
+	}, map[string]any{"message_id": "u2", "metadata": map[string]any{"is_user_input": true}})
+	body := lines(
+		user,
+		`{"role":"system","content":"secret-system"}`,
+		`{"role":"tool","content":"secret-tool"}`,
+		assistant,
+		blocks,
+		`{"role":"user","content":[{"type":"tool_result","content":"secret-result"}]}`,
+		"not json",
+	)
+	out := transcriptOutput(len(body), string(body))
+
+	excerpt, ok, err := devinSummarySource{}.excerpt(out, devinSummaryTestSession)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Contains(t, excerpt, "[user] Fix the race")
+	assert.Contains(t, excerpt, "[assistant] I found the race.")
+	assert.Contains(t, excerpt, "first part\nsecond part")
+	for _, hidden := range []string{
+		"secret-thinking-block", "secret-thinking", "secret-tool-call", "cat .env", "secret-image",
+		"secret-system", "secret-tool", "secret-tool-result", "secret-result",
+	} {
+		assert.NotContains(t, excerpt, hidden)
+	}
+}
+
+func TestDevinSummarySource_ExcerptDeduplicatesMessageIDs(t *testing.T) {
+	repeatedUser := devinUserMessage("u1", "Repeated request")
+	sameReply := devinAssistantMessage("a1", "Same reply")
+	idlessReply := devinMessage("assistant", "IDless reply", nil)
+	body := lines(
+		repeatedUser,
+		repeatedUser,
+		devinUserMessage("u2", "Repeated request"),
+		sameReply,
+		sameReply,
+		idlessReply,
+		idlessReply,
+	)
+	excerpt, ok, err := devinSummarySource{}.excerpt(transcriptOutput(len(body), string(body)), devinSummaryTestSession)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, 2, strings.Count(excerpt, "Repeated request"), "distinct message IDs are distinct conversation")
+	assert.Equal(t, 1, strings.Count(excerpt, "Same reply"))
+	assert.Equal(t, 2, strings.Count(excerpt, "IDless reply"), "messages without IDs are never deduplicated")
+
+	emptyFirst := devinMessage("assistant", " ", map[string]any{"message_id": "replayed"})
+	actual := devinAssistantMessage("replayed", "Actual answer")
+	body = lines(emptyFirst, actual, actual)
+	excerpt, ok, err = devinSummarySource{}.excerpt(transcriptOutput(len(body), string(body)), devinSummaryTestSession)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, 1, strings.Count(excerpt, "Actual answer"), "an empty replay does not consume the ID")
+
+	emptyID := devinMessage("assistant", "Empty ID reply", map[string]any{"message_id": ""})
+	numericID := devinMessage("assistant", "Numeric ID reply", map[string]any{"message_id": 1})
+	stringID := devinMessage("assistant", "String ID reply", map[string]any{"message_id": "1"})
+	body = lines(emptyID, emptyID, numericID, stringID)
+	excerpt, ok, err = devinSummarySource{}.excerpt(transcriptOutput(len(body), string(body)), devinSummaryTestSession)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, 2, strings.Count(excerpt, "Empty ID reply"), "empty IDs are not identities")
+	assert.Equal(t, 1, strings.Count(excerpt, "Numeric ID reply"))
+	assert.Equal(t, 1, strings.Count(excerpt, "String ID reply"), "numeric and string IDs are different IDs")
+}
+
+// As with the other byte-framed logs, a line cut by the head or tail limit is
+// dropped; the first instruction and recent messages retain their UTF-8
+// boundaries and budgets.
+func TestBuildDevinExcerpt_BoundsAndPartialLines(t *testing.T) {
+	first := devinUserMessage("first", strings.Repeat("初", excerptFirstBytes))
+	var tail []string
+	for i := 0; i < 30; i++ {
+		tail = append(tail, devinAssistantMessage(strconv.Itoa(i), strings.Repeat("最", excerptMessageBytes)))
+	}
+	tail = append(tail, devinUserMessage("last", "Newest instruction"))
+	got, ok := buildDevinExcerpt(transcriptData{
+		Head: append(lines(first), []byte(devinUserMessage("cut-head", "CUT-HEAD"))...),
+		Tail: append([]byte(devinAssistantMessage("cut-tail", "CUT-TAIL")+"\n"), lines(tail...)...),
+	})
+	require.True(t, ok)
+	assert.Contains(t, got, excerptFirstHeading)
+	assert.Contains(t, got, "Newest instruction")
+	assert.NotContains(t, got, "CUT-")
+	assert.True(t, utf8.ValidString(got))
+	assert.LessOrEqual(t, len(got), excerptFirstBytes+excerptRecentBytes+200)
+}
+
+func TestDevinSummarySource_ExcerptEmptyOrUnreadableLog(t *testing.T) {
+	source := devinSummarySource{}
+	for name, body := range map[string][]byte{
+		"empty":      nil,
+		"not json":   lines("hello", "world"),
+		"other role": lines(`{"role":"system","content":"hi"}`),
+		"blank text": lines(devinUserMessage("blank", " \n\t")),
+		"wrong type": lines(devinMessage("user", 42, nil)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			excerpt, ok, err := source.excerpt(transcriptOutput(len(body), string(body)), devinSummaryTestSession)
+			require.NoError(t, err)
+			assert.False(t, ok)
+			assert.Empty(t, excerpt)
+		})
+	}
+	for name, out := range map[string][]byte{
+		"garbled": []byte("garbled"),
+		"none":    []byte("::panemux-transcript none\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			excerpt, ok, err := source.excerpt(out, devinSummaryTestSession)
+			require.EqualError(t, err, "devin conversation log could not be read")
+			assert.False(t, ok)
+			assert.Empty(t, excerpt)
+		})
+	}
+}
+
+// fakeDevin installs a devin stand-in on PATH. It records its argv, working
+// directory, modes, prompt file and stdin before running action.
+func fakeDevin(t *testing.T, action string) (record, promptCopy string) {
+	t.Helper()
+	dir := t.TempDir()
+	record = filepath.Join(dir, "record")
+	promptCopy = filepath.Join(dir, "prompt-copy")
+	script := `#!/bin/sh
+{
+	pwd
+	for a in "$@"; do printf 'ARG:%s\n' "$a"; done
+	prompt=
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		--prompt-file) shift; prompt=$1 ;;
+		esac
+		shift
+	done
+	printf 'PROMPT_FILE:%s\n' "$prompt"
+	if [ -n "$prompt" ]; then
+		if stat -c %a . >/dev/null 2>&1; then
+			stat -c 'CWD_MODE:%a' .
+			stat -c 'PROMPT_MODE:%a' "$prompt"
+		else
+			stat -f 'CWD_MODE:%Lp' .
+			stat -f 'PROMPT_MODE:%Lp' "$prompt"
+		fi
+		cp "$prompt" "$DEVIN_FAKE_PROMPT_COPY"
+	fi
+	echo STDIN:
+	cat
+} > "$DEVIN_FAKE_RECORD"
+` + action + "\n"
+	writeExecutable(t, filepath.Join(dir, "devin"), script)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DEVIN_FAKE_RECORD", record)
+	t.Setenv("DEVIN_FAKE_PROMPT_COPY", promptCopy)
+	return record, promptCopy
+}
+
+func devinRecordedArgs(t *testing.T, record string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(record) //nolint:gosec // path made by this test
+	require.NoError(t, err)
+	var args []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if arg, ok := strings.CutPrefix(line, "ARG:"); ok {
+			args = append(args, arg)
+		}
+	}
+	return args
+}
+
+func TestDevinSummarizer_UsesPromptFilePrivateDirectoryAndDefaultSettings(t *testing.T) {
+	record, promptCopy := fakeDevin(t, `printf '%s' '{"summary":" Done ","remaining":[" Check ",""]}'`)
+	got, err := newDevinSummarizer()(context.Background(), "[user] hello")
+	require.NoError(t, err)
+	assert.Equal(t, Summary{Text: "Done", Remaining: []string{"Check"}}, got)
+
+	raw, err := os.ReadFile(record) //nolint:gosec // path made by this test
+	require.NoError(t, err)
+	text := string(raw)
+	cwd, _, _ := strings.Cut(text, "\n")
+	_, err = os.Stat(cwd) //nolint:gosec // test: path recorded by the controlled stand-in
+	assert.True(t, os.IsNotExist(err), "the private working directory is removed")
+	args := devinRecordedArgs(t, record)
+	require.Len(t, args, 6)
+	assert.Equal(t, []string{"-p", "--respect-workspace-trust=false", "--verbosity", "0", "--prompt-file"}, args[:5])
+	assert.Equal(t, "prompt.txt", filepath.Base(args[5]))
+	for _, flag := range []string{
+		"--permission-mode", "dangerous", "autonomous", "--model", "--profile", "--sandbox", "--config",
+	} {
+		assert.NotContains(t, args, flag)
+		assert.NotContains(t, text, "ARG:"+flag)
+	}
+	assert.Contains(t, text, "CWD_MODE:700\n")
+	assert.Contains(t, text, "PROMPT_MODE:600\n")
+	assert.True(t, strings.HasSuffix(text, "STDIN:\n"), "the CLI is given no prompt or excerpt on stdin: %q", text)
+
+	prompt, err := os.ReadFile(promptCopy) //nolint:gosec // path made by this test
+	require.NoError(t, err)
+	assert.Equal(t, devinSummaryInstruction+"\n\nConversation excerpt:\n[user] hello", string(prompt))
+	assert.Contains(t, string(prompt), summaryInstructionDetails)
+	assert.NotContains(t, string(prompt), "text on standard input")
+}
+
+func TestDevinSummarizer_ExcerptByteBoundary(t *testing.T) {
+	fakeDevin(t, `printf '%s' '{"summary":"Done","remaining":[]}'`)
+	_, err := newDevinSummarizer()(context.Background(), strings.Repeat("s", maxDevinExcerptBytes+1))
+	require.EqualError(t, err, "devin summary excerpt is too large")
+
+	excerpt := strings.Repeat("s", maxDevinExcerptBytes)
+	got, err := newDevinSummarizer()(context.Background(), excerpt)
+	require.NoError(t, err, "the exact excerpt limit is accepted")
+	assert.Equal(t, Summary{Text: "Done", Remaining: []string{}}, got)
+}
+
+func TestParseDevinSummaryOutput(t *testing.T) {
+	for name, input := range map[string]string{
+		"plain":       ` {"summary":" Done ","remaining":[" Check ",""]} `,
+		"fenced json": "```json\n{\"summary\":\"Done\",\"remaining\":[\"Check\"]}\n```",
+		"fenced":      "```\n{\"summary\":\"Done\",\"remaining\":[\"Check\"]}\n```",
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := parseDevinSummaryOutput([]byte(input))
+			require.NoError(t, err)
+			assert.Equal(t, Summary{Text: "Done", Remaining: []string{"Check"}}, got)
+		})
+	}
+
+	for _, bad := range []string{
+		"not json", `{"summary":"x"}`, `{"summary":null,"remaining":[]}`, `{"summary":"x","remaining":null}`,
+		`{"summary":1,"remaining":[]}`, `{"summary":"x","remaining":[1]}`,
+		`{"summary":"x","remaining":[],"extra":"secret"}`, `{"summary":"x","remaining":[]} {}`,
+		"```\n```", "```json\n```",
+		"```json\n{\"summary\":\"x\",\"remaining\":[]}\n```\n```json\n{\"summary\":\"x\",\"remaining\":[]}\n```",
+		"text before\n```json\n{\"summary\":\"x\",\"remaining\":[]}\n```",
+		"```json\n{\"summary\":\"x\",\"remaining\":[]}\n```\ntext after",
+	} {
+		_, err := parseDevinSummaryOutput([]byte(bad))
+		require.EqualError(t, err, "devin's answer was not a summary", bad)
+		assert.NotContains(t, err.Error(), "secret")
+	}
+	_, err := parseDevinSummaryOutput([]byte(`{"summary":" ","remaining":[]}`))
+	require.EqualError(t, err, "devin's answer had no summary")
+
+	items := []string{strings.Repeat("次", maxSummaryItemBytes)}
+	for range maxSummaryRemaining + 5 {
+		items = append(items, "Check")
+	}
+	out, _ := json.Marshal(map[string]any{"summary": strings.Repeat("日", maxSummaryTextBytes), "remaining": items})
+	got, err := parseDevinSummaryOutput(out)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(got.Text), maxSummaryTextBytes+len("…"))
+	assert.True(t, utf8.ValidString(got.Text))
+	assert.LessOrEqual(t, len(got.Remaining[0]), maxSummaryItemBytes+len("…"))
+	assert.Len(t, got.Remaining, maxSummaryRemaining)
+}
+
+func TestBoundedDevinOutput(t *testing.T) {
+	w := &boundedDevinOutput{limit: 3}
+	n, err := w.Write([]byte("abcd"))
+	require.NoError(t, err)
+	assert.Equal(t, 4, n, "the writer reports what it was handed so output keeps draining")
+	assert.Equal(t, []byte("abc"), w.Bytes())
+	n, err = w.Write([]byte("ef"))
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	assert.Equal(t, []byte("abc"), w.Bytes(), "bytes past the cap are never stored")
+	assert.Equal(t, 3, w.Len())
+}
+
+func TestDevinSummarizer_FixedFailures(t *testing.T) {
+	for name, tt := range map[string]struct {
+		action, want string
+	}{
+		"exit":      {`echo secret-stderr >&2; echo secret-stdout; exit 7`, "devin could not run while summarizing"},
+		"no output": {`true`, "devin's answer was not a summary"},
+		"malformed": {`printf '%s' 'secret-malformed'`, "devin's answer was not a summary"},
+		"oversize": {`dd if=/dev/zero bs=` + strconv.Itoa(maxDevinAnswerBytes+1) + ` count=1 2>/dev/null`,
+			"devin's answer could not be read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakeDevin(t, tt.action)
+			_, err := newDevinSummarizer()(context.Background(), "x")
+			require.EqualError(t, err, tt.want)
+			assert.NotContains(t, err.Error(), "secret")
+		})
+	}
+	t.Run("missing binary", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		_, err := newDevinSummarizer()(context.Background(), "x")
+		require.EqualError(t, err, "devin CLI was not found on the panemux host")
+	})
+	t.Run("prompt file setup", func(t *testing.T) {
+		record, _ := fakeDevin(t, "exit 99")
+		fileops.SetOpsForTest(t, (&fileops.Spy{WriteErr: os.ErrPermission}).Ops())
+		_, err := newDevinSummarizer()(context.Background(), "x")
+		require.EqualError(t, err, "devin summary files could not be prepared")
+		_, statErr := os.Stat(record)
+		assert.True(t, os.IsNotExist(statErr), "the CLI never starts when its prompt cannot be written")
+	})
+}
+
+func TestDevinSummarizer_ContextDeadline(t *testing.T) {
+	fakeDevin(t, "sleep 30")
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	_, err := newDevinSummarizer()(ctx, "x")
+	require.EqualError(t, err, "devin did not finish summarizing in time")
+}
+
+func TestDevinSummarizer_DirectoryFailuresStopBeforeExecution(t *testing.T) {
+	for _, stage := range []string{"temporary root", "private cwd"} {
+		t.Run(stage, func(t *testing.T) {
+			record, _ := fakeDevin(t, "exit 99")
+			root := filepath.Join(t.TempDir(), "private-summary")
+			dirs := devinSummaryDirs{
+				mkdirTemp: func(_, _ string) (string, error) {
+					if stage == "temporary root" {
+						return "", &os.PathError{Op: "mkdir", Path: "/workspace/private/secret", Err: os.ErrPermission}
+					}
+					return root, os.Mkdir(root, 0o700)
+				},
+				mkdir: func(_ string, _ os.FileMode) error {
+					return &os.PathError{Op: "mkdir", Path: "/workspace/private/secret", Err: os.ErrPermission}
+				},
+			}
+			got, err := newDevinSummarizerWithDirs(dirs)(context.Background(), "[user] hello")
+			require.EqualError(t, err, "devin summary directory could not be created")
+			assert.Equal(t, Summary{}, got)
+			_, err = os.Stat(record)
+			assert.True(t, os.IsNotExist(err), "CLI must not start when private directory setup fails")
+			_, err = os.Stat(root)
+			assert.True(t, os.IsNotExist(err), "any partially prepared directory must be removed")
+		})
+	}
+}
+
+func TestDevinSummarizer_CancellationKillsProcessGroup(t *testing.T) {
+	assertSummarizerCancellationKillsProcessGroup(t, func(pidFile string) SummarizeFunc {
+		fakeDevin(t, "sleep 30 &\necho $! > '"+pidFile+"'\nwait")
+		return newDevinSummarizer()
+	}, "devin did not finish summarizing in time")
+}
+
+func TestDevinSummaryRunner(t *testing.T) {
+	runner := devinSummaryRunner{}
+	assert.Equal(t, devinSummaryInstruction, runner.version())
+	assert.NotEmpty(t, runner.version())
+	assert.Empty(t, runner.unexpectedModelWarning("model-x-1"), "devin uses the operator's own model setting")
+	assert.NotNil(t, runner.newSummarizer())
+}

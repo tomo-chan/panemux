@@ -152,11 +152,12 @@ validation, label persistence, and execution.
   failures show `"Could not start: …"` while retaining input. While starting, show `Starting…` and
   disable all dismissal.
 - On success, close the form and show a blue notice naming host and tmux session and explaining
-  selection once the agent starts and Codex's pending labels. Collection selects the launched task
-  unless the operator selected another task meanwhile (manual selection cancels auto-selection and
-  clears the notice). Codex is selected as its process first (keeping the notice), then as its
-  session when listed (clearing the notice). No pane opens. Failure to record a started task's
-  labels shows a red alert.
+  selection once the agent starts; for agents choosing their own session IDs (Codex and Devin CLI),
+  it also explains the pending labels. Collection selects the launched task unless the operator
+  selected another task meanwhile (manual selection cancels auto-selection and clears the notice).
+  Such a task is selected as its process first (keeping the notice), then as its session when
+  listed (clearing the notice). No pane opens. Failure to record a started task's labels shows a
+  red alert.
 
 ### Details and actions
 
@@ -185,7 +186,9 @@ identity.
   `"The conversation has changed since it could not be read."`. Missing session/log disables
   summaries with a reason; agents without summary capability show no control.
   [Task summaries](../backend/tasks/lifecycle.md#summaries) own scheduling, accounts, and retries;
-  [Codex sessions](../backend/tasks/collection.md#codex-sessions) own state-note meanings.
+  [Codex sessions](../backend/tasks/collection.md#codex-sessions) and
+  [Devin CLI sessions](../backend/tasks/collection.md#devin-cli-sessions) own their state-note
+  meanings.
 - `Mark done` asks inline, explaining the destination column and whether `Show done` hides it.
   `Mark not done` and `Input given` do not ask. Input confirmation sends the task host so only
   that host is invalidated. Failed input confirmation appears under actions as
@@ -222,7 +225,7 @@ rather than a dropdown. The label filter does not offer them.
 ### Working directory suggestions
 
 The `Working directory` combobox lists `Recent on <host>`: monospace path, agent, and last-used time
-(`claude · 2h ago`, `codex · now`). [Starting a task](../backend/tasks/lifecycle.md#starting-a-task)
+(`claude · 2h ago`, `codex · now`, `devin · now`). [Starting a task](../backend/tasks/lifecycle.md#starting-a-task)
 owns suggestion source, ordering, and lifetime.
 
 - Clicking the field, pressing the `▾` button, pressing `↓`/`↑`, or typing opens the list; initial

@@ -98,7 +98,7 @@ func taskActionCases() []taskActionCase {
 		},
 		{
 			name: "an agent the registry does not know", probe: probeAnswer("cli claude found", "cli codex found"),
-			task: stoppedTask("devin", actionSessionID, "/workspace/user/project"),
+			task: stoppedTask("unknown-agent", actionSessionID, "/workspace/user/project"),
 			want: TaskActions{},
 		},
 	}...)
@@ -120,6 +120,13 @@ func resumeActionCases() []taskActionCase {
 			name: "a running task is not resumed", probe: probeAnswer("cli claude found", "cli codex found"),
 			task: Task{Agent: AgentClaude, SessionID: actionSessionID, CWD: "/workspace/user/project", State: StateBusy,
 				Log: &LogVersion{ModTime: 990, Size: 17}},
+			want: TaskActions{Summary: availableAction},
+		},
+		{
+			name:  "a running devin task summarizes",
+			probe: probeAnswer("cli claude found", "cli codex found", "cli devin found"),
+			task: Task{Agent: AgentDevin, SessionID: "persistent-boursin", CWD: "/workspace/user/project", State: StateBusy,
+				Log: &LogVersion{ModTime: 990}},
 			want: TaskActions{Summary: availableAction},
 		},
 		{
@@ -198,7 +205,7 @@ func TestStateNote(t *testing.T) {
 		{Agent: AgentClaude, SessionID: "s", State: StateBusy},
 		{Agent: AgentClaude, SessionID: "s", State: StateStop},
 		{Agent: AgentCodex, SessionID: "s", State: StateWait},
-		{Agent: "devin", State: StateRun},
+		{Agent: "unknown-agent", State: StateRun},
 	} {
 		assert.Empty(t, StateNote(task), "%+v", task)
 	}
@@ -212,7 +219,7 @@ func TestStateNote(t *testing.T) {
 func TestRequestAgentSummary_RefusesAnAgentThatDoesNotSummarize(t *testing.T) {
 	svc := New(Options{RunLocal: (&probeHost{}).run})
 	defer svc.Close()
-	for _, name := range []string{"cursor", "devin", ""} {
+	for _, name := range []string{"cursor", "unknown-agent", ""} {
 		_, err := svc.RequestAgentSummary("", name, "019a1f2e-7c21-7e0a-8b3d-55f0c2b8e41a")
 		assert.ErrorIs(t, err, ErrInvalidSummary, "%q", name)
 	}

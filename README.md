@@ -25,7 +25,7 @@
 - **Single binary** — Go backend embeds the compiled frontend; no separate web server needed
 - **YAML config** — declare your entire layout and SSH connections in one file; defaults to `~/.config/panemux/config.yaml`
 - **Agent Board** — relays [agmsg](https://github.com/fujibee/agmsg) messages between coding agents on this machine and on every `ssh_connections` host ([setup](#agent-board))
-- **Task dashboard** — every Claude Code and codex session on this machine and on every `ssh_connections` host, by state, whether or not a pane shows it; open one in a pane attached to its tmux session ([usage](#task-dashboard))
+- **Task dashboard** — every Claude Code, codex, and Devin CLI session on this machine and on every `ssh_connections` host, by state, whether or not a pane shows it; open one in a pane attached to its tmux session ([usage](#task-dashboard))
 
 ---
 
@@ -118,11 +118,11 @@ Common uses:
 - **Close a pane** from its header controls; the layout collapses automatically.
 - **Change a pane's settings** — type, shell, working directory, and title — with the **Pane settings** button in its header.
 - **Restart a pane** with the on-screen button if the underlying session exits.
-- **Open a linked PR** from the pane header when the current Git branch already has a GitHub pull request. For local panes, panemux can prefer the live worktree of an interactive `codex` or `claude` session, including resumed Codex sessions, and keeps the last valid sibling worktree pinned after the agent exits until a newer valid context is detected.
+- **Open a linked PR** from the pane header when the current Git branch already has a GitHub pull request. For local and SSH-backed panes, panemux can prefer the live worktree of an interactive `codex`, `claude`, or `devin` session, including resumed Codex sessions, and keeps the last valid sibling worktree pinned after the agent exits until a newer valid context is detected.
 - **Preview an HTML or Markdown file** by clicking its path in a local pane: it opens beside the terminal, which keeps taking input. Drag the divider (or use the arrow keys, double-click for 50:50) to resize, and **Open in new tab** to see it larger. See [the split preview](docs/backend/workspace/preview-and-urls.md#split-preview).
 
 ![A local pane split in two: on the left its terminal, which printed the path of an HTML mock; on the right the preview of that mock, under a header naming the host "local" and the file's path, with Reload, Open in new tab and Close.](docs/images/preview.png)
-- **Open VS Code** from supported panes using the pane header action. Like pane Git/PR metadata, this can prefer the live worktree of an interactive `codex` or `claude` session and keeps the last valid sibling worktree pinned after the agent exits until a newer valid context is detected.
+- **Open VS Code** from supported panes using the pane header action. Like pane Git/PR metadata, this can prefer the live worktree of an interactive `codex`, `claude`, or `devin` session and keeps the last valid sibling worktree pinned after the agent exits until a newer valid context is detected.
 
 ![The Pane Settings dialog open over the workspace for a local pane, with fields for type, shell, working directory and title.](docs/images/pane-settings.png)
 
@@ -151,9 +151,9 @@ per-tab deduplication rules across reloads and reconnects.
 - A session running inside `tmux` can be opened: **Open** adds a `tmux` (or `ssh_tmux`) pane attached to its tmux session to the current workspace, and **Go to pane** jumps to a pane already attached to it. A session running outside tmux, or stopped, cannot be opened in a pane.
 - Each SSH host gets one command connection shared by the task dashboard and Agent Board, separate from its panes. An unreachable host shows its error and a **Reconnect** button without hiding the other hosts.
 - A card links the repository, branch and pull request of the task's directory, the issues that pull request closes (needs `gh` 2.72.0 or later), and references such as `JIRA-123` in the branch name or pull request title. References are set up in `config.yaml` under `task_dashboard.autolinks`, in the same shape as a GitHub repository's autolink references: `key_prefix: JIRA-` with `url_template: https://jira.example.com/JIRA-<num>` links `JIRA-123` to `https://jira.example.com/JIRA-123`. The tracker itself is never queried.
-- Claude Code sessions are read from the files Claude Code keeps under `~/.claude` on each host, and codex sessions from `~/.codex` (the session log a running `codex` holds open, and its turn history when `sqlite3` is installed). A codex waiting for command approval shows as working, since codex records nothing for it, unless its permission hook is registered on that host ([Codex permission requests](docs/backend/tasks/collection.md#codex-permission-requests)). A `codex` started without `--no-daemon` runs its session in codex's shared daemon, which the dashboard shows as a card of its own that cannot be opened in a pane.
-- **New task** starts `claude` or `codex` in a tmux session of its own on the chosen host, and **Resume** restarts a stopped session there. If codex stops at a start-up screen (trusting the directory, a new model), open the task's pane to answer it.
-- Set `task_dashboard.summary.enabled: true` in `config.yaml` to have each agent CLI on this machine summarize its own Claude Code or Codex session: what it is doing and the work left, on its card and in its detail panel. It sends the text of the conversation (never tool output) to the corresponding agent account on this machine, so it is off by default. Codex uses the operator's existing settings and permissions.
+- Claude Code sessions are read from the files Claude Code keeps under `~/.claude` on each host, codex sessions from `~/.codex` (the session log a running `codex` holds open, and its turn history when `sqlite3` is installed), and Devin CLI sessions from `~/.local/share/devin/cli` (session locks joined with `sessions.db` when `sqlite3` is installed). Devin records no detailed turn state, so a live Devin session shows as running rather than waiting, working, or idle. A codex waiting for command approval shows as working, since codex records nothing for it, unless its permission hook is registered on that host ([Codex permission requests](docs/backend/tasks/collection.md#codex-permission-requests)). A `codex` started without `--no-daemon` runs its session in codex's shared daemon, which the dashboard shows as a card of its own that cannot be opened in a pane.
+- **New task** starts `claude`, `codex`, or `devin` in a tmux session of its own on the chosen host, and **Resume** restarts a stopped session there. If codex or devin stops at a start-up screen (trusting the directory, a new model), open the task's pane to answer it.
+- Set `task_dashboard.summary.enabled: true` in `config.yaml` to have each agent CLI on this machine summarize its own Claude Code, Codex, or Devin CLI session: what it is doing and the work left, on its card and in its detail panel. It sends the text of the conversation (never tool output) to the corresponding agent account on this machine, so it is off by default. Codex and Devin use the operator's existing settings and permissions.
 
 ### Choosing pane types
 
@@ -170,7 +170,7 @@ per-tab deduplication rules across reloads and reconnects.
 - In `tmux` and `ssh_tmux` panes, plain drag continues to follow tmux mouse behavior. Use `Option` + drag on macOS or `Shift` + drag on Linux and Windows to force browser-side text selection.
 - Set `cwd` on `local`, `ssh`, or `ssh_tmux` panes when you want the shell to start in a specific directory.
 - In the pane settings dialog, `Working Directory` can be chosen from a browsable directory tree for both local and SSH-backed panes. Hidden directories are available through a toggle.
-- Pane headers resolve Git and PR metadata from the live working context, including interactive `codex` and `claude` worktrees for both local and SSH-backed panes. When a valid sibling worktree was detected recently, panemux keeps that worktree pinned after the agent exits until the pane moves to a different repository context. `tmux` and `ssh_tmux` use the currently active tmux pane only.
+- Pane headers resolve Git and PR metadata from the live working context, including interactive `codex`, `claude`, and `devin` worktrees for both local and SSH-backed panes. When a valid sibling worktree was detected recently, panemux keeps that worktree pinned after the agent exits until the pane moves to a different repository context. `tmux` and `ssh_tmux` use the currently active tmux pane only.
 
 ---
 

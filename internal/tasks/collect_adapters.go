@@ -18,6 +18,7 @@ func collectAdapters() []registeredCollect {
 	return append([]registeredCollect{
 		{id: agent.Claude, adapter: claudeCollect{}},
 		{id: agent.Codex, adapter: codexCollect{}},
+		{id: agent.Devin, adapter: devinCollect{}},
 	}, fixtureCollectAdapters()...)
 }
 

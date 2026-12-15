@@ -58,8 +58,8 @@ type Handler struct {
 	hostTools         *hosttools.Service
 	hostAgent         *hostagent.Client
 	taskRecords       *tasks.RecordStore
-	// pendingTaskLabels holds the labels of codex tasks started before
-	// their session IDs are known (issue #264).
+	// pendingTaskLabels holds the labels of tasks whose agents choose their
+	// session IDs after launch (issue #264).
 	pendingTaskLabels       *tasks.PendingLabels
 	taskGitLookup           func(ctx context.Context, host, cwd string, withPR bool) *taskGitInfo
 	taskGitCache            *swrCache[string, taskGitCacheEntry]
@@ -822,9 +822,10 @@ type openVSCodeResponse struct {
 
 // PostOpenVSCode opens VSCode at the Git working-tree root of the session's
 // current working directory (the directory itself outside a repository).
-// When an interactive Codex or Claude agent is actively working in a sibling git
-// worktree for the same repository, panemux opens that worktree's root instead and
-// keeps the last valid sibling worktree pinned until the pane changes repo context.
+// When an interactive agent with workdir support is actively working in a
+// sibling git worktree for the same repository, panemux opens that worktree's
+// root instead and keeps the last valid sibling worktree pinned until the
+// pane changes repo context.
 // For local sessions it runs: code <dir>
 // For SSH sessions it runs: code --remote ssh-remote+<connection> <dir>
 func (h *Handler) PostOpenVSCode(w http.ResponseWriter, r *http.Request) {

@@ -19,12 +19,14 @@ and later consumers can import it without cycles. Design rationale lives in
 | `claude` | Claude Code | `claude-code` | detect, collect, launch, resume, workdir, summary, board |
 | `codex` | Codex | — | detect, collect, launch, resume, workdir, summary, board |
 | `cursor` | Cursor | — | detect, board |
+| `devin` | Devin CLI | — | detect, collect, launch, resume, workdir, summary, board |
 | `gemini` | Gemini CLI | — | detect, board |
 | `grok-build` | Grok Build | — | detect, board |
 | `opencode` | opencode | — | detect, board |
 
 Registration order is matching order: the first Board rule matching a process names its type. The
-four detect-and-board agents belong to Agent Board alone and are not listed on the task dashboard.
+four agents declaring only detect and board belong to Agent Board alone and are not listed on the
+task dashboard.
 
 ## Identity and session keys
 
@@ -72,14 +74,16 @@ capabilities do not recollect.
 The registry carries no per-release versions. Each detection rule records:
 
 - `VerifiedWith`: last verified release/date (`interactive process rules checked 2026-08` for Board
-  rules, `codex-cli 0.157.0` for Codex's Task rule, empty for others).
+  rules, `codex-cli 0.157.0` for Codex's Task rule, `devin 3000.17.20` for Devin CLI's Task rule,
+  empty for others).
 - `UnknownArgs`: every registered rule is `accept` (an unknown argument counts as an interactive
   session rather than silently hiding a new interactive mode).
 
 Observed agent versions (`~/.claude/sessions` `version`, Codex `session_meta.cli_version`) are
-recorded without comparison. Unparseable files or unknown status/turn events render as `unknown`,
-suppress notifications, and mark `collect` `degraded` / `unknown_format` on that host
-([Agent availability](tasks/collection.md#agent-availability)).
+recorded without comparison. For the agents that record turn state, unparseable files or unknown
+status/turn events render as `unknown`, suppress notifications, and mark `collect` `degraded` /
+`unknown_format` on that host ([Agent availability](tasks/collection.md#agent-availability)).
+Devin CLI records neither a turn state nor a format version.
 
 ## Detection rules
 
@@ -91,14 +95,14 @@ yields no agent even if a later rule could match.
 | Rule | Consumer | Matching semantics |
 |---|---|---|
 | Board | Agent Board pane detection (`BoardAgents` in the shared host observation) | Program basename against patterns (trailing `*` matches any suffix) with no exclude token in argv |
-| Task | Task collection and pane workdirs (`ActiveWorkdirGetter` via `MatchInteractiveSession` for `workdir` agents) | Claude Code: path component of program or `node`/`bun`/`deno` script is `claude` or `claude-code`, excluding `-p`/`--print`. Codex: basename `codex` whose first positional argument is not a non-interactive subcommand |
+| Task | Task collection and pane workdirs (`ActiveWorkdirGetter` via `MatchInteractiveSession` for `workdir` agents) | Claude Code: path component of program or `node`/`bun`/`deno` script is `claude` or `claude-code`, excluding `-p`/`--print`. Codex: basename `codex` whose first positional argument is not a non-interactive subcommand. Devin CLI: basename `devin` with no print/help/version flag (including clustered or attached short forms) or non-interactive subcommand (`list`, `cloud`, `ssh`, `acp`, `daemon`, and the rest verified in `devin 3000.17.20`) before `--`; Devin recognizes such a subcommand even after a path or where a separate option value would be, while everything after `--` is prompt text |
 
-Board exclude tokens are `-p`/`--print` (Claude) and `exec` (Codex); none are verified for the other
-four agents. Codex's Task rule parses options matching Codex CLI: value-taking flags (`-m`, `-c`,
-`-p`/`--profile`, `-C`, …) skip their value (so `codex -m x exec` is headless while `codex -p exec`
-is interactive), and `-i`/`--image` consumes arguments until the next option (so `codex -i a.png
-review` is interactive). Because Claude matches path components, `/opt/claude/bin/codex` matches
-Claude Code. Only registered agents with Board rules are detected.
+Board exclude tokens are `-p`/`--print` (Claude), `exec` (Codex), and `-p`/`--print`/`acp`/`daemon`
+(Devin); none are verified for the other four agents. Codex's Task rule parses options matching Codex
+CLI: value-taking flags (`-m`, `-c`, `-p`/`--profile`, `-C`, …) skip their value (so `codex -m x exec`
+is headless while `codex -p exec` is interactive), and `-i`/`--image` consumes arguments until the
+next option (so `codex -i a.png review` is interactive). Because Claude matches path components,
+`/opt/claude/bin/codex` matches Claude Code. Only registered agents with Board rules are detected.
 
 ## Capability adapters
 
@@ -119,7 +123,10 @@ contract tests—any declaration without an adapter, or adapter without a declar
   (`locate` → `WorkdirSession{SessionKey, PID, cwd, log}`, `workdirs` → all session and subagent
   directories) over a host fetch abstraction. Panes match agents via `agent.MatchInteractiveSession`;
   tasks carry `Task.WorkdirSession` (#420). `session.ParseClaudeSessionState` is the single parser
-  for `~/.claude/sessions` files (wrapped by `internal/tasks` for unreadable-file diagnostics).
+  for `~/.claude/sessions` files (wrapped by `internal/tasks` for unreadable-file diagnostics). For
+  Devin CLI, the adapter finds the session lock recording the interactive process's PID or its
+  `devin acp` descendant's and reads the session's recorded working directory from `sessions.db`
+  with `sqlite3 -readonly`.
 - **Summaries (`summaryAdapters` in `internal/tasks/summary_adapters.go`)**: each adapter provides a
   `summarySource` (session ID rule, fixed log-reading script, excerpt builder) and `summaryRunner`
   (runs the agent's own CLI on the panemux host). Common code owns scheduling, excerpt-hash reuse,

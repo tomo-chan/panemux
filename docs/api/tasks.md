@@ -41,8 +41,8 @@ not fail the request (`200` even if all fail).
 - `tasks`: per host, running tasks in `id` order followed by stopped tasks newest first (`[]` when
   empty).
 - `id`: `local:<agent>:<key>` on the panemux host or `ssh:<host>:<agent>:<key>` on an SSH host,
-  where `<key>` is the session ID or `pid-<pid>` for a Codex process without a session yet or a
-  Claude process without a readable state file.
+  where `<key>` is the session ID or `pid-<pid>` for a Codex or Devin process without a session
+  yet or a Claude process without a readable state file.
 - `session_id`, `cwd`, `waiting_for`, `status_since`, `started_at`, `pid`, `git`, and
   `location.pane_id` are omitted when unknown. `waiting_for` appears only in `wait`.
 - `wait_signature`: present only in `wait` when the agent recorded when the wait began
@@ -56,7 +56,7 @@ not fail the request (`200` even if all fail).
   `summary` with `status`, `reason`, `detail`; `{}` when none). `state_note`: fixed text from the
   collect adapter (omitted when empty).
 - `summaries_error`: present only while summaries are enabled and persistence fails
-  ([Saved summaries](../backend/tasks/lifecycle.md#saved-summaries-and-codex-specifics)); summaries are still generated
+  ([Saved summaries](../backend/tasks/lifecycle.md#saved-summaries-and-agent-specifics)); summaries are still generated
   and displayed.
 - `summaries_enabled`: `task_dashboard.summary.enabled`. `summary` appears only while true and only
   for summarized or in-flight tasks ([Summaries](../backend/tasks/lifecycle.md#summaries)): `state`
@@ -87,9 +87,9 @@ Replaces one task's record:
 { "host": "", "agent": "claude", "session_id": "7c21e0a4", "done": true, "labels": ["dashboard"] }
 ```
 
-- `host` is `""` or an `ssh_connections` key; `agent` is `claude` or `codex`; `session_id` matches
-  `^[a-zA-Z0-9_-]+$`. All fields are replaced (omitting `labels` clears them); unknown fields are
-  refused.
+- `host` is `""` or an `ssh_connections` key; `agent` is a registered agent declaring `collect`;
+  `session_id` matches `^[a-zA-Z0-9_-]+$`. All fields are replaced (omitting `labels` clears them);
+  unknown fields are refused.
 - `200`: stored record with normalized `labels` and both `done` and `labels` present.
 - `400`: invalid body/record (reason in body); `404`: unknown `host`, except clearing (`done: false`
   and no labels) is allowed for any host so removed hosts can be cleaned up; `403`: cross-site;
@@ -105,9 +105,10 @@ Starts a new task:
 { "host": "", "agent": "claude", "cwd": "/workspace/user/project", "prompt": "Fix the flaky test", "labels": ["payment"] }
 ```
 
-- Every field except `labels` is required (`agent` must declare `launch`, currently `claude` or
-  `codex`, otherwise `agent must be one of: claude, codex`; `cwd`/`prompt` follow
-  [Starting a task](../backend/tasks/lifecycle.md#starting-a-task)). Unknown fields are refused.
+- Every field except `labels` is required (`agent` must declare `launch`, currently `claude`,
+  `codex`, or `devin`, otherwise `agent must be one of: claude, codex, devin`; `cwd`/`prompt`
+  follow [Starting a task](../backend/tasks/lifecycle.md#starting-a-task)). Unknown fields are
+  refused.
 - `201` (Claude):
 
   ```json
@@ -115,7 +116,8 @@ Starts a new task:
   ```
 
   `labels` is omitted when none were given; `records_error` appears instead if saving failed.
-  Codex answers with `tmux_session` (and `pending_labels` when given):
+  An agent choosing its own session ID (Codex or Devin CLI) answers with `tmux_session` (and
+  `pending_labels` when given):
 
   ```json
   { "tmux_session": "task-0a1b2c3d", "pending_labels": ["payment"] }
@@ -129,16 +131,18 @@ Starts a new task:
 
 ## `POST /api/tasks/resume`
 
-Resumes a stopped task for an agent declaring `resume` (`claude` default when omitted, or `codex`):
+Resumes a stopped task for an agent declaring `resume` (`claude` default when omitted, `codex`,
+or `devin`):
 
 ```json
 { "host": "", "agent": "codex", "session_id": "01a0e2b9-d054-7cc2-9278-a5e25ebcc524" }
 ```
 
 - `200`: `id`, `session_id`, and `tmux_session`.
-- `400` invalid body, non-resuming agent, invalid `session_id` (UUID for both), or unknown/refused
-  working directory; `404` unknown `host`; `409` not a stopped task of that agent on the host or
-  host refusal as in `POST /api/tasks`; `502` collection/reachability failure; `403` cross-site.
+- `400` invalid body, non-resuming agent, invalid `session_id` (UUID for Claude/Codex, Devin CLI
+  slug for Devin), or unknown/refused working directory; `404` unknown `host`; `409` not a stopped
+  task of that agent on the host or host refusal as in `POST /api/tasks`; `502`
+  collection/reachability failure; `403` cross-site.
 
 ## `POST /api/tasks/attach`
 
@@ -172,13 +176,15 @@ Requests a summary for one task:
 { "host": "", "agent": "codex", "session_id": "5d7e3a90-1b2c-4d3e-8f40-51627384a5b6" }
 ```
 
-- `agent` accepts `claude` (default when omitted) or `codex` (UUID-only). Starts a summary unless
-  ready or running for the current log; retries failed attempts. Does not collect (session must be
-  in the host's last collection with a log).
+- `agent` accepts an agent declaring `summary` (`claude` default when omitted, `codex`, or
+  `devin`) and applies that adapter's own session-ID rule (UUID-only for Codex,
+  `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin). Starts a summary unless ready or running for the
+  current log; retries failed attempts. Does not collect (session must be in the host's last collection with a log).
 - `202` immediately with the task's `summary` object (usually `pending`); the result arrives via
   `GET /api/tasks`.
-- `400` invalid body or `session_id` not matching `^[a-zA-Z0-9_-]+$`; `404` session/host not in last
-  collection with a log; `409` summaries disabled; `503` server shutting down; `403` cross-site.
+- `400` invalid body or `session_id` refused by the agent's summary adapter; `404` session/host not
+  in last collection with a log; `409` summaries disabled; `503` server shutting down; `403`
+  cross-site.
 
 ## `POST /api/tasks/input-given`
 

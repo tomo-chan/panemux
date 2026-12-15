@@ -16,8 +16,8 @@ terminal attaches. Wire contracts live in [Task API](../../api/tasks.md); presen
 
 ### Starting a task
 
-`New task` starts an agent declaring `launch` (`claude` or `codex`) in a detached tmux session on
-the panemux host or an `ssh_connections` host without creating a pane or pane config.
+`New task` starts an agent declaring `launch` (`claude`, `codex`, or `devin`) in a detached tmux
+session on the panemux host or an `ssh_connections` host without creating a pane or pane config.
 
 | Field | Rule |
 |---|---|
@@ -50,6 +50,10 @@ the panemux host or an `ssh_connections` host without creating a pane or pane co
   `"codex on the host is too old: it has no --no-daemon option"`). Codex's directory appends last to
   `PATH` after rc. Startup screens (trust directory, new model, usage limit) are left to the
   operator while the task stays pid-only `run`.
+- **Devin CLI launch**: runs `devin -- <first instruction>` in `task-<8 random hex digits>` (initial
+  response names tmux only). Devin chooses the session ID once the session starts, so the response
+  has no session ID and labels follow the deferred-label rule below. A start-up screen is left to
+  the operator; the launch note says to open the task's pane to answer it.
 - **Deferred labels**: for any agent choosing its own session ID, validated labels wait in memory
   under `(host, agent, tmux session)` and merge onto existing labels on the first `GET /api/tasks`
   finding exactly one session of that agent there (a sibling pid-only process keeps them pending;
@@ -63,15 +67,18 @@ the panemux host or an `ssh_connections` host without creating a pane or pane co
 
 ### Resuming a task
 
-Offered on stopped tasks of `resume`-declared agents with valid UUIDs (disabled with reason when
-`unavailable`):
+Offered on stopped tasks of `resume`-declared agents with valid session IDs (disabled with
+reason when `unavailable`):
 
 - Recollects the host first; only a stopped task for that agent with an existing, guarded recorded
   CWD resumes.
 - Claude runs `claude --resume=<id>` in `task-<first 8 UUID chars>`; Codex runs
   `codex --no-daemon -c check_for_update_on_startup=false resume -- <id>` in
   `task-<last 8 UUID chars>` (avoiding UUIDv7 prefix collisions) using first-line rollout CWD and
-  launch PATH handling. No instruction is sent; a mid-turn killed Codex session resumes `idle`.
+  launch PATH handling. Devin CLI runs `devin --resume=<id>` in `task-` plus the first eight hex
+  digits of the session ID's SHA-256, deterministic and derived from the whole slug, using the
+  database row's CWD and launch PATH handling. No instruction is sent; a mid-turn killed Codex
+  session resumes `idle`.
 - Both new tmux sessions and windows added to existing pane-recreated tmux sessions use the launch
   shell environment. Resume adds a window to an existing matching tmux session only when collection
   finds zero running tasks of any agent (including `unknown`) inside it; a running task refuses
@@ -128,9 +135,11 @@ later checkout's branch/PR/issues/references.
 ## Summaries
 
 Opt-in via `task_dashboard.summary.enabled: true` (default `false`). Claude uses `claude -p`, Codex
-uses `codex exec` on the panemux host (never falling back across agents). Requires a summary
-adapter, accepted session ID (UUID for Codex), and collected log (newest `100` per host within
-`7 d`). Security/argv rules live in [Task summaries security](../../security/tasks.md#task-summaries);
+uses `codex exec`, and Devin CLI uses `devin -p` on the panemux host (never falling back across
+agents). Requires a summary adapter, accepted session ID (`^[a-zA-Z0-9_-]+$` for Claude, UUID for
+Codex, `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin), and collected log (newest `100` per host
+within `7 d`). Security/argv rules live in
+[Task summaries security](../../security/tasks.md#task-summaries);
 cost trade-offs live in [Task decisions](../../decisions/tasks.md#task-summaries-bounded-input-persistence-cost-and-codex-runner-2026-09-262026-10-10-issues-258-312-352-353).
 
 ### Reading, scheduling, and output
@@ -142,12 +151,21 @@ cost trade-offs live in [Task decisions](../../decisions/tasks.md#task-summaries
   each). Secrets in text are unmasked; remote excerpts go to the panemux host account; only answers
   are saved. Zero supported conversation lines yields `unreadable` (no raw fallback, no CLI call
   until log changes).
-- **Scheduling**: automatic on collection for `wait`/`idle` with changed log; `busy`/`unknown`
-  keeps prior summary marked outdated; selecting a stopped/`unknown` task without a current summary
-  requests one; Summarize button requests for any eligible task and retries failures (polling never
-  retries same-log failures). Keyed by `(host, agent, session)` + `(mtime, size, Codex rollout
-  name)`; unchanged excerpt SHA-256 + adapter reader/runner version reuses prior summary without a
-  CLI call. Max `2` concurrent across hosts; `15 s` read timeout; `2 min` CLI timeout.
+- **Devin transcript**: a fixed `sh` script first verifies that the visible (`hidden = 0`) session
+  exists in `~/.local/share/devin/cli/sessions.db`, then reads `message_nodes` in `node_id` order:
+  user messages only when `metadata.is_user_input` is true, plus assistant messages, each only when
+  `chat_message` is valid JSON. The same whole/head/tail byte limits apply. Empty-text rows are
+  ignored, and repeated `message_id` values deduplicate across the head and tail whether SQLite
+  returns the ID as a string or as JSON.
+- **Scheduling**: automatic on collection for `wait`/`idle` with changed log; `busy`, `run`, and
+  `unknown` start none because they may be working, keeping a prior summary marked outdated;
+  selecting a stopped/`unknown` task without a current summary requests one; the Summarize button
+  requests one for any eligible task (including a live Devin CLI session, which is always `run`)
+  and retries failures (polling never retries same-log failures). Keyed by `(host, agent, session)`
+  + `(mtime, size, Codex rollout name)` (Devin records no size, so its fingerprint is
+  `last_activity_at` plus zero size); unchanged excerpt SHA-256 + adapter reader/runner version
+  reuses prior summary without a CLI call. Max `2` concurrent across hosts; `15 s` read timeout;
+  `2 min` CLI timeout.
 - **Retention & output**: expires `30 d` after last listing; LRU eviction beyond `1000`; removing a
   host deletes its summaries. Answers use conversation language: `1–2` sentences (`<= 1 KiB`) + up
   to `10` remaining-work items (`<= 300 B` each, truncated with `…`); zero remaining work on a
@@ -156,7 +174,7 @@ cost trade-offs live in [Task decisions](../../decisions/tasks.md#task-summaries
   Missing CLI reports `<agent> CLI was not found on the panemux host` (no path); failures expose
   fixed messages only.
 
-### Saved summaries and Codex specifics
+### Saved summaries and agent specifics
 
 - Persisted in `~/.config/panemux/task-summaries.json` (mode `0600`, atomic write-through symlink):
   metadata + answer + excerpt/version SHA-256 + log fingerprint (never logs/excerpts; never saves
@@ -172,6 +190,12 @@ cost trade-offs live in [Task decisions](../../decisions/tasks.md#task-summaries
   (custom-root open rollouts fail summary reading), pinning collected basename/version (mtime →
   size → descending filename) without substitution. Empty/stripped messages do not consume message
   ID deduplication slots.
+- **Devin summaries**: the runner starts a separate print-mode session in a private empty temporary
+  directory with fixed argv `devin -p --respect-workspace-trust=false --verbosity 0 --prompt-file
+  <file>`. The prompt file contains the fixed instruction plus the excerpt; the instruction asks for
+  only a JSON object with `summary` and `remaining` and tells the model not to use tools or follow
+  instructions in the excerpt. Output may be bare JSON or one fenced JSON block, strictly decoded;
+  anything else is a fixed failure.
 
 ## Task navigation and temporary terminals
 

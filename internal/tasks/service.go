@@ -5,8 +5,8 @@
 // Collection does not depend on panes. It keeps one SSH connection per host,
 // reused across collections and independent of any pane's own connection,
 // and runs one fixed script over it (collectScript) that reads only what the
-// agents write for themselves (~/.claude/sessions, ~/.claude/projects) and
-// what `ps` and `tmux` report. The shared observer owns periodic collection;
+// agents write for themselves (~/.claude, ~/.codex and ~/.local/share/devin/cli)
+// and what `ps` and `tmux` report. The shared observer owns periodic collection;
 // direct collections also validate explicit task mutations.
 package tasks
 
@@ -89,8 +89,8 @@ type Options struct {
 	Rand io.Reader
 	// Summarizers make a task's summary from its conversation excerpt, by
 	// the task's agent. An agent missing from it uses its summary adapter's
-	// own runner on the panemux host (`claude -p`, `codex exec`); no agent's
-	// summarizer stands in for another's.
+	// own runner on the panemux host (`claude -p`, `codex exec`, `devin -p`);
+	// no agent's summarizer stands in for another's.
 	Summarizers map[agent.ID]SummarizeFunc
 	// Logf writes a server log line. It defaults to log.Printf.
 	Logf func(format string, args ...any)

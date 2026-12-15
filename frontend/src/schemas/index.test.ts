@@ -339,8 +339,8 @@ describe('TaskLaunchedSchema', () => {
   // efficacy:exempt unchanged by this branch; the red-check maps the closing line of the describe
   // block appended below this one onto this test.
   it('requires the tmux session, and an id or session id that is not empty when given', () => {
-    const { id: _id, session_id: _sid, ...codex } = launched
-    expect(TaskLaunchedSchema.safeParse(codex).success, 'a new codex task has neither yet').toBe(true)
+    const { id: _id, session_id: _sid, ...withoutIDs } = launched
+    expect(TaskLaunchedSchema.safeParse(withoutIDs).success, 'a new task whose agent picks the session ID has neither yet').toBe(true)
     expect(TaskLaunchedSchema.safeParse({ ...launched, tmux_session: undefined }).success).toBe(false)
     expect(TaskLaunchedSchema.safeParse({ ...launched, id: '' }).success).toBe(false)
     expect(TaskLaunchedSchema.safeParse({ ...launched, session_id: '' }).success).toBe(false)

@@ -42,6 +42,22 @@
     {
       "capabilities": [
         "detect",
+        "collect",
+        "launch",
+        "resume",
+        "workdir",
+        "summary",
+        "board"
+      ],
+      "display_name": "Devin CLI",
+      "id": "devin",
+      "notes": {
+        "launch": "Devin CLI chooses its session ID once it has started its session, so the labels are recorded once devin has started its session. If it stops at a start-up screen, open the task's pane to answer it."
+      }
+    },
+    {
+      "capabilities": [
+        "detect",
         "board"
       ],
       "display_name": "Gemini CLI",
@@ -108,6 +124,21 @@
         },
         {
           "agent": "codex",
+          "capability": "resume",
+          "status": "available"
+        },
+        {
+          "agent": "devin",
+          "capability": "collect",
+          "status": "available"
+        },
+        {
+          "agent": "devin",
+          "capability": "launch",
+          "status": "available"
+        },
+        {
+          "agent": "devin",
           "capability": "resume",
           "status": "available"
         },

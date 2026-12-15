@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -465,6 +466,149 @@ func TestActiveRemoteWorkdir_PrefersRemoteCodexSessionCWD(t *testing.T) {
 	cwds, err := activeRemoteWorkdirs(runner, "test active remote", "/repo/main", 100)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/tmp/remote-worktree"}, cwds)
+}
+
+func TestRemoteDevinSessionForPID_ParsesTheFixedCommandAnswer(t *testing.T) {
+	for name, tt := range map[string]struct {
+		wantSession string
+		wantCWD     string
+		output      string
+	}{
+		"session and cwd": {
+			"persistent-boursin", "/workspace/user/project", "persistent-boursin\t/workspace/user/project\n",
+		},
+		"session without cwd": {"persistent-boursin", "", "persistent-boursin\t\n"},
+		"no session":          {"", "", "\t\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := fmt.Sprintf(sshDevinSessionCmdTemplate, 220)
+			runner := &fakeSSHRunner{outputs: map[string][]byte{cmd: []byte(tt.output)}}
+			h := remoteWorkdirHost{run: runner.Output, logScope: "test devin workdir"}
+
+			sessionID, cwd, err := h.devinSessionForPID(220)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantSession, sessionID)
+			assert.Equal(t, tt.wantCWD, cwd)
+		})
+	}
+}
+
+func TestRemoteDevinSessionForPID_RejectsMalformedOrInvalidAnswers(t *testing.T) {
+	for name, output := range map[string]string{
+		"empty output":           "",
+		"missing the separator":  "persistent-boursin\n",
+		"extra output":           "noise\npersistent-boursin\t/workspace/user/project\n",
+		"trailing blank line":    "persistent-boursin\t/workspace/user/project\n\n",
+		"extra blank no session": "\t\n\n",
+		"invalid session id":     "bad;id\t/workspace/user/project\n",
+		"cwd without a session":  "\t/workspace/user/project\n",
+		"relative cwd":           "persistent-boursin\tworkspace/user/project\n",
+		"shell metachar cwd":     "persistent-boursin\t/workspace/user/$(project)\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := fmt.Sprintf(sshDevinSessionCmdTemplate, 220)
+			runner := &fakeSSHRunner{outputs: map[string][]byte{cmd: []byte(output)}}
+			h := remoteWorkdirHost{run: runner.Output, logScope: "test devin workdir"}
+
+			_, _, err := h.devinSessionForPID(220)
+
+			assert.Error(t, err)
+		})
+	}
+}
+
+func TestActiveRemoteWorkdir_PrefersRemoteDevinSessionCWD(t *testing.T) {
+	cmd := fmt.Sprintf(sshDevinSessionCmdTemplate, 220)
+	runner := &fakeSSHRunner{
+		outputs: map[string][]byte{
+			sshListProcessesCmd: []byte(" 100 1 sh\n 220 100 devin\n 230 220 devin acp\n"),
+			cmd:                 []byte("persistent-boursin\t/tmp/remote-devin-worktree\n"),
+		},
+	}
+
+	cwds, err := activeRemoteWorkdirs(runner, "test active remote", "/repo/main", 100)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/tmp/remote-devin-worktree"}, cwds)
+}
+
+func replaceEnvironment(overrides map[string]string) []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if _, replace := overrides[key]; !replace {
+			env = append(env, entry)
+		}
+	}
+	for key, value := range overrides {
+		env = append(env, key+"="+value)
+	}
+	return env
+}
+
+func writeDevinFakePS(t *testing.T, bin string) {
+	t.Helper()
+	psPath := filepath.Join(bin, "ps")
+	psScript := "#!/bin/sh\nprintf '%s\\n' '100 1' '220 100' '230 220'\n"
+	require.NoError(t, os.WriteFile(psPath, []byte(psScript), 0755)) //nolint:gosec // G306: executable fixture
+}
+
+func runDevinSessionCommand(t *testing.T, home, bin string) string {
+	t.Helper()
+	script := fmt.Sprintf(sshDevinSessionCmdTemplate, 220)
+	cmd := exec.Command("sh", "-c", script) //nolint:gosec // fixed script with a numeric pid in a test subprocess
+	cmd.Env = replaceEnvironment(map[string]string{
+		"HOME": home,
+		"PATH": bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+	})
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	return string(out)
+}
+
+func TestSSHDevinSessionCmd_FindsDescendantLockAndQueriesSQLite(t *testing.T) {
+	home := t.TempDir()
+	writeDevinLock(t, home, "persistent-boursin", "230\n")
+	dbDir := filepath.Join(home, ".local", "share", "devin", "cli")
+	require.NoError(t, os.MkdirAll(dbDir, 0700))
+	createDevinSessionsDB(t, filepath.Join(dbDir, "sessions.db"))
+
+	bin := t.TempDir()
+	writeDevinFakePS(t, bin)
+
+	assert.Equal(t, "persistent-boursin\t/workspace/user/project\n", runDevinSessionCommand(t, home, bin))
+}
+
+func TestSSHDevinSessionCmd_DropsAWorkingDirectoryItCannotRepresent(t *testing.T) {
+	home := t.TempDir()
+	writeDevinLock(t, home, "persistent-boursin", "230\n")
+	dbDir := filepath.Join(home, ".local", "share", "devin", "cli")
+	require.NoError(t, os.MkdirAll(dbDir, 0700))
+	db := filepath.Join(dbDir, "sessions.db")
+	createDevinSessionsDB(t, db)
+
+	sqlite, err := exec.LookPath("sqlite3")
+	require.NoError(t, err)
+	out, err := exec.Command(sqlite, db,
+		"UPDATE sessions SET working_directory = '/workspace/user/project' || char(10) || 'evil' "+
+			"WHERE id = 'persistent-boursin'").CombinedOutput() //nolint:gosec // this test's own database
+	require.NoError(t, err, string(out))
+
+	bin := t.TempDir()
+	writeDevinFakePS(t, bin)
+
+	assert.Equal(t, "persistent-boursin\t\n", runDevinSessionCommand(t, home, bin))
+}
+
+func TestSSHDevinSessionCmd_RejectsInvalidSessionIDFilenames(t *testing.T) {
+	home := t.TempDir()
+	writeDevinLock(t, home, "bad;id", "230\n")
+	writeDevinLock(t, home, strings.Repeat("a", 129), "230\n")
+
+	bin := t.TempDir()
+	writeDevinFakePS(t, bin)
+
+	assert.Equal(t, "\t\n", runDevinSessionCommand(t, home, bin))
 }
 
 func TestActiveRemoteWorkdir_PrefersRemoteCodexExecCommandWorkdir(t *testing.T) {

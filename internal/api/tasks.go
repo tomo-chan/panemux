@@ -159,8 +159,8 @@ type taskResponse struct {
 	// Actions are the actions the task offers (issue #376).
 	Actions tasks.TaskActions `json:"actions"`
 	Git     *taskGitInfo      `json:"git,omitempty"`
-	// Summary is what `claude -p` made of the task's conversation log
-	// (issue #258), present only while summaries are enabled and once the
+	// Summary is what the task agent's summary runner made of its conversation
+	// log (issue #258), present only while summaries are enabled and once the
 	// task has one.
 	Summary *tasks.SummaryView `json:"summary,omitempty"`
 	// StateNote is what the task's agent says its state means
@@ -424,8 +424,8 @@ func (h *Handler) GetTasks(w http.ResponseWriter, r *http.Request) {
 }
 
 // addTaskLabels adds rec's labels to what is already recorded for its task,
-// keeping the rest of the record. It records the labels a codex task was
-// started with once its session ID is known (tasks.PendingLabels).
+// keeping the rest of the record. It records the labels a task was started
+// with once its agent-chosen session ID is known (tasks.PendingLabels).
 func (h *Handler) addTaskLabels(rec tasks.Record) error {
 	records, err := h.taskRecords.Records()
 	if err != nil {

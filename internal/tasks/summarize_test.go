@@ -16,6 +16,30 @@ import (
 
 const summarySessionID = "0f0e0d0c-0b0a-4908-8706-050403020100"
 
+func assertSummarizerCancellationKillsProcessGroup(t *testing.T, setup func(string) SummarizeFunc, wantErr string) {
+	t.Helper()
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	summarize := setup(pidFile)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if raw, err := os.ReadFile(pidFile); err == nil && strings.HasSuffix(string(raw), "\n") {
+				cancel()
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	_, err := summarize(ctx, "x")
+	require.EqualError(t, err, wantErr)
+	raw, err := os.ReadFile(pidFile)
+	require.NoError(t, err)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	require.NoError(t, err)
+	assert.Eventually(t, func() bool { return !processRunning(pid) }, 5*time.Second, 20*time.Millisecond)
+}
+
 // The argv is hardened: no settings, hooks or
 // MCP servers of the operator's, no slash commands, every acting tool denied
 // by name, a session ID panemux minted and not persisted, and the fixed
