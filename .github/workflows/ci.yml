@@ -76,13 +76,11 @@ jobs:
 
   ci:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      pull-requests: write
-      actions: read
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
@@ -209,29 +207,32 @@ jobs:
         if: ${{ !cancelled() && steps.gotest.outcome != 'skipped' && hashFiles('coverage.out') != '' }}
         run: make coverage-go-report
 
-      # Post/update PR diff comments and store main's baseline report artifact
-      # via octocov (configured in .octocov.yml). Kept reporting-only; coverage
-      # gating stays in `Coverage (Go)` and Vitest thresholds above.
-      # Downloaded directly with a pinned version and SHA256 checksum (matching
-      # model-check.yml) so the repository's selected-actions allowlist stays
-      # unchanged.
-      - name: Run octocov
-        if: ${{ !cancelled() && steps.gotest.outcome == 'success' && hashFiles('coverage.out') != '' }}
+      # Stage the Go coverage profile (or a no-coverage sentinel when Test (Go)
+      # did not succeed) as an attempt-scoped artifact so the downstream
+      # `octocov` job can run with isolated write permissions without colliding
+      # on re-runs or reusing a stale attempt's profile.
+      - name: Stage Go coverage input for octocov
+        if: ${{ !cancelled() }}
         env:
-          OCTOCOV_VERSION: v0.83.5
-          OCTOCOV_TARBALL_SHA256: 3aa6973a8e68036b640dac6ef0c5456dda12289c7abbdaf7b919a036555d8e9c
-          OCTOCOV_GITHUB_TOKEN: ${{ github.token }}
+          GOTEST_OUTCOME: ${{ steps.gotest.outcome }}
         run: |
           set -euo pipefail
-          octocov_dir="$RUNNER_TEMP/octocov"
-          mkdir -p "$octocov_dir"
-          archive="$octocov_dir/octocov_${OCTOCOV_VERSION}_linux_amd64.tar.gz"
-          curl -fsSL \
-            -o "$archive" \
-            "https://github.com/k1LoW/octocov/releases/download/${OCTOCOV_VERSION}/octocov_${OCTOCOV_VERSION}_linux_amd64.tar.gz"
-          echo "${OCTOCOV_TARBALL_SHA256}  ${archive}" | shasum -a 256 -c -
-          tar -xzf "$archive" -C "$octocov_dir" octocov
-          "$octocov_dir/octocov" --config=.octocov.yml
+          out_dir="$RUNNER_TEMP/octocov-input"
+          mkdir -p "$out_dir"
+          if [ "$GOTEST_OUTCOME" = "success" ] && [ -f coverage.out ]; then
+            cp coverage.out "$out_dir/coverage.out"
+          else
+            : > "$out_dir/no-coverage"
+          fi
+
+      - name: Upload Go coverage input for octocov
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: octocov-coverage-input-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/octocov-input
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Generate summary
         if: always()
@@ -349,3 +350,79 @@ jobs:
                       fe_passed, fe_failed, fe_cov, ' lines',
                       fe_suites_short, fe_cov_header, fe_cov_row_lines, fe_cov_footer)
           PYEOF
+
+  octocov:
+    runs-on: ubuntu-24.04
+    needs: ci
+    # On push to main, store the baseline report only when `ci` passed
+    # completely. On pull_request, still run after a `ci` failure so PR
+    # comments surface coverage drops whenever `Test (Go)` produced a profile.
+    if: >-
+      ${{ !cancelled() && (
+        needs.ci.result == 'success' ||
+        (github.event_name == 'pull_request' && needs.ci.result == 'failure')
+      ) }}
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Download Go coverage input
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          pattern: octocov-coverage-input-*
+          path: ${{ runner.temp }}/octocov-inputs
+
+      # Post/update PR diff comments and store main's baseline report artifact
+      # via octocov (configured in .octocov.yml). Kept reporting-only; coverage
+      # gating stays in `Coverage (Go)` and Vitest thresholds in `ci`.
+      # Downloaded directly with a pinned version and SHA256 checksum (matching
+      # model-check.yml) so the repository's selected-actions allowlist stays
+      # unchanged.
+      - name: Run octocov
+        env:
+          CI_RESULT: ${{ needs.ci.result }}
+          OCTOCOV_VERSION: v0.83.5
+          OCTOCOV_TARBALL_SHA256: 3aa6973a8e68036b640dac6ef0c5456dda12289c7abbdaf7b919a036555d8e9c
+          OCTOCOV_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          inputs_dir="$RUNNER_TEMP/octocov-inputs"
+          latest_dir=""
+          latest_attempt=0
+          if [ -d "$inputs_dir" ]; then
+            for dir in "$inputs_dir"/octocov-coverage-input-*; do
+              [ -d "$dir" ] || continue
+              attempt="${dir##*-}"
+              case "$attempt" in
+                ''|*[!0-9]*) continue ;;
+              esac
+              if [ "$attempt" -gt "$latest_attempt" ]; then
+                latest_attempt="$attempt"
+                latest_dir="$dir"
+              fi
+            done
+          fi
+          if [ -z "$latest_dir" ] || [ ! -f "$latest_dir/coverage.out" ]; then
+            if [ "$CI_RESULT" = "success" ]; then
+              echo "ci succeeded but no Go coverage profile was uploaded" >&2
+              exit 1
+            fi
+            echo "Latest ci attempt produced no Go coverage profile; skipping octocov."
+            exit 0
+          fi
+          cp "$latest_dir/coverage.out" coverage.out
+          octocov_dir="$RUNNER_TEMP/octocov"
+          mkdir -p "$octocov_dir"
+          archive="$octocov_dir/octocov_${OCTOCOV_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL \
+            -o "$archive" \
+            "https://github.com/k1LoW/octocov/releases/download/${OCTOCOV_VERSION}/octocov_${OCTOCOV_VERSION}_linux_amd64.tar.gz"
+          echo "${OCTOCOV_TARBALL_SHA256}  ${archive}" | shasum -a 256 -c -
+          tar -xzf "$archive" -C "$octocov_dir" octocov
+          "$octocov_dir/octocov" --config=.octocov.yml

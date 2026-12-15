@@ -44,6 +44,6 @@ diff:
     - artifact://${GITHUB_REPOSITORY}
 
 report:
-  if: is_default_branch
+  if: is_default_branch && !is_pull_request
   datastores:
     - artifact://${GITHUB_REPOSITORY}
