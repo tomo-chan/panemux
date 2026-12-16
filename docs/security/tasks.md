@@ -33,9 +33,12 @@ every `ssh_connections` host without letting request, config, or host text becom
   alphanumeric, then only ASCII alphanumeric/`_`/`-`, at most 128 characters) before interpolating
   it into the SQLite query. `sqlite3 -readonly` reads `sessions.db` with `stdin` `/dev/null`;
   carriage returns and line feeds are stripped from the working directory inside SQL so one row
-  cannot become several protocol lines. Go reparses positive numeric PIDs, non-negative numeric
-  timestamps, and the full session-ID shape `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` before using any
-  row. The stopped-session query itself is constant and reads only visible (`hidden = 0`) rows.
+  cannot become several protocol lines. The per-session transcript version signals are computed in
+  constant SQL from `message_nodes` (`max(created_at)`, `max(row_id)`) and `sessions.main_chain_id`;
+  no host text enters them. Go reparses positive numeric PIDs, non-negative numeric timestamps,
+  row IDs and chain IDs, and the full session-ID shape `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` before
+  using any row. The stopped-session query itself is constant and reads only visible (`hidden = 0`)
+  rows.
 - All task routes and `/ws/tasks/events` apply the [shared browser request guard](auth.md#shared-browser-request-guard).
   Task records write `~/.config/panemux/tasks.json` via `fileops.AtomicWrite` and render labels as
   plain text; event frames omit conversations, prompts, command lines, and PIDs.
@@ -167,10 +170,15 @@ developer instructions, and leading AGENTS/environment wrappers). Codex never fa
 ID in Go against `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` before composing the script; that allowlisted
 ID is the only text interpolated into SQL. The script first verifies that the visible (`hidden =
 0`) session exists, then reads `message_nodes` through `sqlite3 -readonly` with `stdin` `/dev/null`.
-SQL replaces carriage returns and line feeds in each `chat_message` with spaces so one message
-cannot break the framed row protocol. `umask 077` precedes `mktemp`, a `trap` removes the temporary
-transcript, and only user messages marked `metadata.is_user_input` plus assistant messages with
-valid JSON are selected. Go parses only the bounded framed body and extracts conversation text.
+When the session's `main_chain_id` is set, a constant recursive CTE starts at that node and walks
+`parent_node_id` toward the root, returning the reachable chain from root to head; sibling branches
+and unreachable subagent chains are outside the selection. A visited-node path check and a depth
+bound of `100000` terminate corrupt cycles. A NULL `main_chain_id` uses the legacy fallback of the
+session's rows in `node_id` order. SQL replaces carriage returns and line feeds in each
+`chat_message` with spaces so one message cannot break the framed row protocol. `umask 077` precedes
+`mktemp`, a `trap` removes the temporary transcript, and only user messages marked
+`metadata.is_user_input` plus assistant messages with valid JSON are selected. Go parses only the
+bounded framed body and extracts conversation text.
 
 `newDevinSummarizer` executes literal `devin` (no shell) in a private `panemux-devin-summary-`
 temporary directory. Its `cwd` subdirectory is mode `0700`; the prompt file is mode `0600` and is

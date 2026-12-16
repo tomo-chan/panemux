@@ -77,14 +77,35 @@ fi
 umask 077
 tmp=$(mktemp "${TMPDIR:-/tmp}/panemux-devin-transcript.XXXXXX") || exit 1
 trap 'rm -f "$tmp"' EXIT
-q="SELECT replace(replace(chat_message, char(10), ' '), char(13), ' ') ` +
-	`FROM message_nodes ` +
-	`WHERE session_id = '$sid' AND CASE WHEN json_valid(chat_message) THEN ` +
+q="WITH RECURSIVE ` +
+	`s(main_chain_id) AS (` +
+	`SELECT main_chain_id FROM sessions WHERE id = '$sid' AND hidden = 0 LIMIT 1` +
+	`), ` +
+	`chain(node_id, parent_node_id, chat_message, depth, path) AS (` +
+	`SELECT m.node_id, m.parent_node_id, m.chat_message, 0, '|' || m.node_id || '|' ` +
+	`FROM message_nodes m JOIN s ON m.node_id = s.main_chain_id ` +
+	`WHERE m.session_id = '$sid' ` +
+	`UNION ALL ` +
+	`SELECT p.node_id, p.parent_node_id, p.chat_message, c.depth + 1, c.path || p.node_id || '|' ` +
+	`FROM chain c JOIN message_nodes p ON p.node_id = c.parent_node_id ` +
+	`WHERE p.session_id = '$sid' AND c.depth < 100000 AND ` +
+	`instr(c.path, '|' || p.node_id || '|') = 0` +
+	`), ` +
+	`selected(chat_message, depth, fallback_node_id) AS (` +
+	`SELECT chat_message, depth, NULL FROM chain ` +
+	`UNION ALL ` +
+	`SELECT m.chat_message, NULL, m.node_id ` +
+	`FROM message_nodes m JOIN s ON s.main_chain_id IS NULL ` +
+	`WHERE m.session_id = '$sid'` +
+	`) ` +
+	`SELECT replace(replace(chat_message, char(10), ' '), char(13), ' ') ` +
+	`FROM selected ` +
+	`WHERE CASE WHEN json_valid(chat_message) THEN ` +
 	`json_extract(chat_message, '$.role') = 'assistant' OR ` +
 	`(json_extract(chat_message, '$.role') = 'user' AND ` +
 	`json_extract(chat_message, '$.metadata.is_user_input') = 1) ` +
 	`ELSE 0 END ` +
-	`ORDER BY node_id ASC"
+	`ORDER BY CASE WHEN depth IS NULL THEN fallback_node_id ELSE NULL END ASC, depth DESC"
 sqlite3 -readonly "$db" "$q" </dev/null >"$tmp" 2>/dev/null
 size=$(wc -c <"$tmp" | tr -d ' ')
 echo "::panemux-transcript v1 $size"

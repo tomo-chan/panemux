@@ -222,11 +222,11 @@ func TestPostTaskSummary_DevinIdentityAndRouting(t *testing.T) {
 	h.SetTaskService(tasks.New(tasks.Options{
 		Hosts: h.taskHostNames,
 		RunLocal: func(_ context.Context, script string) ([]byte, error) {
-			if strings.Contains(script, "message_nodes") {
+			if strings.Contains(script, "panemux-devin-transcript") {
 				return []byte("::panemux-transcript v1 " + strconv.Itoa(len(body)) + "\n" + body + "\n::end\n"), nil
 			}
 			return withAllSections([]byte("::panemux-tasks v2\n::now 1000\n::section devin/sessions\n" +
-				"999\t" + sid + "\t900\t/workspace/user/project\n::end\n")), nil
+				"999\t" + sid + "\t900\t0\t0\t0\t/workspace/user/project\n::end\n")), nil
 		},
 		Summarizers: map[agent.ID]tasks.SummarizeFunc{
 			agent.Claude: claude.summarize, agent.Codex: codex.summarize, agent.Devin: devin.summarize,

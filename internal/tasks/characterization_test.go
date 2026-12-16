@@ -206,7 +206,7 @@ var stateCases = []struct {
 		rows: map[string][]string{
 			"ps": {"41 1 devin"},
 			"devin/locks": {"41\tdevin-live\t" + strconv.FormatInt(charNow-3600, 10) + "\t" +
-				strconv.FormatInt(charNow-30, 10) + "\t/workspace/user/project"},
+				strconv.FormatInt(charNow-30, 10) + "\t0\t0\t0\t/workspace/user/project"},
 		},
 		id: "local:devin:devin-live", state: tasks.StateRun, location: tasks.LocationOutside,
 	},
@@ -219,7 +219,7 @@ var stateCases = []struct {
 		name: "devin session row without a process is stopped",
 		rows: map[string][]string{"devin/sessions": {
 			strconv.FormatInt(charNow-60, 10) + "\tdevin-stopped\t" + strconv.FormatInt(charNow-3600, 10) +
-				"\t/workspace/user/project",
+				"\t0\t0\t0\t/workspace/user/project",
 		}},
 		id: "local:devin:devin-stopped", state: tasks.StateStop, location: tasks.LocationNone,
 	},

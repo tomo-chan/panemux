@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -51,19 +52,44 @@ func devinSessionRow(sessionID string, createdAt, lastActivityAt int64, cwd stri
 	return devinSession{SessionID: sessionID, CreatedAt: createdAt, LastActivityAt: lastActivityAt, CWD: cwd}
 }
 
-// The devin/locks rows are "<pid>\t<session id>\t<created_at>\t<last_activity_at>\t<working directory>",
-// and the devin/sessions rows "<last_activity_at>\t<id>\t<created_at>\t<working directory>".
-// Both clocks are Unix seconds on the host.
+func devinLockLine(
+	pid, sessionID, createdAt, lastActivityAt, maxMessageCreatedAt, maxMessageRowID, mainChainID, cwd string,
+) string {
+	return strings.Join([]string{
+		pid, sessionID, createdAt, lastActivityAt, maxMessageCreatedAt, maxMessageRowID, mainChainID, cwd,
+	}, "\t")
+}
+
+func devinSessionLine(
+	lastActivityAt, sessionID, createdAt, maxMessageCreatedAt, maxMessageRowID, mainChainID, cwd string,
+) string {
+	return strings.Join([]string{
+		lastActivityAt, sessionID, createdAt, maxMessageCreatedAt, maxMessageRowID, mainChainID, cwd,
+	}, "\t")
+}
+
+func devinUnix(value int64) string { return strconv.FormatInt(value, 10) }
+
+// The devin/locks rows carry pid, session ID, created_at, last_activity_at,
+// maximum message created_at, maximum message row_id, main_chain_id and
+// working directory, tab-separated in that order; devin/sessions drops only
+// the pid. Both clocks are Unix seconds on the host.
 func TestParseCollectOutput_ReadsTheDevinSections(t *testing.T) {
 	out := fullOutput(
 		"::panemux-tasks v2",
 		"::now 1790346631",
 		"::section devin/locks",
-		"220\tpersistent-boursin\t1790340000\t1790346600\t/workspace/user/project",
-		"230\tplain-id\t\t\t",
+		devinLockLine(
+			"220", "persistent-boursin", "1790340000", "1790346600", "1790346650", "42", "42",
+			"/workspace/user/project\tnested",
+		),
+		devinLockLine("230", "plain-id", "", "", "", "", "", ""),
 		"::section devin/sessions",
-		"1790346600\tpersistent-boursin\t1790340000\t/workspace/user/project",
-		"1790340000\tfinished-cheddar\t1790330000\t",
+		devinSessionLine(
+			"1790346600", "persistent-boursin", "1790340000", "1790346650", "42", "42",
+			"/workspace/user/project\tnested",
+		),
+		devinSessionLine("1790340000", "finished-cheddar", "1790330000", "0", "0", "0", ""),
 		"::end",
 	)
 
@@ -72,11 +98,12 @@ func TestParseCollectOutput_ReadsTheDevinSections(t *testing.T) {
 
 	assert.Equal(t, []devinLock{
 		{PID: 220, SessionID: "persistent-boursin", CreatedAt: 1790340000, LastActivityAt: 1790346600,
-			CWD: "/workspace/user/project"},
+			MaxMessageCreatedAt: 1790346650, MaxMessageRowID: 42, MainChainID: 42, CWD: "/workspace/user/project\tnested"},
 		{PID: 230, SessionID: "plain-id"},
 	}, devinOf(raw).Locks)
 	assert.Equal(t, []devinSession{
-		{SessionID: "persistent-boursin", CreatedAt: 1790340000, LastActivityAt: 1790346600, CWD: "/workspace/user/project"},
+		{SessionID: "persistent-boursin", CreatedAt: 1790340000, LastActivityAt: 1790346600,
+			MaxMessageCreatedAt: 1790346650, MaxMessageRowID: 42, MainChainID: 42, CWD: "/workspace/user/project\tnested"},
 		{SessionID: "finished-cheddar", CreatedAt: 1790330000, LastActivityAt: 1790340000},
 	}, devinOf(raw).Sessions)
 }
@@ -87,32 +114,45 @@ func TestParseCollectOutput_ReadsTheDevinSections(t *testing.T) {
 // ID or a resume argument.
 func TestParseCollectOutput_SkipsMalformedDevinRows(t *testing.T) {
 	longID := strings.Repeat("a", 129)
-	out := fullOutput(
+	lines := []string{
 		"::panemux-tasks v2",
 		"::now 5",
 		"::section devin/locks",
-		"x\tpersistent-boursin\t1\t2\t/workspace/user/project",
-		"0\tpersistent-boursin\t1\t2\t/workspace/user/project",
+		devinLockLine("x", "persistent-boursin", "1", "2", "0", "0", "0", "/workspace/user/project"),
+		devinLockLine("0", "persistent-boursin", "1", "2", "0", "0", "0", "/workspace/user/project"),
 		"220\tpersistent-boursin",
-		"220\t\t1\t2\t/workspace/user/project",
-		"220\t-leading\t1\t2\t/workspace/user/project",
-		"220\t_leading\t1\t2\t/workspace/user/project",
-		"220\tbad;id\t1\t2\t/workspace/user/project",
-		"220\t"+longID+"\t1\t2\t/workspace/user/project",
-		"220\tpersistent-boursin\tnope\t2\t/workspace/user/project",
-		"220\tpersistent-boursin\t1\tnope\t/workspace/user/project",
+		devinLockLine("220", "", "1", "2", "0", "0", "0", "/workspace/user/project"),
+		devinLockLine("220", "-leading", "1", "2", "0", "0", "0", "/workspace/user/project"),
+		devinLockLine("220", "_leading", "1", "2", "0", "0", "0", "/workspace/user/project"),
+		devinLockLine("220", "bad;id", "1", "2", "0", "0", "0", "/workspace/user/project"),
+		devinLockLine("220", longID, "1", "2", "0", "0", "0", "/workspace/user/project"),
+		devinLockLine("220", "persistent-boursin", "nope", "2", "0", "0", "0", "/workspace/user/project"),
+		devinLockLine("220", "persistent-boursin", "1", "nope", "0", "0", "0", "/workspace/user/project"),
+		devinLockLine("220", "persistent-boursin", "1", "2", "nope", "0", "0", "/workspace/user/project"),
+		devinLockLine("220", "persistent-boursin", "1", "2", "0", "nope", "0", "/workspace/user/project"),
+		devinLockLine("220", "persistent-boursin", "1", "2", "0", "0", "nope", "/workspace/user/project"),
+		devinLockLine("220", "persistent-boursin", "1", "2", "-1", "0", "0", "/workspace/user/project"),
+		devinLockLine("220", "persistent-boursin", "1", "2", "0", "-1", "0", "/workspace/user/project"),
+		devinLockLine("220", "persistent-boursin", "1", "2", "0", "0", "-1", "/workspace/user/project"),
 		"::section devin/sessions",
-		"nope\tpersistent-boursin\t1\t/workspace/user/project",
-		"\tpersistent-boursin\t1\t/workspace/user/project",
-		"2\tpersistent-boursin\t\t/workspace/user/project",
+		devinSessionLine("nope", "persistent-boursin", "1", "0", "0", "0", "/workspace/user/project"),
+		devinSessionLine("", "persistent-boursin", "1", "0", "0", "0", "/workspace/user/project"),
+		devinSessionLine("2", "persistent-boursin", "", "0", "0", "0", "/workspace/user/project"),
 		"2\tpersistent-boursin",
-		"2\t\t1\t/workspace/user/project",
-		"2\t-leading\t1\t/workspace/user/project",
-		"2\tbad;id\t1\t/workspace/user/project",
-		"2\t"+longID+"\t1\t/workspace/user/project",
-		"2\tpersistent-boursin\tnope\t/workspace/user/project",
+		devinSessionLine("2", "", "1", "0", "0", "0", "/workspace/user/project"),
+		devinSessionLine("2", "-leading", "1", "0", "0", "0", "/workspace/user/project"),
+		devinSessionLine("2", "bad;id", "1", "0", "0", "0", "/workspace/user/project"),
+		devinSessionLine("2", longID, "1", "0", "0", "0", "/workspace/user/project"),
+		devinSessionLine("2", "persistent-boursin", "nope", "0", "0", "0", "/workspace/user/project"),
+		devinSessionLine("2", "persistent-boursin", "1", "nope", "0", "0", "/workspace/user/project"),
+		devinSessionLine("2", "persistent-boursin", "1", "0", "nope", "0", "/workspace/user/project"),
+		devinSessionLine("2", "persistent-boursin", "1", "0", "0", "nope", "/workspace/user/project"),
+		devinSessionLine("2", "persistent-boursin", "1", "-1", "0", "0", "/workspace/user/project"),
+		devinSessionLine("2", "persistent-boursin", "1", "0", "-1", "0", "/workspace/user/project"),
+		devinSessionLine("2", "persistent-boursin", "1", "0", "0", "-1", "/workspace/user/project"),
 		"::end",
-	)
+	}
+	out := fullOutput(lines...)
 
 	raw, err := parseCollectOutput(out, collectPlan.full)
 	require.NoError(t, err)
@@ -135,16 +175,22 @@ func TestDevinCollectSections(t *testing.T) {
 	assert.Contains(t, locks.script, `.local/share/devin/cli/session_locks`)
 	assert.Contains(t, locks.script, `sessions.db`)
 	assert.Contains(t, locks.script,
-		`SELECT coalesce(created_at, 0) || char(9) || coalesce(last_activity_at, 0) || char(9)`)
-	assert.Contains(t, locks.script, `FROM sessions WHERE id = '$sid' AND hidden = 0 LIMIT 1`)
+		`SELECT coalesce(s.created_at, 0) || char(9) || coalesce(s.last_activity_at, 0) || char(9)`)
+	assert.Contains(t, locks.script, `(SELECT max(m.created_at) FROM message_nodes m WHERE m.session_id = s.id)`)
+	assert.Contains(t, locks.script, `(SELECT max(m.row_id) FROM message_nodes m WHERE m.session_id = s.id)`)
+	assert.Contains(t, locks.script, `coalesce(s.main_chain_id, 0)`)
+	assert.Contains(t, locks.script, `FROM sessions s WHERE s.id = '$sid' AND s.hidden = 0 LIMIT 1`)
 	assert.Contains(t, locks.script, `sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1`)
 
 	sessions := sections[1]
 	assert.Equal(t, "sessions", sessions.name)
 	assert.Equal(t, stageStopped, sessions.stage)
 	assert.False(t, sessions.files)
-	assert.Contains(t, sessions.script, `hidden = 0 AND last_activity_at >= (strftime('%s', 'now') - 604800)`)
-	assert.Contains(t, sessions.script, `ORDER BY last_activity_at DESC LIMIT 100`)
+	assert.Contains(t, sessions.script, `(SELECT max(m.created_at) FROM message_nodes m WHERE m.session_id = s.id)`)
+	assert.Contains(t, sessions.script, `(SELECT max(m.row_id) FROM message_nodes m WHERE m.session_id = s.id)`)
+	assert.Contains(t, sessions.script, `coalesce(s.main_chain_id, 0)`)
+	assert.Contains(t, sessions.script, `s.hidden = 0 AND s.last_activity_at >= (strftime('%s', 'now') - 604800)`)
+	assert.Contains(t, sessions.script, `ORDER BY s.last_activity_at DESC LIMIT 100`)
 	assert.Contains(t, sessions.script, `sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null`)
 
 	assert.Equal(t, []string{"devin"}, devinCollect{}.processHints())
@@ -170,25 +216,39 @@ func createDevinCollectDB(t *testing.T, home string, now int64) {
 	dir := filepath.Join(home, ".local", "share", "devin", "cli")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	db := filepath.Join(dir, "sessions.db")
-	sql := "CREATE TABLE sessions (" +
+
+	var sql strings.Builder
+	sql.WriteString("CREATE TABLE sessions (" +
 		"id TEXT PRIMARY KEY, working_directory TEXT, created_at INTEGER, last_activity_at INTEGER, " +
-		"hidden INTEGER NOT NULL DEFAULT 0" +
-		");" +
-		fmt.Sprintf("INSERT INTO sessions VALUES ('persistent-boursin', '/workspace/user/project' || char(10) || 'evil', "+
-			"%d, %d, 0);", now-3600, now-30) +
-		fmt.Sprintf("INSERT INTO sessions VALUES ('finished-cheddar', '/workspace/user/stopped', %d, %d, 0);",
-			now-7200, now-60) +
-		fmt.Sprintf("INSERT INTO sessions VALUES ('hidden-session', '/workspace/user/hidden', %d, %d, 1);", now-10, now-10) +
-		fmt.Sprintf("INSERT INTO sessions VALUES ('stale-session', '/workspace/user/stale', %d, %d, 0);",
-			now-800000, now-700000)
-	out, err := exec.Command(sqlite, db, sql).CombinedOutput() //nolint:gosec // this test's own database
+		"hidden INTEGER NOT NULL DEFAULT 0, main_chain_id INTEGER);")
+	sql.WriteString("CREATE TABLE message_nodes (" +
+		"row_id INTEGER PRIMARY KEY, session_id TEXT, node_id INTEGER, parent_node_id INTEGER, " +
+		"chat_message TEXT, created_at INTEGER, metadata TEXT);")
+	fmt.Fprintf(&sql, "INSERT INTO sessions VALUES ('persistent-boursin', "+
+		"'/workspace/user/project' || char(9) || 'tabbed' || char(10) || 'evil', %d, %d, 0, 12);",
+		now-3600, now-30)
+	fmt.Fprintf(&sql, "INSERT INTO sessions VALUES ('finished-cheddar', '/workspace/user/stopped', %d, %d, 0, 8);",
+		now-7200, now-60)
+	fmt.Fprintf(&sql,
+		"INSERT INTO sessions VALUES ('hidden-session', '/workspace/user/hidden', %d, %d, 1, NULL);",
+		now-10, now-10)
+	fmt.Fprintf(&sql, "INSERT INTO sessions VALUES ('stale-session', '/workspace/user/stale', %d, %d, 0, NULL);",
+		now-800000, now-700000)
+	fmt.Fprintf(&sql,
+		"INSERT INTO message_nodes(row_id, session_id, node_id, parent_node_id, chat_message, created_at, metadata) VALUES "+
+			"(10, 'persistent-boursin', 10, 0, '{}', %d, '{}'),"+
+			"(12, 'persistent-boursin', 12, 10, '{}', %d, '{}'),"+
+			"(8, 'finished-cheddar', 8, 0, '{}', %d, '{}');",
+		now-45, now-20, now-50)
+	out, err := exec.Command(sqlite, db, sql.String()).CombinedOutput() //nolint:gosec // this test's own database
 	require.NoError(t, err, string(out))
 }
 
 // The scripts run for real against a fake home: valid locks are printed even
 // when their session has no database row, invalid lock names and malformed
 // lock PIDs are skipped, newline characters in a working directory cannot
-// break the row protocol, and hidden or stale sessions are not listed.
+// break the row protocol while its tabs remain part of the final field, and
+// hidden or stale sessions are not listed.
 func TestRunLocal_DevinSectionsReadLocksAndTheSessionsDatabase(t *testing.T) {
 	home := t.TempDir()
 	homedir.SetForTest(t, home)
@@ -204,15 +264,18 @@ func TestRunLocal_DevinSectionsReadLocksAndTheSessionsDatabase(t *testing.T) {
 	out, err := runLocal(context.Background(), devinLocksScript)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{
-		fmt.Sprintf("230\tpersistent-boursin\t%d\t%d\t/workspace/user/projectevil", now-3600, now-30),
-		"240\tno-row-session\t\t\t",
+		devinLockLine("230", "persistent-boursin", devinUnix(now-3600), devinUnix(now-30),
+			devinUnix(now-20), "12", "12", "/workspace/user/project\ttabbedevil"),
+		devinLockLine("240", "no-row-session", "", "", "", "", "", ""),
 	}, nonEmptyLines(string(out)))
 
 	out, err = runLocal(context.Background(), devinSessionsScript)
 	require.NoError(t, err)
 	assert.Equal(t, []string{
-		fmt.Sprintf("%d\tpersistent-boursin\t%d\t/workspace/user/projectevil", now-30, now-3600),
-		fmt.Sprintf("%d\tfinished-cheddar\t%d\t/workspace/user/stopped", now-60, now-7200),
+		devinSessionLine(devinUnix(now-30), "persistent-boursin", devinUnix(now-3600),
+			devinUnix(now-20), "12", "12", "/workspace/user/project\ttabbedevil"),
+		devinSessionLine(devinUnix(now-60), "finished-cheddar", devinUnix(now-7200),
+			devinUnix(now-50), "8", "8", "/workspace/user/stopped"),
 	}, nonEmptyLines(string(out)))
 }
 
@@ -223,7 +286,9 @@ func TestRunLocal_DevinSectionsPrintNothingUsefulWithoutTheDatabase(t *testing.T
 
 	out, err := runLocal(context.Background(), devinLocksScript)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"230\tpersistent-boursin\t\t\t"}, nonEmptyLines(string(out)))
+	assert.Equal(t, []string{
+		devinLockLine("230", "persistent-boursin", "", "", "", "", "", ""),
+	}, nonEmptyLines(string(out)))
 
 	out, err = runLocal(context.Background(), devinSessionsScript)
 	require.NoError(t, err)
@@ -289,7 +354,8 @@ func TestBuildTasks_DevinMatchesALockInTheProcessTree(t *testing.T) {
 }
 
 // Without a database row the process's own cwd is the fallback. With no
-// last_activity_at, created_at is when the session was last known to change.
+// last_activity_at, created_at is when the session was last known to change,
+// but it is not transcript progress and does not form a summary fingerprint.
 func TestBuildTasks_DevinUsesTheProcessCWDAndCreatedAtAsFallbacks(t *testing.T) {
 	f := devinFixture()
 	f.DevinLocks = []devinLock{devinLockRow(230, devinSessionA, hostNow-3600, 0, "")}
@@ -298,15 +364,113 @@ func TestBuildTasks_DevinUsesTheProcessCWDAndCreatedAtAsFallbacks(t *testing.T) 
 	assert.Equal(t, "/workspace/user/process-cwd", task.CWD)
 	assert.Equal(t, hostAgo(3600), task.StartedAt)
 	assert.Equal(t, hostAgo(3600), task.StatusSince)
-	require.NotNil(t, task.Log)
-	assert.Equal(t, hostNow-3600, task.Log.ModTime,
-		"the lock's activity is the log fingerprint even without a sessions row")
+	assert.Nil(t, task.Log, "created_at alone does not version the transcript")
 
 	f.DevinLocks = []devinLock{devinLockRow(230, devinSessionA, 0, 0, "")}
 	task = buildTasks("", f.snapshot(), collectedAt)[0]
 	assert.Nil(t, task.StartedAt)
 	assert.Nil(t, task.StatusSince)
 	assert.Nil(t, task.Log)
+}
+
+func TestBuildTasks_DevinLiveLogVersionTracksTranscriptProgress(t *testing.T) {
+	f := devinFixture()
+	lock := devinLockRow(230, devinSessionA, hostNow-3600, hostNow-100, "/workspace/user/project")
+	lock.MaxMessageCreatedAt = hostNow - 40
+	lock.MaxMessageRowID = 12
+	lock.MainChainID = 12
+	f.DevinLocks = []devinLock{lock}
+
+	tasks := buildTasks("", f.snapshot(), collectedAt)
+	require.Len(t, tasks, 1)
+	require.NotNil(t, tasks[0].Log)
+	base := *tasks[0].Log
+	assert.Equal(t, LogVersion{ModTime: hostNow - 40, Size: 12, File: "chain:12"}, base)
+	live := buildLiveTasks("", f.snapshot(), collectedAt)
+	require.Len(t, live, 1)
+	require.NotNil(t, live[0].Log)
+	assert.Equal(t, base, *live[0].Log,
+		"the live lock alone carries the same fingerprint in the attention collection")
+
+	lock.MaxMessageCreatedAt = hostNow - 20
+	lock.MaxMessageRowID = 13
+	f.DevinLocks = []devinLock{lock}
+	changed := *buildTasks("", f.snapshot(), collectedAt)[0].Log
+	assert.NotEqual(t, base, changed,
+		"a new message_nodes row changes the fingerprint even when last_activity_at does not move")
+	assert.Equal(t, LogVersion{ModTime: hostNow - 20, Size: 13, File: "chain:12"}, changed)
+}
+
+// The stopped sessions section never replaces a live lock's fingerprint:
+// the attention collection has only the lock, and both collection shapes must
+// decide the same live task.
+func TestBuildTasks_DevinLiveLockFingerprintWinsOverTheSessionsRow(t *testing.T) {
+	f := devinFixture()
+	lock := devinLockRow(230, devinSessionA, hostNow-3600, hostNow-30, "/workspace/user/project")
+	lock.MaxMessageCreatedAt = hostNow - 20
+	lock.MaxMessageRowID = 20
+	lock.MainChainID = 20
+	f.DevinLocks = []devinLock{lock}
+	session := devinSessionRow(devinSessionA, hostNow-3600, hostNow-100, "/workspace/user/project")
+	session.MaxMessageCreatedAt = hostNow - 10
+	session.MaxMessageRowID = 10
+	session.MainChainID = 10
+	f.DevinSessions = []devinSession{session}
+
+	tasks := buildTasks("", f.snapshot(), collectedAt)
+	require.Len(t, tasks, 1)
+	require.NotNil(t, tasks[0].Log)
+	assert.Equal(t, LogVersion{ModTime: hostNow - 20, Size: 20, File: "chain:20"}, *tasks[0].Log)
+}
+
+func TestBuildTasks_DevinStoppedLogVersionTracksTranscriptProgress(t *testing.T) {
+	f := devinFixture()
+	f.Processes = f.Processes[:1]
+	f.ProcessCWDs = nil
+	session := devinSessionRow(devinSessionA, hostNow-3600, hostNow-100, "/workspace/user/project")
+	session.MaxMessageCreatedAt = hostNow - 40
+	session.MaxMessageRowID = 12
+	session.MainChainID = 12
+	f.DevinSessions = []devinSession{session}
+
+	tasks := buildTasks("", f.snapshot(), collectedAt)
+	require.Len(t, tasks, 1)
+	require.NotNil(t, tasks[0].Log)
+	base := *tasks[0].Log
+	assert.Equal(t, LogVersion{ModTime: hostNow - 40, Size: 12, File: "chain:12"}, base)
+
+	session.MaxMessageCreatedAt = hostNow - 20
+	session.MaxMessageRowID = 13
+	f.DevinSessions = []devinSession{session}
+	changed := *buildTasks("", f.snapshot(), collectedAt)[0].Log
+	assert.NotEqual(t, base, changed,
+		"a new message_nodes row changes the fingerprint even when last_activity_at does not move")
+	assert.Equal(t, LogVersion{ModTime: hostNow - 20, Size: 13, File: "chain:12"}, changed)
+}
+
+func TestDevinLogVersionChangesWhenMainChainChanges(t *testing.T) {
+	base := devinLogVersion(hostNow-100, hostNow-40, 12, 12)
+	reverted := devinLogVersion(hostNow-100, hostNow-40, 12, 2)
+	require.NotNil(t, base)
+	require.NotNil(t, reverted)
+	assert.Equal(t, base.ModTime, reverted.ModTime)
+	assert.Equal(t, base.Size, reverted.Size)
+	assert.Equal(t, "chain:12", base.File)
+	assert.Equal(t, "chain:2", reverted.File)
+	assert.NotEqual(t, *base, *reverted,
+		"moving main_chain_id changes the fingerprint even when activity and max row_id do not")
+}
+
+func TestDevinLogVersionRequiresAtLeastOneSignal(t *testing.T) {
+	assert.Nil(t, devinLogVersion(0, 0, 0, 0))
+	for name, version := range map[string]*LogVersion{
+		"last activity":  devinLogVersion(hostNow-100, 0, 0, 0),
+		"message time":   devinLogVersion(0, hostNow-40, 0, 0),
+		"message row id": devinLogVersion(0, 0, 12, 0),
+		"main chain":     devinLogVersion(0, 0, 0, 12),
+	} {
+		assert.NotNil(t, version, name)
+	}
 }
 
 // A lock of another process does not explain this one: the interactive
@@ -376,8 +540,8 @@ func TestBuildTasks_DevinDuplicateSessionLocksAreListedOnce(t *testing.T) {
 }
 
 // The sessions table is the stopped list: newest activity first, each
-// session once, and the row's last_activity_at is both when it stopped and
-// the version of its conversation record.
+// session once, and the row's activity and message progress are the version
+// of its conversation record.
 func TestBuildTasks_DevinStoppedSessions(t *testing.T) {
 	f := devinFixture()
 	f.Processes = f.Processes[:1]
@@ -395,7 +559,7 @@ func TestBuildTasks_DevinStoppedSessions(t *testing.T) {
 	assert.Equal(t, "/workspace/user/newer-duplicate", tasks[0].CWD)
 	require.NotNil(t, tasks[0].Log)
 	assert.Equal(t, hostNow-10, tasks[0].Log.ModTime)
-	assert.Zero(t, tasks[0].Log.Size, "Devin's sessions table has no log size")
+	assert.Zero(t, tasks[0].Log.Size, "a row without message_nodes has no transcript progress")
 	assert.Equal(t, "local:devin:"+devinSessionB, tasks[1].ID)
 	assert.Equal(t, hostAgo(20), tasks[1].StatusSince)
 	assert.Equal(t, StateStop, tasks[0].State)
@@ -462,4 +626,25 @@ func TestBuildTasks_DevinStoppedSessionsSkipLiveAndClaimedRows(t *testing.T) {
 		assert.Equal(t, "other-directory", tasks[1].SessionID)
 		assert.Equal(t, "claimed-older", tasks[2].SessionID)
 	})
+}
+
+// `connect` and `worker` are hidden non-interactive subcommands, not sessions.
+// They must neither become pid-only tasks nor claim the newest stopped row of
+// their working directory.
+func TestBuildTasks_DevinConnectAndWorkerAreNotTasks(t *testing.T) {
+	for _, command := range []string{"devin connect ABC123", "devin worker start"} {
+		t.Run(command, func(t *testing.T) {
+			f := devinFixture()
+			f.Processes[1].Command = command
+			f.DevinSessions = []devinSession{
+				devinSessionRow(devinSessionA, hostNow-3600, hostNow-30, "/workspace/user/process-cwd"),
+			}
+
+			tasks := buildTasks("", f.snapshot(), collectedAt)
+			require.Len(t, tasks, 1)
+			assert.Equal(t, "local:devin:"+devinSessionA, tasks[0].ID)
+			assert.Equal(t, StateStop, tasks[0].State)
+			assert.NotEqual(t, "local:devin:pid-220", tasks[0].ID)
+		})
+	}
 }

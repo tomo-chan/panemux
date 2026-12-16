@@ -56,11 +56,28 @@ func devinSQLQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
-// createDevinSummaryDB makes the small part of Devin CLI's sessions.db the
-// summary reader uses. The assistant row is pretty-printed with real
-// newlines, which the shell query must flatten back into one JSON object per
-// output row.
-func createDevinSummaryDB(t *testing.T, home string) {
+// devinSummaryTestSessionRow and devinSummaryTestNode are the small parts of
+// Devin CLI's sessions.db the summary reader uses. mainChainID is nil for a
+// legacy row whose main_chain_id is NULL.
+type devinSummaryTestSessionRow struct {
+	id          string
+	mainChainID string
+	hidden      int
+}
+
+type devinSummaryTestNode struct {
+	session   string
+	json      string
+	node      int
+	parent    int
+	createdAt int64
+}
+
+func devinSummaryMainChain(id int) string { return strconv.Itoa(id) }
+
+func writeDevinSummaryDB(
+	t *testing.T, home string, sessions []devinSummaryTestSessionRow, nodes []devinSummaryTestNode,
+) {
 	t.Helper()
 	sqlite, err := exec.LookPath("sqlite3")
 	if err != nil {
@@ -70,6 +87,36 @@ func createDevinSummaryDB(t *testing.T, home string) {
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	db := filepath.Join(dir, "sessions.db")
 
+	var sql strings.Builder
+	sql.WriteString("CREATE TABLE sessions (" +
+		"id TEXT PRIMARY KEY, hidden INTEGER NOT NULL DEFAULT 0, main_chain_id INTEGER);")
+	sql.WriteString("CREATE TABLE message_nodes (" +
+		"row_id INTEGER PRIMARY KEY, session_id TEXT, node_id INTEGER, parent_node_id INTEGER, " +
+		"chat_message TEXT, created_at INTEGER, metadata TEXT);")
+	for _, session := range sessions {
+		mainChain := session.mainChainID
+		if mainChain == "" {
+			mainChain = "NULL"
+		}
+		fmt.Fprintf(&sql, "INSERT INTO sessions(id, hidden, main_chain_id) VALUES (%s, %d, %s);",
+			devinSQLQuote(session.id), session.hidden, mainChain)
+	}
+	for _, node := range nodes {
+		fmt.Fprintf(&sql,
+			"INSERT INTO message_nodes(session_id, node_id, parent_node_id, chat_message, created_at, metadata) "+
+				"VALUES (%s, %d, %d, %s, %d, '{}');",
+			devinSQLQuote(node.session), node.node, node.parent, devinSQLQuote(node.json), node.createdAt)
+	}
+	out, err := exec.Command(sqlite, db, sql.String()).CombinedOutput() //nolint:gosec // this test's own database
+	require.NoError(t, err, string(out))
+}
+
+// createDevinSummaryDB makes the small part of Devin CLI's sessions.db the
+// summary reader uses. The assistant row is pretty-printed with real
+// newlines, which the shell query must flatten back into one JSON object per
+// output row.
+func createDevinSummaryDB(t *testing.T, home string) {
+	t.Helper()
 	user := devinUserMessage("u1", "Fix the flaky test")
 	assistant := devinMessage("assistant", []any{
 		map[string]any{"type": "text", "text": "I found the race."},
@@ -88,35 +135,60 @@ func createDevinSummaryDB(t *testing.T, home string) {
 	otherSession := devinUserMessage("other", "secret-other-session")
 	hiddenSession := devinUserMessage("hidden", "secret-hidden-session")
 
-	rows := []struct {
-		session string
-		json    string
-		node    int
-	}{
-		{devinSummaryTestSession, assistant, 2},
-		{devinSummaryTestSession, user, 1},
-		{devinSummaryTestSession, notInput, 3},
-		{devinSummaryTestSession, tool, 4},
-		{devinSummaryTestSession, system, 5},
-		{devinSummaryTestSession, "{not-json", 6},
-		{"other-session", otherSession, 1},
-		{"hidden-session", hiddenSession, 1},
+	writeDevinSummaryDB(t, home,
+		[]devinSummaryTestSessionRow{
+			{id: devinSummaryTestSession, mainChainID: devinSummaryMainChain(6)},
+			{id: "other-session"},
+			{id: "hidden-session", hidden: 1},
+		},
+		[]devinSummaryTestNode{
+			{session: devinSummaryTestSession, json: assistant, node: 2, parent: 1, createdAt: 100},
+			{session: devinSummaryTestSession, json: user, node: 1, parent: 0, createdAt: 100},
+			{session: devinSummaryTestSession, json: notInput, node: 3, parent: 2, createdAt: 100},
+			{session: devinSummaryTestSession, json: tool, node: 4, parent: 3, createdAt: 100},
+			{session: devinSummaryTestSession, json: system, node: 5, parent: 4, createdAt: 100},
+			{session: devinSummaryTestSession, json: "{not-json", node: 6, parent: 5, createdAt: 100},
+			{session: "other-session", json: otherSession, node: 1, parent: 0, createdAt: 100},
+			{session: "hidden-session", json: hiddenSession, node: 1, parent: 0, createdAt: 100},
+		})
+}
+
+func readDevinSummaryMessages(ctx context.Context, t *testing.T, sessionID string) []string {
+	t.Helper()
+	source := devinSummarySource{}
+	script, err := source.logScript(sessionID, LogVersion{})
+	require.NoError(t, err)
+	out, err := runLocal(ctx, script)
+	require.NoError(t, err)
+	data, err := parseTranscriptOutput(out)
+	require.NoError(t, err)
+
+	var texts []string
+	for _, row := range bytes.Split(bytes.TrimSuffix(data.Head, []byte("\n")), []byte("\n")) {
+		if len(row) == 0 {
+			continue
+		}
+		var line devinLogLine
+		require.NoError(t, json.Unmarshal(row, &line), "every output row is one JSON object")
+		texts = append(texts, strings.TrimSpace(messageText(line.Content)))
 	}
-	var sql strings.Builder
-	sql.WriteString("CREATE TABLE sessions (id TEXT PRIMARY KEY, hidden INTEGER NOT NULL DEFAULT 0);")
-	sql.WriteString("CREATE TABLE message_nodes (" +
-		"row_id INTEGER PRIMARY KEY, session_id TEXT, node_id INTEGER, parent_node_id INTEGER, " +
-		"chat_message TEXT, created_at INTEGER, metadata TEXT);")
-	fmt.Fprintf(&sql, "INSERT INTO sessions VALUES (%s, 0), ('other-session', 0), ('hidden-session', 1);",
-		devinSQLQuote(devinSummaryTestSession))
-	for _, row := range rows {
-		fmt.Fprintf(&sql,
-			"INSERT INTO message_nodes(session_id, node_id, parent_node_id, chat_message, created_at, metadata) "+
-				"VALUES (%s, %d, 0, %s, 100, '{}');",
-			devinSQLQuote(row.session), row.node, devinSQLQuote(row.json))
-	}
-	out, err := exec.Command(sqlite, db, sql.String()).CombinedOutput() //nolint:gosec // this test's own database
-	require.NoError(t, err, string(out))
+	return texts
+}
+
+func writeDevinChainSummaryDB(t *testing.T, home, mainChainID string, nodes []devinSummaryTestNode) {
+	t.Helper()
+	writeDevinSummaryDB(t, home,
+		[]devinSummaryTestSessionRow{{id: devinSummaryTestSession, mainChainID: mainChainID}}, nodes)
+}
+
+func assertDevinChainMessages(
+	t *testing.T, mainChainID string, nodes []devinSummaryTestNode, want []string,
+) {
+	t.Helper()
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	writeDevinChainSummaryDB(t, home, mainChainID, nodes)
+	assert.Equal(t, want, readDevinSummaryMessages(context.Background(), t, devinSummaryTestSession))
 }
 
 func TestDevinSummarySource_ValidSessionID(t *testing.T) {
@@ -140,7 +212,10 @@ func TestDevinSummarySource_LogScriptValidationAndShape(t *testing.T) {
 	assert.Contains(t, script, `sqlite3 -readonly "$db"`)
 	assert.Contains(t, script, `tmp=$(mktemp "${TMPDIR:-/tmp}/panemux-devin-transcript.XXXXXX") || exit 1`)
 	assert.Contains(t, script, `trap 'rm -f "$tmp"' EXIT`)
-	assert.Contains(t, script, `ORDER BY node_id ASC`)
+	assert.Contains(t, script, `WITH RECURSIVE`)
+	assert.Contains(t, script, `s.main_chain_id IS NULL`, "a legacy NULL main chain falls back to node order")
+	assert.Contains(t, script, `c.depth < 100000`, "corrupt parent cycles are bounded")
+	assert.Contains(t, script, `ORDER BY`)
 	assert.Contains(t, script, `json_extract(chat_message, '$.metadata.is_user_input') = 1`)
 	assert.Contains(t, script, `CASE WHEN json_valid(chat_message) THEN`, "invalid JSON must not error the whole query")
 	assert.Contains(t, script, `replace(replace(chat_message, char(10), ' '), char(13), ' ')`)
@@ -157,9 +232,9 @@ func TestDevinSummarySource_LogScriptValidationAndShape(t *testing.T) {
 }
 
 // The fixed script reads the visible session's user-input and assistant rows
-// from the real SQLite database, in node order, and frames them exactly as
-// parseTranscriptOutput expects. Rows outside that selection never leave the
-// host, and the temporary transcript is removed.
+// from the real SQLite database along its main chain, and frames them exactly
+// as parseTranscriptOutput expects. Rows outside that selection never leave
+// the host, and the temporary transcript is removed.
 func TestRunLocal_DevinSummaryLogScriptReadsTheSessionDatabase(t *testing.T) {
 	home := t.TempDir()
 	homedir.SetForTest(t, home)
@@ -191,7 +266,7 @@ func TestRunLocal_DevinSummaryLogScriptReadsTheSessionDatabase(t *testing.T) {
 		require.NoError(t, json.Unmarshal(row, &message))
 		messages = append(messages, message)
 	}
-	assert.Equal(t, "user", messages[0].Role, "node_id order, not insertion order")
+	assert.Equal(t, "user", messages[0].Role, "main-chain order, not insertion order")
 	assert.Equal(t, "assistant", messages[1].Role)
 
 	excerpt, ok, err := source.excerpt(out, devinSummaryTestSession)
@@ -208,6 +283,70 @@ func TestRunLocal_DevinSummaryLogScriptReadsTheSessionDatabase(t *testing.T) {
 	entries, err := os.ReadDir(tmpRoot)
 	require.NoError(t, err)
 	assert.Empty(t, entries, "the transcript temp file is removed")
+}
+
+// The main chain is the conversation: a sibling branch left behind by a
+// fork or revert is neither summarized nor allowed to leak into the excerpt.
+func TestRunLocal_DevinSummaryExcludesForkSiblingBranches(t *testing.T) {
+	assertDevinChainMessages(t, devinSummaryMainChain(7), []devinSummaryTestNode{
+		{session: devinSummaryTestSession, json: devinUserMessage("u1", "root request"), node: 10, parent: 0},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a1", "main answer"), node: 5, parent: 10},
+		{session: devinSummaryTestSession, json: devinUserMessage("u2", "main follow-up"), node: 7, parent: 5},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a2", "fork sibling secret"), node: 6, parent: 5},
+	}, []string{"root request", "main answer", "main follow-up"})
+}
+
+// A subagent head can live in message_nodes under the same session ID without
+// being reachable from the main chain head. It is not part of the session's
+// main conversation.
+func TestRunLocal_DevinSummaryExcludesUnreachableSubagentChains(t *testing.T) {
+	assertDevinChainMessages(t, devinSummaryMainChain(2), []devinSummaryTestNode{
+		{session: devinSummaryTestSession, json: devinUserMessage("u1", "main request"), node: 1, parent: 0},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a1", "main answer"), node: 2, parent: 1},
+		{session: devinSummaryTestSession, json: devinUserMessage("u10", "subagent request secret"), node: 10, parent: 0},
+		{
+			session: devinSummaryTestSession, json: devinAssistantMessage("a10", "subagent answer secret"),
+			node: 11, parent: 10,
+		},
+	}, []string{"main request", "main answer"})
+}
+
+// Reverting to an earlier main-chain head makes later node IDs unreachable:
+// node_id is insertion order, not conversation membership.
+func TestRunLocal_DevinSummaryStopsAtAnEarlierMainChainHead(t *testing.T) {
+	assertDevinChainMessages(t, devinSummaryMainChain(2), []devinSummaryTestNode{
+		{session: devinSummaryTestSession, json: devinUserMessage("u1", "kept request"), node: 1, parent: 0},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a1", "kept answer"), node: 2, parent: 1},
+		{session: devinSummaryTestSession, json: devinUserMessage("u2", "reverted request secret"), node: 3, parent: 2},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a2", "reverted answer secret"), node: 4, parent: 3},
+	}, []string{"kept request", "kept answer"})
+}
+
+// A corrupt parent cycle is neither followed forever nor repeated into the
+// transcript, and rows outside the reachable chain still stay out.
+func TestRunLocal_DevinSummaryCyclicParentChainTerminates(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	writeDevinChainSummaryDB(t, home, devinSummaryMainChain(2), []devinSummaryTestNode{
+		{session: devinSummaryTestSession, json: devinUserMessage("u1", "cycle request"), node: 1, parent: 2},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a1", "cycle answer"), node: 2, parent: 1},
+		{session: devinSummaryTestSession, json: devinUserMessage("u2", "outside cycle secret"), node: 3, parent: 0},
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	assert.Equal(t, []string{"cycle request", "cycle answer"},
+		readDevinSummaryMessages(ctx, t, devinSummaryTestSession))
+}
+
+// Legacy rows have no main_chain_id. They keep the original node_id order,
+// including every valid branch row of the session.
+func TestRunLocal_DevinSummaryNullMainChainFallsBackToNodeOrder(t *testing.T) {
+	assertDevinChainMessages(t, "", []devinSummaryTestNode{
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a1", "node two"), node: 2, parent: 1},
+		{session: devinSummaryTestSession, json: devinUserMessage("u1", "node one"), node: 1, parent: 0},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a2", "node three sibling"), node: 3, parent: 1},
+	}, []string{"node one", "node two", "node three sibling"})
 }
 
 func TestRunLocal_DevinSummaryLogScriptReportsNoTranscript(t *testing.T) {

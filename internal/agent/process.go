@@ -20,7 +20,7 @@ const (
 var (
 	claudeHeadless = []string{"-p", printFlag}
 	codexHeadless  = []string{codexExec}
-	devinHeadless  = []string{"-p", printFlag, "acp", "daemon"}
+	devinHeadless  = []string{"-p", printFlag, "acp", "daemon", "connect", "worker"}
 )
 
 // codexVerified is the codex-cli release whose `codex --help` the codex
@@ -162,7 +162,8 @@ var devinNonInteractiveCommands = map[string]bool{
 	"list": true, "ls": true, "rm": true, "cloud": true, "ssh": true, "forward": true,
 	"desktop": true, "mcp": true, "rules": true, "skills": true, "plugins": true, "models": true,
 	"sandbox": true, "setup": true, "auth": true, "migrate": true, "completion": true, "doctor": true,
-	"update": true, "uninstall": true, "version": true, "acp": true, "daemon": true, "help": true,
+	"update": true, "uninstall": true, "version": true, "acp": true, "daemon": true,
+	"connect": true, "worker": true, "help": true,
 }
 
 func IsDevinProgram(command string) bool {

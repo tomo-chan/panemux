@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -53,9 +54,10 @@ func (devinCollect) stateNote(task Task) string {
 	return ""
 }
 
-// devinLocksScript prints
-// "<pid>\t<session id>\t<created_at>\t<last_activity_at>\t<working directory>"
-// for every valid lock under ~/.local/share/devin/cli/session_locks. The
+// devinLocksScript prints pid, session ID, created_at, last_activity_at,
+// maximum message created_at, maximum message row_id, main_chain_id and
+// working directory, tab-separated in that order, for every valid lock under
+// ~/.local/share/devin/cli/session_locks. The
 // session ID is validated in the shell before it enters the SQLite query;
 // sqlite3 reads the database read-only, and a missing database, sqlite3 or
 // row leaves the metadata fields empty.
@@ -82,38 +84,55 @@ for lock in "$HOME/.local/share/devin/cli/session_locks"/*.lock; do
 	created=
 	activity=
 	cwd=
+	max_created=
+	max_row=
+	main_chain=
 	if [ -f "$db" ]; then
-		q="SELECT coalesce(created_at, 0) || char(9) || ` +
-	`coalesce(last_activity_at, 0) || char(9) || ` +
-	`replace(replace(coalesce(working_directory, ''), char(10), ''), char(13), '') ` +
-	`FROM sessions WHERE id = '$sid' AND hidden = 0 LIMIT 1"
+		q="SELECT coalesce(s.created_at, 0) || char(9) || ` +
+	`coalesce(s.last_activity_at, 0) || char(9) || ` +
+	`coalesce((SELECT max(m.created_at) FROM message_nodes m WHERE m.session_id = s.id), 0) || char(9) || ` +
+	`coalesce((SELECT max(m.row_id) FROM message_nodes m WHERE m.session_id = s.id), 0) || char(9) || ` +
+	`coalesce(s.main_chain_id, 0) || char(9) || ` +
+	`replace(replace(coalesce(s.working_directory, ''), char(10), ''), char(13), '') ` +
+	`FROM sessions s WHERE s.id = '$sid' AND s.hidden = 0 LIMIT 1"
 		row=$(sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1)
 		case $row in
-		*"$tab"*"$tab"*)
+		*"$tab"*"$tab"*"$tab"*"$tab"*"$tab"*)
 			created=${row%%"$tab"*}
 			rest=${row#*"$tab"}
 			activity=${rest%%"$tab"*}
+			rest=${rest#*"$tab"}
+			max_created=${rest%%"$tab"*}
+			rest=${rest#*"$tab"}
+			max_row=${rest%%"$tab"*}
+			rest=${rest#*"$tab"}
+			main_chain=${rest%%"$tab"*}
 			cwd=${rest#*"$tab"}
 			;;
 		esac
 	fi
-	printf '%s\t%s\t%s\t%s\t%s\n' "$pid" "$sid" "$created" "$activity" "$cwd"
+	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+		"$pid" "$sid" "$created" "$activity" "$max_created" "$max_row" "$main_chain" "$cwd"
 done
 `
 
-// devinSessionsScript prints
-// "<last_activity_at>\t<id>\t<created_at>\t<working directory>" for the
+// devinSessionsScript prints last_activity_at, session ID, created_at,
+// maximum message created_at, maximum message row_id, main_chain_id and
+// working directory, tab-separated in that order, for the
 // visible sessions of the last seven days, newest first, at most 100 of
 // them. The window and count are the range decided for stopped sessions
 // (issue #252); the Go side keeps the stopped ones and caps them at
 // maxStoppedTasks.
 const devinSessionsScript = `db="$HOME/.local/share/devin/cli/sessions.db"
 if [ -f "$db" ]; then
-	q="SELECT coalesce(last_activity_at, 0) || char(9) || id || char(9) || ` +
-	`coalesce(created_at, 0) || char(9) || ` +
-	`replace(replace(coalesce(working_directory, ''), char(10), ''), char(13), '') ` +
-	`FROM sessions WHERE hidden = 0 AND last_activity_at >= (strftime('%s', 'now') - 604800) ` +
-	`ORDER BY last_activity_at DESC LIMIT 100"
+	q="SELECT coalesce(s.last_activity_at, 0) || char(9) || s.id || char(9) || ` +
+	`coalesce(s.created_at, 0) || char(9) || ` +
+	`coalesce((SELECT max(m.created_at) FROM message_nodes m WHERE m.session_id = s.id), 0) || char(9) || ` +
+	`coalesce((SELECT max(m.row_id) FROM message_nodes m WHERE m.session_id = s.id), 0) || char(9) || ` +
+	`coalesce(s.main_chain_id, 0) || char(9) || ` +
+	`replace(replace(coalesce(s.working_directory, ''), char(10), ''), char(13), '') ` +
+	`FROM sessions s WHERE s.hidden = 0 AND s.last_activity_at >= (strftime('%s', 'now') - 604800) ` +
+	`ORDER BY s.last_activity_at DESC LIMIT 100"
 	sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null
 fi
 `
@@ -121,20 +140,26 @@ fi
 // devinLock is one session lock, joined with what sessions.db records of
 // the session. Times are Unix seconds on the host's clock.
 type devinLock struct {
-	SessionID      string
-	CWD            string
-	CreatedAt      int64
-	LastActivityAt int64
-	PID            int
+	SessionID           string
+	CWD                 string
+	CreatedAt           int64
+	LastActivityAt      int64
+	MaxMessageCreatedAt int64
+	MaxMessageRowID     int64
+	MainChainID         int64
+	PID                 int
 }
 
 // devinSession is one row of Devin CLI's sessions table. Times are Unix
 // seconds on the host's clock.
 type devinSession struct {
-	SessionID      string
-	CWD            string
-	CreatedAt      int64
-	LastActivityAt int64
+	SessionID           string
+	CWD                 string
+	CreatedAt           int64
+	LastActivityAt      int64
+	MaxMessageCreatedAt int64
+	MaxMessageRowID     int64
+	MainChainID         int64
 }
 
 // devinCollected is Devin CLI's part of one host's output.
@@ -162,57 +187,60 @@ func (c *devinCollected) addRow(section, line string) {
 func (c *devinCollected) addFile(string, string, []byte) {}
 
 func parseDevinLockRow(line string) (devinLock, bool) {
-	parts := strings.SplitN(line, "\t", 5)
-	if len(parts) != 5 {
+	parts := strings.SplitN(line, "\t", 8)
+	if len(parts) != 8 {
 		return devinLock{}, false
 	}
 	pid, err := strconv.Atoi(parts[0])
 	if err != nil || pid <= 0 || !validDevinSessionID.MatchString(parts[1]) {
 		return devinLock{}, false
 	}
-	createdAt, ok := parseDevinTimestamp(parts[2])
-	if !ok {
-		return devinLock{}, false
-	}
-	lastActivityAt, ok := parseDevinTimestamp(parts[3])
-	if !ok {
-		return devinLock{}, false
+	numbers := make([]int64, 5)
+	for i, field := range parts[2:7] {
+		value, ok := parseDevinOptionalNumber(field)
+		if !ok {
+			return devinLock{}, false
+		}
+		numbers[i] = value
 	}
 	return devinLock{
-		PID: pid, SessionID: parts[1], CreatedAt: createdAt, LastActivityAt: lastActivityAt, CWD: parts[4],
+		PID: pid, SessionID: parts[1], CreatedAt: numbers[0], LastActivityAt: numbers[1],
+		MaxMessageCreatedAt: numbers[2], MaxMessageRowID: numbers[3], MainChainID: numbers[4], CWD: parts[7],
 	}, true
 }
 
 func parseDevinSessionRow(line string) (devinSession, bool) {
-	parts := strings.SplitN(line, "\t", 4)
-	if len(parts) != 4 || !validDevinSessionID.MatchString(parts[1]) {
+	parts := strings.SplitN(line, "\t", 7)
+	if len(parts) != 7 || !validDevinSessionID.MatchString(parts[1]) {
 		return devinSession{}, false
 	}
-	lastActivityAt, ok := parseDevinRequiredTimestamp(parts[0])
-	if !ok {
-		return devinSession{}, false
-	}
-	createdAt, ok := parseDevinRequiredTimestamp(parts[2])
-	if !ok {
-		return devinSession{}, false
+	numbers := make([]int64, 5)
+	for i, field := range []string{parts[0], parts[2], parts[3], parts[4], parts[5]} {
+		value, ok := parseDevinRequiredNumber(field)
+		if !ok {
+			return devinSession{}, false
+		}
+		numbers[i] = value
 	}
 	return devinSession{
-		SessionID: parts[1], CreatedAt: createdAt, LastActivityAt: lastActivityAt, CWD: parts[3],
+		SessionID: parts[1], CreatedAt: numbers[1], LastActivityAt: numbers[0],
+		MaxMessageCreatedAt: numbers[2], MaxMessageRowID: numbers[3], MainChainID: numbers[4], CWD: parts[6],
 	}, true
 }
 
-// parseDevinTimestamp reads a lock row's optional metadata timestamp; the
+// parseDevinOptionalNumber reads a lock row's optional metadata number; the
 // lock still names its session when the database has no row for it.
-func parseDevinTimestamp(field string) (int64, bool) {
+func parseDevinOptionalNumber(field string) (int64, bool) {
 	if field == "" {
 		return 0, true
 	}
-	return parseDevinRequiredTimestamp(field)
+	return parseDevinRequiredNumber(field)
 }
 
-// parseDevinRequiredTimestamp reads a sessions row's timestamp. The query
-// coalesces both columns to 0, so an empty field is not a row it prints.
-func parseDevinRequiredTimestamp(field string) (int64, bool) {
+// parseDevinRequiredNumber reads a sessions row's non-negative number. The
+// query coalesces every numeric column to 0, so an empty field is not a row
+// it prints.
+func parseDevinRequiredNumber(field string) (int64, bool) {
 	value, err := strconv.ParseInt(field, 10, 64)
 	if err != nil || value < 0 {
 		return 0, false
@@ -338,9 +366,7 @@ func devinTaskForLock(b *taskBuilder, p process, lock devinLock) Task {
 		StartedAt: b.hostMillis(lock.CreatedAt * 1000),
 		Location:  b.locate(p.PID),
 	}
-	if activity := devinLockActivity(lock); activity > 0 {
-		task.Log = &LogVersion{ModTime: activity}
-	}
+	task.Log = devinLogVersion(lock.LastActivityAt, lock.MaxMessageCreatedAt, lock.MaxMessageRowID, lock.MainChainID)
 	sinceMillis := firstNonZero(lock.LastActivityAt, lock.CreatedAt) * 1000
 	b.decide(&task, running(), domainagent.Evidence{
 		Source: domainagent.SourceStateFile, Reading: domainagent.ReadingNoSession, Since: sinceMillis,
@@ -397,19 +423,41 @@ func (c *devinCollected) stoppedCandidates(_ *taskBuilder, live []Task) []stoppe
 	return candidates
 }
 
-// addLogVersion sets a task's log version from the newest sessions row of
-// its session. Devin records no log size in sessions.db.
+// devinLogVersion is the fingerprint of the transcript behind one Devin
+// session row: its newest activity or message time, the newest message row,
+// and the current main-chain head. A moved chain head is part of the identity
+// because a revert can leave max(row_id) unchanged while changing the chain.
+func devinLogVersion(lastActivityAt, maxMessageCreatedAt, maxMessageRowID, mainChainID int64) *LogVersion {
+	modTime := lastActivityAt
+	if maxMessageCreatedAt > modTime {
+		modTime = maxMessageCreatedAt
+	}
+	version := LogVersion{ModTime: modTime, Size: maxMessageRowID}
+	if mainChainID > 0 {
+		version.File = fmt.Sprintf("chain:%d", mainChainID)
+	}
+	if version.ModTime > 0 || version.Size > 0 || version.File != "" {
+		return &version
+	}
+	return nil
+}
+
+// addLogVersion sets a stopped task's log version from the newest sessions
+// row of its session. A live task's own lock metadata wins when it already
+// carries a fingerprint, since the lock section is the live observation.
 func (c *devinCollected) addLogVersion(task *Task) {
-	if task.SessionID == "" {
+	if task.SessionID == "" || task.Log != nil {
 		return
 	}
-	var newest int64
-	for _, session := range c.Sessions {
-		if session.SessionID == task.SessionID && session.LastActivityAt > newest {
-			newest = session.LastActivityAt
+	var newest *devinSession
+	for i := range c.Sessions {
+		session := &c.Sessions[i]
+		if session.SessionID == task.SessionID && (newest == nil || session.LastActivityAt > newest.LastActivityAt) {
+			newest = session
 		}
 	}
-	if newest > 0 {
-		task.Log = &LogVersion{ModTime: newest}
+	if newest != nil {
+		task.Log = devinLogVersion(
+			newest.LastActivityAt, newest.MaxMessageCreatedAt, newest.MaxMessageRowID, newest.MainChainID)
 	}
 }

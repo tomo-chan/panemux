@@ -206,7 +206,7 @@ func TestResume_RunsDevinForAStoppedTaskInItsRecordedDirectory(t *testing.T) {
 		"::panemux-tasks v2",
 		"::now 1000",
 		"::section devin/sessions",
-		"990\t"+devinSessionA+"\t900\t/workspace/user/project",
+		"990\t"+devinSessionA+"\t900\t0\t0\t0\t/workspace/user/project",
 		"::end",
 	)
 	var scripts []string

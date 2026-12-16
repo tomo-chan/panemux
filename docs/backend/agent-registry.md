@@ -95,11 +95,11 @@ yields no agent even if a later rule could match.
 | Rule | Consumer | Matching semantics |
 |---|---|---|
 | Board | Agent Board pane detection (`BoardAgents` in the shared host observation) | Program basename against patterns (trailing `*` matches any suffix) with no exclude token in argv |
-| Task | Task collection and pane workdirs (`ActiveWorkdirGetter` via `MatchInteractiveSession` for `workdir` agents) | Claude Code: path component of program or `node`/`bun`/`deno` script is `claude` or `claude-code`, excluding `-p`/`--print`. Codex: basename `codex` whose first positional argument is not a non-interactive subcommand. Devin CLI: basename `devin` with no print/help/version flag (including clustered or attached short forms) or non-interactive subcommand (`list`, `cloud`, `ssh`, `acp`, `daemon`, and the rest verified in `devin 3000.17.20`) before `--`; Devin recognizes such a subcommand even after a path or where a separate option value would be, while everything after `--` is prompt text |
+| Task | Task collection and pane workdirs (`ActiveWorkdirGetter` via `MatchInteractiveSession` for `workdir` agents) | Claude Code: path component of program or `node`/`bun`/`deno` script is `claude` or `claude-code`, excluding `-p`/`--print`. Codex: basename `codex` whose first positional argument is not a non-interactive subcommand. Devin CLI: basename `devin` with no print/help/version flag (including clustered or attached short forms) or non-interactive subcommand (`list`, `cloud`, `ssh`, `acp`, `daemon`, `connect`, `worker`, and the rest verified in `devin 3000.17.20`) before `--`; Devin recognizes such a subcommand even after a path or where a separate option value would be, while everything after `--` is prompt text |
 
-Board exclude tokens are `-p`/`--print` (Claude), `exec` (Codex), and `-p`/`--print`/`acp`/`daemon`
-(Devin); none are verified for the other four agents. Codex's Task rule parses options matching Codex
-CLI: value-taking flags (`-m`, `-c`, `-p`/`--profile`, `-C`, …) skip their value (so `codex -m x exec`
+Board exclude tokens are `-p`/`--print` (Claude), `exec` (Codex), and, for Devin, `-p`, `--print`,
+`acp`, `daemon`, `connect`, or `worker`; none are verified for the other four agents. Codex's
+Task rule parses options matching Codex CLI: value-taking flags (`-m`, `-c`, `-p`/`--profile`, `-C`, …) skip their value (so `codex -m x exec`
 is headless while `codex -p exec` is interactive), and `-i`/`--image` consumes arguments until the
 next option (so `codex -i a.png review` is interactive). Because Claude matches path components,
 `/opt/claude/bin/codex` matches Claude Code. Only registered agents with Board rules are detected.

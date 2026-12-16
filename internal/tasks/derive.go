@@ -93,11 +93,13 @@ func (t Task) WorkdirSession() session.WorkdirSession {
 }
 
 // LogVersion is one state of a conversation log, as the collection saw it:
-// its modification time on the host's clock (Unix seconds) and its size.
-// A log that has not changed keeps both, so a summary made from it is still
-// current.
+// its modification time on the host's clock (Unix seconds), its size or
+// another monotonic progress counter, and an agent-specific stream marker.
+// A log that has not changed keeps all three, so a summary made from it is
+// still current.
 type LogVersion struct {
-	// File is a validated Codex rollout basename, never a caller-supplied path.
+	// File is a validated Codex rollout basename or a Devin main-chain marker,
+	// never a caller-supplied path.
 	File    string
 	ModTime int64
 	Size    int64

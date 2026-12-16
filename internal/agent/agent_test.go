@@ -60,6 +60,8 @@ func TestMatchBoardProcess(t *testing.T) {
 		"devin --print":           "",
 		"devin acp":               "",
 		"devin daemon":            "",
+		"devin connect ABC123":    "",
+		"devin worker start":      "",
 	}
 	for command, want := range cases {
 		d, ok := MatchBoardProcess(command)
@@ -149,6 +151,8 @@ func TestMatchInteractiveSessionDevin(t *testing.T) {
 		"devin -p hi":                       "",
 		"devin --print":                     "",
 		"devin acp":                         "",
+		"devin connect ABC123":              "",
+		"devin worker start":                "",
 		"devin list":                        "",
 	})
 }
@@ -379,7 +383,7 @@ func TestIsInteractiveDevinNonInteractiveSubcommands(t *testing.T) {
 	subcommands := strings.Fields(
 		"list ls rm cloud ssh forward desktop mcp rules skills " +
 			"plugins models sandbox setup auth migrate completion doctor update " +
-			"uninstall version acp daemon help",
+			"uninstall version acp daemon connect worker help",
 	)
 	var cases []devinInteractiveCase
 	for _, subcommand := range subcommands {
