@@ -170,15 +170,20 @@ developer instructions, and leading AGENTS/environment wrappers). Codex never fa
 ID in Go against `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` before composing the script; that allowlisted
 ID is the only text interpolated into SQL. The script first verifies that the visible (`hidden =
 0`) session exists, then reads `message_nodes` through `sqlite3 -readonly` with `stdin` `/dev/null`.
-When the session's `main_chain_id` is set, a constant recursive CTE starts at that node and walks
-`parent_node_id` toward the root, returning the reachable chain from root to head; sibling branches
-and unreachable subagent chains are outside the selection. A visited-node path check and a depth
-bound of `100000` terminate corrupt cycles. A NULL `main_chain_id` uses the legacy fallback of the
-session's rows in `node_id` order. SQL replaces carriage returns and line feeds in each
-`chat_message` with spaces so one message cannot break the framed row protocol. `umask 077` precedes
-`mktemp`, a `trap` removes the temporary transcript, and only user messages marked
-`metadata.is_user_input` plus assistant messages with valid JSON are selected. Go parses only the
-bounded framed body and extracts conversation text.
+When the session's `main_chain_id` is set, a constant recursive CTE starts at that node and follows
+both `parent_node_id` within the same compaction segment and an integer
+`metadata.summarized_from` into the older pre-compaction segment. The `json_valid` guard keeps
+malformed node metadata from failing the query. Nodes reachable through more than one path are
+deduplicated, and output orders older segments before newer ones and each segment from root to
+head; sibling branches and unreachable subagent chains are outside the selection. A visited-node
+path check and a depth bound of `100000` apply on both edge types and terminate corrupt cycles.
+Compaction nodes are traversed for lineage, but their `system` messages are outside the emitted
+selection. A NULL `main_chain_id` uses the legacy fallback of the session's rows in `node_id`
+order. SQL replaces carriage returns and line feeds in each `chat_message` with spaces so one
+message cannot break the framed row protocol. `umask 077` precedes `mktemp`, a `trap` removes the
+temporary transcript, and only user messages marked `metadata.is_user_input` plus assistant
+messages with valid JSON are selected. Go parses only the bounded framed body and extracts
+conversation text.
 
 `newDevinSummarizer` executes literal `devin` (no shell) in a private `panemux-devin-summary-`
 temporary directory. Its `cwd` subdirectory is mode `0700`; the prompt file is mode `0600` and is

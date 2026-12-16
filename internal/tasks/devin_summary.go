@@ -81,20 +81,32 @@ q="WITH RECURSIVE ` +
 	`s(main_chain_id) AS (` +
 	`SELECT main_chain_id FROM sessions WHERE id = '$sid' AND hidden = 0 LIMIT 1` +
 	`), ` +
-	`chain(node_id, parent_node_id, chat_message, depth, path) AS (` +
-	`SELECT m.node_id, m.parent_node_id, m.chat_message, 0, '|' || m.node_id || '|' ` +
+	`chain(node_id, parent_node_id, chat_message, metadata, seg, depth, path) AS (` +
+	`SELECT m.node_id, m.parent_node_id, m.chat_message, m.metadata, 0, 0, '|' || m.node_id || '|' ` +
 	`FROM message_nodes m JOIN s ON m.node_id = s.main_chain_id ` +
 	`WHERE m.session_id = '$sid' ` +
 	`UNION ALL ` +
-	`SELECT p.node_id, p.parent_node_id, p.chat_message, c.depth + 1, c.path || p.node_id || '|' ` +
+	`SELECT p.node_id, p.parent_node_id, p.chat_message, p.metadata, c.seg, c.depth + 1, c.path || p.node_id || '|' ` +
 	`FROM chain c JOIN message_nodes p ON p.node_id = c.parent_node_id ` +
+	`WHERE p.session_id = '$sid' AND c.depth < 100000 AND ` +
+	`instr(c.path, '|' || p.node_id || '|') = 0 ` +
+	`UNION ALL ` +
+	`SELECT p.node_id, p.parent_node_id, p.chat_message, p.metadata, c.seg + 1, c.depth + 1, ` +
+	`c.path || p.node_id || '|' ` +
+	`FROM chain c JOIN message_nodes p ON p.node_id = CASE ` +
+	`WHEN json_valid(c.metadata) AND ` +
+	`typeof(json_extract(c.metadata, '$.summarized_from')) = 'integer' ` +
+	`THEN json_extract(c.metadata, '$.summarized_from') END ` +
 	`WHERE p.session_id = '$sid' AND c.depth < 100000 AND ` +
 	`instr(c.path, '|' || p.node_id || '|') = 0` +
 	`), ` +
-	`selected(chat_message, depth, fallback_node_id) AS (` +
-	`SELECT chat_message, depth, NULL FROM chain ` +
+	`deduped(node_id, chat_message, seg, depth) AS (` +
+	`SELECT node_id, MAX(chat_message), MAX(seg), MAX(depth) FROM chain GROUP BY node_id` +
+	`), ` +
+	`selected(chat_message, node_id, seg, depth, fallback_node_id) AS (` +
+	`SELECT chat_message, node_id, seg, depth, NULL FROM deduped ` +
 	`UNION ALL ` +
-	`SELECT m.chat_message, NULL, m.node_id ` +
+	`SELECT m.chat_message, m.node_id, NULL, NULL, m.node_id ` +
 	`FROM message_nodes m JOIN s ON s.main_chain_id IS NULL ` +
 	`WHERE m.session_id = '$sid'` +
 	`) ` +
@@ -105,7 +117,8 @@ q="WITH RECURSIVE ` +
 	`(json_extract(chat_message, '$.role') = 'user' AND ` +
 	`json_extract(chat_message, '$.metadata.is_user_input') = 1) ` +
 	`ELSE 0 END ` +
-	`ORDER BY CASE WHEN depth IS NULL THEN fallback_node_id ELSE NULL END ASC, depth DESC"
+	`ORDER BY CASE WHEN depth IS NULL THEN fallback_node_id ELSE NULL END ASC, ` +
+	`seg DESC, depth DESC, node_id ASC"
 sqlite3 -readonly "$db" "$q" </dev/null >"$tmp" 2>/dev/null
 size=$(wc -c <"$tmp" | tr -d ' ')
 echo "::panemux-transcript v1 $size"

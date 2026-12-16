@@ -68,6 +68,7 @@ type devinSummaryTestSessionRow struct {
 type devinSummaryTestNode struct {
 	session   string
 	json      string
+	metadata  string
 	node      int
 	parent    int
 	createdAt int64
@@ -102,10 +103,15 @@ func writeDevinSummaryDB(
 			devinSQLQuote(session.id), session.hidden, mainChain)
 	}
 	for _, node := range nodes {
+		metadata := node.metadata
+		if metadata == "" {
+			metadata = "{}"
+		}
 		fmt.Fprintf(&sql,
 			"INSERT INTO message_nodes(session_id, node_id, parent_node_id, chat_message, created_at, metadata) "+
-				"VALUES (%s, %d, %d, %s, %d, '{}');",
-			devinSQLQuote(node.session), node.node, node.parent, devinSQLQuote(node.json), node.createdAt)
+				"VALUES (%s, %d, %d, %s, %d, %s);",
+			devinSQLQuote(node.session), node.node, node.parent, devinSQLQuote(node.json), node.createdAt,
+			devinSQLQuote(metadata))
 	}
 	out, err := exec.Command(sqlite, db, sql.String()).CombinedOutput() //nolint:gosec // this test's own database
 	require.NoError(t, err, string(out))
@@ -153,13 +159,18 @@ func createDevinSummaryDB(t *testing.T, home string) {
 		})
 }
 
-func readDevinSummaryMessages(ctx context.Context, t *testing.T, sessionID string) []string {
+func readDevinSummaryOutput(ctx context.Context, t *testing.T, sessionID string) []byte {
 	t.Helper()
 	source := devinSummarySource{}
 	script, err := source.logScript(sessionID, LogVersion{})
 	require.NoError(t, err)
 	out, err := runLocal(ctx, script)
 	require.NoError(t, err)
+	return out
+}
+
+func devinSummaryMessagesFromOutput(t *testing.T, out []byte) []string {
+	t.Helper()
 	data, err := parseTranscriptOutput(out)
 	require.NoError(t, err)
 
@@ -173,6 +184,11 @@ func readDevinSummaryMessages(ctx context.Context, t *testing.T, sessionID strin
 		texts = append(texts, strings.TrimSpace(messageText(line.Content)))
 	}
 	return texts
+}
+
+func readDevinSummaryMessages(ctx context.Context, t *testing.T, sessionID string) []string {
+	t.Helper()
+	return devinSummaryMessagesFromOutput(t, readDevinSummaryOutput(ctx, t, sessionID))
 }
 
 func writeDevinChainSummaryDB(t *testing.T, home, mainChainID string, nodes []devinSummaryTestNode) {
@@ -215,6 +231,8 @@ func TestDevinSummarySource_LogScriptValidationAndShape(t *testing.T) {
 	assert.Contains(t, script, `WITH RECURSIVE`)
 	assert.Contains(t, script, `s.main_chain_id IS NULL`, "a legacy NULL main chain falls back to node order")
 	assert.Contains(t, script, `c.depth < 100000`, "corrupt parent cycles are bounded")
+	assert.Contains(t, script, `json_extract(c.metadata, '$.summarized_from')`, "compaction lineage is followed")
+	assert.Contains(t, script, `json_valid(c.metadata)`, "malformed node metadata must not error the whole query")
 	assert.Contains(t, script, `ORDER BY`)
 	assert.Contains(t, script, `json_extract(chat_message, '$.metadata.is_user_input') = 1`)
 	assert.Contains(t, script, `CASE WHEN json_valid(chat_message) THEN`, "invalid JSON must not error the whole query")
@@ -309,6 +327,133 @@ func TestRunLocal_DevinSummaryExcludesUnreachableSubagentChains(t *testing.T) {
 			node: 11, parent: 10,
 		},
 	}, []string{"main request", "main answer"})
+}
+
+func TestRunLocal_DevinSummaryFollowsSummarizedFromAcrossCompaction(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	compaction := devinMessage("system", "compaction system secret", nil)
+	writeDevinChainSummaryDB(t, home, devinSummaryMainChain(4), []devinSummaryTestNode{
+		{session: devinSummaryTestSession, json: devinUserMessage("u1", "original instruction"), node: 1, parent: 0},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a1", "pre-compaction answer"), node: 2, parent: 1},
+		{
+			session: devinSummaryTestSession, json: compaction, node: 3, parent: 0,
+			metadata: fmt.Sprintf(`{"summarized_from":%d}`, 2),
+		},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a2", "post-compaction answer"), node: 4, parent: 3},
+	})
+
+	out := readDevinSummaryOutput(context.Background(), t, devinSummaryTestSession)
+	assert.Equal(t, []string{"original instruction", "pre-compaction answer", "post-compaction answer"},
+		devinSummaryMessagesFromOutput(t, out))
+
+	excerpt, ok, err := devinSummarySource{}.excerpt(out, devinSummaryTestSession)
+	require.NoError(t, err)
+	require.True(t, ok)
+	firstUser := strings.Index(excerpt, "[user] original instruction")
+	firstAssistant := strings.Index(excerpt, "[assistant] pre-compaction answer")
+	require.NotEqual(t, -1, firstUser, "the pre-compaction instruction is the excerpt's first instruction")
+	require.NotEqual(t, -1, firstAssistant)
+	assert.Less(t, firstUser, firstAssistant)
+	assert.Contains(t, excerpt, "[assistant] post-compaction answer")
+	assert.NotContains(t, excerpt, "compaction system secret")
+}
+
+func TestRunLocal_DevinSummaryOrdersMultiLevelCompactionChains(t *testing.T) {
+	compaction1 := devinMessage("system", "first compaction secret", nil)
+	compaction2 := devinMessage("system", "second compaction secret", nil)
+	assertDevinChainMessages(t, devinSummaryMainChain(6), []devinSummaryTestNode{
+		{session: devinSummaryTestSession, json: devinUserMessage("u1", "oldest instruction"), node: 1, parent: 0},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a1", "oldest answer"), node: 2, parent: 1},
+		{
+			session: devinSummaryTestSession, json: compaction1, node: 3, parent: 0,
+			metadata: fmt.Sprintf(`{"summarized_from":%d}`, 2),
+		},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a2", "middle answer"), node: 4, parent: 3},
+		{
+			session: devinSummaryTestSession, json: compaction2, node: 5, parent: 0,
+			metadata: fmt.Sprintf(`{"summarized_from":%d}`, 4),
+		},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a3", "newest answer"), node: 6, parent: 5},
+	}, []string{"oldest instruction", "oldest answer", "middle answer", "newest answer"})
+}
+
+func TestRunLocal_DevinSummaryCompactionStillExcludesSiblingAndSubagentChains(t *testing.T) {
+	compaction := devinMessage("system", "compaction system secret", nil)
+	assertDevinChainMessages(t, devinSummaryMainChain(4), []devinSummaryTestNode{
+		{session: devinSummaryTestSession, json: devinUserMessage("u1", "main instruction"), node: 1, parent: 0},
+		{
+			session: devinSummaryTestSession, json: devinAssistantMessage("a1", "main pre-compaction answer"),
+			node: 2, parent: 1,
+		},
+		{
+			session: devinSummaryTestSession, json: compaction, node: 3, parent: 0,
+			metadata: fmt.Sprintf(`{"summarized_from":%d}`, 2),
+		},
+		{
+			session: devinSummaryTestSession, json: devinAssistantMessage("a2", "main post-compaction answer"),
+			node: 4, parent: 3,
+		},
+		{session: devinSummaryTestSession, json: devinUserMessage("u2", "fork sibling secret"), node: 5, parent: 1},
+		{
+			session: devinSummaryTestSession, json: devinAssistantMessage("a3", "fork sibling answer secret"),
+			node: 6, parent: 5,
+		},
+		{session: devinSummaryTestSession, json: devinUserMessage("u10", "subagent request secret"), node: 10, parent: 0},
+		{
+			session: devinSummaryTestSession, json: devinAssistantMessage("a10", "subagent answer secret"),
+			node: 11, parent: 10,
+		},
+	}, []string{"main instruction", "main pre-compaction answer", "main post-compaction answer"})
+}
+
+func TestRunLocal_DevinSummarySummarizedFromCycleTerminates(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	writeDevinChainSummaryDB(t, home, devinSummaryMainChain(3), []devinSummaryTestNode{
+		{
+			session: devinSummaryTestSession, json: devinMessage("system", "cycle compaction one", nil), node: 1, parent: 0,
+			metadata: fmt.Sprintf(`{"summarized_from":%d}`, 2),
+		},
+		{
+			session: devinSummaryTestSession, json: devinMessage("system", "cycle compaction two", nil), node: 2, parent: 0,
+			metadata: fmt.Sprintf(`{"summarized_from":%d}`, 1),
+		},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a1", "cycle answer"), node: 3, parent: 2},
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	assert.Equal(t, []string{"cycle answer"}, readDevinSummaryMessages(ctx, t, devinSummaryTestSession))
+}
+
+func TestRunLocal_DevinSummaryDeduplicatesNodesReachedByBothLineageEdges(t *testing.T) {
+	compaction := devinMessage("system", "duplicate compaction secret", nil)
+	assertDevinChainMessages(t, devinSummaryMainChain(4), []devinSummaryTestNode{
+		{session: devinSummaryTestSession, json: devinUserMessage("u1", "duplicate-root instruction"), node: 1, parent: 0},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a1", "duplicate answer"), node: 2, parent: 1},
+		{
+			session: devinSummaryTestSession, json: compaction, node: 3, parent: 2,
+			metadata: fmt.Sprintf(`{"summarized_from":%d}`, 2),
+		},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a2", "post-compaction answer"), node: 4, parent: 3},
+	}, []string{"duplicate-root instruction", "duplicate answer", "post-compaction answer"})
+}
+
+func TestRunLocal_DevinSummaryMalformedNodeMetadataDoesNotFail(t *testing.T) {
+	compaction := devinMessage("system", "compaction system secret", nil)
+	assertDevinChainMessages(t, devinSummaryMainChain(4), []devinSummaryTestNode{
+		{
+			session: devinSummaryTestSession, json: devinUserMessage("u1", "metadata survival instruction"),
+			node: 1, parent: 0, metadata: "{not-json",
+		},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a1", "metadata survival answer"), node: 2, parent: 1},
+		{
+			session: devinSummaryTestSession, json: compaction, node: 3, parent: 0,
+			metadata: fmt.Sprintf(`{"summarized_from":%d}`, 2),
+		},
+		{session: devinSummaryTestSession, json: devinAssistantMessage("a2", "post-compaction answer"), node: 4, parent: 3},
+	}, []string{"metadata survival instruction", "metadata survival answer", "post-compaction answer"})
 }
 
 // Reverting to an earlier main-chain head makes later node IDs unreachable:

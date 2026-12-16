@@ -153,15 +153,19 @@ cost trade-offs live in [Task decisions](../../decisions/tasks.md#task-summaries
   until log changes).
 - **Devin transcript**: a fixed `sh` script first verifies that the visible (`hidden = 0`) session
   exists in `~/.local/share/devin/cli/sessions.db`. When that row's `main_chain_id` is set, a
-  recursive SQLite query starts at that chain head and walks `parent_node_id` toward the root,
-  ordering the reachable chain from root to head; fork/revert siblings and unrelated subagent
-  chains in the same session are not read. A visited-node guard ends corrupt cycles, with a depth
-  bound of `100000` as a second termination guard. A legacy row whose `main_chain_id` is NULL
-  falls back to every `message_nodes` row of the session in `node_id` order. In either shape the
-  reader selects user messages only when `metadata.is_user_input` is true, plus assistant messages,
-  each only when `chat_message` is valid JSON. The same whole/head/tail byte limits apply.
-  Empty-text rows are ignored, and repeated `message_id` values deduplicate across the head and
-  tail whether SQLite returns the ID as a string or as JSON.
+  recursive SQLite query starts at that chain head and follows both lineage edges backward:
+  `parent_node_id` within the same compaction segment and an integer `metadata.summarized_from`
+  into the older pre-compaction segment. Compaction nodes themselves are traversed so lineage
+  continues across the boundary, but their `system` messages are not conversation output. Nodes
+  reachable through more than one path are emitted once; output orders older segments before newer
+  ones and each segment from root to head. Fork/revert siblings and unrelated subagent chains in
+  the same session are not read. A visited-node guard ends corrupt cycles on both edge types, with
+  a depth bound of `100000` as a second termination guard. A legacy row whose `main_chain_id` is
+  NULL falls back to every `message_nodes` row of the session in `node_id` order. In either shape
+  the reader selects user messages only when `metadata.is_user_input` is true, plus assistant
+  messages, each only when `chat_message` is valid JSON. The same whole/head/tail byte limits
+  apply. Empty-text rows are ignored, and repeated `message_id` values deduplicate across the head
+  and tail whether SQLite returns the ID as a string or as JSON.
 - **Scheduling**: automatic on collection for `wait`/`idle` with changed log; `busy`, `run`, and
   `unknown` start none because they may be working, keeping a prior summary marked outdated;
   selecting a stopped/`unknown` task without a current summary requests one; the Summarize button
