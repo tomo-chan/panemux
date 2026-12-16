@@ -354,12 +354,17 @@ jobs:
     runs-on: ubuntu-24.04
     needs: ci
     # On push to main, store the baseline report only when `ci` passed
-    # completely. On pull_request, still run after a `ci` failure so PR
-    # comments surface coverage drops whenever `Test (Go)` produced a profile.
+    # completely. On same-repository pull_request, still run after a `ci`
+    # failure so PR comments surface coverage drops whenever `Test (Go)`
+    # produced a profile. External fork PRs are skipped because `.octocov.yml`
+    # executes with `pull-requests: write` and `actions: write` tokens.
     if: >-
       ${{ !cancelled() && (
         needs.ci.result == 'success' ||
         (github.event_name == 'pull_request' && needs.ci.result == 'failure')
+      ) && (
+        github.event_name == 'push' ||
+        github.event.pull_request.head.repo.full_name == github.repository
       ) }}
     permissions:
       contents: read
@@ -384,6 +389,9 @@ jobs:
         env:
           CI_RESULT: ${{ needs.ci.result }}
           EXPECTED_ATTEMPT: ${{ needs.ci.outputs.run_attempt }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
           OCTOCOV_VERSION: v0.83.5
           OCTOCOV_TARBALL_SHA256: 3aa6973a8e68036b640dac6ef0c5456dda12289c7abbdaf7b919a036555d8e9c
         run: |
@@ -394,6 +402,32 @@ jobs:
             echo "should_run=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          cfg_src=".octocov.yml"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            case "$BASE_SHA" in
+              ''|*[!0-9a-fA-F]*)
+                echo "::error::Invalid pull request base SHA."
+                exit 1
+                ;;
+            esac
+            cfg_src="$RUNNER_TEMP/base-octocov.yml"
+            http_code="$(curl -sS -o "$cfg_src" -w '%{http_code}' \
+              -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+              -H "Accept: application/vnd.github.raw+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/.octocov.yml?ref=${BASE_SHA}")"
+            if [ "$http_code" = "404" ]; then
+              echo "No .octocov.yml found on base ref (${BASE_SHA}); skipping octocov."
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$http_code" != "200" ]; then
+              echo "::error::Failed to fetch base .octocov.yml (HTTP ${http_code})."
+              exit 1
+            fi
+          fi
+          sh scripts/octocov_ci.sh sanitize-config "$cfg_src" "$GITHUB_REPOSITORY" "$RUNNER_TEMP/sanitized-octocov.yml"
+          cp "$RUNNER_TEMP/sanitized-octocov.yml" .octocov.yml
           octocov_dir="$RUNNER_TEMP/octocov"
           mkdir -p "$octocov_dir"
           archive="$octocov_dir/octocov_${OCTOCOV_VERSION}_linux_amd64.tar.gz"
@@ -419,4 +453,22 @@ jobs:
               core.setFailed('Missing Actions runtime artifact environment variables');
               return;
             }
-            await exec.exec(`${process.env.RUNNER_TEMP}/octocov/octocov`, ['--config=.octocov.yml']);
+            const ALLOWED_PREFIXES = ['GITHUB_', 'RUNNER_'];
+            const ALLOWED_KEYS = new Set([
+              'PATH',
+              'HOME',
+              'TMPDIR',
+              'LANG',
+              'LC_ALL',
+              'OCTOCOV_GITHUB_TOKEN',
+              'ACTIONS_RUNTIME_TOKEN',
+              'ACTIONS_RESULTS_URL',
+            ]);
+            const env = {};
+            for (const [key, value] of Object.entries(process.env)) {
+              if (value === undefined) continue;
+              if (ALLOWED_KEYS.has(key) || ALLOWED_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+                env[key] = value;
+              }
+            }
+            await exec.exec(`${process.env.RUNNER_TEMP}/octocov/octocov`, ['--config=.octocov.yml'], { env });

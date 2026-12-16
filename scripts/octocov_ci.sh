@@ -7,6 +7,7 @@ set -eu
 usage() {
 	echo "usage: $0 stage <gotest-outcome> <coverage-file> <run-attempt> <out-root>" >&2
 	echo "       $0 select <inputs-dir> <ci-result> <expected-attempt> <dest-file>" >&2
+	echo "       $0 sanitize-config <in-file> <owner/repo> <out-file>" >&2
 	exit 1
 }
 
@@ -65,6 +66,43 @@ select)
 
 	echo "skipped"
 	exit 0
+	;;
+sanitize-config)
+	[ $# -eq 3 ] || usage
+	in_file=$1
+	repo=$2
+	out_file=$3
+
+	case "$repo" in
+	*..*)
+		echo "octocov_ci: invalid repository '$repo'" >&2
+		exit 1
+		;;
+	esac
+	if ! printf '%s\n' "$repo" | grep -qE '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$'; then
+		echo "octocov_ci: invalid repository '$repo'" >&2
+		exit 1
+	fi
+	if [ ! -f "$in_file" ]; then
+		echo "octocov_ci: missing config file '$in_file'" >&2
+		exit 1
+	fi
+
+	tmp_out=$(mktemp "${TMPDIR:-/tmp}/panemux-octocov-cfg.XXXXXX") || exit 1
+	trap 'rm -f "$tmp_out"' EXIT
+
+	sed "s|\${GITHUB_REPOSITORY}|$repo|g" "$in_file" > "$tmp_out"
+	if grep -q '\$' "$tmp_out"; then
+		echo "octocov_ci: config '$in_file' contains unapproved \$ expansion" >&2
+		exit 1
+	fi
+	if grep -vE '^[[:space:]]*#' "$tmp_out" | grep -qE '(^|[^A-Za-z0-9_])env([^A-Za-z0-9_]|$)'; then
+		echo "octocov_ci: config '$in_file' references env expressions" >&2
+		exit 1
+	fi
+
+	mv "$tmp_out" "$out_file"
+	trap - EXIT
 	;;
 *)
 	usage

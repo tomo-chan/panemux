@@ -52,15 +52,20 @@ For runtime version pins and local toolchain behavior, see
   conditions (`report.if: github.event_name == 'push' && is_default_branch` and
   `comment.if: github.event_name == 'pull_request'`) prevent inverse pull requests from blocking
   `main` baseline writes or receiving `push` comments. On `push` to `main`, `octocov` runs only
-  when `ci` succeeds; on `pull_request`, it runs even when another `ci` step fails so same-repository
-  pull requests still receive coverage comments whenever `Test (Go)` succeeded (forked pull requests
-  receive a read-only token, so `octocov` skips commenting without failing the job), updating a
-  single PR comment (`updatePrevious: true`). Because GitHub Actions Artifacts carry no workflow-run
-  provenance check in `octocov` `v0.83.5`, an untrusted pull request can upload spoofed baseline or
-  metadata artifacts that alter subsequent PR diff comments until the next `push` to `main`;
-  accordingly, `octocov` remains informational-only with no `acceptable:` gates in `.octocov.yml`,
-  and the existing `Generate summary` job summary and `Makefile`/Vitest coverage gates stay
-  authoritative.
+  when `ci` succeeds; on `pull_request`, it runs only for same-repository PRs (`fork` PRs skip the
+  `octocov` job), still executes after another `ci` step fails so PR comments report coverage
+  whenever `Test (Go)` succeeded, and updates a single PR comment (`updatePrevious: true`). To keep
+  `.octocov.yml` from expanding `OCTOCOV_GITHUB_TOKEN`, `ACTIONS_RUNTIME_TOKEN`, or `env.*` from a
+  PR branch, `pull_request` runs fetch `.octocov.yml` from `github.event.pull_request.base.sha`
+  (skipping execution cleanly if `.octocov.yml` does not exist on base yet, such as on the initial
+  rollout PR), pass the config through `scripts/octocov_ci.sh sanitize-config` (rejecting any
+  remaining `$` expansion or `env` reference, covered by `make test-octocov-ci`), and invoke the
+  binary with an explicit `env` allowlist (`ALLOWED_PREFIXES` `GITHUB_`/`RUNNER_` plus required
+  runtime keys) inside `actions/github-script`. Because GitHub Actions Artifacts carry no workflow-run
+  provenance check in `octocov` `v0.83.5`, a same-repository pull request can still upload artifacts
+  that alter subsequent PR diff comments until the next `push` to `main`; accordingly, `octocov`
+  remains informational-only with no `acceptable:` gates in `.octocov.yml`, and the existing
+  `Generate summary` job summary and `Makefile`/Vitest coverage gates stay authoritative.
 - **One failure does not hide the rest**: after `Build frontend`, every check step in `ci` runs
   even when an earlier one failed (`if: !cancelled()` and a successful build); the job still
   fails.

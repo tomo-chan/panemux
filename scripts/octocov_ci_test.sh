@@ -189,7 +189,71 @@ else
 	fail "select handles missing inputs dir properly for ci=success vs ci=failure"
 fi
 
-# 13. Repo config/workflow structural assertions (skipped in tmpdir_guard throwaway copies)
+# 13. sanitize-config: expands ${GITHUB_REPOSITORY} and rejects other $ or env references
+case13="$work/case13"
+mkdir -p "$case13"
+cat > "$case13/valid.yml" <<'YAML'
+# octocov config
+comment:
+  if: github.event_name == 'pull_request'
+diff:
+  datastores:
+    - artifact://${GITHUB_REPOSITORY}
+report:
+  if: github.event_name == 'push' && is_default_branch
+  datastores:
+    - artifact://${GITHUB_REPOSITORY}
+YAML
+if sh "$script" sanitize-config "$case13/valid.yml" "tomo-chan/panemux" "$case13/out.yml" >/dev/null 2>&1 &&
+	grep -q 'artifact://tomo-chan/panemux' "$case13/out.yml" &&
+	! grep -q '\$' "$case13/out.yml"; then
+	pass "sanitize-config expands GITHUB_REPOSITORY and accepts safe config"
+else
+	fail "sanitize-config expands GITHUB_REPOSITORY and accepts safe config"
+fi
+
+bad_cfg_ok=1
+cat > "$case13/dollar.yml" <<'YAML'
+comment:
+  message: "token=${OCTOCOV_GITHUB_TOKEN}"
+diff:
+  datastores:
+    - artifact://${GITHUB_REPOSITORY}
+YAML
+cat > "$case13/bare_dollar.yml" <<'YAML'
+comment:
+  message: "runtime=$ACTIONS_RUNTIME_TOKEN"
+YAML
+cat > "$case13/env_dot.yml" <<'YAML'
+comment:
+  if: env.OCTOCOV_GITHUB_TOKEN != ""
+YAML
+cat > "$case13/env_bracket.yml" <<'YAML'
+viewer:
+  links:
+    coverage: env['ACTIONS_RUNTIME_TOKEN']
+YAML
+for bad_cfg in "$case13/dollar.yml" "$case13/bare_dollar.yml" "$case13/env_dot.yml" "$case13/env_bracket.yml" "$case13/missing.yml"; do
+	rm -f "$case13/bad-out.yml"
+	if sh "$script" sanitize-config "$bad_cfg" "tomo-chan/panemux" "$case13/bad-out.yml" >/dev/null 2>&1 ||
+		[ -e "$case13/bad-out.yml" ]; then
+		bad_cfg_ok=0
+	fi
+done
+for bad_repo in "noslash" "owner/repo/extra" "owner/repo;rm" ""; do
+	rm -f "$case13/bad-repo-out.yml"
+	if sh "$script" sanitize-config "$case13/valid.yml" "$bad_repo" "$case13/bad-repo-out.yml" >/dev/null 2>&1 ||
+		[ -e "$case13/bad-repo-out.yml" ]; then
+		bad_cfg_ok=0
+	fi
+done
+if [ "$bad_cfg_ok" -eq 1 ]; then
+	pass "sanitize-config rejects unapproved $, env expressions, missing files, and invalid repo names"
+else
+	fail "sanitize-config rejects unapproved $, env expressions, missing files, and invalid repo names"
+fi
+
+# 14. Repo config/workflow structural assertions (skipped in tmpdir_guard throwaway copies)
 if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
 	if grep -qE "^[[:space:]]*if:[[:space:]]*github\.event_name == 'pull_request'" "$root/.octocov.yml" &&
 		grep -qE "^[[:space:]]*if:[[:space:]]*github\.event_name == 'push' && is_default_branch" "$root/.octocov.yml" &&
@@ -205,8 +269,12 @@ if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
 		grep -q 'ACTIONS_RESULTS_URL' "$ci_yml" &&
 		grep -q 'scripts/octocov_ci.sh stage' "$ci_yml" &&
 		grep -q 'scripts/octocov_ci.sh select' "$ci_yml" &&
+		grep -q 'scripts/octocov_ci.sh sanitize-config' "$ci_yml" &&
 		grep -q 'needs.ci.outputs.run_attempt' "$ci_yml" &&
 		grep -q 'GITHUB_RUN_ATTEMPT' "$ci_yml" &&
+		grep -q 'github.event.pull_request.head.repo.full_name == github.repository' "$ci_yml" &&
+		grep -q 'github.event.pull_request.base.sha' "$ci_yml" &&
+		grep -q 'ALLOWED_PREFIXES' "$ci_yml" &&
 		[ "$(grep -cE '^[[:space:]]*persist-credentials:[[:space:]]*false' "$ci_yml")" -ge 2 ] &&
 		awk '
 			/^  ci:/ { in_ci=1; next }
