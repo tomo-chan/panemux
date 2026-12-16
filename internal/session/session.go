@@ -65,7 +65,7 @@ type CWDGetter interface {
 }
 
 // ActiveWorkdirGetter is implemented by sessions that can detect every
-// distinct working directory currently in play for an active Codex/Claude
+// distinct working directory currently in play for an active interactive-agent
 // child process, including sibling worktrees only visited by a delegated
 // Claude Task subagent.
 type ActiveWorkdirGetter interface {

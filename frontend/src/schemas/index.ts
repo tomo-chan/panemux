@@ -399,7 +399,7 @@ export const TaskGitSchema = z.object({
 
 export type TaskGit = z.infer<typeof TaskGitSchema>
 
-// What `claude -p` on the panemux host made of a task's conversation log
+// What the task agent's summary runner on the panemux host made of the log
 // (issue #258). text, remaining and summarized_at are the last answer, when
 // there is one, whatever state says; outdated means the log changed since.
 // done_candidate is a ready, current answer with nothing remaining — a person
@@ -654,9 +654,9 @@ export type TaskRecord = z.infer<typeof TaskRecordSchema>
 //
 // A task started or resumed (issue #257). The id is the one GET /api/tasks
 // will list the task under once the agent has written its state, which is how
-// the dashboard selects it. A new codex task has neither id nor session_id:
-// codex picks its session ID once it has its first instruction, so the task
-// is found by its tmux session instead (issue #264).
+// the dashboard selects it. A new task of an agent choosing its own session ID
+// (Codex or Devin CLI) has neither id nor session_id, so the task is found by
+// its tmux session instead (issue #264).
 
 export const TaskLaunchedSchema = z.object({
   id: z.string().min(1).optional(),
@@ -731,8 +731,9 @@ export const HostTerminalSchema = z.object({
 export type HostTerminal = z.infer<typeof HostTerminalSchema>
 
 // A new task's response adds the labels recorded for it, or why they could
-// not be — the task was started either way. A codex task's labels are held
-// until a collection finds its session, and come back as pending_labels.
+// not be — the task was started either way. When the agent chooses its own
+// session ID, the task's labels are held until a collection finds its session,
+// and come back as pending_labels.
 export const TaskLaunchResponseSchema = TaskLaunchedSchema.extend({
   labels: z.array(z.string()).optional(),
   pending_labels: z.array(z.string()).optional(),

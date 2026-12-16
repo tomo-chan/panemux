@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: "Task Collection, States, and Codex Permission Hook"
-description: "Task identity, host pooling, collection protocol, state derivation, unreadable-state diagnostics, agent availability, wait signatures, Codex sessions, and Codex permission hook."
+description: "Task identity, host pooling, collection protocol, state derivation, unreadable-state diagnostics, agent availability, wait signatures, Codex and Devin CLI sessions, and Codex permission hook."
 ---
 
 # Task Collection, States, and Codex Permission Hook
@@ -26,6 +26,11 @@ A task is one coding-agent session:
   `review`, `app-server`, `mcp`, `login`, and the rest listed by `codex --help` of `codex-cli
   0.157.0`) is non-interactive. Value-taking flags skip their value and `-i`/`--image` consumes up
   to the next option (`codex -i a.png review` is a task).
+- **Devin CLI (`devin`)**: identified by the session slug in the lock recording the PID of its
+  interactive process or one of its descendants, or `pid-<pid>` while no lock explains the process.
+  Its Task rule is the one in [Detection rules](../agent-registry.md#detection-rules): `devin -p`/`--print`, help and
+  version flags, and non-interactive subcommands such as `list`, `cloud`, `ssh`, `acp`, `daemon`,
+  `connect`, and `worker` are not tasks.
 
 ## Hosts and connections
 
@@ -152,18 +157,22 @@ files and own-user process tables:
 | `~/.claude/projects/*/*.jsonl` changed in last `7 d` (newest `100`) | Stopped Claude sessions, first `"cwd"`, log mtime & size |
 | `ps -U <own uid> -o pid=,ppid=,command=` | Live process liveness, agent detection, parent chains |
 | `tmux list-panes -a` with pane PID, session name, window-active and pane-active fields | Tmux session mapping and selected-pane Board detection |
-| Working directory of candidate `claude`/`codex` PIDs | Fallback CWD when no state file supplies one |
+| Working directory of candidate agent PIDs | Fallback CWD when no state file or session row supplies one |
 | `PANEMUX_PANE_ID` in candidate process env (`/proc/<pid>/environ` Linux, `ps -E` macOS) | Pane lookup for agents outside tmux ([below](lifecycle.md#the-pane-of-an-agent-outside-tmux)) |
 | `ps -U <own uid> -o pid=,etime=,command=` + open files (`/proc/<pid>/fd` or `lsof`) | Codex process age and open rollouts |
 | Each open Codex rollout (mtime, size, first-line `cwd`, last non-`turn_diff` `task_*`/`turn_*` event, last `response_item` with `timestamp` in final `1 MiB`) + newest `thread_turns` row in `~/.codex/thread_history_1.sqlite` via `sqlite3 -readonly` | Live Codex session state |
 | `~/.codex/sessions/*/*/*/rollout-*.jsonl` changed in last `7 d` with `originator == "codex-tui"` (newest `100`), first-line `cwd` & `cli_version` | Stopped Codex sessions and version |
+| `~/.local/share/devin/cli/session_locks/*.lock`, joined with each valid session's row in `~/.local/share/devin/cli/sessions.db` via `sqlite3 -readonly` | Live Devin CLI sessions: lock PID, session ID, created/last-activity times, transcript version signals, working directory |
+| Visible (`hidden = 0`) rows of `~/.local/share/devin/cli/sessions.db` active in last `7 d` (newest `100`) via `sqlite3 -readonly`, with their `message_nodes` version signals | Stopped Devin CLI sessions |
 
 Line protocol: `::panemux-tasks v2`. Common sections: `ps`, `tmux`, `cwd`, `env`; agent sections
 namespaced by [registry ID](../agent-registry.md): `claude/state`, `claude/transcripts`,
-`codex/open`, `codex/permission` (emitted even without a hook), `codex/rollouts`. Live sections
+`codex/open`, `codex/permission` (emitted even without a hook), `codex/rollouts`, `devin/locks`,
+`devin/sessions`. Live sections
 precede `ps` so exiting processes are omitted. Missing requested sections or terminator fail that
 host's collection; login-shell output before the header is ignored. Missing probes (`tmux`, agent
-dirs, `sqlite3`, compatible `stat`) emit zero rows rather than failing. Codex files are read under
+dirs, `sqlite3`, compatible `stat`) emit zero rows—or, for Devin CLI locks without `sqlite3`, rows
+without database metadata—rather than failing. Codex files are read under
 `$HOME/.codex`, ignoring custom `CODEX_HOME` (open rollouts still identify live sessions, but
 thread history and stopped sessions outside `$HOME/.codex` are not found).
 
@@ -174,9 +183,9 @@ thread history and stopped sessions outside `$HOME/.codex` are not found).
 | `wait` | Running, waiting for input | Live Claude `status: "waiting"` (`waitingFor` reason), or Codex waiting on `request_user_input` / unanswered permission hook |
 | `busy` | Running and working | Live Claude `status: "busy"`, or live Codex `inProgress`/`task_started` without a wait |
 | `idle` | Running, awaiting next instruction | Live Claude `status: "idle"`, or live Codex completed/aborted/leftover turn |
-| `run` | Live Codex process with no rollout yet | Interactive `codex` holding no rollout ([Codex sessions](#codex-sessions)) |
+| `run` | Live process with no detailed state | Interactive `codex` holding no rollout ([Codex sessions](#codex-sessions)); every live Devin CLI process, because Devin CLI records no turn state ([Devin CLI sessions](#devin-cli-sessions)) |
 | `unknown` | Live process with unreadable/unknown state | Live Claude with missing/unreadable state or unknown `status`; live Codex with no turn info or unknown turn status/event |
-| `stop` | No live process handling session | Conversation log / `codex-tui` rollout with no live process |
+| `stop` | No live process handling session | Conversation log / `codex-tui` rollout / visible Devin CLI session row with no live process |
 
 - Claude matching requires a path component `claude` or `claude-code` (`argv[0]` or `node`/`bun`/
   `deno` script) excluding `-p`/`--print`. State files count only while their `pid` matches such a
@@ -185,9 +194,9 @@ thread history and stopped sessions outside `$HOME/.codex` are not found).
 - Unreadable state files are diagnostics, never tasks; a live process without readable state
   becomes `unknown` with process CWD, claiming that directory's newest log so it is not duplicated
   as stopped.
-- Stopped tasks are capped at the newest `50` logs per host across both agents within `7` days,
-  excluding subagent logs (`<session>/subagents/*.jsonl`). `stop` does not distinguish clean exit,
-  crash, or host reboot.
+- Stopped tasks are capped at the newest `50` session records per host across agents within `7`
+  days, excluding Claude subagent logs (`<session>/subagents/*.jsonl`). `stop` does not distinguish
+  clean exit, crash, or host reboot.
 - State time uses `statusUpdatedAt` → `updatedAt` → `startedAt` (mtime for stopped), converted by
   age against the host's own clock (future times clamped to now).
 
@@ -199,10 +208,11 @@ The collection code of each agent reads its files into evidence and decides no s
 | Source | What it reads | What it decides |
 |---|---|---|
 | Process | Whether the session's process runs | `stop` when it exited (since the log's last write); nothing else |
-| State file | Claude's `status`, Codex's newest turn, the fixture agent's `status` | `busy`, `wait`, `idle`, `run` (no session yet) or `unknown` (a status this build does not know) |
+| State file | Claude's `status`, Codex's newest turn, Devin CLI's session evidence (which carries no turn state), the fixture agent's `status` | `busy`, `wait`, `idle`, `run` (no detailed state) or `unknown` (a status this build does not know) |
 | Hook | An unanswered Codex permission request of the turn in progress | Turns `busy` into `wait`; never wakes an `idle` session or decides without a state file |
 
-- A running process without a state file is `unknown`.
+- A running process with no state-file evidence is `unknown`; a state-file source can instead
+  explicitly report no detailed session state (`run`).
 - A state file's own wait (a Claude `waiting` status, a Codex question) wins over the hook's.
 - A hook's wait marked `Input given` no longer waits: the hook's record stays after its request
   was answered, while a state file says itself when its wait ends.
@@ -260,7 +270,7 @@ agents return `400`):
 |---|---|---|
 | `resume` | `unavailable` / `session_info_missing` | Session ID rejected by resume adapter, or CWD unrecorded |
 | `resume` | host `resume` status | Otherwise (`available`, `unavailable`/`cli_missing`, `unknown`/`not_probed` or `probe_failed`) |
-| `summary` | `unavailable` / `session_info_missing` | No valid session ID (UUID for Codex), or conversation log not found |
+| `summary` | `unavailable` / `session_info_missing` | No valid session ID (`^[a-zA-Z0-9_-]+$` for Claude, UUID for Codex, `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin), or conversation record not found |
 | `summary` | `available` | Otherwise (`summaries_enabled` is separate from the action) |
 
 - Cached `cli_missing` refuses launch/resume with `409` before execution (before recollection on
@@ -291,6 +301,38 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
   a fresh signature.
 - Never derived from panemux clock, collection time, rollout mtime, or turn start alone; a `wait`
   without a valid wait start omits `wait_signature`.
+
+## Devin CLI sessions
+
+- **Lock = live session**: Devin CLI writes `<session ID>.lock` under
+  `~/.local/share/devin/cli/session_locks`, recording the PID of the interactive `devin` process or
+  its `devin acp` descendant (`devin 3000.17.20`). A lock explains every interactive `devin` whose
+  process tree contains that PID; two locks naming one session list it once, using newest activity
+  and then the smaller PID. A process no lock explains remains listed as `pid-<pid>` rather than
+  looking stopped.
+- **Session metadata**: the collection joins a lock with its visible (`hidden = 0`) row in
+  `~/.local/share/devin/cli/sessions.db` through `sqlite3 -readonly`. The row supplies working
+  directory, `created_at`, `last_activity_at`, `main_chain_id`, and the session's maximum
+  `message_nodes.created_at` and `message_nodes.row_id`. Without the database, `sqlite3`, or row,
+  the process CWD is the working-directory fallback and the times and transcript signals are
+  omitted. The lock still names the session when metadata is absent.
+- **State**: Devin CLI records no authoritative turn state (issue #301), so every live Devin task is
+  `run`, never guessed `busy`, `wait`, or `idle`. Its fixed `state_note` is: "Devin CLI reports no
+  detailed turn state; the dashboard only knows it is running." It carries no `waiting_for` or wait
+  signature.
+- **Transcript fingerprint**: for both live and stopped sessions, the summary log version uses
+  the larger of `last_activity_at` and `max(message_nodes.created_at)` as its mtime,
+  `max(message_nodes.row_id)` as its progress counter, and `chain:<main_chain_id>` as its stream
+  marker when the chain head is positive. A new message therefore invalidates the summary even when Devin has not advanced
+  `last_activity_at`, and a revert or branch switch that moves `main_chain_id` invalidates it even
+  when the maximum row ID does not change. No log version is attached when all three signals are
+  zero or absent. `created_at` still decides start and state times when `last_activity_at` is
+  absent, but it is not transcript progress.
+- **Stopped sessions**: visible `sessions` rows active in the last `7 d`, newest first and at most
+  `100` before the shared stopped-task cap, are stopped when no live task has the session. As with
+  Claude, a pid-only live task claims the newest row of its working directory as its own rather
+  than listing it as a second, stopped task. Non-interactive processes such as `devin connect` and
+  `devin worker` are not tasks and claim no row.
 
 ## Codex sessions
 

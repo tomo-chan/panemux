@@ -22,6 +22,8 @@ type fixtureRaw struct {
 	Transcripts      []transcript
 	CodexOpen        []codexOpenRollout
 	CodexRollouts    []codexRollout
+	DevinLocks       []devinLock
+	DevinSessions    []devinSession
 	Now              int64
 }
 
@@ -37,13 +39,15 @@ func (f fixtureRaw) snapshot() rawSnapshot {
 			agent.Codex: &codexCollected{
 				Ages: f.CodexAges, Open: f.CodexOpen, Rollouts: f.CodexRollouts, Permissions: f.CodexPermissions,
 			},
+			agent.Devin: &devinCollected{Locks: f.DevinLocks, Sessions: f.DevinSessions},
 		},
 	}
 }
 
-// claudeOf and codexOf are the adapters' parts of a parsed snapshot.
+// claudeOf, codexOf and devinOf are the adapters' parts of a parsed snapshot.
 func claudeOf(raw rawSnapshot) *claudeCollected { return raw.Agents[agent.Claude].(*claudeCollected) }
 func codexOf(raw rawSnapshot) *codexCollected   { return raw.Agents[agent.Codex].(*codexCollected) }
+func devinOf(raw rawSnapshot) *devinCollected   { return raw.Agents[agent.Devin].(*devinCollected) }
 
 // fullOutput is joinLines with every section of the full collection the
 // lines leave out added, empty, before "::end": a fixture names only the

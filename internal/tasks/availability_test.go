@@ -21,12 +21,12 @@ import (
 // it, it is the same on every host, and each agent it asks about is a
 // registry ID of an agent panemux can launch or resume.
 func TestProbeScript_IsFixedAndAsksAboutEveryLaunchableAgent(t *testing.T) {
-	assert.Equal(t, []agent.ID{agent.Claude, agent.Codex}, probeAgents)
+	assert.Equal(t, []agent.ID{agent.Claude, agent.Codex, agent.Devin}, probeAgents)
 	assert.True(t, strings.HasPrefix(probeScript, "LC_ALL=C\n"))
 	assert.Contains(t, probeScript, "echo '"+probeHeader+"'\n")
 	assert.Contains(t, probeScript, `bin=$(command -v "$1" 2>/dev/null)`)
 	assert.Contains(t, probeScript, `"${SHELL:-/bin/sh}" -lc "command -v $1" </dev/null`)
-	assert.Contains(t, probeScript, "probe_cli claude\nprobe_cli codex\n")
+	assert.Contains(t, probeScript, "probe_cli claude\nprobe_cli codex\nprobe_cli devin\n")
 	assert.True(t, strings.HasSuffix(probeScript, "echo '::end'\n"))
 	assert.NotEqual(t, collectScript, probeScript, "the probe is not part of the collection")
 }
@@ -83,8 +83,8 @@ func TestRunLocal_ProbeFindsTheCLIOnPathOrThroughALoginShell(t *testing.T) {
 		require.NoError(t, err)
 		return found
 	}
-	assert.Equal(t, map[agent.ID]bool{agent.Claude: true, agent.Codex: true}, run(t, "SHELL="+shell))
-	assert.Equal(t, map[agent.ID]bool{agent.Claude: true, agent.Codex: false},
+	assert.Equal(t, map[agent.ID]bool{agent.Claude: true, agent.Codex: true, agent.Devin: false}, run(t, "SHELL="+shell))
+	assert.Equal(t, map[agent.ID]bool{agent.Claude: true, agent.Codex: false, agent.Devin: false},
 		run(t, "SHELL="+filepath.Join(t.TempDir(), "no-such-shell")))
 }
 
@@ -138,6 +138,18 @@ func collectAndProbe(svc *Service) Snapshot {
 }
 
 func probeAnswer(lines ...string) []byte {
+	answered := map[agent.ID]bool{}
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "cli" {
+			answered[agent.ID(fields[1])] = true
+		}
+	}
+	for _, id := range probeAgents {
+		if !answered[id] {
+			lines = append(lines, "cli "+string(id)+" "+probeFound)
+		}
+	}
 	return []byte(probeHeader + "\n" + strings.Join(lines, "\n") + "\n::end\n")
 }
 
@@ -154,7 +166,7 @@ func TestAvailability_BeforeAnyCollectionNothingIsProbed(t *testing.T) {
 	svc := New(Options{RunLocal: (&probeHost{}).run})
 	defer svc.Close()
 	list := svc.Availability("")
-	require.Len(t, list, 6, "collect, launch and resume of claude and codex")
+	require.Len(t, list, 9, "collect, launch and resume of claude, codex and devin")
 	for _, a := range list {
 		assert.Equal(t, AvailabilityUnknown, a.Status, "%+v", a)
 		assert.Equal(t, ReasonNotProbed, a.Reason, "%+v", a)
@@ -536,7 +548,7 @@ func TestAvailability_AFailedCollectionMakesCollectUnknown(t *testing.T) {
 	host.collection = []byte("garbage\n")
 	snap := collectAndProbe(svc)
 	require.Equal(t, HostError, snap.Hosts[0].Status)
-	for _, id := range []agent.ID{agent.Claude, agent.Codex} {
+	for _, id := range []agent.ID{agent.Claude, agent.Codex, agent.Devin} {
 		got := availabilityOf(svc.Availability(""), id, agent.Collect)
 		assert.Equal(t, AvailabilityUnknown, got.Status, id)
 		assert.Equal(t, ReasonProbeFailed, got.Reason, id)

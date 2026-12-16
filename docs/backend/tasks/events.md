@@ -17,8 +17,8 @@ visual presentation lives in [Task Dashboard and Attention UI](../../ui/tasks.md
 - **Observed state only**: derives live events from lightweight live
   [task collection](collection.md#collection), excluding stopped tasks from wire frames. Terminal output is never scanned for prompts; Codex command-approval waits require the
   [Codex permission hook](collection.md#codex-permission-requests).
-- **Agents only**: non-agent programs are never covered; Devin is not yet supported
-  ([issue #276](https://github.com/tomo-chan/panemux/issues/276)).
+- **Agents only**: non-agent programs are never covered. Devin CLI sessions publish only
+  `run` because Devin records no detailed turn state, so they never produce a wait notification.
 - **Pane matching is receiver-side**: events carry `location`; the server does not know which pane,
   if any, displays a task.
 
@@ -26,8 +26,9 @@ visual presentation lives in [Task Dashboard and Attention UI](../../ui/tasks.md
 
 A task is one running agent session identified by [`GET /api/tasks`](../../api/tasks.md#get-apitasks)
 `id` (`local:<agent>:<key>` or `ssh:<host>:<agent>:<key>`). Two cases change `id` and publish as
-`removed` + `added` rather than a guessed rename: a `pid-<pid>` Codex process acquiring its rollout,
-and `/resume` inside a running Claude Code switching sessions. Allowed states are `busy`, `wait`,
+`removed` + `added` rather than a guessed rename: a `pid-<pid>` Codex process acquiring its rollout
+or Devin CLI process acquiring its lock, and `/resume` inside a running Claude Code switching
+sessions. Allowed states are `busy`, `wait`,
 `idle`, `run`, and `unknown` (never `stop`; tasks that stop running are `removed`).
 
 Each observed task reduces to its [task view](../../api/tasks.md#task-view); a change is any field

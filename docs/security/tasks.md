@@ -1,7 +1,7 @@
 ---
 type: Security Requirement
 title: "Task dashboard security"
-description: "Fixed task collection and probe scripts, launch/resume shell handover, Claude and Codex summary runners, and the Codex permission hook."
+description: "Fixed task collection and probe scripts, launch/resume shell handover, Claude, Codex, and Devin CLI summary runners, and the Codex permission hook."
 ---
 
 # Task dashboard security
@@ -29,6 +29,16 @@ every `ssh_connections` host without letting request, config, or host text becom
   interpolated SQLite value in `sqlite3 -readonly ~/.codex/thread_history_1.sqlite` is the stripped
   session ID restricted to lowercase hex and `-` (`stdin` `/dev/null`, double-quoted query; Go
   additionally requires a UUID).
+- Devin collection validates each `<session ID>.lock` filename in the shell (leading ASCII
+  alphanumeric, then only ASCII alphanumeric/`_`/`-`, at most 128 characters) before interpolating
+  it into the SQLite query. `sqlite3 -readonly` reads `sessions.db` with `stdin` `/dev/null`;
+  carriage returns and line feeds are stripped from the working directory inside SQL so one row
+  cannot become several protocol lines. The per-session transcript version signals are computed in
+  constant SQL from `message_nodes` (`max(created_at)`, `max(row_id)`) and `sessions.main_chain_id`;
+  no host text enters them. Go reparses positive numeric PIDs, non-negative numeric timestamps,
+  row IDs and chain IDs, and the full session-ID shape `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` before
+  using any row. The stopped-session query itself is constant and reads only visible (`hidden = 0`)
+  rows.
 - All task routes and `/ws/tasks/events` apply the [shared browser request guard](auth.md#shared-browser-request-guard).
   Task records write `~/.config/panemux/tasks.json` via `fileops.AtomicWrite` and render labels as
   plain text; event frames omit conversations, prompts, command lines, and PIDs.
@@ -65,8 +75,8 @@ constant `launchScriptTemplate` + adapter fragments (validated to set only their
 |---|---|
 | agent | Registered ID with requested launch/resume adapter (no quotes) |
 | mode | Constant `new` or `resume` |
-| session ID | `crypto/rand` UUID (new Claude), empty (new Codex), or request UUID (resume) |
-| tmux name | `task-` + 8 ID/random hex chars; must pass `validTmuxSessionName` |
+| session ID | `crypto/rand` UUID (new Claude), empty (new Codex or Devin CLI), or request ID revalidated by the resuming agent's adapter (UUID for Claude/Codex, `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin CLI) |
+| tmux name | `task-` + 8 ID/random hex chars, or `task-` + first 8 hex digits of the Devin CLI session ID's SHA-256 on its resume; must pass `validTmuxSessionName` |
 | heredoc tag | 32 `crypto/rand` hex chars (`^[0-9a-f]{32}$`) |
 | working directory | Must pass `session.ValidateRemotePath` ([SSH path guard](process-and-ssh.md#remote-path-arguments-ssh-working-directory)) |
 | first instruction | Nonempty, ≤32 KiB, no NUL, no line matching heredoc terminator |
@@ -74,8 +84,8 @@ constant `launchScriptTemplate` + adapter fragments (validated to set only their
 CWD and instruction travel in quoted heredocs (`<<'PANEMUX_CWD_<tag>'`, `<<'PANEMUX_PROMPT_<tag>'`)
 and double-quoted variables; session IDs and tmux names are single-quoted.
 
-- **Shell handover**: Only literal `claude` and `codex` are resolved to absolute executable files
-  (Codex's binary dir appended **last** to `PATH` after rc). `tmux new-session -d -s <name> --`
+- **Shell handover**: Only literal `claude`, `codex`, and `devin` are resolved to absolute
+  executable files (Codex's binary dir appended **last** to `PATH` after rc). `tmux new-session -d -s <name> --`
   launches a fixed `sh -c` starter that reads and deletes the `mktemp` (`umask 077`) prompt file
   (kept out of `tmux` arguments because the tmux server retains a new session's initial client
   arguments for its lifetime), then either runs the agent directly or invokes an absolute executable
@@ -96,11 +106,15 @@ and double-quoted variables; session IDs and tmux names are single-quoted.
   - New Codex: `PATH=$PATH:${2%/*}; export PATH; exec "$2" --no-daemon -c check_for_update_on_startup=false -- "$1"`
   - Resume Claude: `claude --resume=<id>` (UUID-only, `=` form prevents option injection)
   - Resume Codex: `codex --no-daemon -c check_for_update_on_startup=false resume -- <id>` (UUID-only)
-- Codex verifies `--no-daemon` in `"$bin" --help` before launch (`codex-too-old`). Resumes recollect
+  - New Devin CLI: `exec "$2" -- "$1"`
+  - Resume Devin CLI: `devin --resume=<id>` (allowlisted slug, `=` form prevents the ID from being
+    parsed as an option or subcommand)
+- Codex verifies `--no-daemon` in `"$bin" --help` before launch (`codex-too-old`); Devin CLI has no
+  adapter preflight. Resumes recollect
   the host, allow only stopped tasks using their own log's guarded CWD, serialize per `(host,
   session)` (`Service.lockResume`), and use `tmux new-window -t "=<name>:" --` only when no running
-  task exists there. Only `::panemux-launch` with 9 fixed refusal codes is read; `NormalizeLabels`
-  runs before launch.
+  task exists there. Only `::panemux-launch` with fixed refusal codes declared by the template or
+  adapters is read; `NormalizeLabels` runs before launch.
 
 ## Task summaries
 
@@ -149,6 +163,42 @@ check under deadline, 64 KiB cap) before applying the same 1 KiB / 10×300B limi
 pins the collected basename/version, verifies `session_meta.id`, and `buildCodexExcerpt` keeps only
 message `input_text`/`output_text` (excluding calls, reasoning, attachments, `event_msg` mirrors,
 developer instructions, and leading AGENTS/environment wrappers). Codex never falls back to Claude.
+
+### Devin CLI summary runner and transcript reader
+
+`devinTranscriptScriptTemplate` runs as `sh -s` with constant byte counts. It validates the session
+ID in Go against `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` before composing the script; that allowlisted
+ID is the only text interpolated into SQL. The script first verifies that the visible (`hidden =
+0`) session exists, then reads `message_nodes` through `sqlite3 -readonly` with `stdin` `/dev/null`.
+When the session's `main_chain_id` is set, a constant recursive CTE starts at that node and follows
+both `parent_node_id` within the same compaction segment and an integer
+`metadata.summarized_from` into the older pre-compaction segment. The `json_valid` guard keeps
+malformed node metadata from failing the query. Nodes reachable through more than one path are
+deduplicated, and output orders older segments before newer ones and each segment from root to
+head; sibling branches and unreachable subagent chains are outside the selection. A visited-node
+path check and a depth bound of `100000` apply on both edge types and terminate corrupt cycles.
+Compaction nodes are traversed for lineage, but their `system` messages are outside the emitted
+selection. A NULL `main_chain_id` uses the legacy fallback of the session's rows in `node_id`
+order. SQL replaces carriage returns and line feeds in each `chat_message` with spaces so one
+message cannot break the framed row protocol. `umask 077` precedes `mktemp`, a `trap` removes the
+temporary transcript, and only user messages marked `metadata.is_user_input` plus assistant
+messages with valid JSON are selected. Go parses only the bounded framed body and extracts
+conversation text.
+
+`newDevinSummarizer` executes literal `devin` (no shell) in a private `panemux-devin-summary-`
+temporary directory. Its `cwd` subdirectory is mode `0700`; the prompt file is mode `0600` and is
+written atomically before execution. Fixed argv is `devin -p --respect-workspace-trust=false
+--verbosity 0 --prompt-file <file>`: `--respect-workspace-trust=false` keeps print mode from
+stopping for workspace trust in the empty directory, and panemux passes no `--permission-mode`,
+`--model`, `--sandbox`, or `--config` flag—in particular no dangerous or autonomous
+permission-bypass flag. Devin therefore runs with the operator's own settings, and the instruction
+not to use tools is not a sandbox guarantee. Standard input is the null device, stderr is
+discarded, stdout is bounded at 64 KiB + 1, cancellation kills the process group, and failures
+expose fixed messages that never echo Devin's output.
+
+The answer is decoded strictly as one JSON object with exactly `summary` and `remaining` (unknown
+fields and trailing data rejected), optionally wrapped in one complete plain or `json`-labeled code
+fence. The resulting text is then bounded by the shared summary and remaining-work limits.
 
 ## Codex permission hook
 

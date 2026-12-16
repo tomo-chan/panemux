@@ -138,17 +138,17 @@ export function hostCapability(host: TaskHost | undefined, agent: string, capabi
 export interface LaunchedTaskRef {
   host: string
   agent: string
-  /** The id the launch named; a new codex task has none yet. */
+  /** The id the launch named; an agent choosing its own session ID names none yet. */
   id?: string
   tmux_session: string
 }
 
 /**
  * The listed task a launch started, and whether the dashboard is done waiting
- * for it. A claude task is listed under the id its launch named. A new codex
- * task is found by its tmux session: first as its process, before codex has a
- * session — it may be held at a start-up screen — and then under its session,
- * which is when the wait is over.
+ * for it. A task whose launch named its ID is listed under that ID. A task of
+ * an agent choosing its own session ID is found by its tmux session: first as
+ * its process, before the agent has a session — it may be held at a start-up
+ * screen — and then under its session, which is when the wait is over.
  */
 export function findLaunchedTask(tasks: Task[], launched: LaunchedTaskRef): { task: Task; settled: boolean } | null {
   if (launched.id) {

@@ -122,7 +122,9 @@ describe('TaskDashboard with the fixture agent', () => {
     const dialog = within(screen.getByRole('dialog', { name: 'New task' }))
 
     const options = Array.from((dialog.getByLabelText('Agent') as HTMLSelectElement).options).map((o) => o.value)
-    expect(options).toEqual(['claude', 'codex', fixtureAgent])
+    const launchable = response.agents?.filter((agent) => agent.capabilities.includes('launch')).map((agent) => agent.id)
+    expect(launchable).toContain(fixtureAgent)
+    expect(options).toEqual(launchable)
     fireEvent.change(dialog.getByLabelText('Agent'), { target: { value: fixtureAgent } })
     expect(dialog.queryByText(/cannot be started on/)).toBeNull()
     fireEvent.change(dialog.getByLabelText('Working directory'), { target: { value: '/workspace/user/project' } })

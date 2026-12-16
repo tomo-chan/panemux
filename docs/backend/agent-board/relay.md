@@ -94,7 +94,7 @@ agent_board:
 ## Pane detection and bootstrap
 
 With `agent_board.enabled: true`, the watcher projects the single host observer's process table
-into configured panes whose hosts resolve, using the registry's Board rules (`claude`, `codex`, `cursor`, `gemini`, `grok-build`, `opencode`;
+into configured panes whose hosts resolve, using the registry's Board rules (`claude`, `codex`, `cursor`, `devin`, `gemini`, `grok-build`, `opencode`;
 explicit-only and desktop agents are not guessed).
 
 - **No PTY writes**: the watcher never writes to a pane's PTY, never joins agents, never claims

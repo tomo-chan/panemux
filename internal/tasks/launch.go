@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -18,7 +19,7 @@ import (
 )
 
 // Launching and resuming tasks (issues #257 and #264). A task is started on
-// its host as one claude or codex process in a tmux session of its own,
+// its host as one agent process in a tmux session of its own,
 // detached: no pane is created, and the dashboard attaches one only when the
 // task is opened.
 //
@@ -49,10 +50,11 @@ type LaunchError struct {
 const (
 	RefusedNoTmux = "no-tmux"
 	RefusedNoCWD  = "no-cwd"
-	// RefusedNoClaude and RefusedNoCodex are refusedNoAgent of each: the
-	// script found no binary of the agent.
+	// RefusedNoClaude, RefusedNoCodex and RefusedNoDevin are refusedNoAgent
+	// of each: the script found no binary of the agent.
 	RefusedNoClaude = "no-claude"
 	RefusedNoCodex  = "no-codex"
+	RefusedNoDevin  = "no-devin"
 	// RefusedCodexTooOld is a codex whose help lists no --no-daemon
 	// (codex-cli 0.142.2 has none, and exits 2 on it); codexLaunch declares it.
 	RefusedCodexTooOld = "codex-too-old"
@@ -89,7 +91,7 @@ func (e *LaunchError) Error() string {
 }
 
 // maxPromptBytes bounds a task's first instruction. It becomes one argument
-// of the claude process, and Linux refuses a single argument over 128 KiB.
+// of the agent process, and Linux refuses a single argument over 128 KiB.
 const maxPromptBytes = 32 << 10
 
 // validUUID is the only session ID a launch or resume passes to claude.
@@ -110,10 +112,9 @@ type LaunchRequest struct {
 	Prompt string
 }
 
-// Launched is a task that was started or resumed. A new codex task has no
-// TaskID or SessionID: codex picks its session ID itself, once it has been
-// given its first instruction, so the task is known by TmuxSession until a
-// collection finds it there.
+// Launched is a task that was started or resumed. A new codex or devin task
+// has no TaskID or SessionID: the agent picks its session ID itself once it
+// runs, so the task is known by TmuxSession until a collection finds it there.
 type Launched struct {
 	TaskID      string `json:"id,omitempty"`
 	SessionID   string `json:"session_id,omitempty"`
@@ -199,19 +200,20 @@ const defaultHandoverTenths = 50
 //     and starts in the home directory when the result does not exist: the
 //     fixed `sh -c` inside the session changes to it instead.
 //   - A resume may find a tmux session of the task's name left by a pane
-//     that was recreated after claude exited (`new-session -A`). Where Resume
-//     found no agent running in it, claude is added to it as a new window,
-//     which the pane then shows; otherwise the name refuses the resume.
+//     that was recreated after the agent exited (`new-session -A`). Where
+//     Resume found no agent running in it, the agent is added to it as a
+//     new window, which the pane then shows; otherwise the name refuses the
+//     resume.
 //   - A new task's prompt is written to a mode-0600 temp file and read back
 //     by start inside the tmux session, which removes the file before
-//     anything else runs. It reaches claude as the single argument after
+//     anything else runs. It reaches the agent as the single argument after
 //     "--", so a prompt that looks like an option is still a prompt.
-//   - A claude resume passes the session ID as "--resume=<id>": `--resume`
-//     takes an optional value, and an ID given as a separate argument that
-//     began with "-" would be parsed as an option. A codex resume passes it
-//     after "--" (`codex resume -- <id>`), and a codex prompt follows "--"
-//     too: codex parses an unguarded leading "-" as an option, and
-//     `codex resume <id> '-h …'` prints its help and exits 0.
+//   - A claude or devin resume passes the session ID as "--resume=<id>":
+//     `--resume` takes an optional value, and a separate value can be parsed
+//     as an option or a subcommand instead. A codex resume passes it after
+//     "--" (`codex resume -- <id>`), and a codex
+//     prompt follows "--" too: codex parses an unguarded leading "-" as an
+//     option, and `codex resume <id> '-h …'` prints its help and exits 0.
 const launchScriptTemplate = `set -u
 say() { printf '::panemux-launch %s\n' "$1"; }
 agent='{{AGENT}}'
@@ -381,8 +383,8 @@ func buildLaunchScript(p launchParams) (string, error) {
 
 // checkLaunchSessionID checks the agent, and the session ID it is given,
 // against the agent's adapter: what its newSession mints for a new task —
-// the UUID of a new claude task, none for a new codex task, whose ID codex
-// picks — and what its resume accepts.
+// the UUID of a new claude task, none for a new codex or devin task, whose ID
+// the agent picks — and what its resume accepts.
 func checkLaunchSessionID(p launchParams) error {
 	id := agent.ID(p.agent)
 	if p.mode == launchNew {
@@ -465,9 +467,18 @@ func tmuxSessionForCodex(sessionID string) string {
 	return "task-" + sessionID[len(sessionID)-8:]
 }
 
-// newCodexTmuxSession names a new codex task's tmux session: "task-" and
-// eight random hex digits, since codex has no session ID yet.
-func newCodexTmuxSession(r io.Reader) (string, error) {
+// tmuxSessionForDevin names the tmux session a devin resume creates:
+// "task-" and eight hex digits of the session ID's SHA-256. Hashing the
+// whole slug, rather than taking an eight-character slice of one that can be
+// 128 characters long, keeps the name short, valid, and deterministic.
+func tmuxSessionForDevin(sessionID string) string {
+	sum := sha256.Sum256([]byte(sessionID))
+	return "task-" + hex.EncodeToString(sum[:4])
+}
+
+// newRandomTmuxSession names the tmux session of a task whose agent picks
+// its session ID itself: "task-" and eight random hex digits.
+func newRandomTmuxSession(r io.Reader) (string, error) {
 	var b [4]byte
 	if _, err := io.ReadFull(r, b[:]); err != nil {
 		return "", fmt.Errorf("generate tmux session name: %w", err)
@@ -523,8 +534,8 @@ func (s *Service) Launch(ctx context.Context, req LaunchRequest) (Launched, erro
 }
 
 // Resume reopens a stopped task of an agent that declares resume — `claude
-// --resume`, `codex resume` — in the working directory its conversation log
-// or rollout records. The session
+// --resume`, `codex resume`, `devin --resume` — in the working directory its
+// conversation record carries. The session
 // must be listed as a stopped task of that agent on the host right now: the
 // host is collected again first, so an ID the dashboard did not list is
 // never passed to the agent.
@@ -545,7 +556,7 @@ func (s *Service) Resume(ctx context.Context, host, agentName, sessionID string)
 	// Whether the task's tmux session may be reused is decided from this
 	// collection, so a second resume of the same session must not collect
 	// until the first has launched: both would find the session free and
-	// start claude twice on one conversation.
+	// start the agent twice on one conversation.
 	unlock, err := s.lockResume(ctx, host, agentName+"\x00"+sessionID)
 	if err != nil {
 		return Launched{}, err
@@ -647,8 +658,9 @@ func (s *Service) joinResumeLock(key string) *resumeLock {
 }
 
 // agentRunsInTmuxSession reports whether any running task — claude, codex,
-// or one whose state could not be read — was collected inside the named tmux
-// session. A resume adds itself to a session of its name only when none is.
+// devin, or one whose state could not be read — was collected inside the
+// named tmux session. A resume adds itself to a session of its name only
+// when none is.
 func agentRunsInTmuxSession(list []Task, name string) bool {
 	for _, task := range list {
 		if task.Location.Kind == LocationTmux && task.Location.TmuxSession == name {

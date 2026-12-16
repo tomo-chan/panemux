@@ -83,6 +83,16 @@ session ID with `validClaudeSessionID` (`^[a-zA-Z0-9_-]+$`) + `shellQuotePath` (
 unquoted under a compile-time projects root), and checks the host-returned transcript path with
 `validRemotePath` plus a `<sessionId>.jsonl` match before passing it to `stat`/`cat`/`ls`.
 
+Devin pane metadata lookup ([behavior](../backend/workspace/sessions.md#worktree-resolution)) uses
+`sshDevinSessionCmdTemplate`: the only interpolation is the numeric root PID. The fixed remote
+script validates each lock filename's session-ID charset and 128-character bound before putting it in SQLite, reads
+`sessions.db` only through `sqlite3 -readonly` with `stdin` `/dev/null`, omits a working directory
+the line protocol cannot represent (one containing CR or LF), and answers exactly one
+`<session ID><TAB><working directory>` line. Go then requires the full Devin session-ID shape and a
+`validRemotePath` absolute working directory before either value influences pane metadata; extra or
+malformed output is an error, never a command. Local lookup runs `sqlite3` with discrete argv and
+no shell.
+
 ### SSH private key paths and an unresolvable home directory
 
 Never join paths against a failed home lookup (resolve via `internal/homedir`). When home cannot

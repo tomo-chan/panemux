@@ -283,7 +283,7 @@ func (s *TmuxSSHSession) GetCWD() (string, error) {
 }
 
 // GetActiveWorkdirs returns every distinct working directory currently in
-// play for the newest active interactive Codex or Claude process under the
+// play for the newest active interactive agent process under the
 // active remote tmux pane, including worktrees only visited by a delegated
 // Claude Task subagent.
 func (s *TmuxSSHSession) GetActiveWorkdirs() ([]string, error) {

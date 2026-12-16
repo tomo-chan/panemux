@@ -20,11 +20,13 @@ const (
 var (
 	claudeHeadless = []string{"-p", printFlag}
 	codexHeadless  = []string{codexExec}
+	devinHeadless  = []string{"-p", printFlag, "acp", "daemon", "connect", "worker"}
 )
 
 // codexVerified is the codex-cli release whose `codex --help` the codex
 // subcommand and option tables below were taken from.
 const codexVerified = "codex-cli 0.157.0"
+const devinVerified = "devin 3000.17.20"
 
 // IsClaudeProcess reports whether a `ps` command line is a Claude Code
 // process: the program itself — argv[0], or the script a node, bun or deno
@@ -154,4 +156,73 @@ func CodexSubcommand(command string) string {
 		return ""
 	}
 	return firstCodexPositional(fields[1:])
+}
+
+var devinNonInteractiveCommands = map[string]bool{
+	"list": true, "ls": true, "rm": true, "cloud": true, "ssh": true, "forward": true,
+	"desktop": true, "mcp": true, "rules": true, "skills": true, "plugins": true, "models": true,
+	"sandbox": true, "setup": true, "auth": true, "migrate": true, "completion": true, "doctor": true,
+	"update": true, "uninstall": true, "version": true, "acp": true, "daemon": true,
+	"connect": true, "worker": true, "help": true,
+}
+
+func IsDevinProgram(command string) bool {
+	fields := strings.Fields(command)
+	return len(fields) > 0 && strings.ToLower(fieldBase(fields[0])) == string(Devin)
+}
+
+// IsInteractiveDevin reports whether a `ps` command line is an interactive
+// devin session. Devin CLI's parser recognizes a subcommand wherever it
+// appears before "--" — even after a path or where a separate option value
+// would be — while everything after "--" is prompt text. Unknown positional
+// arguments are accepted as paths or a prompt, so they still count as a
+// session.
+func IsInteractiveDevin(command string) bool {
+	if !IsDevinProgram(command) {
+		return false
+	}
+	for _, arg := range strings.Fields(command)[1:] {
+		if arg == "--" {
+			break
+		}
+		if isDevinNonInteractiveFlag(arg) || devinNonInteractiveCommands[arg] {
+			return false
+		}
+	}
+	return true
+}
+
+func isDevinNonInteractiveFlag(arg string) bool {
+	switch arg {
+	case printFlag, "--help", "--version":
+		return true
+	}
+	if strings.HasPrefix(arg, printFlag+"=") {
+		return true
+	}
+	return devinNonInteractiveShort(arg)
+}
+
+// devinNonInteractiveShort reports whether a single-dash argument reaches
+// print, help or version before resume. Devin CLI's parser clusters boolean
+// short flags, while -p and -r take the rest of the argument as their value:
+// "-cp" is print, "-pc" is print with the prompt "c", and "-rp" is resume
+// with the session ID "p", not print.
+func devinNonInteractiveShort(arg string) bool {
+	if len(arg) < 2 || arg[0] != '-' || arg[1] == '-' {
+		return false
+	}
+	for _, r := range arg[1:] {
+		switch r {
+		case 'p', 'h', 'V':
+			return true
+		case 'r':
+			return false
+		case 'c':
+			continue
+		default:
+			return false
+		}
+	}
+	return false
 }

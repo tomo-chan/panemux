@@ -993,6 +993,75 @@ const sshOpenFilesCmdTemplate = `{ ls -1 /proc/%[1]d/fd 2>/dev/null | ` +
 	`{ lsof -a -p %[1]d -Fn 2>/dev/null | awk '/^n/{print substr($0,2)}'; }`
 const sshPIDCWDCmdTemplate = `{ readlink /proc/%[1]d/cwd 2>/dev/null || ` +
 	`lsof -a -p %[1]d -d cwd -Fn 2>/dev/null | awk '/^n/{print substr($0,2)}'; }`
+
+// sshDevinSessionCmdTemplate prints the Devin session whose lock belongs to
+// pid or one of its descendants as "<session id>\t<working directory>". The
+// only interpolation is the numeric pid; the session ID is restricted on the
+// remote side before it enters the SQLite query and validated again in Go.
+const sshDevinSessionCmdTemplate = `root=%d
+candidates=$(ps -eo pid=,ppid= 2>/dev/null | awk -v root="$root" '
+function walk(pid,   n, i, part) {
+	if (seen[pid]) {
+		return
+	}
+	seen[pid] = 1
+	candidates = candidates pid " "
+	n = split(children[pid], part, " ")
+	for (i = 1; i <= n; i++) {
+		if (part[i] != "") {
+			walk(part[i])
+		}
+	}
+}
+$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {
+	children[$2] = children[$2] " " $1
+}
+END {
+	walk(root)
+	print candidates
+}')
+locks="$HOME/.local/share/devin/cli/session_locks"
+sid=
+if [ -d "$locks" ]; then
+	for lock in "$locks"/*.lock; do
+		[ -f "$lock" ] || continue
+		name=${lock##*/}
+		candidate=${name%%.lock}
+		case $candidate in
+		[A-Za-z0-9]*) ;;
+		*) continue ;;
+		esac
+		case $candidate in
+		*[!A-Za-z0-9_-]*) continue ;;
+		esac
+		[ ${#candidate} -le 128 ] || continue
+		if ! read -r lockpid <"$lock" 2>/dev/null; then
+			continue
+		fi
+		case $lockpid in
+		''|*[!0-9]*) continue ;;
+		esac
+		match=
+		for candidatepid in $candidates; do
+			if [ "$candidatepid" = "$lockpid" ]; then
+				match=1
+				break
+			fi
+		done
+		[ -n "$match" ] || continue
+		sid=$candidate
+		break
+	done
+fi
+cwd=
+db="$HOME/.local/share/devin/cli/sessions.db"
+if [ -n "$sid" ] && [ -f "$db" ] && command -v sqlite3 >/dev/null 2>&1; then
+	q="SELECT working_directory FROM sessions WHERE id = '$sid' AND hidden = 0"
+	q="$q AND instr(working_directory, char(10)) = 0 AND instr(working_directory, char(13)) = 0 LIMIT 1"
+	cwd=$(sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1)
+fi
+printf '%%s\t%%s\n' "$sid" "$cwd"
+`
 const sshGitContextCmdTemplate = `cd %[1]s && ` +
 	`root=$(git rev-parse --show-toplevel 2>&1); status=$?; ` +
 	`if [ $status -ne 0 ]; then ` +
@@ -1015,7 +1084,7 @@ func (s *SSHSession) GetCWD() (string, error) {
 }
 
 // GetActiveWorkdirs returns every distinct working directory currently in
-// play for the newest active interactive Codex or Claude process on the SSH
+// play for the newest active interactive agent process on the SSH
 // connection, including worktrees only visited by a delegated Claude Task
 // subagent. Returns an empty slice when none is active.
 func (s *SSHSession) GetActiveWorkdirs() ([]string, error) {
@@ -1102,7 +1171,7 @@ func activeRemoteWorkdirsWithOutput(
 
 	agentPID, ok := newestInteractiveAgentDescendantPID(processes, rootPID)
 	if !ok {
-		log.Printf("%s no interactive codex/claude process found beneath root_pid=%d", logScope, rootPID)
+		log.Printf("%s no interactive agent process found beneath root_pid=%d", logScope, rootPID)
 		return nil, nil
 	}
 	if proc, found := processByPID(processes, agentPID); found {
@@ -1292,6 +1361,44 @@ func (h remoteWorkdirHost) codexLogCWD(path string) (string, error) {
 		"codex session log",
 		parseCodexSessionCWD,
 	)
+}
+
+func (h remoteWorkdirHost) devinSessionForPID(pid int) (string, string, error) {
+	out, err := h.run(fmt.Sprintf(sshDevinSessionCmdTemplate, pid))
+	if err != nil {
+		log.Printf("%s devin session lookup failed pid=%d: %v", h.logScope, pid, err)
+		return "", "", err
+	}
+	sessionID, cwd, err := parseDevinSessionAnswer(out)
+	if err != nil {
+		log.Printf("%s devin session answer rejected pid=%d: %v", h.logScope, pid, err)
+		return "", "", err
+	}
+	return sessionID, cwd, nil
+}
+
+func parseDevinSessionAnswer(out []byte) (string, string, error) {
+	text := string(out)
+	if strings.HasSuffix(text, "\n") {
+		text = strings.TrimSuffix(strings.TrimSuffix(text, "\n"), "\r")
+	}
+	if text == "" || strings.ContainsAny(text, "\r\n") {
+		return "", "", errors.New("devin session answer is not exactly one line")
+	}
+	sessionID, cwd, ok := strings.Cut(text, "\t")
+	if !ok || (sessionID == "" && cwd != "") {
+		return "", "", errors.New("devin session answer is malformed")
+	}
+	if sessionID == "" {
+		return "", "", nil
+	}
+	if !validDevinSessionID.MatchString(sessionID) {
+		return "", "", errors.New("devin session ID is invalid")
+	}
+	if cwd != "" && !validRemotePath.MatchString(cwd) {
+		return "", "", errors.New("devin working directory is not a safe absolute path")
+	}
+	return sessionID, cwd, nil
 }
 
 // remoteClaudeSession is what the remote transcript lookup is keyed on.

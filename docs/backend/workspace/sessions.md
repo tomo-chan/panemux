@@ -151,17 +151,25 @@ Frontend persistence rules live in
 - Pane headers display live Git/PR context resolved from the pane's active working context (subject
   to the 30-second server cache): normal panes use the pane CWD; local `tmux` and `ssh_tmux` panes
   use only the active tmux pane.
-- When an interactive `claude` or `codex` process (matched by Task rules among `workdir`-declared
-  agents; see [Detection rules](../agent-registry.md#detection-rules)) works in a sibling Git
-  worktree of the same repository, panemux prefers that worktree over the pane base directory.
-  Non-interactive runs (`claude -p`/`--print`, `codex exec`/`e`/`review`/`login`/`mcp-server`/
-  `app-server`/`apply`, respecting value-taking options and `-i`/`--image`) never override metadata.
+- When an interactive `claude`, `codex`, or `devin` process (matched by Task rules among
+  `workdir`-declared agents; see [Detection rules](../agent-registry.md#detection-rules)) works in
+  a sibling Git worktree of the same repository, panemux prefers that worktree over the pane base
+  directory. Non-interactive runs excluded by those Task rules never override metadata (for
+  example `claude -p`, `codex exec`, `devin -p`, or Devin's non-interactive subcommands).
 - Resolution runs per session (`internal/session`'s `Workdir` capability: `locate` then `workdirs`,
   including subagents), falling back to the newest differing descendant process CWD only when the
   session resolver yields nothing.
 - **Codex log order**: newest `exec_command` `response_item.payload.arguments.workdir`, then
   `turn_context.cwd`, then `session_meta.cwd` (compare all three before changing order in future
   Codex releases).
+- **Devin session resolution**: finds the `<session ID>.lock` under
+  `~/.local/share/devin/cli/session_locks` whose contents name a numeric PID that is the
+  interactive process or one of its descendants (`devin acp` included). Only a lock filename
+  matching Devin's session-ID shape is used; the session's visible row in `sessions.db` then
+  supplies the working directory through
+  `sqlite3 -readonly` (locally without a shell; over SSH through the fixed remote script). A missing
+  database, missing `sqlite3`, or missing row yields no session-derived worktree. Devin has no
+  separate subagent transcript expansion.
 - **Claude session & transcript resolution**: reads `~/.claude/sessions/<pid>.json` with the shared
   exact-case parser ([Unreadable state files](../tasks/collection.md#unreadable-state-files)); the
   first matching `pid` decides (wrong-typed `cwd`/`sessionId` is skipped; invalid `sessionId` or

@@ -9,8 +9,8 @@ import (
 
 // PendingLabels holds the labels a new task was started with until its
 // session ID is known (issue #264): the lifecycle of every agent whose launch
-// adapter leaves the ID to the agent (launchAdapter.newSession) — codex picks
-// its session ID only once it has been given its first instruction, after
+// adapter leaves the ID to the agent (launchAdapter.newSession): the session
+// ID appears only once the agent has been given its first instruction, after
 // any start-up screen it stops at. The labels are kept by (host, agent, tmux
 // session); internal/domain/agent's ClaimLabels decides, at each collection,
 // whether a session there gets them, they keep waiting or they are dropped.

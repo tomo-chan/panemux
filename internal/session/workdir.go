@@ -38,6 +38,9 @@ type workdirHost interface {
 	claudeLogCWD(path string) (string, error)
 	agentOpenFiles(pid int) ([]string, error)
 	codexLogCWD(path string) (string, error)
+	// devinSessionForPID finds the Devin session whose lock names pid or one
+	// of its descendants, plus the working directory its database records.
+	devinSessionForPID(pid int) (sessionID, cwd string, err error)
 }
 
 // workdirAdapter resolves one agent's sessions: locate finds the session an
@@ -54,6 +57,7 @@ func workdirAdapters() map[agent.ID]workdirAdapter {
 	return map[agent.ID]workdirAdapter{
 		agent.Claude: claudeWorkdir{},
 		agent.Codex:  codexWorkdir{},
+		agent.Devin:  devinWorkdir{},
 	}
 }
 
@@ -182,4 +186,38 @@ func (c codexWorkdir) workdirs(h workdirHost, s WorkdirSession) ([]string, error
 		return nil, err
 	}
 	return []string{cwd}, nil
+}
+
+type devinWorkdir struct{}
+
+// locate reads the session lock Devin CLI writes for the interactive process
+// or its `devin acp` descendant.
+func (devinWorkdir) locate(h workdirHost, pid int) (WorkdirSession, bool, error) {
+	sessionID, cwd, err := h.devinSessionForPID(pid)
+	if err != nil {
+		return WorkdirSession{}, false, err
+	}
+	if sessionID == "" && cwd == "" {
+		return WorkdirSession{}, false, nil
+	}
+	return WorkdirSession{
+		Key: agent.SessionKey{Host: h.hostKey(), Agent: agent.Devin, SessionID: sessionID},
+		PID: pid, CWD: cwd,
+	}, true, nil
+}
+
+// workdirs uses the working directory Devin recorded in its sessions database,
+// locating it through the process when a task-supplied session does not carry it.
+func (d devinWorkdir) workdirs(h workdirHost, s WorkdirSession) ([]string, error) {
+	if s.CWD == "" {
+		located, ok, err := d.locate(h, s.PID)
+		if err != nil || !ok {
+			return nil, err
+		}
+		s.CWD = located.CWD
+	}
+	if s.CWD == "" {
+		return nil, nil
+	}
+	return []string{s.CWD}, nil
 }

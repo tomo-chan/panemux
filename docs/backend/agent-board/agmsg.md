@@ -64,12 +64,13 @@ to unique transport type names (validated at startup and in tests).
 | `claude` | `claude-code` |
 | `codex` | `codex` |
 | `cursor` | `cursor` |
+| `devin` | `devin` |
 | `gemini` | `gemini` |
 | `grok-build` | `grok-build` |
 | `opencode` | `opencode` |
 
-Board process patterns retain detection behavior checked against agmsg v1.1.13's `type.conf`
-`detect_proc` keys in 2026-08. Explicit-only types (`antigravity`, `copilot`, `hermes`) and desktop
+Board process patterns follow the `detect_proc` keys in agmsg's per-type `type.conf` files at
+`agmsg.TestedAgmsgVersion`. Explicit-only types (`antigravity`, `copilot`, `hermes`) and desktop
 `agmsg-app` are not auto-detected.
 
 ## Host tool coordination and agmsg management

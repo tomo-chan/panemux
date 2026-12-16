@@ -325,7 +325,7 @@ func TestSummaryStore_WritesThroughASymlink(t *testing.T) {
 
 // Each agent's summarizer version is made from what that agent's summarizer
 // is given besides the excerpt: for Claude the instruction, the system
-// prompt and the model (issue #353), for Codex the instruction.
+// prompt and the model (issue #353), for Codex and Devin the instruction.
 func TestSummarizerVersion_FollowsTheAgentsInstruction(t *testing.T) {
 	version := func(agent, instruction string) string {
 		sum := sha256.Sum256(fmt.Appendf(nil, "%d\x00%s\x00%s\x00%s",
@@ -335,6 +335,7 @@ func TestSummarizerVersion_FollowsTheAgentsInstruction(t *testing.T) {
 	assert.Equal(t, version(AgentClaude, summaryInstruction+"\x00"+summarySystemPrompt+"\x00"+summaryModel),
 		summarizerVersion(AgentClaude))
 	assert.Equal(t, version(AgentCodex, codexSummaryInstruction), summarizerVersion(AgentCodex))
+	assert.Equal(t, version(AgentDevin, devinSummaryInstruction), summarizerVersion(AgentDevin))
 }
 
 // A summary is made only for an agent with a summary adapter, by its ID.

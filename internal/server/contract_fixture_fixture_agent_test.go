@@ -26,6 +26,7 @@ const fixtureAgentCollection = `::panemux-tasks v2
 ::section claude/state
 ::section codex/open
 ::section codex/permission
+::section devin/locks
 ::section panemux-fixture-agent/state
 ::file 301.json
 {"pid":301,"sessionId":"` + fixtureAgentSessionID + `","cwd":"/workspace/user/project","status":"waiting",` +
@@ -39,6 +40,7 @@ const fixtureAgentCollection = `::panemux-tasks v2
 ::section env
 ::section claude/transcripts
 ::section codex/rollouts
+::section devin/sessions
 ::section panemux-fixture-agent/logs
 1789999900	2048	` + fixtureAgentSessionID + `.log
 ::end
@@ -55,7 +57,7 @@ func captureTasksWithFixtureAgent(t *testing.T) ([]byte, map[string]string) {
 			switch {
 			case strings.Contains(script, fixtureProbeHeader):
 				return []byte(fixtureProbeHeader +
-					"\ncli claude found\ncli codex found\ncli panemux-fixture-agent found\n::end\n"), nil
+					"\ncli claude found\ncli codex found\ncli devin found\ncli panemux-fixture-agent found\n::end\n"), nil
 			case strings.Contains(script, ".panemux-fixture-agent/logs/"+fixtureAgentSessionID+".log"):
 				return []byte(`{"text":"Add the fixture agent"}` + "\n" + `{"text":"The adapters are in."}` + "\n"), nil
 			}

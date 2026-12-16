@@ -28,6 +28,7 @@ const (
 const (
 	AgentClaude = string(agent.Claude)
 	AgentCodex  = string(agent.Codex)
+	AgentDevin  = string(agent.Devin)
 )
 
 // LocationKind says where a task's agent runs.
@@ -92,11 +93,13 @@ func (t Task) WorkdirSession() session.WorkdirSession {
 }
 
 // LogVersion is one state of a conversation log, as the collection saw it:
-// its modification time on the host's clock (Unix seconds) and its size.
-// A log that has not changed keeps both, so a summary made from it is still
-// current.
+// its modification time on the host's clock (Unix seconds), its size or
+// another monotonic progress counter, and an agent-specific stream marker.
+// A log that has not changed keeps all three, so a summary made from it is
+// still current.
 type LogVersion struct {
-	// File is a validated Codex rollout basename, never a caller-supplied path.
+	// File is a validated Codex rollout basename or a Devin main-chain marker,
+	// never a caller-supplied path.
 	File    string
 	ModTime int64
 	Size    int64
@@ -196,8 +199,9 @@ func buildTasksWithDiagnostics(
 	return tasks, unreadable, formats
 }
 
-// buildLiveTasks is buildTasks without the stopped sessions and the log
+// buildLiveTasks is buildTasks without the stopped sessions and their log
 // versions: the running tasks alone, as the attention collection lists them.
+// A Devin lock's own metadata already carries the live session's activity.
 func buildLiveTasks(host string, raw rawSnapshot, collectedAt time.Time) []Task {
 	return newTaskBuilder(host, raw, collectedAt).liveTasks()
 }

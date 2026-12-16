@@ -51,6 +51,7 @@ const (
 	excerptRecentHeading = "The session's most recent messages, oldest first:"
 	logRoleUser          = "user"
 	logRoleAssistant     = "assistant"
+	contentBlockTypeText = "text"
 )
 
 // transcriptScriptTemplate prints one conversation log: a header with the
@@ -227,7 +228,7 @@ func messageText(content json.RawMessage) string {
 	}
 	var parts []string
 	for _, block := range blocks {
-		if block.Type == "text" && strings.TrimSpace(block.Text) != "" {
+		if block.Type == contentBlockTypeText && strings.TrimSpace(block.Text) != "" {
 			parts = append(parts, block.Text)
 		}
 	}

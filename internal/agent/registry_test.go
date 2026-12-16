@@ -16,7 +16,7 @@ func TestRegisteredAgents(t *testing.T) {
 	for _, d := range shipped() {
 		ids = append(ids, d.ID)
 	}
-	assert.Equal(t, []ID{Claude, Codex, Cursor, Gemini, GrokBuild, OpenCode}, ids)
+	assert.Equal(t, []ID{Claude, Codex, Cursor, Devin, Gemini, GrokBuild, OpenCode}, ids)
 	assert.Equal(t, definitionIDs(append(shipped(), fixtureAgents()...)), definitionIDs(registered()))
 
 	want := map[ID]struct {
@@ -25,6 +25,7 @@ func TestRegisteredAgents(t *testing.T) {
 		Claude:    {[]Capability{Detect, Collect, Launch, Resume, Workdir, Summary, Board}},
 		Codex:     {[]Capability{Detect, Collect, Launch, Resume, Workdir, Summary, Board}},
 		Cursor:    {[]Capability{Detect, Board}},
+		Devin:     {[]Capability{Detect, Collect, Launch, Resume, Workdir, Summary, Board}},
 		Gemini:    {[]Capability{Detect, Board}},
 		GrokBuild: {[]Capability{Detect, Board}},
 		OpenCode:  {[]Capability{Detect, Board}},
@@ -57,17 +58,18 @@ func TestLookupAndResolve(t *testing.T) {
 	assert.Equal(t, "Claude Code", d.DisplayName)
 	_, ok = Lookup("claude-code")
 	assert.False(t, ok, "an alias is not an ID")
-	_, ok = Lookup("devin")
-	assert.False(t, ok)
+	d, ok = Lookup(Devin)
+	require.True(t, ok)
+	assert.Equal(t, "Devin CLI", d.DisplayName)
 
 	for name, want := range map[string]ID{
-		"claude": Claude, "claude-code": Claude, "codex": Codex, "grok-build": GrokBuild,
+		"claude": Claude, "claude-code": Claude, "codex": Codex, "devin": Devin, "grok-build": GrokBuild,
 	} {
 		got, ok := Resolve(name)
 		assert.True(t, ok, name)
 		assert.Equal(t, want, got, name)
 	}
-	for _, name := range []string{"", "Claude", "devin", "claude-*"} {
+	for _, name := range []string{"", "Claude", "unknown-agent", "claude-*"} {
 		_, ok := Resolve(name)
 		assert.False(t, ok, name)
 	}

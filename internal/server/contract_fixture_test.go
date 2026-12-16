@@ -279,7 +279,7 @@ var contractFixtures = map[string]contractFixture{
 			RunLocal: func(_ context.Context, script string) ([]byte, error) {
 				switch {
 				case strings.Contains(script, fixtureProbeHeader):
-					return []byte(fixtureProbeHeader + "\ncli claude found\ncli codex found\n::end\n"), nil
+					return []byte(fixtureProbeHeader + "\ncli claude found\ncli codex found\ncli devin found\n::end\n"), nil
 				case strings.Contains(script, "sid='"+fixtureDaemonCodexSessionID+"'"):
 					return fixtureCodexTranscript(), nil
 				case strings.Contains(script, "sid='7c21e0a4'"):
@@ -317,11 +317,11 @@ var contractFixtures = map[string]contractFixture{
 		require.Eventually(t, func() bool {
 			rr = e.do(t, http.MethodGet, "/api/tasks", "")
 			// Only gpu-box, which cannot be dialed, is not probed: its
-			// launch and resume of claude and codex. Its failed collection
-			// makes its collect of both probe_failed.
+			// launch and resume of claude, codex and devin. Its failed collection
+			// makes its collect of all three probe_failed.
 			return rr.Code == http.StatusOK && strings.Count(rr.Body.String(), `"state":"ready"`) == 3 &&
-				strings.Count(rr.Body.String(), `"reason":"not_probed"`) == 4 &&
-				strings.Count(rr.Body.String(), `"reason":"probe_failed"`) == 2
+				strings.Count(rr.Body.String(), `"reason":"not_probed"`) == 6 &&
+				strings.Count(rr.Body.String(), `"reason":"probe_failed"`) == 3
 		}, 10*time.Second, 20*time.Millisecond, "Claude and Codex summaries become ready and the hosts are probed")
 		return rr.Body.Bytes(), nil
 	}},
@@ -609,9 +609,11 @@ func fixtureLaunchService() *tasks.Service {
 				return []byte("::panemux-launch ok\n"), nil
 			}
 			return []byte("::panemux-tasks v2\n::now 1790000000\n" +
-				"::section claude/state\n::section codex/open\n::section codex/permission\n::section ps\n::section tmux\n" +
+				"::section claude/state\n::section codex/open\n::section codex/permission\n" +
+				"::section devin/locks\n::section ps\n::section tmux\n" +
 				"::section cwd\n::section env\n::section codex/rollouts\n::section claude/transcripts\n" +
-				"1789999000\t" + fixtureStoppedSessionID + ".jsonl\t\"cwd\":\"/workspace/user/project\"\n::end\n"), nil
+				"1789999000\t" + fixtureStoppedSessionID + ".jsonl\t\"cwd\":\"/workspace/user/project\"\n" +
+				"::section devin/sessions\n::end\n"), nil
 		},
 	})
 }
@@ -635,6 +637,7 @@ const fixtureLocalTaskCollection = `::panemux-tasks v2
 {"pid":
 ::file legacy.json
 {"pid":"108"}
+::section devin/locks
 ::section ps
 100 1 -zsh
 101 100 claude
@@ -655,7 +658,8 @@ const fixtureLocalTaskCollection = `::panemux-tasks v2
 ::section claude/transcripts
 1789999900	7c21e0a4.jsonl	"cwd":"/workspace/user/panemux"	2048
 1789989200	55f0c2b8.jsonl	"cwd":"/workspace/user/service-b"	4096
-` + fixtureCodexRows + `::end
+` + fixtureCodexRows + `::section devin/sessions
+::end
 `
 
 // fixtureCodexRows is the codex part of fixtureLocalTaskCollection: pid 104
@@ -726,8 +730,8 @@ const fixtureProbeHeader = "::panemux-probe v1"
 func (fixtureTaskConn) Run(_ context.Context, _ string, stdin io.Reader) ([]byte, error) {
 	if stdin != nil {
 		if script, err := io.ReadAll(stdin); err == nil && strings.Contains(string(script), fixtureProbeHeader) {
-			// The build box has claude but not codex (issue #376).
-			return []byte(fixtureProbeHeader + "\ncli claude found\ncli codex missing\n::end\n"), nil
+			// The build box has claude but neither codex nor devin (issue #376).
+			return []byte(fixtureProbeHeader + "\ncli claude found\ncli codex missing\ncli devin missing\n::end\n"), nil
 		}
 	}
 	return []byte(`::panemux-tasks v2
@@ -748,8 +752,10 @@ func (fixtureTaskConn) Run(_ context.Context, _ string, stdin io.Reader) ([]byte
 ::section env
 ::section codex/open
 ::section codex/permission
+::section devin/locks
 ::section claude/transcripts
 ::section codex/rollouts
+::section devin/sessions
 ::end
 `), nil
 }

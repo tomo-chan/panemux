@@ -32,6 +32,13 @@ const agents: AgentInfo[] = [
         "started its session. If it stops at a start-up screen, open the task's pane to answer it.",
     },
   },
+  {
+    id: 'devin', display_name: 'Devin CLI', capabilities: ['detect', 'collect', 'launch', 'resume', 'summary'],
+    notes: {
+      launch: 'Devin CLI chooses its session ID once it has started its session, so the labels are recorded once devin has ' +
+        "started its session. If it stops at a start-up screen, open the task's pane to answer it.",
+    },
+  },
   { id: 'cursor', display_name: 'Cursor', capabilities: ['detect', 'board'], notes: {} },
 ]
 
@@ -60,13 +67,13 @@ describe('NewTaskDialog', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  //efficacy:exempt pins that claude and codex are still the two offered, as before this branch; cursor declares no launch
+  //efficacy:exempt pins that the offered agents come from the metadata this test passes; cursor declares no launch
   it('offers every host, the panemux host first, and the agents that declare launch', () => {
     renderDialog()
     const hostOptions = Array.from((screen.getByLabelText('Host') as HTMLSelectElement).options).map((o) => [o.value, o.text])
     expect(hostOptions).toEqual([['', 'Local'], ['build-box', 'build-box'], ['gpu-box', 'gpu-box (unreachable)']])
     const agentOptions = Array.from((screen.getByLabelText('Agent') as HTMLSelectElement).options).map((o) => o.value)
-    expect(agentOptions).toEqual(['claude', 'codex'])
+    expect(agentOptions).toEqual(['claude', 'codex', 'devin'])
   })
 
   it('offers an agent the registry adds once it declares launch, and starts it', async () => {
@@ -74,7 +81,7 @@ describe('NewTaskDialog', () => {
     const onLaunch = vi.fn().mockResolvedValue({ ok: true, launched })
     render(<NewTaskDialog isOpen hosts={hosts} agents={[gemini, ...agents]} onLaunch={onLaunch} onLaunched={vi.fn()} onClose={vi.fn()} />)
     const agentOptions = Array.from((screen.getByLabelText('Agent') as HTMLSelectElement).options).map((o) => o.value)
-    expect(agentOptions).toEqual(['gemini', 'claude', 'codex'])
+    expect(agentOptions).toEqual(['gemini', 'claude', 'codex', 'devin'])
     fill({ cwd: '/workspace/user/api', prompt: 'go' })
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Start' }))
@@ -109,7 +116,7 @@ describe('NewTaskDialog', () => {
   })
 
   it('says so and starts nothing when no registered agent declares launch', () => {
-    render(<NewTaskDialog isOpen hosts={hosts} agents={[agents[2]]} onLaunch={vi.fn()} onLaunched={vi.fn()} onClose={vi.fn()} />)
+    render(<NewTaskDialog isOpen hosts={hosts} agents={[agents[3]]} onLaunch={vi.fn()} onLaunched={vi.fn()} onClose={vi.fn()} />)
     expect(screen.getByText('No registered agent can start a task.')).toBeTruthy()
     expect((screen.getByLabelText('Agent') as HTMLSelectElement).options).toHaveLength(0)
     expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(true)

@@ -25,8 +25,8 @@ type taskLaunchRequest struct {
 // taskLaunchResponse is a started task. Labels are the labels recorded for
 // it; RecordsError is why they could not be, in which case the task was
 // still started. PendingLabels are the labels of a task whose agent picks
-// its session ID itself (codex), held until a collection finds its session
-// (tasks.PendingLabels).
+// its session ID itself (Codex or Devin CLI), held until a collection finds
+// its session (tasks.PendingLabels).
 type taskLaunchResponse struct {
 	tasks.Launched
 	RecordsError  string   `json:"records_error,omitempty"`
@@ -97,9 +97,9 @@ func (h *Handler) PostTask(w http.ResponseWriter, r *http.Request) {
 }
 
 // PostTaskResume reopens a stopped task of an agent that declares resume
-// (`claude --resume`, `codex resume`) in a new detached tmux session. The
-// task keeps its session ID, so its record — done and labels — carries over
-// unchanged.
+// (`claude --resume`, `codex resume`, `devin --resume`) in a new detached
+// tmux session. The task keeps its session ID, so its record — done and
+// labels — carries over unchanged.
 func (h *Handler) PostTaskResume(w http.ResponseWriter, r *http.Request) {
 	if refuseCrossSite(w, r) {
 		return

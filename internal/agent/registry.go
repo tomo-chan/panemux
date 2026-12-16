@@ -9,6 +9,7 @@ const (
 	Claude    ID = "claude"
 	Codex     ID = "codex"
 	Cursor    ID = "cursor"
+	Devin     ID = "devin"
 	Gemini    ID = "gemini"
 	GrokBuild ID = "grok-build"
 	OpenCode  ID = "opencode"
@@ -52,6 +53,20 @@ func shipped() []Definition {
 			},
 		},
 		boardOnly(Cursor, "Cursor", "cursor-agent", "cursor-agent-*"),
+		{
+			ID: Devin, DisplayName: "Devin CLI",
+			Capabilities: []Capability{Detect, Collect, Launch, Resume, Workdir, Summary, Board},
+			Detection: Detection{
+				Board: &ProcessRule{
+					Patterns: []string{string(Devin), string(Devin) + "-*"}, ExcludeTokens: devinHeadless,
+					VerifiedWith: boardDetectionVerified, UnknownArgs: Accept,
+				},
+				Task: &TaskRule{
+					Process: IsDevinProgram, Interactive: IsInteractiveDevin,
+					VerifiedWith: devinVerified, UnknownArgs: Accept,
+				},
+			},
+		},
 		boardOnly(Gemini, "Gemini CLI", "gemini", "gemini-*"),
 		boardOnly(GrokBuild, "Grok Build", "grok", "grok-*"),
 		boardOnly(OpenCode, "opencode", "opencode", "opencode-*"),

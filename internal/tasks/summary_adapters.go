@@ -19,6 +19,7 @@ func summaryAdapters() []registeredSummary {
 	return append([]registeredSummary{
 		{id: agent.Claude, source: claudeSummarySource{}, runner: claudeSummaryRunner{}},
 		{id: agent.Codex, source: codexSummarySource{}, runner: codexSummaryRunner{}},
+		{id: agent.Devin, source: devinSummarySource{}, runner: devinSummaryRunner{}},
 	}, fixtureSummaryAdapters()...)
 }
 

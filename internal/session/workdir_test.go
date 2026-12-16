@@ -37,6 +37,12 @@ func TestNewestInteractiveAgentFollowsTheTaskRule(t *testing.T) {
 		"codex mcp-server":       false,
 		"codex -m x exec":        false,
 		"codex -c k=v exec":      false,
+		"devin":                  true,
+		"devin fix the tests":    true,
+		"devin --resume abc123":  true,
+		"devin -p hi":            false,
+		"devin acp":              false,
+		"devin list":             false,
 	}
 	for command, want := range cases {
 		processes := []processInfo{
@@ -51,17 +57,25 @@ func TestNewestInteractiveAgentFollowsTheTaskRule(t *testing.T) {
 	}
 }
 
+type fakeDevinSessionAnswer struct {
+	err       error
+	sessionID string
+	cwd       string
+}
+
 // fakeWorkdirHost answers from maps and records what it was asked.
 type fakeWorkdirHost struct {
-	host        string
-	stateFiles  []claudeStateFile
-	stateErr    error
-	projectDirs []string
-	subagents   map[string][]string
-	claudeLogs  map[string]string
-	openFiles   map[int][]string
-	codexLogs   map[string]string
-	dirsRead    []string
+	host           string
+	stateFiles     []claudeStateFile
+	stateErr       error
+	projectDirs    []string
+	subagents      map[string][]string
+	claudeLogs     map[string]string
+	openFiles      map[int][]string
+	codexLogs      map[string]string
+	devinSessions  map[int]fakeDevinSessionAnswer
+	devinPIDLookup []int
+	dirsRead       []string
 }
 
 func (h *fakeWorkdirHost) hostKey() string { return h.host }
@@ -99,6 +113,12 @@ func (h *fakeWorkdirHost) agentOpenFiles(pid int) ([]string, error) {
 
 func (h *fakeWorkdirHost) codexLogCWD(path string) (string, error) {
 	return h.codexLogs[path], nil
+}
+
+func (h *fakeWorkdirHost) devinSessionForPID(pid int) (string, string, error) {
+	h.devinPIDLookup = append(h.devinPIDLookup, pid)
+	answer := h.devinSessions[pid]
+	return answer.sessionID, answer.cwd, answer.err
 }
 
 func TestClaudeWorkdir_LocateReadsTheStateFileForThePID(t *testing.T) {
@@ -249,6 +269,71 @@ func TestCodexWorkdir_WorkdirsReadsTheRollout(t *testing.T) {
 	got, err = codexWorkdir{}.workdirs(&fakeWorkdirHost{openFiles: map[int][]string{7: nil}}, WorkdirSession{PID: 7})
 	require.NoError(t, err)
 	assert.Empty(t, got)
+}
+
+func TestDevinWorkdir_LocateUsesTheSessionLockLookup(t *testing.T) {
+	h := &fakeWorkdirHost{
+		host: "devbox",
+		devinSessions: map[int]fakeDevinSessionAnswer{
+			7: {sessionID: "persistent-boursin", cwd: "/workspace/user/project"},
+		},
+	}
+
+	got, ok, err := devinWorkdir{}.locate(h, 7)
+
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, WorkdirSession{
+		Key: agent.SessionKey{Host: "devbox", Agent: agent.Devin, SessionID: "persistent-boursin"},
+		PID: 7, CWD: "/workspace/user/project",
+	}, got)
+	assert.Equal(t, []int{7}, h.devinPIDLookup)
+}
+
+func TestDevinWorkdir_LocateHandlesMissingAndFailedLookups(t *testing.T) {
+	_, ok, err := devinWorkdir{}.locate(&fakeWorkdirHost{}, 7)
+	require.NoError(t, err)
+	assert.False(t, ok, "no session ID and no cwd means no session")
+
+	lookupErr := errors.New("lock lookup failed")
+	h := &fakeWorkdirHost{devinSessions: map[int]fakeDevinSessionAnswer{7: {err: lookupErr}}}
+	_, ok, err = devinWorkdir{}.locate(h, 7)
+	assert.ErrorIs(t, err, lookupErr)
+	assert.False(t, ok)
+
+	h = &fakeWorkdirHost{devinSessions: map[int]fakeDevinSessionAnswer{
+		7: {cwd: "/workspace/user/project"},
+	}}
+	got, ok, err := devinWorkdir{}.locate(h, 7)
+	require.NoError(t, err)
+	assert.True(t, ok, "a partial answer still locates the process's session data")
+	assert.Empty(t, got.Key.SessionID)
+	assert.Equal(t, "/workspace/user/project", got.CWD)
+}
+
+func TestDevinWorkdir_WorkdirsUsesTheRecordedCWDOrLocatesIt(t *testing.T) {
+	h := &fakeWorkdirHost{devinSessions: map[int]fakeDevinSessionAnswer{
+		7: {sessionID: "persistent-boursin", cwd: "/workspace/user/project"},
+	}}
+
+	got, err := devinWorkdir{}.workdirs(h, WorkdirSession{PID: 7, CWD: "/workspace/user/already-known"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/workspace/user/already-known"}, got)
+	assert.Empty(t, h.devinPIDLookup, "a session that already carries its cwd needs no second lookup")
+
+	got, err = devinWorkdir{}.workdirs(h, WorkdirSession{PID: 7})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/workspace/user/project"}, got)
+	assert.Equal(t, []int{7}, h.devinPIDLookup)
+
+	got, err = devinWorkdir{}.workdirs(&fakeWorkdirHost{}, WorkdirSession{PID: 7})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+
+	lookupErr := errors.New("lock lookup failed")
+	h = &fakeWorkdirHost{devinSessions: map[int]fakeDevinSessionAnswer{7: {err: lookupErr}}}
+	_, err = devinWorkdir{}.workdirs(h, WorkdirSession{PID: 7})
+	assert.ErrorIs(t, err, lookupErr)
 }
 
 // resolveSessionWorkdirs is the pane's path through the capability: locate, then

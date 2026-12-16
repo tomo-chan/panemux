@@ -164,7 +164,7 @@ func (s *LocalSession) GetCWD() (string, error) {
 }
 
 // GetActiveWorkdirs returns every distinct working directory currently in
-// play for the newest active Codex or Claude descendant process, including
+// play for the newest active interactive-agent descendant process, including
 // worktrees only visited by a delegated Claude Task subagent. Returns an
 // empty slice if no such process exists.
 func (s *LocalSession) GetActiveWorkdirs() ([]string, error) {

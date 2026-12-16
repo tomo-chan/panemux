@@ -56,11 +56,11 @@ export interface TasksState {
    */
   saveRecord: (task: Task, record: { done: boolean; labels: string[] }) => Promise<string | null>
   /**
-   * Starts a claude or codex task in a tmux session of its own on its host,
-   * without a pane (issues #257 and #264), then collects again.
+   * Starts a task of a launch-capable agent in a tmux session of its own on
+   * its host, without a pane (issues #257 and #264), then collects again.
    */
   launch: (input: TaskLaunchInput) => Promise<TaskActionResult<TaskLaunchResponse>>
-  /** Runs `claude --resume` or `codex resume` for a stopped task, then collects again. */
+  /** Resumes a stopped task through its agent's resume adapter, then collects again. */
   resume: (task: Task) => Promise<TaskActionResult<TaskLaunched>>
   /**
    * Asks the server to summarize a task (issue #258) and shows where its

@@ -214,6 +214,35 @@ func TestPostTaskSummary_CodexIdentityAndRouting(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, postTaskSummary(t, h, `{"host":"","agent":"codex","session_id":"abc"}`).Code)
 }
 
+func TestPostTaskSummary_DevinIdentityAndRouting(t *testing.T) {
+	const sid = "persistent-boursin"
+	h, _ := summaryHandler(t, true)
+	devin, claude, codex := &countingSummarizer{}, &countingSummarizer{}, &countingSummarizer{}
+	body := `{"role":"user","content":"request","metadata":{"is_user_input":true}}` + "\n"
+	h.SetTaskService(tasks.New(tasks.Options{
+		Hosts: h.taskHostNames,
+		RunLocal: func(_ context.Context, script string) ([]byte, error) {
+			if strings.Contains(script, "panemux-devin-transcript") {
+				return []byte("::panemux-transcript v1 " + strconv.Itoa(len(body)) + "\n" + body + "\n::end\n"), nil
+			}
+			return withAllSections([]byte("::panemux-tasks v2\n::now 1000\n::section devin/sessions\n" +
+				"999\t" + sid + "\t900\t0\t0\t0\t/workspace/user/project\n::end\n")), nil
+		},
+		Summarizers: map[agent.ID]tasks.SummarizeFunc{
+			agent.Claude: claude.summarize, agent.Codex: codex.summarize, agent.Devin: devin.summarize,
+		},
+	}))
+	getTasks(t, h)
+	rec := postTaskSummary(t, h, `{"host":"","agent":"devin","session_id":"`+sid+`"}`)
+	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
+	require.Eventually(t, func() bool { return devin.count() == 1 }, 5*time.Second, 20*time.Millisecond)
+	assert.Zero(t, claude.count())
+	assert.Zero(t, codex.count())
+	assert.Equal(t, http.StatusBadRequest, postTaskSummary(t, h, `{"host":"","agent":"devin","session_id":"bad;id"}`).Code)
+	assert.Equal(t, http.StatusNotFound,
+		postTaskSummary(t, h, `{"host":"","agent":"devin","session_id":"missing-session"}`).Code)
+}
+
 func TestPostTaskSummary_Refusals(t *testing.T) {
 	cases := []struct {
 		name    string
