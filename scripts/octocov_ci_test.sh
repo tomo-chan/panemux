@@ -255,18 +255,38 @@ fi
 
 # 14. Repo config/workflow structural assertions (skipped in tmpdir_guard throwaway copies)
 if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
+	ci_yml="$root/.github/workflows/ci.yml"
 	octo_yml_ok=1
-	if command -v ruby >/dev/null 2>&1; then
+	octo_yaml_mode="skipped"
+	if ! command -v ruby >/dev/null 2>&1; then
+		if [ "${CI:-}" = "true" ]; then
+			echo "ERROR: ruby is required in CI to validate .octocov.yml" >&2
+			octo_yml_ok=0
+		else
+			echo "SKIP: .octocov.yml YAML parse check (ruby not found)" >&2
+		fi
+	else
+		octo_yaml_mode="parsed"
 		if ! ruby -ryaml -e '
 			cfg = YAML.load_file(ARGV[0])
-			abort("not a mapping") unless cfg.is_a?(Hash)
-			abort("missing coverage.paths") unless cfg.dig("coverage", "paths").is_a?(Array) && !cfg.dig("coverage", "paths").empty?
+			ci = YAML.load_file(ARGV[1])
+			abort("not a mapping") unless cfg.is_a?(Hash) && ci.is_a?(Hash)
+			abort("unexpected coverage.paths") unless cfg.dig("coverage", "paths") == ["coverage.out"]
+			abort("missing codeToTestRatio.code") unless cfg.dig("codeToTestRatio", "code").is_a?(Array) && !cfg.dig("codeToTestRatio", "code").empty?
+			abort("missing codeToTestRatio.test") unless cfg.dig("codeToTestRatio", "test").is_a?(Array) && !cfg.dig("codeToTestRatio", "test").empty?
+			steps = cfg.dig("testExecutionTime", "steps")
+			abort("missing testExecutionTime.steps") unless steps.is_a?(Array) && !steps.empty?
+			ci_step_names = (ci.dig("jobs", "ci", "steps") || []).filter_map { |s| s["name"] }
+			missing_steps = steps - ci_step_names
+			abort("unknown testExecutionTime.steps: #{missing_steps.inspect}") unless missing_steps.empty?
 			abort("unexpected acceptable") if cfg.dig("coverage", "acceptable") || cfg.dig("codeToTestRatio", "acceptable") || cfg.dig("testExecutionTime", "acceptable")
 			abort("unexpected summary") if cfg.key?("summary")
 			abort("bad comment.if") unless cfg.dig("comment", "if") == "github.event_name == '\''pull_request'\''"
-			abort("bad report.if") unless cfg.dig("report", "if") == "github.event_name == '\''push'\'' && is_default_branch"
+			abort("bad comment.updatePrevious") unless cfg.dig("comment", "updatePrevious") == true
 			abort("bad diff.datastores") unless cfg.dig("diff", "datastores") == ["artifact://${GITHUB_REPOSITORY}"]
-		' "$root/.octocov.yml"; then
+			abort("bad report.if") unless cfg.dig("report", "if") == "github.event_name == '\''push'\'' && is_default_branch"
+			abort("bad report.datastores") unless cfg.dig("report", "datastores") == ["artifact://${GITHUB_REPOSITORY}"]
+		' "$root/.octocov.yml" "$ci_yml"; then
 			octo_yml_ok=0
 		fi
 	fi
@@ -275,14 +295,24 @@ if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
 		grep -qE "^[[:space:]]*if:[[:space:]]*github\.event_name == 'pull_request'" "$root/.octocov.yml" &&
 		grep -qE "^[[:space:]]*if:[[:space:]]*github\.event_name == 'push' && is_default_branch" "$root/.octocov.yml" &&
 		! grep -qE '^[[:space:]]*acceptable:' "$root/.octocov.yml"; then
-		pass ".octocov.yml parses cleanly, uses event-based conditions, and passes sanitize-config"
+		if [ "$octo_yaml_mode" = "parsed" ]; then
+			pass ".octocov.yml parses cleanly, validates report/diff datastores and ci step names, and passes sanitize-config"
+		else
+			pass ".octocov.yml passes grep checks and sanitize-config (YAML parse skipped: ruby not found)"
+		fi
 	else
-		fail ".octocov.yml parses cleanly, uses event-based conditions, and passes sanitize-config"
+		fail ".octocov.yml parses cleanly, validates report/diff datastores and ci step names, and passes sanitize-config"
 	fi
 
-	ci_yml="$root/.github/workflows/ci.yml"
 	env_filter_ok=1
-	if command -v node >/dev/null 2>&1; then
+	if ! command -v node >/dev/null 2>&1; then
+		if [ "${CI:-}" = "true" ]; then
+			echo "ERROR: node is required in CI to validate octocov env filter" >&2
+			env_filter_ok=0
+		else
+			echo "SKIP: octocov env filter JS check (node not found)" >&2
+		fi
+	else
 		filter_js="$(awk '
 			/const ALLOWED_PREFIXES =/ { capture=1 }
 			/await exec\.exec/ { capture=0 }

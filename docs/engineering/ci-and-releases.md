@@ -45,24 +45,30 @@ For runtime version pins and local toolchain behavior, see
   `actions: write` for artifact replacement/cleanup on re-runs) downloads and selects strictly
   `needs.ci.outputs.run_attempt` via `scripts/octocov_ci.sh select` (refusing to fall back to an
   older attempt if the latest `ci` attempt missed staging or upload), downloads and verifies pinned
-  `octocov` `v0.83.5` (`OCTOCOV_TARBALL_SHA256`, matching `model-check.yml` so the repository's
-  selected-actions allowlist stays unchanged), and invokes the binary through SHA-pinned
-  `actions/github-script` so the Actions runner injects `ACTIONS_RUNTIME_TOKEN` and
-  `ACTIONS_RESULTS_URL` required for `artifact://` storage and viewer page uploads. Event-based
+  `octocov` `v0.83.5` (`OCTOCOV_TARBALL_SHA256`, following the same SHA256-verified binary download
+  pattern used in `model-check.yml`), and invokes the binary through SHA-pinned GitHub-owned
+  `actions/github-script` (without adding third-party `k1LoW/octocov-action`) so the Actions runner
+  injects `ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL` required for `artifact://` storage and
+  viewer page uploads. Event-based
   conditions (`report.if: github.event_name == 'push' && is_default_branch` and
   `comment.if: github.event_name == 'pull_request'`) prevent inverse pull requests from blocking
   `main` baseline writes or receiving `push` comments. On `push` to `main`, `octocov` runs only
   when `ci` succeeds; on `pull_request`, it runs only for same-repository PRs (`fork` PRs skip the
-  `octocov` job while `ci` still checks `.octocov.yml` YAML parsing and helper invariants via
-  `make test-octocov-ci`), still executes after another `ci` step fails so PR comments report
-  coverage whenever `Test (Go)` succeeded, and updates a single PR comment
-  (`updatePrevious: true`). Both `push` and same-repository `pull_request` runs pass the checked-out
-  `.octocov.yml` through `scripts/octocov_ci.sh sanitize-config` (expanding `${GITHUB_REPOSITORY}`
-  and rejecting any remaining `$` expansion or `env` reference, covered by `make test-octocov-ci`)
-  so changes to `.octocov.yml` are exercised by an actual `octocov` run before merge, and invoke the
-  binary with an explicit `env` allowlist (`CI`, `ALLOWED_PREFIXES` `GITHUB_`/`RUNNER_`, and
-  required runtime/token keys) inside `actions/github-script` while keeping `GITHUB_TOKEN` out of
-  the shell preparation step. Note the trust boundaries of keeping `octocov` in `ci.yml`
+  `octocov` job while `ci` still checks `.octocov.yml` via `make test-octocov-ci`, which requires
+  `ruby` and `node` when `CI=true` so YAML parsing and workflow filter checks cannot skip
+  silently), still executes after another `ci` step fails so PR comments report coverage whenever
+  `Test (Go)` succeeded, and updates a single PR comment (`updatePrevious: true`). Both `push` and
+  same-repository `pull_request` runs pass the checked-out `.octocov.yml` through
+  `scripts/octocov_ci.sh sanitize-config` (expanding `${GITHUB_REPOSITORY}` and rejecting any
+  remaining `$` expansion or `env` reference) so PR changes to `.octocov.yml` are exercised by
+  `octocov` for config loading, metric collection, and PR commenting before merge; because
+  `report.if` is false on pull requests and `octocov` treats missing metrics as non-fatal without
+  `acceptable:`, `make test-octocov-ci` explicitly checks `report.datastores`, `diff.datastores`,
+  `coverage.paths`, `codeToTestRatio`, and `testExecutionTime.steps` (against `ci` step names). The
+  `Run octocov` step invokes the binary with an explicit `env` allowlist (`CI`, `ALLOWED_PREFIXES`
+  `GITHUB_`/`RUNNER_`, and required runtime/token keys) inside `actions/github-script` while keeping
+  `GITHUB_TOKEN` out of the shell preparation step. Note the trust boundaries of keeping `octocov`
+  in `ci.yml`
   (`workflow_run` would disconnect `GITHUB_RUN_ID` needed by `testExecutionTime.steps` and the
   `pull_request` event metadata): first, because `pull_request` executes workflow definitions and
   `scripts/octocov_ci.sh` from the pull request merge ref, a same-repository pull request author (who
