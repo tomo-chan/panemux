@@ -455,6 +455,7 @@ jobs:
             }
             const ALLOWED_PREFIXES = ['GITHUB_', 'RUNNER_'];
             const ALLOWED_KEYS = new Set([
+              'CI',
               'PATH',
               'HOME',
               'TMPDIR',
@@ -470,5 +471,8 @@ jobs:
               if (ALLOWED_KEYS.has(key) || ALLOWED_PREFIXES.some((prefix) => key.startsWith(prefix))) {
                 env[key] = value;
               }
+            }
+            if (!env.CI) {
+              env.CI = 'true';
             }
             await exec.exec(`${process.env.RUNNER_TEMP}/octocov/octocov`, ['--config=.octocov.yml'], { env });

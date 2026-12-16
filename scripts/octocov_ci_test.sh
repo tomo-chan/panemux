@@ -264,9 +264,47 @@ if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
 	fi
 
 	ci_yml="$root/.github/workflows/ci.yml"
-	if grep -qE 'uses:[[:space:]]*actions/github-script@[0-9a-f]{40}' "$ci_yml" &&
+	env_filter_ok=1
+	if command -v node >/dev/null 2>&1; then
+		filter_js="$(awk '
+			/const ALLOWED_PREFIXES =/ { capture=1 }
+			/await exec\.exec/ { capture=0 }
+			capture { print }
+		' "$ci_yml")"
+		if [ -z "$filter_js" ] || ! node -e '
+			const buildEnv = new Function(process.argv[1] + "\nreturn env;");
+			const baseEnv = {
+				CI: "true",
+				GITHUB_ACTIONS: "true",
+				RUNNER_TEMP: "/tmp/runner",
+				PATH: "/usr/bin",
+				OCTOCOV_GITHUB_TOKEN: "gh_tok",
+				ACTIONS_RUNTIME_TOKEN: "art_tok",
+				ACTIONS_RESULTS_URL: "https://results.example",
+				"INPUT_GITHUB-TOKEN": "leak_input",
+				UNRELATED_SECRET: "leak_secret",
+			};
+			process.env = { ...baseEnv };
+			const envWithCI = buildEnv();
+			const required = ["CI", "GITHUB_ACTIONS", "RUNNER_TEMP", "PATH", "OCTOCOV_GITHUB_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RESULTS_URL"];
+			for (const key of required) {
+				if (!envWithCI[key]) process.exit(1);
+			}
+			if (envWithCI.CI !== "true") process.exit(2);
+			if ("INPUT_GITHUB-TOKEN" in envWithCI || "UNRELATED_SECRET" in envWithCI) process.exit(3);
+			process.env = { ...baseEnv };
+			delete process.env.CI;
+			const envFallback = buildEnv();
+			if (envFallback.CI !== "true") process.exit(4);
+		' "$filter_js"; then
+			env_filter_ok=0
+		fi
+	fi
+	if [ "$env_filter_ok" -eq 1 ] &&
+		grep -qE 'uses:[[:space:]]*actions/github-script@[0-9a-f]{40}' "$ci_yml" &&
 		grep -q 'ACTIONS_RUNTIME_TOKEN' "$ci_yml" &&
 		grep -q 'ACTIONS_RESULTS_URL' "$ci_yml" &&
+		grep -q "'CI'" "$ci_yml" &&
 		grep -q 'scripts/octocov_ci.sh stage' "$ci_yml" &&
 		grep -q 'scripts/octocov_ci.sh select' "$ci_yml" &&
 		grep -q 'scripts/octocov_ci.sh sanitize-config' "$ci_yml" &&
@@ -290,9 +328,9 @@ if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
 			in_octo && /actions:[[:space:]]*write/ { act=1 }
 			END { exit (pr && act) ? 0 : 1 }
 		' "$ci_yml"; then
-		pass ".github/workflows/ci.yml isolates octocov permissions, pins ci run_attempt, and invokes github-script"
+		pass ".github/workflows/ci.yml isolates octocov permissions, preserves CI env, and pins ci run_attempt"
 	else
-		fail ".github/workflows/ci.yml isolates octocov permissions, pins ci run_attempt, and invokes github-script"
+		fail ".github/workflows/ci.yml isolates octocov permissions, preserves CI env, and pins ci run_attempt"
 	fi
 fi
 
