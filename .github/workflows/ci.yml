@@ -215,9 +215,10 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GOTEST_OUTCOME: ${{ steps.gotest.outcome }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          out_dir="$RUNNER_TEMP/octocov-input"
+          out_dir="$RUNNER_TEMP/octocov-input/attempt-${RUN_ATTEMPT}"
           mkdir -p "$out_dir"
           if [ "$GOTEST_OUTCOME" = "success" ] && [ -f coverage.out ]; then
             cp coverage.out "$out_dir/coverage.out"
@@ -377,6 +378,7 @@ jobs:
         with:
           pattern: octocov-coverage-input-*
           path: ${{ runner.temp }}/octocov-inputs
+          merge-multiple: true
 
       # Post/update PR diff comments and store main's baseline report artifact
       # via octocov (configured in .octocov.yml). Kept reporting-only; coverage
@@ -396,7 +398,7 @@ jobs:
           latest_dir=""
           latest_attempt=0
           if [ -d "$inputs_dir" ]; then
-            for dir in "$inputs_dir"/octocov-coverage-input-*; do
+            for dir in "$inputs_dir"/attempt-*; do
               [ -d "$dir" ] || continue
               attempt="${dir##*-}"
               case "$attempt" in
