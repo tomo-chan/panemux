@@ -36,20 +36,29 @@ For runtime version pins and local toolchain behavior, see
   `Test (agent hooks)`, `Test (sandbox-safe scripts)`,
   `Test and validate the OKF documentation bundle`,
   `Test (pre-push selector, red-check, model-check exporter)`, and `Test (E2E)`). `ci` stays at
-  `contents: read` (with `persist-credentials: false`) and uploads an attempt-scoped
-  `octocov-coverage-input-<attempt>` artifact (containing `coverage.out` when `Test (Go)` succeeds,
-  or a `no-coverage` sentinel otherwise). A separate `octocov` job (`needs: ci`,
-  `persist-credentials: false`, `pull-requests: write` and `actions: write` for artifact
-  replacement/cleanup on re-runs) downloads the latest attempt's input, downloads and verifies
-  pinned `octocov` `v0.83.5` (`OCTOCOV_TARBALL_SHA256`, matching `model-check.yml` so the
-  repository's selected-actions allowlist stays unchanged), and runs
-  `octocov --config=.octocov.yml`. On `push` to `main`, `octocov` runs only when `ci` succeeds and
-  stores baseline reports in GitHub Actions Artifacts (`artifact://${GITHUB_REPOSITORY}`) via
-  `is_default_branch && !is_pull_request` (excluding forked `main` PRs). On `pull_request`, it
-  runs even when another `ci` step fails so PR comments surface coverage changes whenever
-  `Test (Go)` produced a profile, updating a single PR comment (`updatePrevious: true`). The
-  existing `Generate summary` job summary and `Makefile`/Vitest coverage gates remain authoritative
-  (`.octocov.yml` sets no `acceptable:` thresholds).
+  `contents: read` (with `persist-credentials: false`) and stages an attempt-scoped
+  `octocov-coverage-input-<attempt>` artifact via `scripts/octocov_ci.sh stage` (`make test-octocov-ci`
+  covers the helper and workflow invariants), copying `coverage.out` only when `Test (Go)` succeeded
+  and emitting a `no-coverage` sentinel on failed or skipped `Test (Go)` runs rather than publishing
+  a partial profile. A separate `octocov` job (`needs: ci`, `persist-credentials: false`,
+  `pull-requests: write` and `actions: write` for artifact replacement/cleanup on re-runs) selects
+  the latest attempt via `scripts/octocov_ci.sh select`, downloads and verifies pinned `octocov`
+  `v0.83.5` (`OCTOCOV_TARBALL_SHA256`, matching `model-check.yml` so the repository's
+  selected-actions allowlist stays unchanged), and invokes the binary through SHA-pinned
+  `actions/github-script` so the Actions runner injects `ACTIONS_RUNTIME_TOKEN` and
+  `ACTIONS_RESULTS_URL` required for `artifact://` storage and viewer page uploads. Event-based
+  conditions (`report.if: github.event_name == 'push' && is_default_branch` and
+  `comment.if: github.event_name == 'pull_request'`) prevent inverse pull requests from blocking
+  `main` baseline writes or receiving `push` comments. On `push` to `main`, `octocov` runs only
+  when `ci` succeeds; on `pull_request`, it runs even when another `ci` step fails so same-repository
+  pull requests still receive coverage comments whenever `Test (Go)` succeeded (forked pull requests
+  receive a read-only token, so `octocov` skips commenting without failing the job), updating a
+  single PR comment (`updatePrevious: true`). Because GitHub Actions Artifacts carry no workflow-run
+  provenance check in `octocov` `v0.83.5`, an untrusted pull request can upload spoofed baseline or
+  metadata artifacts that alter subsequent PR diff comments until the next `push` to `main`;
+  accordingly, `octocov` remains informational-only with no `acceptable:` gates in `.octocov.yml`,
+  and the existing `Generate summary` job summary and `Makefile`/Vitest coverage gates stay
+  authoritative.
 - **One failure does not hide the rest**: after `Build frontend`, every check step in `ci` runs
   even when an earlier one failed (`if: !cancelled()` and a successful build); the job still
   fails.

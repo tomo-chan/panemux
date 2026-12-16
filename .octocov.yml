@@ -36,7 +36,7 @@ testExecutionTime:
     - Test (E2E)
 
 comment:
-  if: is_pull_request
+  if: github.event_name == 'pull_request'
   updatePrevious: true
 
 diff:
@@ -44,6 +44,6 @@ diff:
     - artifact://${GITHUB_REPOSITORY}
 
 report:
-  if: is_default_branch && !is_pull_request
+  if: github.event_name == 'push' && is_default_branch
   datastores:
     - artifact://${GITHUB_REPOSITORY}

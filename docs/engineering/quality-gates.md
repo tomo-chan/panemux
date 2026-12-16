@@ -103,9 +103,10 @@ fixture descendants and verify a detached simulated developer session is never l
   Unreachable blocks require `//coverage:exempt <reason>` on the opening line or line above (prefer
   the inline marker over the `coverage-blocks-exempt` label). Excluded packages report **not
   measured**, never covered.
-- Pull request coverage diff comments and `main` baseline tracking are reported by `octocov` via
-  `.octocov.yml` (see [CI and releases](ci-and-releases.md#ci-workflows-and-verification-wiring));
-  this reporting is informational only and does not replace the 80% gates.
+- Same-repository pull request coverage diff comments and `main` baseline tracking are reported
+  by `octocov` via `.octocov.yml`; this reporting is informational only and does not replace the
+  80% gates (see [CI and releases](ci-and-releases.md#ci-workflows-and-verification-wiring) for the
+  `artifact://` trust boundary and forked-PR behavior).
 
 ## Red-check (`make efficacy`)
 

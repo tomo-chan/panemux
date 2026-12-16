@@ -161,7 +161,7 @@ jobs:
       # made; install-hooks, golangci-lint's cache and the pty gate.
       - name: Test (sandbox-safe scripts)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: make test-tmpdir-guard test-install-hooks test-golangci-lint-cache test-require-pty test-verify
+        run: make test-tmpdir-guard test-install-hooks test-golangci-lint-cache test-require-pty test-verify test-octocov-ci
 
       - name: Test and validate the OKF documentation bundle
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -216,15 +216,7 @@ jobs:
         env:
           GOTEST_OUTCOME: ${{ steps.gotest.outcome }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
-        run: |
-          set -euo pipefail
-          out_dir="$RUNNER_TEMP/octocov-input/attempt-${RUN_ATTEMPT}"
-          mkdir -p "$out_dir"
-          if [ "$GOTEST_OUTCOME" = "success" ] && [ -f coverage.out ]; then
-            cp coverage.out "$out_dir/coverage.out"
-          else
-            : > "$out_dir/no-coverage"
-          fi
+        run: sh scripts/octocov_ci.sh stage "$GOTEST_OUTCOME" coverage.out "$RUN_ATTEMPT" "$RUNNER_TEMP/octocov-input"
 
       - name: Upload Go coverage input for octocov
         if: ${{ !cancelled() }}
@@ -380,45 +372,20 @@ jobs:
           path: ${{ runner.temp }}/octocov-inputs
           merge-multiple: true
 
-      # Post/update PR diff comments and store main's baseline report artifact
-      # via octocov (configured in .octocov.yml). Kept reporting-only; coverage
-      # gating stays in `Coverage (Go)` and Vitest thresholds in `ci`.
-      # Downloaded directly with a pinned version and SHA256 checksum (matching
-      # model-check.yml) so the repository's selected-actions allowlist stays
-      # unchanged.
-      - name: Run octocov
+      - name: Prepare Go coverage and octocov binary
+        id: prepare
         env:
           CI_RESULT: ${{ needs.ci.result }}
           OCTOCOV_VERSION: v0.83.5
           OCTOCOV_TARBALL_SHA256: 3aa6973a8e68036b640dac6ef0c5456dda12289c7abbdaf7b919a036555d8e9c
-          OCTOCOV_GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          inputs_dir="$RUNNER_TEMP/octocov-inputs"
-          latest_dir=""
-          latest_attempt=0
-          if [ -d "$inputs_dir" ]; then
-            for dir in "$inputs_dir"/attempt-*; do
-              [ -d "$dir" ] || continue
-              attempt="${dir##*-}"
-              case "$attempt" in
-                ''|*[!0-9]*) continue ;;
-              esac
-              if [ "$attempt" -gt "$latest_attempt" ]; then
-                latest_attempt="$attempt"
-                latest_dir="$dir"
-              fi
-            done
-          fi
-          if [ -z "$latest_dir" ] || [ ! -f "$latest_dir/coverage.out" ]; then
-            if [ "$CI_RESULT" = "success" ]; then
-              echo "ci succeeded but no Go coverage profile was uploaded" >&2
-              exit 1
-            fi
+          result="$(sh scripts/octocov_ci.sh select "$RUNNER_TEMP/octocov-inputs" "$CI_RESULT" coverage.out)"
+          if [ "$result" != "selected" ]; then
             echo "Latest ci attempt produced no Go coverage profile; skipping octocov."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          cp "$latest_dir/coverage.out" coverage.out
           octocov_dir="$RUNNER_TEMP/octocov"
           mkdir -p "$octocov_dir"
           archive="$octocov_dir/octocov_${OCTOCOV_VERSION}_linux_amd64.tar.gz"
@@ -427,4 +394,21 @@ jobs:
             "https://github.com/k1LoW/octocov/releases/download/${OCTOCOV_VERSION}/octocov_${OCTOCOV_VERSION}_linux_amd64.tar.gz"
           echo "${OCTOCOV_TARBALL_SHA256}  ${archive}" | shasum -a 256 -c -
           tar -xzf "$archive" -C "$octocov_dir" octocov
-          "$octocov_dir/octocov" --config=.octocov.yml
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+
+      # Executed from a GitHub-owned Node action context so the runner injects
+      # ACTIONS_RUNTIME_TOKEN and ACTIONS_RESULTS_URL required by octocov's
+      # artifact:// datastore and viewer page uploads (plain `run:` steps do not
+      # receive those runtime env vars).
+      - name: Run octocov
+        if: ${{ steps.prepare.outputs.should_run == 'true' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          OCTOCOV_GITHUB_TOKEN: ${{ github.token }}
+        with:
+          script: |
+            if (!process.env.ACTIONS_RUNTIME_TOKEN || !process.env.ACTIONS_RESULTS_URL) {
+              core.setFailed('Missing Actions runtime artifact environment variables');
+              return;
+            }
+            await exec.exec(`${process.env.RUNNER_TEMP}/octocov/octocov`, ['--config=.octocov.yml']);
