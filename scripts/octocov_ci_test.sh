@@ -255,12 +255,29 @@ fi
 
 # 14. Repo config/workflow structural assertions (skipped in tmpdir_guard throwaway copies)
 if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
-	if grep -qE "^[[:space:]]*if:[[:space:]]*github\.event_name == 'pull_request'" "$root/.octocov.yml" &&
+	octo_yml_ok=1
+	if command -v ruby >/dev/null 2>&1; then
+		if ! ruby -ryaml -e '
+			cfg = YAML.load_file(ARGV[0])
+			abort("not a mapping") unless cfg.is_a?(Hash)
+			abort("missing coverage.paths") unless cfg.dig("coverage", "paths").is_a?(Array) && !cfg.dig("coverage", "paths").empty?
+			abort("unexpected acceptable") if cfg.dig("coverage", "acceptable") || cfg.dig("codeToTestRatio", "acceptable") || cfg.dig("testExecutionTime", "acceptable")
+			abort("unexpected summary") if cfg.key?("summary")
+			abort("bad comment.if") unless cfg.dig("comment", "if") == "github.event_name == '\''pull_request'\''"
+			abort("bad report.if") unless cfg.dig("report", "if") == "github.event_name == '\''push'\'' && is_default_branch"
+			abort("bad diff.datastores") unless cfg.dig("diff", "datastores") == ["artifact://${GITHUB_REPOSITORY}"]
+		' "$root/.octocov.yml"; then
+			octo_yml_ok=0
+		fi
+	fi
+	if [ "$octo_yml_ok" -eq 1 ] &&
+		sh "$script" sanitize-config "$root/.octocov.yml" "tomo-chan/panemux" "$work/repo-sanitized.yml" >/dev/null 2>&1 &&
+		grep -qE "^[[:space:]]*if:[[:space:]]*github\.event_name == 'pull_request'" "$root/.octocov.yml" &&
 		grep -qE "^[[:space:]]*if:[[:space:]]*github\.event_name == 'push' && is_default_branch" "$root/.octocov.yml" &&
 		! grep -qE '^[[:space:]]*acceptable:' "$root/.octocov.yml"; then
-		pass ".octocov.yml uses event-based conditions and sets no acceptable gates"
+		pass ".octocov.yml parses cleanly, uses event-based conditions, and passes sanitize-config"
 	else
-		fail ".octocov.yml uses event-based conditions and sets no acceptable gates"
+		fail ".octocov.yml parses cleanly, uses event-based conditions, and passes sanitize-config"
 	fi
 
 	ci_yml="$root/.github/workflows/ci.yml"
@@ -311,7 +328,7 @@ if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
 		grep -q 'needs.ci.outputs.run_attempt' "$ci_yml" &&
 		grep -q 'GITHUB_RUN_ATTEMPT' "$ci_yml" &&
 		grep -q 'github.event.pull_request.head.repo.full_name == github.repository' "$ci_yml" &&
-		grep -q 'github.event.pull_request.base.sha' "$ci_yml" &&
+		! grep -q 'github.event.pull_request.base.sha' "$ci_yml" &&
 		grep -q 'ALLOWED_PREFIXES' "$ci_yml" &&
 		[ "$(grep -cE '^[[:space:]]*persist-credentials:[[:space:]]*false' "$ci_yml")" -ge 2 ] &&
 		awk '
@@ -326,11 +343,12 @@ if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
 			/^  [a-zA-Z0-9_-]+:/ { if (in_octo) in_octo=0 }
 			in_octo && /pull-requests:[[:space:]]*write/ { pr=1 }
 			in_octo && /actions:[[:space:]]*write/ { act=1 }
-			END { exit (pr && act) ? 0 : 1 }
+			in_octo && /^[[:space:]]*GITHUB_TOKEN:/ { tok_bad=1 }
+			END { exit (pr && act && !tok_bad) ? 0 : 1 }
 		' "$ci_yml"; then
-		pass ".github/workflows/ci.yml isolates octocov permissions, preserves CI env, and pins ci run_attempt"
+		pass ".github/workflows/ci.yml runs sanitized PR config on same-repo PRs without GITHUB_TOKEN in prepare"
 	else
-		fail ".github/workflows/ci.yml isolates octocov permissions, preserves CI env, and pins ci run_attempt"
+		fail ".github/workflows/ci.yml runs sanitized PR config on same-repo PRs without GITHUB_TOKEN in prepare"
 	fi
 fi
 
