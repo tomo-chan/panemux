@@ -1,6 +1,6 @@
 #!/bin/sh
-# Tests for scripts/octocov_ci.sh (staging, attempt-selection, sentinel, and
-# workflow/config structural invariants).
+# Tests for scripts/octocov_ci.sh (staging, expected-attempt selection,
+# sentinel handling, and workflow/config structural invariants).
 
 set -u
 
@@ -75,100 +75,121 @@ else
 	fail "stage rejects non-positive or non-numeric run attempts"
 fi
 
-# 5. select: single attempt-1/coverage.out (ci=success)
+# 5. select: single attempt-1/coverage.out with expected=1 (ci=success)
 case5="$work/case5"
 mkdir -p "$case5/inputs/attempt-1"
 printf 'mode: set\na.go:1.1,1.2 1 1\n' > "$case5/inputs/attempt-1/coverage.out"
-out5=$(sh "$script" select "$case5/inputs" success "$case5/dest.out" 2>/dev/null)
+out5=$(sh "$script" select "$case5/inputs" success 1 "$case5/dest.out" 2>/dev/null)
 rc5=$?
 if [ "$rc5" -eq 0 ] && [ "$out5" = "selected" ] &&
 	cmp -s "$case5/inputs/attempt-1/coverage.out" "$case5/dest.out"; then
-	pass "select picks single attempt-1 coverage.out when ci succeeded"
+	pass "select picks matching attempt-1 coverage.out when ci succeeded"
 else
-	fail "select picks single attempt-1 coverage.out when ci succeeded"
+	fail "select picks matching attempt-1 coverage.out when ci succeeded"
 fi
 
-# 6. select: numeric max across attempt-1, attempt-2, attempt-10
+# 6. select: selects exact expected attempt (attempt-2 or attempt-10), never another attempt
 case6="$work/case6"
 mkdir -p "$case6/inputs/attempt-1" "$case6/inputs/attempt-2" "$case6/inputs/attempt-10"
 printf 'attempt-1\n' > "$case6/inputs/attempt-1/coverage.out"
 printf 'attempt-2\n' > "$case6/inputs/attempt-2/coverage.out"
 printf 'attempt-10\n' > "$case6/inputs/attempt-10/coverage.out"
-out6=$(sh "$script" select "$case6/inputs" success "$case6/dest.out" 2>/dev/null)
-rc6=$?
-if [ "$rc6" -eq 0 ] && [ "$out6" = "selected" ] &&
-	cmp -s "$case6/inputs/attempt-10/coverage.out" "$case6/dest.out"; then
-	pass "select chooses attempt-10 over attempt-2 using numeric comparison"
+out6a=$(sh "$script" select "$case6/inputs" success 10 "$case6/dest10.out" 2>/dev/null)
+rc6a=$?
+out6b=$(sh "$script" select "$case6/inputs" success 2 "$case6/dest2.out" 2>/dev/null)
+rc6b=$?
+if [ "$rc6a" -eq 0 ] && [ "$out6a" = "selected" ] &&
+	cmp -s "$case6/inputs/attempt-10/coverage.out" "$case6/dest10.out" &&
+	[ "$rc6b" -eq 0 ] && [ "$out6b" = "selected" ] &&
+	cmp -s "$case6/inputs/attempt-2/coverage.out" "$case6/dest2.out"; then
+	pass "select picks exact expected ci attempt even when higher or lower attempts exist"
 else
-	fail "select chooses attempt-10 over attempt-2 using numeric comparison"
+	fail "select picks exact expected ci attempt even when higher or lower attempts exist"
 fi
 
-# 7. select: ignores non-numeric dirs, unrelated prefixes, and regular files
+# 7. select: missing expected attempt-2 does NOT fall back to stale attempt-1 (ci=failure -> skipped)
 case7="$work/case7"
-mkdir -p "$case7/inputs/attempt-3" "$case7/inputs/attempt-foo" "$case7/inputs/other-99"
-printf 'not a dir\n' > "$case7/inputs/attempt-999"
-printf 'attempt-3\n' > "$case7/inputs/attempt-3/coverage.out"
-printf 'bad\n' > "$case7/inputs/attempt-foo/coverage.out"
-printf 'bad\n' > "$case7/inputs/other-99/coverage.out"
-out7=$(sh "$script" select "$case7/inputs" success "$case7/dest.out" 2>/dev/null)
+mkdir -p "$case7/inputs/attempt-1"
+printf 'stale-attempt-1\n' > "$case7/inputs/attempt-1/coverage.out"
+out7=$(sh "$script" select "$case7/inputs" failure 2 "$case7/dest.out" 2>/dev/null)
 rc7=$?
-if [ "$rc7" -eq 0 ] && [ "$out7" = "selected" ] &&
-	cmp -s "$case7/inputs/attempt-3/coverage.out" "$case7/dest.out"; then
-	pass "select ignores non-numeric directories, unrelated prefixes, and files"
+if [ "$rc7" -eq 0 ] && [ "$out7" = "skipped" ] && [ ! -e "$case7/dest.out" ]; then
+	pass "select refuses stale attempt-1 profile when latest ci attempt-2 artifact is missing"
 else
-	fail "select ignores non-numeric directories, unrelated prefixes, and files"
+	fail "select refuses stale attempt-1 profile when latest ci attempt-2 artifact is missing"
 fi
 
-# 8. select: attempt-1/coverage.out + attempt-2/no-coverage (ci=failure) -> skipped
+# 8. select: missing expected attempt-2 fails closed when ci=success even if attempt-1 exists
 case8="$work/case8"
-mkdir -p "$case8/inputs/attempt-1" "$case8/inputs/attempt-2"
+mkdir -p "$case8/inputs/attempt-1"
 printf 'stale-attempt-1\n' > "$case8/inputs/attempt-1/coverage.out"
-: > "$case8/inputs/attempt-2/no-coverage"
-out8=$(sh "$script" select "$case8/inputs" failure "$case8/dest.out" 2>/dev/null)
-rc8=$?
-if [ "$rc8" -eq 0 ] && [ "$out8" = "skipped" ] && [ ! -e "$case8/dest.out" ]; then
-	pass "select refuses stale attempt-1 profile when latest attempt has no-coverage sentinel"
+if ! sh "$script" select "$case8/inputs" success 2 "$case8/dest.out" >/dev/null 2>&1 &&
+	[ ! -e "$case8/dest.out" ]; then
+	pass "select fails closed when ci=success and expected attempt-2 artifact is missing"
 else
-	fail "select refuses stale attempt-1 profile when latest attempt has no-coverage sentinel"
+	fail "select fails closed when ci=success and expected attempt-2 artifact is missing"
 fi
 
-# 9. select: attempt-1/no-coverage + attempt-2/coverage.out (ci=success) -> selected
+# 9. select: attempt-1/coverage.out + attempt-2/no-coverage (ci=failure, expected=2) -> skipped
 case9="$work/case9"
 mkdir -p "$case9/inputs/attempt-1" "$case9/inputs/attempt-2"
-: > "$case9/inputs/attempt-1/no-coverage"
-printf 'fresh-attempt-2\n' > "$case9/inputs/attempt-2/coverage.out"
-out9=$(sh "$script" select "$case9/inputs" success "$case9/dest.out" 2>/dev/null)
+printf 'stale-attempt-1\n' > "$case9/inputs/attempt-1/coverage.out"
+: > "$case9/inputs/attempt-2/no-coverage"
+out9=$(sh "$script" select "$case9/inputs" failure 2 "$case9/dest.out" 2>/dev/null)
 rc9=$?
-if [ "$rc9" -eq 0 ] && [ "$out9" = "selected" ] &&
-	cmp -s "$case9/inputs/attempt-2/coverage.out" "$case9/dest.out"; then
+if [ "$rc9" -eq 0 ] && [ "$out9" = "skipped" ] && [ ! -e "$case9/dest.out" ]; then
+	pass "select refuses stale attempt-1 profile when latest attempt-2 has no-coverage sentinel"
+else
+	fail "select refuses stale attempt-1 profile when latest attempt-2 has no-coverage sentinel"
+fi
+
+# 10. select: attempt-1/no-coverage + attempt-2/coverage.out (ci=success, expected=2) -> selected
+case10="$work/case10"
+mkdir -p "$case10/inputs/attempt-1" "$case10/inputs/attempt-2"
+: > "$case10/inputs/attempt-1/no-coverage"
+printf 'fresh-attempt-2\n' > "$case10/inputs/attempt-2/coverage.out"
+out10=$(sh "$script" select "$case10/inputs" success 2 "$case10/dest.out" 2>/dev/null)
+rc10=$?
+if [ "$rc10" -eq 0 ] && [ "$out10" = "selected" ] &&
+	cmp -s "$case10/inputs/attempt-2/coverage.out" "$case10/dest.out"; then
 	pass "select picks attempt-2 coverage.out after earlier attempt-1 no-coverage"
 else
 	fail "select picks attempt-2 coverage.out after earlier attempt-1 no-coverage"
 fi
 
-# 10. select: missing dir or latest no-coverage fails closed when ci=success
-case10a="$work/case10a"
-case10b="$work/case10b"
-mkdir -p "$case10b/inputs/attempt-1"
-: > "$case10b/inputs/attempt-1/no-coverage"
-if ! sh "$script" select "$case10a/missing" success "$case10a/dest.out" >/dev/null 2>&1 &&
-	! sh "$script" select "$case10b/inputs" success "$case10b/dest.out" >/dev/null 2>&1; then
-	pass "select fails closed when ci=success lacks a valid latest coverage profile"
-else
-	fail "select fails closed when ci=success lacks a valid latest coverage profile"
-fi
-
-# 11. select: missing dir when ci=failure -> skipped
+# 11. select: empty/invalid expected attempt fails closed on ci=success and skips on ci=failure
 case11="$work/case11"
-out11=$(sh "$script" select "$case11/missing" failure "$case11/dest.out" 2>/dev/null)
-rc11=$?
-if [ "$rc11" -eq 0 ] && [ "$out11" = "skipped" ] && [ ! -e "$case11/dest.out" ]; then
-	pass "select skips gracefully when inputs dir is missing and ci=failure"
+mkdir -p "$case11/inputs/attempt-1"
+printf 'stale-attempt-1\n' > "$case11/inputs/attempt-1/coverage.out"
+empty_ok=1
+for bad_exp in "" 0 abc; do
+	if sh "$script" select "$case11/inputs" success "$bad_exp" "$case11/dest-succ.out" >/dev/null 2>&1; then
+		empty_ok=0
+	fi
+	out11=$(sh "$script" select "$case11/inputs" failure "$bad_exp" "$case11/dest-fail.out" 2>/dev/null)
+	rc11=$?
+	if [ "$rc11" -ne 0 ] || [ "$out11" != "skipped" ] || [ -e "$case11/dest-fail.out" ]; then
+		empty_ok=0
+	fi
+done
+if [ "$empty_ok" -eq 1 ]; then
+	pass "select handles missing/invalid expected attempt safely without falling back"
 else
-	fail "select skips gracefully when inputs dir is missing and ci=failure"
+	fail "select handles missing/invalid expected attempt safely without falling back"
 fi
 
-# 12. Repo config/workflow structural assertions (skipped in tmpdir_guard throwaway copies)
+# 12. select: missing inputs dir fails closed on ci=success and skips on ci=failure
+case12="$work/case12"
+out12=$(sh "$script" select "$case12/missing" failure 1 "$case12/dest.out" 2>/dev/null)
+rc12=$?
+if [ "$rc12" -eq 0 ] && [ "$out12" = "skipped" ] && [ ! -e "$case12/dest.out" ] &&
+	! sh "$script" select "$case12/missing" success 1 "$case12/dest.out" >/dev/null 2>&1; then
+	pass "select handles missing inputs dir properly for ci=success vs ci=failure"
+else
+	fail "select handles missing inputs dir properly for ci=success vs ci=failure"
+fi
+
+# 13. Repo config/workflow structural assertions (skipped in tmpdir_guard throwaway copies)
 if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
 	if grep -qE "^[[:space:]]*if:[[:space:]]*github\.event_name == 'pull_request'" "$root/.octocov.yml" &&
 		grep -qE "^[[:space:]]*if:[[:space:]]*github\.event_name == 'push' && is_default_branch" "$root/.octocov.yml" &&
@@ -184,12 +205,15 @@ if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
 		grep -q 'ACTIONS_RESULTS_URL' "$ci_yml" &&
 		grep -q 'scripts/octocov_ci.sh stage' "$ci_yml" &&
 		grep -q 'scripts/octocov_ci.sh select' "$ci_yml" &&
+		grep -q 'needs.ci.outputs.run_attempt' "$ci_yml" &&
+		grep -q 'GITHUB_RUN_ATTEMPT' "$ci_yml" &&
 		[ "$(grep -cE '^[[:space:]]*persist-credentials:[[:space:]]*false' "$ci_yml")" -ge 2 ] &&
 		awk '
 			/^  ci:/ { in_ci=1; next }
 			/^  [a-zA-Z0-9_-]+:/ { if (in_ci) exit 0 }
 			in_ci && /^    permissions:/ { bad=1 }
-			END { exit bad ? 1 : 0 }
+			in_ci && /run_attempt: \$\{\{ steps\.meta\.outputs\.run_attempt \}\}/ { out_ok=1 }
+			END { exit (!bad && out_ok) ? 0 : 1 }
 		' "$ci_yml" &&
 		awk '
 			/^  octocov:/ { in_octo=1; next }
@@ -198,9 +222,9 @@ if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
 			in_octo && /actions:[[:space:]]*write/ { act=1 }
 			END { exit (pr && act) ? 0 : 1 }
 		' "$ci_yml"; then
-		pass ".github/workflows/ci.yml isolates octocov permissions and invokes github-script"
+		pass ".github/workflows/ci.yml isolates octocov permissions, pins ci run_attempt, and invokes github-script"
 	else
-		fail ".github/workflows/ci.yml isolates octocov permissions and invokes github-script"
+		fail ".github/workflows/ci.yml isolates octocov permissions, pins ci run_attempt, and invokes github-script"
 	fi
 fi
 

@@ -36,14 +36,16 @@ For runtime version pins and local toolchain behavior, see
   `Test (agent hooks)`, `Test (sandbox-safe scripts)`,
   `Test and validate the OKF documentation bundle`,
   `Test (pre-push selector, red-check, model-check exporter)`, and `Test (E2E)`). `ci` stays at
-  `contents: read` (with `persist-credentials: false`) and stages an attempt-scoped
-  `octocov-coverage-input-<attempt>` artifact via `scripts/octocov_ci.sh stage` (`make test-octocov-ci`
-  covers the helper and workflow invariants), copying `coverage.out` only when `Test (Go)` succeeded
-  and emitting a `no-coverage` sentinel on failed or skipped `Test (Go)` runs rather than publishing
-  a partial profile. A separate `octocov` job (`needs: ci`, `persist-credentials: false`,
-  `pull-requests: write` and `actions: write` for artifact replacement/cleanup on re-runs) selects
-  the latest attempt via `scripts/octocov_ci.sh select`, downloads and verifies pinned `octocov`
-  `v0.83.5` (`OCTOCOV_TARBALL_SHA256`, matching `model-check.yml` so the repository's
+  `contents: read` (with `persist-credentials: false`), records `outputs.run_attempt` from
+  `GITHUB_RUN_ATTEMPT`, and stages an attempt-scoped `octocov-coverage-input-<attempt>` artifact
+  via `scripts/octocov_ci.sh stage` (`make test-octocov-ci` covers the helper and workflow
+  invariants), copying `coverage.out` only when `Test (Go)` succeeded and emitting a `no-coverage`
+  sentinel on failed or skipped `Test (Go)` runs rather than publishing a partial profile. A separate
+  `octocov` job (`needs: ci`, `persist-credentials: false`, `pull-requests: write` and
+  `actions: write` for artifact replacement/cleanup on re-runs) downloads and selects strictly
+  `needs.ci.outputs.run_attempt` via `scripts/octocov_ci.sh select` (refusing to fall back to an
+  older attempt if the latest `ci` attempt missed staging or upload), downloads and verifies pinned
+  `octocov` `v0.83.5` (`OCTOCOV_TARBALL_SHA256`, matching `model-check.yml` so the repository's
   selected-actions allowlist stays unchanged), and invokes the binary through SHA-pinned
   `actions/github-script` so the Actions runner injects `ACTIONS_RUNTIME_TOKEN` and
   `ACTIONS_RESULTS_URL` required for `artifact://` storage and viewer page uploads. Event-based

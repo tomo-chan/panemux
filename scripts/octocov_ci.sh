@@ -6,8 +6,15 @@ set -eu
 
 usage() {
 	echo "usage: $0 stage <gotest-outcome> <coverage-file> <run-attempt> <out-root>" >&2
-	echo "       $0 select <inputs-dir> <ci-result> <dest-file>" >&2
+	echo "       $0 select <inputs-dir> <ci-result> <expected-attempt> <dest-file>" >&2
 	exit 1
+}
+
+is_positive_int() {
+	case "$1" in
+	'' | *[!0-9]*) return 1 ;;
+	esac
+	[ "$1" -gt 0 ]
 }
 
 [ $# -ge 1 ] || usage
@@ -22,14 +29,8 @@ stage)
 	attempt=$3
 	out_root=$4
 
-	case "$attempt" in
-	'' | *[!0-9]*)
+	if ! is_positive_int "$attempt"; then
 		echo "octocov_ci: invalid run attempt '$attempt'" >&2
-		exit 1
-		;;
-	esac
-	if [ "$attempt" -le 0 ]; then
-		echo "octocov_ci: run attempt must be positive, got '$attempt'" >&2
 		exit 1
 	fi
 
@@ -42,35 +43,23 @@ stage)
 	fi
 	;;
 select)
-	[ $# -eq 3 ] || usage
+	[ $# -eq 4 ] || usage
 	inputs_dir=$1
 	ci_result=$2
-	dest_file=$3
+	expected_attempt=$3
+	dest_file=$4
 
-	latest_dir=''
-	latest_attempt=0
-	if [ -d "$inputs_dir" ]; then
-		for dir in "$inputs_dir"/attempt-*; do
-			[ -d "$dir" ] || continue
-			attempt=${dir##*-}
-			case "$attempt" in
-			'' | *[!0-9]*) continue ;;
-			esac
-			if [ "$attempt" -gt "$latest_attempt" ]; then
-				latest_attempt=$attempt
-				latest_dir=$dir
-			fi
-		done
-	fi
-
-	if [ -n "$latest_dir" ] && [ -f "$latest_dir/coverage.out" ]; then
-		cp "$latest_dir/coverage.out" "$dest_file"
-		echo "selected"
-		exit 0
+	if is_positive_int "$expected_attempt"; then
+		expected_dir="$inputs_dir/attempt-$expected_attempt"
+		if [ -f "$expected_dir/coverage.out" ]; then
+			cp "$expected_dir/coverage.out" "$dest_file"
+			echo "selected"
+			exit 0
+		fi
 	fi
 
 	if [ "$ci_result" = "success" ]; then
-		echo "octocov_ci: ci succeeded but no Go coverage profile was uploaded" >&2
+		echo "octocov_ci: ci succeeded but no Go coverage profile was found for attempt '$expected_attempt'" >&2
 		exit 1
 	fi
 

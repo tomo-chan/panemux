@@ -76,7 +76,13 @@ jobs:
 
   ci:
     runs-on: ubuntu-24.04
+    outputs:
+      run_attempt: ${{ steps.meta.outputs.run_attempt }}
     steps:
+      - name: Record ci attempt
+        id: meta
+        run: echo "run_attempt=${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -366,9 +372,10 @@ jobs:
           persist-credentials: false
 
       - name: Download Go coverage input
+        if: ${{ needs.ci.outputs.run_attempt != '' }}
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
         with:
-          pattern: octocov-coverage-input-*
+          pattern: octocov-coverage-input-${{ needs.ci.outputs.run_attempt }}
           path: ${{ runner.temp }}/octocov-inputs
           merge-multiple: true
 
@@ -376,11 +383,12 @@ jobs:
         id: prepare
         env:
           CI_RESULT: ${{ needs.ci.result }}
+          EXPECTED_ATTEMPT: ${{ needs.ci.outputs.run_attempt }}
           OCTOCOV_VERSION: v0.83.5
           OCTOCOV_TARBALL_SHA256: 3aa6973a8e68036b640dac6ef0c5456dda12289c7abbdaf7b919a036555d8e9c
         run: |
           set -euo pipefail
-          result="$(sh scripts/octocov_ci.sh select "$RUNNER_TEMP/octocov-inputs" "$CI_RESULT" coverage.out)"
+          result="$(sh scripts/octocov_ci.sh select "$RUNNER_TEMP/octocov-inputs" "$CI_RESULT" "$EXPECTED_ATTEMPT" coverage.out)"
           if [ "$result" != "selected" ]; then
             echo "Latest ci attempt produced no Go coverage profile; skipping octocov."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
