@@ -30,6 +30,59 @@ For runtime version pins and local toolchain behavior, see
   `make coverage-go`; the `Coverage (Go)` step then only applies the threshold with
   `make coverage-go-report`. The frontend's `test:ci` script measures coverage in the same Vitest
   run and fails below the thresholds `make coverage-frontend` enforces.
+- **Code metrics reporting (`octocov`)**: `.octocov.yml` configures Go coverage (`coverage.out`),
+  code-to-test ratio, and test execution time across all test steps in the `ci` job (`Test (Go)`,
+  `Test (Go, fixture agent)`, `Test (Frontend)`, `Test (runtime contracts)`,
+  `Test (agent hooks)`, `Test (sandbox-safe scripts)`,
+  `Test and validate the OKF documentation bundle`,
+  `Test (pre-push selector, red-check, model-check exporter)`, and `Test (E2E)`). `ci` stays at
+  `contents: read` (with `persist-credentials: false`), records `outputs.run_attempt` from
+  `GITHUB_RUN_ATTEMPT`, and stages an attempt-scoped `octocov-coverage-input-<attempt>` artifact
+  via `scripts/octocov_ci.sh stage` (`make test-octocov-ci` covers the helper and workflow
+  invariants), copying `coverage.out` only when `Test (Go)` succeeded and emitting a `no-coverage`
+  sentinel on failed or skipped `Test (Go)` runs rather than publishing a partial profile. A separate
+  `octocov` job (`needs: ci`, `persist-credentials: false`, `pull-requests: write` and
+  `actions: write` for artifact replacement/cleanup on re-runs) downloads and selects strictly
+  `needs.ci.outputs.run_attempt` via `scripts/octocov_ci.sh select` (refusing to fall back to an
+  older attempt if the latest `ci` attempt missed staging or upload), downloads and verifies pinned
+  `octocov` `v0.83.5` (`OCTOCOV_TARBALL_SHA256`, following the same SHA256-verified binary download
+  pattern used in `model-check.yml`), and invokes the binary through SHA-pinned GitHub-owned
+  `actions/github-script` (without adding third-party `k1LoW/octocov-action`) so the Actions runner
+  injects `ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL` required for `artifact://` storage and
+  viewer page uploads. Event-based
+  conditions (`report.if: github.event_name == 'push' && is_default_branch` and
+  `comment.if: github.event_name == 'pull_request'`) prevent inverse pull requests from blocking
+  `main` baseline writes or receiving `push` comments. On `push` to `main`, `octocov` runs only
+  when `ci` succeeds; on `pull_request`, it runs only for same-repository PRs (`fork` PRs skip the
+  `octocov` job while `ci` still checks `.octocov.yml` via `make test-octocov-ci`, which requires
+  `ruby` and `node` when `CI=true` so YAML parsing and workflow filter checks cannot skip
+  silently), still executes after another `ci` step fails so PR comments report coverage whenever
+  `Test (Go)` succeeded, and updates a single PR comment (`updatePrevious: true`). Both `push` and
+  same-repository `pull_request` runs pass the checked-out `.octocov.yml` through
+  `scripts/octocov_ci.sh sanitize-config` (expanding `${GITHUB_REPOSITORY}` and rejecting any
+  remaining `$` expansion or `env` reference) so PR changes to `.octocov.yml` are exercised by
+  `octocov` for config loading, metric collection, and PR commenting before merge; because
+  `report.if` is false on pull requests and `octocov` treats missing metrics as non-fatal without
+  `acceptable:`, `make test-octocov-ci` explicitly checks `report.datastores`, `diff.datastores`,
+  `coverage.paths`, `codeToTestRatio`, and `testExecutionTime.steps` (against `ci` step names). The
+  `Run octocov` step invokes the binary with an explicit `env` allowlist (`CI`, `ALLOWED_PREFIXES`
+  `GITHUB_`/`RUNNER_`, and required runtime/token keys) inside `actions/github-script` while keeping
+  `GITHUB_TOKEN` out of the shell preparation step. Note the trust boundaries of keeping `octocov`
+  in `ci.yml`
+  (`workflow_run` would disconnect `GITHUB_RUN_ID` needed by `testExecutionTime.steps` and the
+  `pull_request` event metadata): first, because `pull_request` executes workflow definitions and
+  `scripts/octocov_ci.sh` from the pull request merge ref, a same-repository pull request author (who
+  already holds branch-push access) controls the steps running with `pull-requests: write` and
+  `actions: write`, so `sanitize-config` and the subprocess `env` allowlist limit unintended
+  `.octocov.yml` expansion and inherited environment variables rather than isolating credentials
+  against workflow or script edits. Second, because `actions/upload-artifact` authenticates with job
+  runtime credentials rather than `GITHUB_TOKEN` repository write permissions and GitHub Actions
+  Artifacts carry no workflow-run provenance check in `octocov` `v0.83.5`, any pull request
+  (including forked pull requests running `ci`) or workflow run able to upload artifacts in the
+  repository can plant spoofed `octocov` metadata or baseline artifacts that alter subsequent PR
+  diff comments until the next `push` to `main`; accordingly, `octocov` remains informational-only
+  with no `acceptable:` gates in `.octocov.yml`, and the existing `Generate summary` job summary and
+  `Makefile`/Vitest coverage gates stay authoritative.
 - **One failure does not hide the rest**: after `Build frontend`, every check step in `ci` runs
   even when an earlier one failed (`if: !cancelled()` and a successful build); the job still
   fails.

@@ -1,0 +1,49 @@
+# octocov configuration (Phase 1: built-in metrics + PR diff comment).
+# Quality gates (80% coverage thresholds, per-block coverage, red-check,
+# mutation testing) stay enforced by Makefile and their dedicated workflows;
+# octocov focuses on reporting and main-branch diff visibility.
+coverage:
+  paths:
+    - coverage.out
+
+codeToTestRatio:
+  code:
+    - '**/*.go'
+    - '!**/*_test.go'
+    - '!**/testdata/**'
+    - 'frontend/src/**/*.ts'
+    - 'frontend/src/**/*.tsx'
+    - '!frontend/src/**/*.test.ts'
+    - '!frontend/src/**/*.test.tsx'
+    - '!frontend/src/test/**'
+  test:
+    - '**/*_test.go'
+    - 'frontend/src/**/*.test.ts'
+    - 'frontend/src/**/*.test.tsx'
+    - 'frontend/e2e/**/*.test.ts'
+    - 'frontend/e2e/**/*.spec.ts'
+
+testExecutionTime:
+  steps:
+    - Test (Go)
+    - Test (Go, fixture agent)
+    - Test (Frontend)
+    - Test (runtime contracts)
+    - Test (agent hooks)
+    - Test (sandbox-safe scripts)
+    - Test and validate the OKF documentation bundle
+    - Test (pre-push selector, red-check, model-check exporter)
+    - Test (E2E)
+
+comment:
+  if: github.event_name == 'pull_request'
+  updatePrevious: true
+
+diff:
+  datastores:
+    - artifact://${GITHUB_REPOSITORY}
+
+report:
+  if: github.event_name == 'push' && is_default_branch
+  datastores:
+    - artifact://${GITHUB_REPOSITORY}

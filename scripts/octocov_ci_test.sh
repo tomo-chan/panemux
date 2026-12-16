@@ -1,0 +1,387 @@
+#!/bin/sh
+# Tests for scripts/octocov_ci.sh (staging, expected-attempt selection,
+# sentinel handling, and workflow/config structural invariants).
+
+set -u
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+script="$root/scripts/octocov_ci.sh"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/panemux-octocov-ci-test.XXXXXX") || exit 1
+trap 'rm -r "$work" 2>/dev/null || true' EXIT
+
+failures=0
+checks=0
+
+pass() {
+	checks=$((checks + 1))
+	echo "ok   $1"
+}
+
+fail() {
+	checks=$((checks + 1))
+	failures=$((failures + 1))
+	echo "FAIL $1" >&2
+}
+
+# 1. stage: gotest=success + coverage.out exists
+case1="$work/case1"
+mkdir -p "$case1/out"
+printf 'mode: atomic\nexample.go:1.1,2.2 1 1\n' > "$case1/coverage.out"
+if sh "$script" stage success "$case1/coverage.out" 1 "$case1/out" >/dev/null 2>&1 &&
+	[ -f "$case1/out/attempt-1/coverage.out" ] &&
+	[ ! -e "$case1/out/attempt-1/no-coverage" ] &&
+	cmp -s "$case1/coverage.out" "$case1/out/attempt-1/coverage.out"; then
+	pass "stage copies coverage.out when Test (Go) succeeded"
+else
+	fail "stage copies coverage.out when Test (Go) succeeded"
+fi
+
+# 2. stage: gotest=failure even when partial coverage.out exists -> sentinel only
+case2="$work/case2"
+mkdir -p "$case2/out"
+printf 'mode: atomic\npartial.go:1.1,2.2 1 0\n' > "$case2/coverage.out"
+if sh "$script" stage failure "$case2/coverage.out" 1 "$case2/out" >/dev/null 2>&1 &&
+	[ -f "$case2/out/attempt-1/no-coverage" ] &&
+	[ ! -e "$case2/out/attempt-1/coverage.out" ]; then
+	pass "stage writes no-coverage sentinel and discards partial profile when Test (Go) failed"
+else
+	fail "stage writes no-coverage sentinel and discards partial profile when Test (Go) failed"
+fi
+
+# 3. stage: gotest=skipped + missing coverage.out -> sentinel
+case3="$work/case3"
+mkdir -p "$case3/out"
+if sh "$script" stage skipped "$case3/missing.out" 2 "$case3/out" >/dev/null 2>&1 &&
+	[ -f "$case3/out/attempt-2/no-coverage" ] &&
+	[ ! -e "$case3/out/attempt-2/coverage.out" ]; then
+	pass "stage writes no-coverage sentinel when Test (Go) was skipped"
+else
+	fail "stage writes no-coverage sentinel when Test (Go) was skipped"
+fi
+
+# 4. stage: invalid run attempts fail closed
+bad_attempt_ok=1
+for bad in abc 0 00 ""; do
+	case4="$work/case4-$bad"
+	mkdir -p "$case4/out"
+	if sh "$script" stage success "$case1/coverage.out" "$bad" "$case4/out" >/dev/null 2>&1; then
+		bad_attempt_ok=0
+	fi
+done
+if [ "$bad_attempt_ok" -eq 1 ]; then
+	pass "stage rejects non-positive or non-numeric run attempts"
+else
+	fail "stage rejects non-positive or non-numeric run attempts"
+fi
+
+# 5. select: single attempt-1/coverage.out with expected=1 (ci=success)
+case5="$work/case5"
+mkdir -p "$case5/inputs/attempt-1"
+printf 'mode: set\na.go:1.1,1.2 1 1\n' > "$case5/inputs/attempt-1/coverage.out"
+out5=$(sh "$script" select "$case5/inputs" success 1 "$case5/dest.out" 2>/dev/null)
+rc5=$?
+if [ "$rc5" -eq 0 ] && [ "$out5" = "selected" ] &&
+	cmp -s "$case5/inputs/attempt-1/coverage.out" "$case5/dest.out"; then
+	pass "select picks matching attempt-1 coverage.out when ci succeeded"
+else
+	fail "select picks matching attempt-1 coverage.out when ci succeeded"
+fi
+
+# 6. select: selects exact expected attempt (attempt-2 or attempt-10), never another attempt
+case6="$work/case6"
+mkdir -p "$case6/inputs/attempt-1" "$case6/inputs/attempt-2" "$case6/inputs/attempt-10"
+printf 'attempt-1\n' > "$case6/inputs/attempt-1/coverage.out"
+printf 'attempt-2\n' > "$case6/inputs/attempt-2/coverage.out"
+printf 'attempt-10\n' > "$case6/inputs/attempt-10/coverage.out"
+out6a=$(sh "$script" select "$case6/inputs" success 10 "$case6/dest10.out" 2>/dev/null)
+rc6a=$?
+out6b=$(sh "$script" select "$case6/inputs" success 2 "$case6/dest2.out" 2>/dev/null)
+rc6b=$?
+if [ "$rc6a" -eq 0 ] && [ "$out6a" = "selected" ] &&
+	cmp -s "$case6/inputs/attempt-10/coverage.out" "$case6/dest10.out" &&
+	[ "$rc6b" -eq 0 ] && [ "$out6b" = "selected" ] &&
+	cmp -s "$case6/inputs/attempt-2/coverage.out" "$case6/dest2.out"; then
+	pass "select picks exact expected ci attempt even when higher or lower attempts exist"
+else
+	fail "select picks exact expected ci attempt even when higher or lower attempts exist"
+fi
+
+# 7. select: missing expected attempt-2 does NOT fall back to stale attempt-1 (ci=failure -> skipped)
+case7="$work/case7"
+mkdir -p "$case7/inputs/attempt-1"
+printf 'stale-attempt-1\n' > "$case7/inputs/attempt-1/coverage.out"
+out7=$(sh "$script" select "$case7/inputs" failure 2 "$case7/dest.out" 2>/dev/null)
+rc7=$?
+if [ "$rc7" -eq 0 ] && [ "$out7" = "skipped" ] && [ ! -e "$case7/dest.out" ]; then
+	pass "select refuses stale attempt-1 profile when latest ci attempt-2 artifact is missing"
+else
+	fail "select refuses stale attempt-1 profile when latest ci attempt-2 artifact is missing"
+fi
+
+# 8. select: missing expected attempt-2 fails closed when ci=success even if attempt-1 exists
+case8="$work/case8"
+mkdir -p "$case8/inputs/attempt-1"
+printf 'stale-attempt-1\n' > "$case8/inputs/attempt-1/coverage.out"
+if ! sh "$script" select "$case8/inputs" success 2 "$case8/dest.out" >/dev/null 2>&1 &&
+	[ ! -e "$case8/dest.out" ]; then
+	pass "select fails closed when ci=success and expected attempt-2 artifact is missing"
+else
+	fail "select fails closed when ci=success and expected attempt-2 artifact is missing"
+fi
+
+# 9. select: attempt-1/coverage.out + attempt-2/no-coverage (ci=failure, expected=2) -> skipped
+case9="$work/case9"
+mkdir -p "$case9/inputs/attempt-1" "$case9/inputs/attempt-2"
+printf 'stale-attempt-1\n' > "$case9/inputs/attempt-1/coverage.out"
+: > "$case9/inputs/attempt-2/no-coverage"
+out9=$(sh "$script" select "$case9/inputs" failure 2 "$case9/dest.out" 2>/dev/null)
+rc9=$?
+if [ "$rc9" -eq 0 ] && [ "$out9" = "skipped" ] && [ ! -e "$case9/dest.out" ]; then
+	pass "select refuses stale attempt-1 profile when latest attempt-2 has no-coverage sentinel"
+else
+	fail "select refuses stale attempt-1 profile when latest attempt-2 has no-coverage sentinel"
+fi
+
+# 10. select: attempt-1/no-coverage + attempt-2/coverage.out (ci=success, expected=2) -> selected
+case10="$work/case10"
+mkdir -p "$case10/inputs/attempt-1" "$case10/inputs/attempt-2"
+: > "$case10/inputs/attempt-1/no-coverage"
+printf 'fresh-attempt-2\n' > "$case10/inputs/attempt-2/coverage.out"
+out10=$(sh "$script" select "$case10/inputs" success 2 "$case10/dest.out" 2>/dev/null)
+rc10=$?
+if [ "$rc10" -eq 0 ] && [ "$out10" = "selected" ] &&
+	cmp -s "$case10/inputs/attempt-2/coverage.out" "$case10/dest.out"; then
+	pass "select picks attempt-2 coverage.out after earlier attempt-1 no-coverage"
+else
+	fail "select picks attempt-2 coverage.out after earlier attempt-1 no-coverage"
+fi
+
+# 11. select: empty/invalid expected attempt fails closed on ci=success and skips on ci=failure
+case11="$work/case11"
+mkdir -p "$case11/inputs/attempt-1"
+printf 'stale-attempt-1\n' > "$case11/inputs/attempt-1/coverage.out"
+empty_ok=1
+for bad_exp in "" 0 abc; do
+	if sh "$script" select "$case11/inputs" success "$bad_exp" "$case11/dest-succ.out" >/dev/null 2>&1; then
+		empty_ok=0
+	fi
+	out11=$(sh "$script" select "$case11/inputs" failure "$bad_exp" "$case11/dest-fail.out" 2>/dev/null)
+	rc11=$?
+	if [ "$rc11" -ne 0 ] || [ "$out11" != "skipped" ] || [ -e "$case11/dest-fail.out" ]; then
+		empty_ok=0
+	fi
+done
+if [ "$empty_ok" -eq 1 ]; then
+	pass "select handles missing/invalid expected attempt safely without falling back"
+else
+	fail "select handles missing/invalid expected attempt safely without falling back"
+fi
+
+# 12. select: missing inputs dir fails closed on ci=success and skips on ci=failure
+case12="$work/case12"
+out12=$(sh "$script" select "$case12/missing" failure 1 "$case12/dest.out" 2>/dev/null)
+rc12=$?
+if [ "$rc12" -eq 0 ] && [ "$out12" = "skipped" ] && [ ! -e "$case12/dest.out" ] &&
+	! sh "$script" select "$case12/missing" success 1 "$case12/dest.out" >/dev/null 2>&1; then
+	pass "select handles missing inputs dir properly for ci=success vs ci=failure"
+else
+	fail "select handles missing inputs dir properly for ci=success vs ci=failure"
+fi
+
+# 13. sanitize-config: expands ${GITHUB_REPOSITORY} and rejects other $ or env references
+case13="$work/case13"
+mkdir -p "$case13"
+cat > "$case13/valid.yml" <<'YAML'
+# octocov config
+comment:
+  if: github.event_name == 'pull_request'
+diff:
+  datastores:
+    - artifact://${GITHUB_REPOSITORY}
+report:
+  if: github.event_name == 'push' && is_default_branch
+  datastores:
+    - artifact://${GITHUB_REPOSITORY}
+YAML
+if sh "$script" sanitize-config "$case13/valid.yml" "tomo-chan/panemux" "$case13/out.yml" >/dev/null 2>&1 &&
+	grep -q 'artifact://tomo-chan/panemux' "$case13/out.yml" &&
+	! grep -q '\$' "$case13/out.yml"; then
+	pass "sanitize-config expands GITHUB_REPOSITORY and accepts safe config"
+else
+	fail "sanitize-config expands GITHUB_REPOSITORY and accepts safe config"
+fi
+
+bad_cfg_ok=1
+cat > "$case13/dollar.yml" <<'YAML'
+comment:
+  message: "token=${OCTOCOV_GITHUB_TOKEN}"
+diff:
+  datastores:
+    - artifact://${GITHUB_REPOSITORY}
+YAML
+cat > "$case13/bare_dollar.yml" <<'YAML'
+comment:
+  message: "runtime=$ACTIONS_RUNTIME_TOKEN"
+YAML
+cat > "$case13/env_dot.yml" <<'YAML'
+comment:
+  if: env.OCTOCOV_GITHUB_TOKEN != ""
+YAML
+cat > "$case13/env_bracket.yml" <<'YAML'
+viewer:
+  links:
+    coverage: env['ACTIONS_RUNTIME_TOKEN']
+YAML
+for bad_cfg in "$case13/dollar.yml" "$case13/bare_dollar.yml" "$case13/env_dot.yml" "$case13/env_bracket.yml" "$case13/missing.yml"; do
+	rm -f "$case13/bad-out.yml"
+	if sh "$script" sanitize-config "$bad_cfg" "tomo-chan/panemux" "$case13/bad-out.yml" >/dev/null 2>&1 ||
+		[ -e "$case13/bad-out.yml" ]; then
+		bad_cfg_ok=0
+	fi
+done
+for bad_repo in "noslash" "owner/repo/extra" "owner/repo;rm" ""; do
+	rm -f "$case13/bad-repo-out.yml"
+	if sh "$script" sanitize-config "$case13/valid.yml" "$bad_repo" "$case13/bad-repo-out.yml" >/dev/null 2>&1 ||
+		[ -e "$case13/bad-repo-out.yml" ]; then
+		bad_cfg_ok=0
+	fi
+done
+if [ "$bad_cfg_ok" -eq 1 ]; then
+	pass "sanitize-config rejects unapproved $, env expressions, missing files, and invalid repo names"
+else
+	fail "sanitize-config rejects unapproved $, env expressions, missing files, and invalid repo names"
+fi
+
+# 14. Repo config/workflow structural assertions (skipped in tmpdir_guard throwaway copies)
+if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
+	ci_yml="$root/.github/workflows/ci.yml"
+	octo_yml_ok=1
+	octo_yaml_mode="skipped"
+	if ! command -v ruby >/dev/null 2>&1; then
+		if [ "${CI:-}" = "true" ]; then
+			echo "ERROR: ruby is required in CI to validate .octocov.yml" >&2
+			octo_yml_ok=0
+		else
+			echo "SKIP: .octocov.yml YAML parse check (ruby not found)" >&2
+		fi
+	else
+		octo_yaml_mode="parsed"
+		if ! ruby -ryaml -e '
+			cfg = YAML.load_file(ARGV[0])
+			ci = YAML.load_file(ARGV[1])
+			abort("not a mapping") unless cfg.is_a?(Hash) && ci.is_a?(Hash)
+			abort("unexpected coverage.paths") unless cfg.dig("coverage", "paths") == ["coverage.out"]
+			abort("missing codeToTestRatio.code") unless cfg.dig("codeToTestRatio", "code").is_a?(Array) && !cfg.dig("codeToTestRatio", "code").empty?
+			abort("missing codeToTestRatio.test") unless cfg.dig("codeToTestRatio", "test").is_a?(Array) && !cfg.dig("codeToTestRatio", "test").empty?
+			steps = cfg.dig("testExecutionTime", "steps")
+			abort("missing testExecutionTime.steps") unless steps.is_a?(Array) && !steps.empty?
+			ci_step_names = (ci.dig("jobs", "ci", "steps") || []).filter_map { |s| s["name"] }
+			missing_steps = steps - ci_step_names
+			abort("unknown testExecutionTime.steps: #{missing_steps.inspect}") unless missing_steps.empty?
+			abort("unexpected acceptable") if cfg.dig("coverage", "acceptable") || cfg.dig("codeToTestRatio", "acceptable") || cfg.dig("testExecutionTime", "acceptable")
+			abort("unexpected summary") if cfg.key?("summary")
+			abort("bad comment.if") unless cfg.dig("comment", "if") == "github.event_name == '\''pull_request'\''"
+			abort("bad comment.updatePrevious") unless cfg.dig("comment", "updatePrevious") == true
+			abort("bad diff.datastores") unless cfg.dig("diff", "datastores") == ["artifact://${GITHUB_REPOSITORY}"]
+			abort("bad report.if") unless cfg.dig("report", "if") == "github.event_name == '\''push'\'' && is_default_branch"
+			abort("bad report.datastores") unless cfg.dig("report", "datastores") == ["artifact://${GITHUB_REPOSITORY}"]
+		' "$root/.octocov.yml" "$ci_yml"; then
+			octo_yml_ok=0
+		fi
+	fi
+	if [ "$octo_yml_ok" -eq 1 ] &&
+		sh "$script" sanitize-config "$root/.octocov.yml" "tomo-chan/panemux" "$work/repo-sanitized.yml" >/dev/null 2>&1 &&
+		grep -qE "^[[:space:]]*if:[[:space:]]*github\.event_name == 'pull_request'" "$root/.octocov.yml" &&
+		grep -qE "^[[:space:]]*if:[[:space:]]*github\.event_name == 'push' && is_default_branch" "$root/.octocov.yml" &&
+		! grep -qE '^[[:space:]]*acceptable:' "$root/.octocov.yml"; then
+		if [ "$octo_yaml_mode" = "parsed" ]; then
+			pass ".octocov.yml parses cleanly, validates report/diff datastores and ci step names, and passes sanitize-config"
+		else
+			pass ".octocov.yml passes grep checks and sanitize-config (YAML parse skipped: ruby not found)"
+		fi
+	else
+		fail ".octocov.yml parses cleanly, validates report/diff datastores and ci step names, and passes sanitize-config"
+	fi
+
+	env_filter_ok=1
+	if ! command -v node >/dev/null 2>&1; then
+		if [ "${CI:-}" = "true" ]; then
+			echo "ERROR: node is required in CI to validate octocov env filter" >&2
+			env_filter_ok=0
+		else
+			echo "SKIP: octocov env filter JS check (node not found)" >&2
+		fi
+	else
+		filter_js="$(awk '
+			/const ALLOWED_PREFIXES =/ { capture=1 }
+			/await exec\.exec/ { capture=0 }
+			capture { print }
+		' "$ci_yml")"
+		if [ -z "$filter_js" ] || ! node -e '
+			const buildEnv = new Function(process.argv[1] + "\nreturn env;");
+			const baseEnv = {
+				CI: "true",
+				GITHUB_ACTIONS: "true",
+				RUNNER_TEMP: "/tmp/runner",
+				PATH: "/usr/bin",
+				OCTOCOV_GITHUB_TOKEN: "gh_tok",
+				ACTIONS_RUNTIME_TOKEN: "art_tok",
+				ACTIONS_RESULTS_URL: "https://results.example",
+				"INPUT_GITHUB-TOKEN": "leak_input",
+				UNRELATED_SECRET: "leak_secret",
+			};
+			process.env = { ...baseEnv };
+			const envWithCI = buildEnv();
+			const required = ["CI", "GITHUB_ACTIONS", "RUNNER_TEMP", "PATH", "OCTOCOV_GITHUB_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RESULTS_URL"];
+			for (const key of required) {
+				if (!envWithCI[key]) process.exit(1);
+			}
+			if (envWithCI.CI !== "true") process.exit(2);
+			if ("INPUT_GITHUB-TOKEN" in envWithCI || "UNRELATED_SECRET" in envWithCI) process.exit(3);
+			process.env = { ...baseEnv };
+			delete process.env.CI;
+			const envFallback = buildEnv();
+			if (envFallback.CI !== "true") process.exit(4);
+		' "$filter_js"; then
+			env_filter_ok=0
+		fi
+	fi
+	if [ "$env_filter_ok" -eq 1 ] &&
+		grep -qE 'uses:[[:space:]]*actions/github-script@[0-9a-f]{40}' "$ci_yml" &&
+		grep -q 'ACTIONS_RUNTIME_TOKEN' "$ci_yml" &&
+		grep -q 'ACTIONS_RESULTS_URL' "$ci_yml" &&
+		grep -q "'CI'" "$ci_yml" &&
+		grep -q 'scripts/octocov_ci.sh stage' "$ci_yml" &&
+		grep -q 'scripts/octocov_ci.sh select' "$ci_yml" &&
+		grep -q 'scripts/octocov_ci.sh sanitize-config' "$ci_yml" &&
+		grep -q 'needs.ci.outputs.run_attempt' "$ci_yml" &&
+		grep -q 'GITHUB_RUN_ATTEMPT' "$ci_yml" &&
+		grep -q 'github.event.pull_request.head.repo.full_name == github.repository' "$ci_yml" &&
+		! grep -q 'github.event.pull_request.base.sha' "$ci_yml" &&
+		grep -q 'ALLOWED_PREFIXES' "$ci_yml" &&
+		[ "$(grep -cE '^[[:space:]]*persist-credentials:[[:space:]]*false' "$ci_yml")" -ge 2 ] &&
+		awk '
+			/^  ci:/ { in_ci=1; next }
+			/^  [a-zA-Z0-9_-]+:/ { if (in_ci) exit 0 }
+			in_ci && /^    permissions:/ { bad=1 }
+			in_ci && /run_attempt: \$\{\{ steps\.meta\.outputs\.run_attempt \}\}/ { out_ok=1 }
+			END { exit (!bad && out_ok) ? 0 : 1 }
+		' "$ci_yml" &&
+		awk '
+			/^  octocov:/ { in_octo=1; next }
+			/^  [a-zA-Z0-9_-]+:/ { if (in_octo) in_octo=0 }
+			in_octo && /pull-requests:[[:space:]]*write/ { pr=1 }
+			in_octo && /actions:[[:space:]]*write/ { act=1 }
+			in_octo && /^[[:space:]]*GITHUB_TOKEN:/ { tok_bad=1 }
+			END { exit (pr && act && !tok_bad) ? 0 : 1 }
+		' "$ci_yml"; then
+		pass ".github/workflows/ci.yml runs sanitized PR config on same-repo PRs without GITHUB_TOKEN in prepare"
+	else
+		fail ".github/workflows/ci.yml runs sanitized PR config on same-repo PRs without GITHUB_TOKEN in prepare"
+	fi
+fi
+
+echo
+echo "$checks checks, $failures failures"
+[ "$failures" -eq 0 ]
