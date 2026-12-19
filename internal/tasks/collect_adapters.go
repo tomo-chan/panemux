@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"panemux/internal/agent"
+	"panemux/internal/ports"
 )
 
 // collectAdapters is every agent the task board collects, in the order its
@@ -24,70 +25,8 @@ func collectAdapters() []registeredCollect {
 
 // registeredCollect is one entry of collectAdapters.
 type registeredCollect struct {
-	adapter collectAdapter
+	adapter ports.CollectionDriver
 	id      agent.ID
-}
-
-// collectAdapter is an agent's part of the collection: the script sections
-// that read what the agent writes, and what reads their rows. The task board
-// defines it in its own terms; internal/agent only declares that an agent
-// collects.
-type collectAdapter interface {
-	// sections are the adapter's sections, named without its namespace.
-	sections() []collectSection
-	// processHints are words, at least one of which is in the first two
-	// fields of every process the agent's task rule lists.
-	processHints() []string
-	// newCollected is an empty part for one host's output.
-	newCollected() agentCollected
-	// stateNote is a fixed text on what the task's state means for the
-	// agent, "" when there is nothing to say (issue #376).
-	stateNote(task Task) string
-}
-
-// agentCollected is one adapter's part of one host's output, and how the
-// adapter turns it into tasks. Live tasks are decided from the live
-// sections alone, so the full and the attention collection agree on them.
-type agentCollected interface {
-	// addRow reads one row of section, a section name without namespace.
-	addRow(section, line string)
-	// addFile reads one file of a section that declares files.
-	addFile(section, name string, data []byte)
-	// prepared is the part ready to build tasks from; it does not change
-	// the part it is called on.
-	prepared() agentCollected
-	// liveTasks are the agent's running sessions.
-	liveTasks(b *taskBuilder) []Task
-	// stoppedCandidates are the agent's logs no live task handles, newest
-	// first and each session once. live is the agent's own live tasks.
-	stoppedCandidates(b *taskBuilder, live []Task) []stoppedCandidate
-	// addLogVersion sets the version of the log a task's summary reads,
-	// when the stopped sections report one.
-	addLogVersion(task *Task)
-}
-
-// collectStage says which runs a section belongs to.
-type collectStage int
-
-const (
-	// stageLive sections find the running sessions; both runs have them.
-	stageLive collectStage = iota
-	// stageStopped sections list the logs stopped sessions are found
-	// from; only the full collection has them.
-	stageStopped
-)
-
-// collectSection is one section of the collection script.
-type collectSection struct {
-	// name is the section's name within its namespace.
-	name string
-	// script prints the section's rows. The composer prints its
-	// "::section" line; the script must not print directives other
-	// than "::file", and that only when files is set.
-	script string
-	stage  collectStage
-	// files is whether the section is a list of "::file <name>" blocks.
-	files bool
 }
 
 // collectRun is one composed script and what its output must carry.
@@ -144,7 +83,7 @@ func composeCollect(defs []agent.Definition, adapters []registeredCollect) (coll
 	}
 	var hints []string
 	for _, r := range adapters {
-		hints = append(hints, r.adapter.processHints()...)
+		hints = append(hints, r.adapter.ProcessHints()...)
 	}
 	for _, def := range defs {
 		if rule := def.Detection.Board; rule != nil {
@@ -160,12 +99,12 @@ func composeCollect(defs []agent.Definition, adapters []registeredCollect) (coll
 
 	type part struct {
 		owner   agent.ID
-		section collectSection
+		section ports.CollectSection
 	}
 	var live, stopped []part
 	for _, r := range adapters {
-		for _, s := range r.adapter.sections() {
-			if s.stage == stageStopped {
+		for _, s := range r.adapter.Sections() {
+			if s.Stage == ports.StageStopped {
 				stopped = append(stopped, part{section: s, owner: r.id})
 			} else {
 				live = append(live, part{section: s, owner: r.id})
@@ -180,8 +119,8 @@ func composeCollect(defs []agent.Definition, adapters []registeredCollect) (coll
 	// run does not ask for is read, and its rows go unused.
 	known := map[string]plannedSection{}
 	for _, p := range append(live[:len(live):len(live)], stopped...) {
-		known[qualifiedSection(p.owner, p.section.name)] = plannedSection{
-			agent: p.owner, name: p.section.name, files: p.section.files,
+		known[qualifiedSection(p.owner, p.section.Name)] = plannedSection{
+			agent: p.owner, name: p.section.Name, files: p.section.Files,
 		}
 	}
 	build := func(parts []part) collectRun {
@@ -189,10 +128,10 @@ func composeCollect(defs []agent.Definition, adapters []registeredCollect) (coll
 		var script strings.Builder
 		script.WriteString(collectPreamble)
 		for _, p := range parts {
-			name := qualifiedSection(p.owner, p.section.name)
+			name := qualifiedSection(p.owner, p.section.Name)
 			run.sections = append(run.sections, name)
 			script.WriteString("echo '::section " + name + "'\n")
-			script.WriteString(p.section.script)
+			script.WriteString(p.section.Script)
 		}
 		script.WriteString(collectEnd)
 		run.script = script.String()
@@ -233,17 +172,17 @@ func validateCollectAdapters(defs []agent.Definition, adapters []registeredColle
 			return fmt.Errorf("collect adapter %q is registered twice", r.id)
 		}
 		registered[r.id] = true
-		for _, s := range r.adapter.sections() {
-			if !validSectionName.MatchString(s.name) {
-				return fmt.Errorf("collect adapter %q: invalid section name %q", r.id, s.name)
+		for _, s := range r.adapter.Sections() {
+			if !validSectionName.MatchString(s.Name) {
+				return fmt.Errorf("collect adapter %q: invalid section name %q", r.id, s.Name)
 			}
-			name := qualifiedSection(r.id, s.name)
+			name := qualifiedSection(r.id, s.Name)
 			if sections[name] {
 				return fmt.Errorf("collect adapter %q: section %q is declared twice", r.id, name)
 			}
 			sections[name] = true
 		}
-		hints := r.adapter.processHints()
+		hints := r.adapter.ProcessHints()
 		if len(hints) == 0 {
 			return fmt.Errorf("collect adapter %q has no process hint", r.id)
 		}

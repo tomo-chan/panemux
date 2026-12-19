@@ -15,6 +15,7 @@ import (
 
 	"panemux/internal/agent"
 	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/ports"
 )
 
 // The fixture agent's adapters exist only in a build with the
@@ -70,19 +71,19 @@ done
 // files, and gives each the version of its log for its summary.
 type fixtureCollect struct{}
 
-func (fixtureCollect) sections() []collectSection {
-	return []collectSection{
-		{name: fixtureSectionState, stage: stageLive, files: true, script: fixtureStateScript},
-		{name: fixtureSectionLogs, stage: stageStopped, script: fixtureLogsScript},
+func (fixtureCollect) Sections() []ports.CollectSection {
+	return []ports.CollectSection{
+		{Name: fixtureSectionState, Stage: ports.StageLive, Files: true, Script: fixtureStateScript},
+		{Name: fixtureSectionLogs, Stage: ports.StageStopped, Script: fixtureLogsScript},
 	}
 }
 
-func (fixtureCollect) processHints() []string { return []string{fixtureAgentName} }
+func (fixtureCollect) ProcessHints() []string { return []string{fixtureAgentName} }
 
-func (fixtureCollect) newCollected() agentCollected { return &fixtureCollected{} }
+func (fixtureCollect) NewCollection() ports.AgentCollection { return &fixtureCollected{} }
 
-func (fixtureCollect) stateNote(task Task) string {
-	if task.State == StateUnknown {
+func (fixtureCollect) StateNote(input ports.StateNoteInput) string {
+	if input.State == StateUnknown {
 		return "The fixture agent reported a status the dashboard does not recognize."
 	}
 	return ""
@@ -111,7 +112,7 @@ type fixtureCollected struct {
 	states []fixtureState
 }
 
-func (c *fixtureCollected) addRow(_, line string) {
+func (c *fixtureCollected) AddRow(_, line string) {
 	parts := strings.Split(line, "\t")
 	if len(parts) != 3 {
 		return
@@ -125,13 +126,13 @@ func (c *fixtureCollected) addRow(_, line string) {
 	c.logs = append(c.logs, fixtureLog{sessionID: sessionID, modTime: modTime, size: size})
 }
 
-func (c *fixtureCollected) addFile(_, name string, data []byte) {
+func (c *fixtureCollected) AddFile(_, name string, data []byte) {
 	c.files = append(c.files, stateFile{Name: name, Data: data})
 }
 
-// prepared reads the state files, leaving out any that is not JSON or names
+// Prepared reads the state files, leaving out any that is not JSON or names
 // no session or process: the fake CLI writes nothing else.
-func (c *fixtureCollected) prepared() agentCollected {
+func (c *fixtureCollected) Prepared() ports.AgentCollection {
 	p := &fixtureCollected{files: c.files, logs: c.logs}
 	for _, file := range c.files {
 		var st fixtureState
@@ -143,35 +144,34 @@ func (c *fixtureCollected) prepared() agentCollected {
 	return p
 }
 
-// liveTasks are the sessions whose state file names a running interactive
+// LiveSessions are the sessions whose state file names a running interactive
 // fixture process. A status outside the fake CLI's set is unknown, not
 // guessed.
-func (c *fixtureCollected) liveTasks(b *taskBuilder) []Task {
+func (c *fixtureCollected) LiveSessions(obs ports.HostObservation) []ports.Session {
 	rule := taskRule(agent.FixtureAgent)
-	var tasks []Task
+	var sessions []ports.Session
 	seen := map[string]bool{}
 	for _, st := range c.states {
-		proc, alive := b.procs[st.PID]
+		proc, alive := obs.ProcessByPID[st.PID]
 		if !alive || !rule.IsInteractive(proc.Command) || seen[st.SessionID] {
 			continue
 		}
 		seen[st.SessionID] = true
-		task := Task{
-			Host:      b.host,
-			ID:        b.id(fixtureAgentName, st.SessionID, 0),
-			Agent:     fixtureAgentName,
+		sessions = append(sessions, ports.Session{
 			SessionID: st.SessionID,
 			CWD:       st.CWD,
+			Location:  obs.Locations[st.PID],
 			PID:       st.PID,
-			Location:  b.locate(st.PID),
-		}
-		b.decide(&task, running(), domainagent.Evidence{
-			Source: domainagent.SourceStateFile, Reading: fixtureStatusReading(st.Status), Since: st.StatusUpdatedAt,
-			WaitingFor: st.WaitingFor, WaitStart: st.StatusUpdatedAt, WaitKind: st.WaitingFor,
+			Evidence: []domainagent.Evidence{
+				{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},
+				{
+					Source: domainagent.SourceStateFile, Reading: fixtureStatusReading(st.Status), Since: st.StatusUpdatedAt,
+					WaitingFor: st.WaitingFor, WaitStart: st.StatusUpdatedAt, WaitKind: st.WaitingFor,
+				},
+			},
 		})
-		tasks = append(tasks, task)
 	}
-	return tasks
+	return sessions
 }
 
 // The statuses the fake CLI writes.
@@ -194,16 +194,19 @@ func fixtureStatusReading(status string) domainagent.Reading {
 	}
 }
 
-// stoppedCandidates is empty: the fixture agent cannot be resumed, so a
+// StoppedSessions is empty: the fixture agent cannot be resumed, so a
 // stopped session is not listed.
-func (c *fixtureCollected) stoppedCandidates(*taskBuilder, []Task) []stoppedCandidate { return nil }
+func (c *fixtureCollected) StoppedSessions(ports.HostObservation, []ports.Session) []ports.StoppedSession {
+	return nil
+}
 
-func (c *fixtureCollected) addLogVersion(task *Task) {
+func (c *fixtureCollected) LogVersionFor(sessionID string, current *ports.LogVersion) *ports.LogVersion {
 	for _, l := range c.logs {
-		if l.sessionID == task.SessionID && (task.Log == nil || l.modTime > task.Log.ModTime) {
-			task.Log = &LogVersion{ModTime: l.modTime, Size: l.size}
+		if l.sessionID == sessionID && (current == nil || l.modTime > current.ModTime) {
+			current = &ports.LogVersion{ModTime: l.modTime, Size: l.size}
 		}
 	}
+	return current
 }
 
 // fixtureLaunch starts the fixture agent with a session ID panemux mints,

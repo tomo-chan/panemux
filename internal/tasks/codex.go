@@ -1,9 +1,7 @@
 package tasks
 
 import (
-	"maps"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -11,6 +9,7 @@ import (
 
 	"panemux/internal/agent"
 	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/ports"
 )
 
 // Codex tasks (issue #264). Codex writes no file that says which process
@@ -39,24 +38,24 @@ const (
 // section looks for among the processes.
 const codexProgram = string(agent.Codex)
 
-func (codexCollect) sections() []collectSection {
-	return []collectSection{
-		{name: codexSectionOpen, stage: stageLive, script: codexOpenScript},
-		{name: codexSectionPermission, stage: stageLive, script: codexPermissionScript},
-		{name: codexSectionRollouts, stage: stageStopped, script: codexRolloutsScript},
+func (codexCollect) Sections() []ports.CollectSection {
+	return []ports.CollectSection{
+		{Name: codexSectionOpen, Stage: ports.StageLive, Script: codexOpenScript},
+		{Name: codexSectionPermission, Stage: ports.StageLive, Script: codexPermissionScript},
+		{Name: codexSectionRollouts, Stage: ports.StageStopped, Script: codexRolloutsScript},
 	}
 }
 
-func (codexCollect) processHints() []string { return []string{codexProgram} }
+func (codexCollect) ProcessHints() []string { return []string{codexProgram} }
 
-func (codexCollect) newCollected() agentCollected { return &codexCollected{} }
+func (codexCollect) NewCollection() ports.AgentCollection { return &codexCollected{} }
 
-func (codexCollect) stateNote(task Task) string {
-	if task.Location.Kind == LocationDaemon {
+func (codexCollect) StateNote(input ports.StateNoteInput) string {
+	if input.Location.Kind == ports.LocationDaemon {
 		return "This session runs in codex's shared daemon: codex was started without --no-daemon, and nothing on " +
 			"the host says which pane shows it. The dashboard's own starts use --no-daemon."
 	}
-	switch task.State {
+	switch input.State {
 	case StateRun:
 		return "Codex has no session of its own yet: it is waiting for its first instruction, held at a start-up " +
 			"screen (trusting the directory, a new model, a usage limit), or running its session in codex's shared " +
@@ -195,10 +194,10 @@ type codexCollected struct {
 	// rollouts under ~/.codex/sessions.
 	Open      []codexOpenRollout
 	Rollouts  []codexRollout
-	malformed formatReport
+	malformed []ports.FormatObservation
 }
 
-func (c *codexCollected) addRow(section, line string) {
+func (c *codexCollected) AddRow(section, line string) {
 	switch section {
 	case codexSectionOpen:
 		if pid, age, ok := parseCodexAgeRow(line); ok {
@@ -245,23 +244,25 @@ func (c *codexCollected) addMalformed(section, line string) {
 		c.malformedRows = map[string]bool{}
 	}
 	c.malformedRows[key] = true
-	c.malformed.add(formatMalformedRow, string(agent.Codex)+"/"+section+": "+line)
+	c.malformed = append(c.malformed, ports.FormatObservation{
+		Kind: ports.FormatMalformedRow, Example: string(agent.Codex) + "/" + section + ": " + line,
+	})
 }
 
-// addFile is never called: no codex section declares files.
+// AddFile is never called: no codex section declares files.
 //
-//coverage:exempt the parser calls addFile only for a section that declares files, and none of codex's does
-func (c *codexCollected) addFile(string, string, []byte) {}
+//coverage:exempt the parser calls AddFile only for a section that declares files, and none of codex's does
+func (c *codexCollected) AddFile(string, string, []byte) {}
 
-// prepared orders the rollouts newest first, each open one carrying the
+// Prepared orders the rollouts newest first, each open one carrying the
 // file name it was found under.
-func (c *codexCollected) prepared() agentCollected {
+func (c *codexCollected) Prepared() ports.AgentCollection {
 	p := &codexCollected{
 		Ages:        c.Ages,
 		Open:        append([]codexOpenRollout(nil), c.Open...),
 		Rollouts:    append([]codexRollout(nil), c.Rollouts...),
 		Permissions: c.Permissions,
-		malformed:   c.malformed,
+		malformed:   append([]ports.FormatObservation(nil), c.malformed...),
 		unreadable:  c.unreadable,
 	}
 	sort.SliceStable(p.Rollouts, func(i, j int) bool { return newerCodexRollout(p.Rollouts[i], p.Rollouts[j]) })
@@ -272,36 +273,36 @@ func (c *codexCollected) prepared() agentCollected {
 	return p
 }
 
-// stoppedCandidates are the interactive rollouts no live codex process
+// StoppedSessions are the interactive rollouts no live codex process
 // holds open, newest first.
-func (c *codexCollected) stoppedCandidates(b *taskBuilder, _ []Task) []stoppedCandidate {
-	held := c.heldSessions(b)
+func (c *codexCollected) StoppedSessions(obs ports.HostObservation, _ []ports.Session) []ports.StoppedSession {
+	held := c.heldSessions(obs)
 	seen := map[string]bool{}
-	var candidates []stoppedCandidate
+	var stopped []ports.StoppedSession
 	for _, r := range c.Rollouts {
 		if r.Originator != codexOriginatorTUI || held[r.SessionID] || seen[r.SessionID] {
 			continue
 		}
 		seen[r.SessionID] = true
-		candidates = append(candidates, stoppedCandidate{
-			agent: AgentCodex, sessionID: r.SessionID, cwd: r.CWD, modTime: r.ModTime,
+		stopped = append(stopped, ports.StoppedSession{
+			SessionID: r.SessionID, CWD: r.CWD, ModTime: r.ModTime,
 		})
 	}
-	return candidates
+	return stopped
 }
 
-// addLogVersion sets a stopped task's rollout version; a live task already
-// carries the exact open rollout it was found from.
-func (c *codexCollected) addLogVersion(task *Task) {
-	if task.Log != nil {
-		return
+// LogVersionFor returns a stopped session's rollout version; a live session
+// already carries the exact open rollout it was found from.
+func (c *codexCollected) LogVersionFor(sessionID string, current *ports.LogVersion) *ports.LogVersion {
+	if current != nil {
+		return current
 	}
 	for _, r := range c.Rollouts {
-		if r.SessionID == task.SessionID && r.Originator == codexOriginatorTUI {
-			task.Log = codexLogVersion(r)
-			return
+		if r.SessionID == sessionID && r.Originator == codexOriginatorTUI {
+			return codexLogVersion(r)
 		}
 	}
+	return nil
 }
 
 // codexRollout is one rollout the collection found: its session ID (from the
@@ -623,57 +624,54 @@ func parseCodexTurn(db, event, item string) codexTurn {
 	return turn
 }
 
-// liveTasks are the interactive codex processes — each in the session whose
-// rollout it wrote last, or known only by its pid before it has one — and
-// the TUI sessions codex's shared daemon runs.
-func (c *codexCollected) liveTasks(b *taskBuilder) []Task {
-	tasks := c.tuiTasks(b)
-	return append(tasks, c.daemonTasks(b)...)
+// LiveSessions are the interactive codex processes — each in the session
+// whose rollout it wrote last, or known only by its pid before it has one —
+// and the TUI sessions codex's shared daemon runs.
+func (c *codexCollected) LiveSessions(obs ports.HostObservation) []ports.Session {
+	sessions := c.tuiSessions(obs)
+	return append(sessions, c.daemonSessions(obs)...)
 }
 
-// daemonTasks are the TUI sessions codex's shared app-server daemon
+// daemonSessions are the TUI sessions codex's shared app-server daemon
 // holds. A TUI started without -c or --no-daemon runs its session there,
 // and nothing on the host ties the TUI's process to the session (checked
 // with codex-cli 0.157.1 on Linux): the session is a task of its own, which
 // no pane can be told to show. The daemon keeps a session's rollout open
 // after its TUI has exited, so such a session is not listed as stopped
 // while the daemon holds it. A session a TUI holds itself is that TUI's.
-func (c *codexCollected) daemonTasks(b *taskBuilder) []Task {
+func (c *codexCollected) daemonSessions(obs ports.HostObservation) []ports.Session {
 	listed := map[string]bool{}
 	for _, o := range c.Open {
-		if proc, alive := b.procs[o.PID]; alive && isInteractiveCodex(proc.Command) {
+		if proc, alive := obs.ProcessByPID[o.PID]; alive && isInteractiveCodex(proc.Command) {
 			listed[o.Rollout.SessionID] = true
 		}
 	}
-	var tasks []Task
+	var sessions []ports.Session
 	for _, o := range c.Open {
-		proc, alive := b.procs[o.PID]
+		proc, alive := obs.ProcessByPID[o.PID]
 		daemonTUISession := alive && isCodexDaemon(proc.Command) && o.Rollout.Originator == codexOriginatorTUI
 		if !daemonTUISession || listed[o.Rollout.SessionID] {
 			continue
 		}
 		listed[o.Rollout.SessionID] = true
-		task := Task{
-			Host:      b.host,
-			ID:        b.id(AgentCodex, o.Rollout.SessionID, 0),
-			Agent:     AgentCodex,
+		session := ports.Session{
 			SessionID: o.Rollout.SessionID,
 			Log:       codexLogVersion(o.Rollout),
 			CWD:       o.Rollout.CWD,
 			PID:       o.PID,
-			Location:  Location{Kind: LocationDaemon},
+			Location:  ports.Location{Kind: ports.LocationDaemon},
 		}
 		if o.Elapsed >= 0 {
-			task.StartedAt = b.hostMillis((b.raw.Now - o.Elapsed) * 1000)
+			session.StartedAt = (obs.Now - o.Elapsed) * 1000
 		}
-		c.codexState(b, &task, o)
-		tasks = append(tasks, task)
+		session.Evidence = c.codexEvidence(obs, session.SessionID, o)
+		sessions = append(sessions, session)
 	}
-	return tasks
+	return sessions
 }
 
-// tuiTasks are the interactive codex processes.
-func (c *codexCollected) tuiTasks(b *taskBuilder) []Task {
+// tuiSessions are the interactive codex processes.
+func (c *codexCollected) tuiSessions(obs ports.HostObservation) []ports.Session {
 	current := map[int]codexOpenRollout{}
 	for _, o := range c.Open {
 		prev, seen := current[o.PID]
@@ -685,71 +683,70 @@ func (c *codexCollected) tuiTasks(b *taskBuilder) []Task {
 		}
 	}
 
-	var tasks []Task
-	sessions := map[string]bool{}
-	for _, p := range b.raw.Processes {
+	var sessions []ports.Session
+	seenSessions := map[string]bool{}
+	for _, p := range obs.Processes {
 		if !isInteractiveCodex(p.Command) {
 			continue
 		}
 		o, ok := current[p.PID]
-		if ok && sessions[o.Rollout.SessionID] {
+		if ok && seenSessions[o.Rollout.SessionID] {
 			continue
 		}
-		task := Task{
-			Host:     b.host,
-			Agent:    AgentCodex,
-			CWD:      b.raw.ProcessCWDs[p.PID],
+		session := ports.Session{
+			CWD:      obs.ProcessCWDs[p.PID],
 			PID:      p.PID,
-			Location: b.locate(p.PID),
+			Location: obs.Locations[p.PID],
 		}
 		elapsed, known := c.Ages[p.PID]
 		if ok {
 			elapsed, known = o.Elapsed, o.Elapsed >= 0
 		}
 		if known {
-			task.StartedAt = b.hostMillis((b.raw.Now - elapsed) * 1000)
+			session.StartedAt = (obs.Now - elapsed) * 1000
 		}
 		if !ok {
 			// A process whose open rollout could not be read may well have
 			// a session: what state it is in is not known.
-			task.ID = b.id(AgentCodex, "", p.PID)
-			if c.unreadable[p.PID] {
-				b.decide(&task, running())
-			} else {
-				b.decide(&task, running(), domainagent.Evidence{
+			session.Evidence = []domainagent.Evidence{
+				{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},
+			}
+			if !c.unreadable[p.PID] {
+				session.Evidence = append(session.Evidence, domainagent.Evidence{
 					Source: domainagent.SourceStateFile, Reading: domainagent.ReadingNoSession,
 				})
 			}
-			tasks = append(tasks, task)
+			sessions = append(sessions, session)
 			continue
 		}
-		sessions[o.Rollout.SessionID] = true
-		task.ID = b.id(AgentCodex, o.Rollout.SessionID, 0)
-		task.SessionID = o.Rollout.SessionID
-		task.Log = codexLogVersion(o.Rollout)
+		seenSessions[o.Rollout.SessionID] = true
+		session.SessionID = o.Rollout.SessionID
+		session.Log = codexLogVersion(o.Rollout)
 		if o.Rollout.CWD != "" {
-			task.CWD = o.Rollout.CWD
+			session.CWD = o.Rollout.CWD
 		}
-		c.codexState(b, &task, o)
-		tasks = append(tasks, task)
+		session.Evidence = c.codexEvidence(obs, session.SessionID, o)
+		sessions = append(sessions, session)
 	}
-	return tasks
+	return sessions
 }
 
-// codexState sets a running codex task's state from its session's newest
-// turn. thread_turns is read when it has a status this build knows; else the
-// rollout's last turn event. A turn that started before the process did is
-// left over from a codex that was killed mid-turn — such a turn stays
+// codexEvidence reads a running codex session's state evidence from its
+// newest turn. thread_turns is read when it has a status this build knows;
+// else the rollout's last turn event. A turn that started before the process
+// did is left over from a codex that was killed mid-turn — such a turn stays
 // inProgress for good, and resuming the session writes no new turn until it
 // is given one — so the session is idle. An approval request the permission
 // hook recorded for the turn in progress is the hook's evidence.
-func (c *codexCollected) codexState(b *taskBuilder, task *Task, o codexOpenRollout) {
+func (c *codexCollected) codexEvidence(
+	obs ports.HostObservation, sessionID string, o codexOpenRollout,
+) []domainagent.Evidence {
 	inProgress, finished, startedMillis := codexTurnStatus(o.Turn)
 	modTime := o.Rollout.ModTime * 1000
 	turn := domainagent.Evidence{Source: domainagent.SourceStateFile, Reading: domainagent.ReadingUnrecognized}
 	switch {
 	case inProgress && o.Elapsed >= 0 && startedMillis > 0 &&
-		startedMillis < (b.raw.Now-o.Elapsed-codexLeftoverMargin)*1000:
+		startedMillis < (obs.Now-o.Elapsed-codexLeftoverMargin)*1000:
 		turn.Reading, turn.Since = domainagent.ReadingIdle, modTime
 	case inProgress && o.Turn.LastItem == codexItemFunctionCall && o.Turn.LastItemName == codexToolAskUser:
 		turn.Reading, turn.Since = domainagent.ReadingWaiting, modTime
@@ -762,42 +759,47 @@ func (c *codexCollected) codexState(b *taskBuilder, task *Task, o codexOpenRollo
 	case finished:
 		turn.Reading, turn.Since = domainagent.ReadingIdle, modTime
 	}
-	evidence := []domainagent.Evidence{running(), turn}
-	if inProgress && codexPermissionOfTurn(c.Permissions[task.SessionID], o.Turn.TurnID, startedMillis) {
-		at := c.Permissions[task.SessionID].At
+	evidence := []domainagent.Evidence{
+		{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},
+		turn,
+	}
+	if inProgress && codexPermissionOfTurn(c.Permissions[sessionID], o.Turn.TurnID, startedMillis) {
+		at := c.Permissions[sessionID].At
 		evidence = append(evidence, domainagent.Evidence{
 			Source: domainagent.SourceHook, Reading: domainagent.ReadingWaiting, Since: at,
 			WaitingFor: codexWaitingForPermission, WaitStart: at, WaitKind: codexWaitPermission,
 		})
 	}
-	b.decide(task, evidence...)
+	return evidence
 }
 
-// formats are the codex rows that could not be read, and the thread_turns
-// statuses and turn events this build does not know, once per session a
-// live codex process holds open, on however many descriptors. The versions
-// are the listed rollouts'.
-func (c *codexCollected) formats(b *taskBuilder) formatReport {
-	r := c.malformed
-	r.counts = maps.Clone(r.counts)
-	r.examples = slices.Clone(r.examples)
+// InspectFormats reports the codex rows that could not be read, and the
+// thread_turns statuses and turn events this build does not know, once per
+// session a live codex process holds open, on however many descriptors. The
+// versions are the listed rollouts'.
+func (c *codexCollected) InspectFormats(obs ports.HostObservation) ports.FormatFacts {
+	facts := ports.FormatFacts{Observations: append([]ports.FormatObservation(nil), c.malformed...)}
 	sessions := map[string]bool{}
 	for _, o := range c.Open {
-		if proc, alive := b.procs[o.PID]; !alive || !isCodexProgram(proc.Command) || sessions[o.Rollout.SessionID] {
+		if proc, alive := obs.ProcessByPID[o.PID]; !alive || !isCodexProgram(proc.Command) || sessions[o.Rollout.SessionID] {
 			continue
 		}
 		sessions[o.Rollout.SessionID] = true
 		if o.Turn.DBStatus != "" && !codexKnownStatuses[o.Turn.DBStatus] {
-			r.add(formatUnknownStatus, "status "+strconv.Quote(o.Turn.DBStatus))
+			facts.Observations = append(facts.Observations, ports.FormatObservation{
+				Kind: ports.FormatUnknownStatus, Example: "status " + strconv.Quote(o.Turn.DBStatus),
+			})
 		}
 		if o.Turn.UnknownEvent != "" {
-			r.add(formatUnknownEvent, "event "+strconv.Quote(o.Turn.UnknownEvent))
+			facts.Observations = append(facts.Observations, ports.FormatObservation{
+				Kind: ports.FormatUnknownEvent, Example: "event " + strconv.Quote(o.Turn.UnknownEvent),
+			})
 		}
 	}
 	for _, rollout := range c.Rollouts {
-		r.observeVersion(rollout.Version, rollout.ModTime)
+		facts.Versions = append(facts.Versions, ports.FormatVersion{Version: rollout.Version, At: rollout.ModTime})
 	}
-	return r
+	return facts
 }
 
 // codexPermissionOfTurn reports whether record is a request of the turn in
@@ -836,10 +838,10 @@ func codexTurnStatus(turn codexTurn) (inProgress, finished bool, startedMillis i
 
 // heldSessions is every session whose rollout a live codex process
 // holds open, current or not: none of them is stopped.
-func (c *codexCollected) heldSessions(b *taskBuilder) map[string]bool {
+func (c *codexCollected) heldSessions(obs ports.HostObservation) map[string]bool {
 	held := map[string]bool{}
 	for _, o := range c.Open {
-		if proc, alive := b.procs[o.PID]; alive && isCodexProgram(proc.Command) {
+		if proc, alive := obs.ProcessByPID[o.PID]; alive && isCodexProgram(proc.Command) {
 			held[o.Rollout.SessionID] = true
 		}
 	}
@@ -857,8 +859,8 @@ func isCodexDaemon(command string) bool {
 	return agent.CodexSubcommand(command) == "app-server"
 }
 
-func codexLogVersion(r codexRollout) *LogVersion {
-	return &LogVersion{File: r.File, ModTime: r.ModTime, Size: r.Size}
+func codexLogVersion(r codexRollout) *ports.LogVersion {
+	return &ports.LogVersion{File: r.File, ModTime: r.ModTime, Size: r.Size}
 }
 
 func newerCodexRollout(a, b codexRollout) bool {

@@ -443,17 +443,6 @@ const (
 	maxAvailabilityDetail = 600
 )
 
-// The kinds of unknown format formatReport counts, besides a Claude Code
-// state file's UnreadableReason.
-const (
-	// formatUnknownStatus is a status outside the known set.
-	formatUnknownStatus = "unknown_status"
-	// formatUnknownEvent is a codex turn event outside the known set.
-	formatUnknownEvent = "unknown_event"
-	// formatMalformedRow is a codex row that cannot be read.
-	formatMalformedRow = "malformed_row"
-)
-
 // formatReport is what one host's collection found of an agent's that this
 // build does not know (issue #373): how many of each kind, the first few
 // examples, and the versions the agent recorded.
@@ -532,10 +521,4 @@ func (r *formatReport) detail() string {
 		detail += "; versions " + strings.Join(versions, ", ")
 	}
 	return detail
-}
-
-// formatChecker is an adapter part that reports what it read in a format
-// this build does not know.
-type formatChecker interface {
-	formats(b *taskBuilder) formatReport
 }

@@ -16,6 +16,7 @@ import (
 
 	"panemux/internal/agent"
 	"panemux/internal/homedir"
+	"panemux/internal/ports"
 )
 
 const (
@@ -165,39 +166,39 @@ func TestParseCollectOutput_SkipsMalformedDevinRows(t *testing.T) {
 // sqlite3 is only invoked with -readonly and the validated session ID is the
 // only varying text in its query.
 func TestDevinCollectSections(t *testing.T) {
-	sections := devinCollect{}.sections()
+	sections := devinCollect{}.Sections()
 	require.Len(t, sections, 2)
 
 	locks := sections[0]
-	assert.Equal(t, "locks", locks.name)
-	assert.Equal(t, stageLive, locks.stage)
-	assert.False(t, locks.files)
-	assert.Contains(t, locks.script, `.local/share/devin/cli/session_locks`)
-	assert.Contains(t, locks.script, `sessions.db`)
-	assert.Contains(t, locks.script,
+	assert.Equal(t, "locks", locks.Name)
+	assert.Equal(t, ports.StageLive, locks.Stage)
+	assert.False(t, locks.Files)
+	assert.Contains(t, locks.Script, `.local/share/devin/cli/session_locks`)
+	assert.Contains(t, locks.Script, `sessions.db`)
+	assert.Contains(t, locks.Script,
 		`SELECT coalesce(s.created_at, 0) || char(9) || coalesce(s.last_activity_at, 0) || char(9)`)
-	assert.Contains(t, locks.script, `(SELECT max(m.created_at) FROM message_nodes m WHERE m.session_id = s.id)`)
-	assert.Contains(t, locks.script, `(SELECT max(m.row_id) FROM message_nodes m WHERE m.session_id = s.id)`)
-	assert.Contains(t, locks.script, `coalesce(s.main_chain_id, 0)`)
-	assert.Contains(t, locks.script, `FROM sessions s WHERE s.id = '$sid' AND s.hidden = 0 LIMIT 1`)
-	assert.Contains(t, locks.script, `sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1`)
+	assert.Contains(t, locks.Script, `(SELECT max(m.created_at) FROM message_nodes m WHERE m.session_id = s.id)`)
+	assert.Contains(t, locks.Script, `(SELECT max(m.row_id) FROM message_nodes m WHERE m.session_id = s.id)`)
+	assert.Contains(t, locks.Script, `coalesce(s.main_chain_id, 0)`)
+	assert.Contains(t, locks.Script, `FROM sessions s WHERE s.id = '$sid' AND s.hidden = 0 LIMIT 1`)
+	assert.Contains(t, locks.Script, `sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1`)
 
 	sessions := sections[1]
-	assert.Equal(t, "sessions", sessions.name)
-	assert.Equal(t, stageStopped, sessions.stage)
-	assert.False(t, sessions.files)
-	assert.Contains(t, sessions.script, `(SELECT max(m.created_at) FROM message_nodes m WHERE m.session_id = s.id)`)
-	assert.Contains(t, sessions.script, `(SELECT max(m.row_id) FROM message_nodes m WHERE m.session_id = s.id)`)
-	assert.Contains(t, sessions.script, `coalesce(s.main_chain_id, 0)`)
-	assert.Contains(t, sessions.script, `s.hidden = 0 AND s.last_activity_at >= (strftime('%s', 'now') - 604800)`)
-	assert.Contains(t, sessions.script, `ORDER BY s.last_activity_at DESC LIMIT 100`)
-	assert.Contains(t, sessions.script, `sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null`)
+	assert.Equal(t, "sessions", sessions.Name)
+	assert.Equal(t, ports.StageStopped, sessions.Stage)
+	assert.False(t, sessions.Files)
+	assert.Contains(t, sessions.Script, `(SELECT max(m.created_at) FROM message_nodes m WHERE m.session_id = s.id)`)
+	assert.Contains(t, sessions.Script, `(SELECT max(m.row_id) FROM message_nodes m WHERE m.session_id = s.id)`)
+	assert.Contains(t, sessions.Script, `coalesce(s.main_chain_id, 0)`)
+	assert.Contains(t, sessions.Script, `s.hidden = 0 AND s.last_activity_at >= (strftime('%s', 'now') - 604800)`)
+	assert.Contains(t, sessions.Script, `ORDER BY s.last_activity_at DESC LIMIT 100`)
+	assert.Contains(t, sessions.Script, `sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null`)
 
-	assert.Equal(t, []string{"devin"}, devinCollect{}.processHints())
+	assert.Equal(t, []string{"devin"}, devinCollect{}.ProcessHints())
 	assert.Equal(t,
 		"Devin CLI reports no detailed turn state; the dashboard only knows it is running.",
-		devinCollect{}.stateNote(Task{State: StateRun}))
-	assert.Empty(t, devinCollect{}.stateNote(Task{State: StateStop}))
+		devinCollect{}.StateNote(ports.StateNoteInput{State: StateRun}))
+	assert.Empty(t, devinCollect{}.StateNote(ports.StateNoteInput{State: StateStop}))
 }
 
 func writeDevinCollectLock(t *testing.T, home, sessionID, content string) {

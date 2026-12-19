@@ -196,8 +196,8 @@ func TestFormats_CodexAnUnreadableOpenRowMakesItsProcessUnknown(t *testing.T) {
 	raw := codexRaw()
 	codex := raw.Agents[agent.Codex].(*codexCollected)
 	row := "31\t00:10\tnot a stamp\t\t\t\t\t\t/x/" + rolloutName("2026-09-27T11-57-03", codexSessionA)
-	codex.addRow(codexSectionOpen, row)
-	codex.addRow(codexSectionOpen, row)
+	codex.AddRow(codexSectionOpen, row)
+	codex.AddRow(codexSectionOpen, row)
 
 	tasks, _, formats := buildTasksWithDiagnostics("", raw, collectedAt)
 	require.Len(t, tasks, 1)

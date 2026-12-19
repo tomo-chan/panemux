@@ -109,8 +109,9 @@ next option (so `codex -i a.png review` is interactive). Because Claude matches 
 Consumers implement declared capabilities and validate their registration maps at startup and in
 contract tests—any declaration without an adapter, or adapter without a declaration, fails startup.
 
-- **Collection (`collectAdapters` in `internal/tasks/collect_adapters.go`)**: declares
-  `<agent ID>/<name>` collection script sections, converts rows into tasks, and supplies fixed
+- **Collection (`collectAdapters` in `internal/tasks/collect_adapters.go`)**: implements
+  `ports.CollectionDriver`, declares `<agent ID>/<name>` collection script sections, converts rows
+  into plain sessions and evidence for the task core to assemble into tasks, and supplies fixed
   `stateNote` (`state_note`).
 - **Launch and resume (`launchAdapters` / `resumeAdapters` in `internal/tasks/launch_adapters.go`)**:
   separate so an agent can launch without resuming. Launch adapters name new session/tmux IDs (or
@@ -164,7 +165,7 @@ branch on agent name:
 | Capability | Consumer interface | Registered in | Contract test | API and dashboard surface |
 |---|---|---|---|---|
 | `detect` | `Detection` (Task rule, Board `ProcessRule`) in `internal/agent/agent.go` | `registered()` (`internal/agent/registry.go`) | `TestRegisteredDefinitionsAreValid` | `agents[].capabilities`; processes recognized |
-| `collect` | `collectAdapter` (`internal/tasks/collect_adapters.go`) | `collectAdapters` | `TestCollectAdapters_MatchTheRegistry`, `TestCollectPrefilter_CoversEveryTaskRule` | Tasks listed; `hosts[].availability` (`collect`); Mark done & labels |
+| `collect` | `ports.CollectionDriver` (`internal/ports`) | `collectAdapters` | `TestCollectAdapters_MatchTheRegistry`, `TestCollectPrefilter_CoversEveryTaskRule` | Tasks listed; `hosts[].availability` (`collect`); Mark done & labels |
 | `launch` | `launchAdapter` (`internal/tasks/launch_adapters.go`) | `launchAdapters` | `TestLaunchAdapters_MatchTheRegistry` | `hosts[].availability` (`launch`); New task dialog; `POST /api/tasks` |
 | `resume` | `resumeAdapter` (`internal/tasks/launch_adapters.go`) | `resumeAdapters` | `TestLaunchAdapters_MatchTheRegistry` | `tasks[].actions.resume`; Resume button; `POST /api/tasks/resume` |
 | `summary` | `summarySource` & `summaryRunner` (`internal/tasks/summary_adapters.go`) | `summaryAdapters` | `TestSummaryAdapters_MatchTheRegistry`, `TestSummaryAdapters_Contract` | `tasks[].actions.summary`, `tasks[].summary`; Work & Summarize |
