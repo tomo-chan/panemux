@@ -379,11 +379,6 @@ func (b *taskBuilder) decide(task *Task, evidence ...domainagent.Evidence) {
 	task.WaitingFor, task.WaitSignature = a.WaitingFor, a.WaitID
 }
 
-// running is the evidence of a process the collection found running.
-func running() domainagent.Evidence {
-	return domainagent.Evidence{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning}
-}
-
 // Key is the task's session key; it is not Valid while the session ID is
 // unknown.
 func (t Task) Key() agent.SessionKey {

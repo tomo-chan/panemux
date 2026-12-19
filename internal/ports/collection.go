@@ -165,8 +165,8 @@ type LogVersion struct {
 // The state itself is always the domain reducer's result.
 type StateNoteInput struct {
 	State     domainagent.State
-	Location  Location
 	SessionID string
+	Location  Location
 }
 
 // StateFileProblem is one vendor session file that could not be read. Name
