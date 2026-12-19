@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"panemux/internal/agent"
+	"panemux/internal/ports"
 )
 
 // AgentInfo is one registered agent as the API describes it (issue #376):
@@ -97,7 +98,9 @@ func sessionInfoMissing(detail string) *TaskAction {
 func StateNote(task Task) string {
 	for _, r := range collectPlan.full.adapters {
 		if string(r.id) == task.Agent {
-			return r.adapter.stateNote(task)
+			return r.adapter.StateNote(ports.StateNoteInput{
+				State: task.State, Location: task.Location, SessionID: task.SessionID,
+			})
 		}
 	}
 	return ""

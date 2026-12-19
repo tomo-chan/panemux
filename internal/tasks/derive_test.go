@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/ports"
 	"panemux/internal/session"
 )
 
@@ -42,6 +44,56 @@ func findTask(t *testing.T, tasks []Task, id string) Task {
 	}
 	require.Failf(t, "task not found", "id %q in %+v", id, tasks)
 	return Task{}
+}
+
+type captureStoppedCollection struct {
+	live []ports.Session
+	got  []ports.Session
+}
+
+func (c *captureStoppedCollection) AddRow(string, string)          {}
+func (c *captureStoppedCollection) AddFile(string, string, []byte) {}
+func (c *captureStoppedCollection) Prepared() ports.AgentCollection {
+	return c
+}
+func (c *captureStoppedCollection) LiveSessions(ports.HostObservation) []ports.Session {
+	return c.live
+}
+func (c *captureStoppedCollection) StoppedSessions(
+	_ ports.HostObservation, live []ports.Session,
+) []ports.StoppedSession {
+	c.got = append([]ports.Session(nil), live...)
+	return nil
+}
+func (c *captureStoppedCollection) LogVersionFor(_ string, current *ports.LogVersion) *ports.LogVersion {
+	return current
+}
+
+// The live sessions handed back for stopped-session narrowing are exactly
+// the values the driver returned, not a reconstruction of their identity
+// fields. The core may copy evidence before stamping its observation time;
+// it may not edit the driver's own value.
+func TestBuildTasks_StoppedSessionsReceiveTheLiveSessionsTheirDriverReturned(t *testing.T) {
+	session := ports.Session{
+		SessionID: "persistent-boursin",
+		CWD:       "/workspace/user/project",
+		Location:  ports.Location{Kind: ports.LocationOutside, PaneID: "pane-1"},
+		Log:       &ports.LogVersion{File: "session-log", ModTime: hostNow - 10, Size: 42},
+		Evidence: []domainagent.Evidence{
+			{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},
+			{Source: domainagent.SourceStateFile, Reading: domainagent.ReadingNoSession, Since: (hostNow - 20) * 1000},
+		},
+		StartedAt: (hostNow - 30) * 1000,
+		PID:       220,
+	}
+	collected := &captureStoppedCollection{live: []ports.Session{session}}
+	raw := fixtureRaw{Now: hostNow}.snapshot()
+	raw.Agents[agent.Devin] = collected
+
+	_ = buildTasks("", raw, collectedAt)
+
+	require.Len(t, collected.got, 1)
+	assert.Equal(t, session, collected.got[0])
 }
 
 func TestBuildTasks_LiveClaudeStatusMapsToState(t *testing.T) {
@@ -619,6 +671,30 @@ func TestBuildTasks_LocationWalksAtMostMaxParentWalkProcesses(t *testing.T) {
 	beyond := buildTasks("", chain(maxParentWalk), collectedAt)
 	require.Len(t, beyond, 1)
 	assert.Equal(t, LocationOutside, beyond[0].Location.Kind)
+}
+
+// Location resolution is lazy: an ordinary deep process tree must not pay
+// for the tmux ancestor walk before a driver actually returns a session.
+func TestTaskBuilder_ResolvesLocationsOnlyForSessions(t *testing.T) {
+	procs := make([]process, 0, 201)
+	for i := 0; i < 200; i++ {
+		pid := 1000 + i
+		ppid := 1
+		if i > 0 {
+			ppid = pid - 1
+		}
+		procs = append(procs, process{PID: pid, PPID: ppid, Command: "bash"})
+	}
+	procs = append(procs, claudeProc(2000, 1199))
+	raw := fixtureRaw{Now: hostNow, Processes: procs}.snapshot()
+
+	builder := newTaskBuilder("", raw, collectedAt)
+
+	live := builder.liveTasks()
+
+	require.Len(t, live, 1)
+	assert.Len(t, builder.locationCache, 1)
+	assert.Contains(t, builder.locationCache, 2000)
 }
 
 // Checked against `codex --help` of codex-cli 0.157.0: with no subcommand the

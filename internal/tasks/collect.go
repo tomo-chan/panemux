@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"panemux/internal/agent"
+	"panemux/internal/ports"
 )
 
 // collectScript is the one command the dashboard runs on every host, local
@@ -113,14 +114,14 @@ const (
 
 // commonSections are the sections every run has, whatever agents are
 // registered. prefilter is the alternation of the adapters' process hints.
-func commonSections(prefilter string) []collectSection {
-	return []collectSection{
-		{name: sectionPS, script: `ps -U "$uid" -o pid=,ppid=,command= 2>/dev/null
+func commonSections(prefilter string) []ports.CollectSection {
+	return []ports.CollectSection{
+		{Name: sectionPS, Script: `ps -U "$uid" -o pid=,ppid=,command= 2>/dev/null
 `},
-		{name: sectionTmux, script: `
+		{Name: sectionTmux, Script: `
 tmux list-panes -a -F '#{pane_pid} #{window_active}:#{pane_active} #{session_name}' 2>/dev/null
 `},
-		{name: sectionCWD, script: `agents=$(ps -U "$uid" -o pid=,command= 2>/dev/null |
+		{Name: sectionCWD, Script: `agents=$(ps -U "$uid" -o pid=,command= 2>/dev/null |
 	awk 'tolower($2 " " $3) ~ /` + prefilter + `/ { print $1 }')
 if [ -n "$agents" ]; then
 	if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc/$$/fd ]; then
@@ -139,7 +140,7 @@ if [ -n "$agents" ]; then
 	fi
 fi
 `},
-		{name: sectionEnv, script: `if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+		{Name: sectionEnv, Script: `if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
 	for pid in $agents; do
 		args=$(ps -p "$pid" -o command= 2>/dev/null)
 		[ -n "$args" ] || continue
@@ -180,7 +181,7 @@ type rawSnapshot struct {
 	// already limited to validPaneID.
 	PaneIDs map[int]string
 	// Agents is each collect adapter's own part of the output, by agent.
-	Agents map[agent.ID]agentCollected
+	Agents map[agent.ID]ports.AgentCollection
 	// Answered are the waits marked answered ("Input given") when the
 	// output arrived, by wait ID; not part of the host's output.
 	Answered  map[string]bool
@@ -189,11 +190,8 @@ type rawSnapshot struct {
 	Now       int64
 }
 
-type process struct {
-	Command string
-	PID     int
-	PPID    int
-}
+// process is the collection's own name for the ports process row.
+type process = ports.Process
 
 type tmuxPane struct {
 	Session  string
@@ -225,10 +223,10 @@ func parseCollectOutput(out []byte, run collectRun) (rawSnapshot, error) {
 	p := collectParser{run: run, seen: map[string]bool{}, raw: rawSnapshot{
 		ProcessCWDs: map[int]string{},
 		PaneIDs:     map[int]string{},
-		Agents:      make(map[agent.ID]agentCollected, len(run.adapters)),
+		Agents:      make(map[agent.ID]ports.AgentCollection, len(run.adapters)),
 	}}
 	for _, r := range run.adapters {
-		p.raw.Agents[r.id] = r.adapter.newCollected()
+		p.raw.Agents[r.id] = r.adapter.NewCollection()
 	}
 	for _, line := range lines[start:] {
 		var err error
@@ -314,7 +312,7 @@ func (p *collectParser) directive(line string) error {
 func (p *collectParser) flush() {
 	if p.file != nil {
 		data := []byte(strings.TrimSpace(string(p.file.data)))
-		p.raw.Agents[p.section.agent].addFile(p.section.name, p.file.name, data)
+		p.raw.Agents[p.section.agent].AddFile(p.section.name, p.file.name, data)
 		p.file = nil
 	}
 }
@@ -335,7 +333,7 @@ func (p *collectParser) row(line string) error {
 		p.file.data = append(p.file.data, line...)
 		p.file.data = append(p.file.data, '\n')
 	case p.section.agent != "":
-		p.raw.Agents[p.section.agent].addRow(p.section.name, line)
+		p.raw.Agents[p.section.agent].AddRow(p.section.name, line)
 	default:
 		p.raw.addRow(p.section.name, line)
 	}

@@ -9,6 +9,7 @@ import (
 
 	"panemux/internal/agent"
 	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/ports"
 )
 
 // Devin tasks. Devin CLI writes one lock file per running session under
@@ -36,19 +37,19 @@ const (
 // imports the other for it.
 var validDevinSessionID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 
-func (devinCollect) sections() []collectSection {
-	return []collectSection{
-		{name: devinSectionLocks, stage: stageLive, script: devinLocksScript},
-		{name: devinSectionSessions, stage: stageStopped, script: devinSessionsScript},
+func (devinCollect) Sections() []ports.CollectSection {
+	return []ports.CollectSection{
+		{Name: devinSectionLocks, Stage: ports.StageLive, Script: devinLocksScript},
+		{Name: devinSectionSessions, Stage: ports.StageStopped, Script: devinSessionsScript},
 	}
 }
 
-func (devinCollect) processHints() []string { return []string{string(agent.Devin)} }
+func (devinCollect) ProcessHints() []string { return []string{string(agent.Devin)} }
 
-func (devinCollect) newCollected() agentCollected { return &devinCollected{} }
+func (devinCollect) NewCollection() ports.AgentCollection { return &devinCollected{} }
 
-func (devinCollect) stateNote(task Task) string {
-	if task.State == StateRun {
+func (devinCollect) StateNote(input ports.StateNoteInput) string {
+	if input.State == StateRun {
 		return "Devin CLI reports no detailed turn state; the dashboard only knows it is running."
 	}
 	return ""
@@ -168,7 +169,7 @@ type devinCollected struct {
 	Sessions []devinSession
 }
 
-func (c *devinCollected) addRow(section, line string) {
+func (c *devinCollected) AddRow(section, line string) {
 	switch section {
 	case devinSectionLocks:
 		if lock, ok := parseDevinLockRow(line); ok {
@@ -181,10 +182,10 @@ func (c *devinCollected) addRow(section, line string) {
 	}
 }
 
-// addFile is never called: no devin section declares files.
+// AddFile is never called: no devin section declares files.
 //
-//coverage:exempt the parser calls addFile only for a section that declares files, and none of devin's does
-func (c *devinCollected) addFile(string, string, []byte) {}
+//coverage:exempt the parser calls AddFile only for a section that declares files, and none of devin's does
+func (c *devinCollected) AddFile(string, string, []byte) {}
 
 func parseDevinLockRow(line string) (devinLock, bool) {
 	parts := strings.SplitN(line, "\t", 8)
@@ -248,9 +249,9 @@ func parseDevinRequiredNumber(field string) (int64, bool) {
 	return value, true
 }
 
-// prepared orders both kinds of rows newest first, so the first row of a
+// Prepared orders both kinds of rows newest first, so the first row of a
 // session is its newest one. It does not change the part it is called on.
-func (c *devinCollected) prepared() agentCollected {
+func (c *devinCollected) Prepared() ports.AgentCollection {
 	p := &devinCollected{
 		Locks:    append([]devinLock(nil), c.Locks...),
 		Sessions: append([]devinSession(nil), c.Sessions...),
@@ -268,38 +269,38 @@ func devinLockActivity(lock devinLock) int64 {
 	return firstNonZero(lock.LastActivityAt, lock.CreatedAt)
 }
 
-// liveTasks are the interactive devin processes. A lock recording the
+// LiveSessions are the interactive devin processes. A lock recording the
 // process's PID or one of its descendants' (`devin acp` on devin 3000.17.20)
 // names its session; a process no lock explains is still listed by pid.
-func (c *devinCollected) liveTasks(b *taskBuilder) []Task {
-	matched := map[string]devinLiveTask{}
-	var unexplained []Task
-	for _, p := range b.raw.Processes {
+func (c *devinCollected) LiveSessions(obs ports.HostObservation) []ports.Session {
+	matched := map[string]devinLiveSession{}
+	var unexplained []ports.Session
+	for _, p := range obs.Processes {
 		if !agent.IsInteractiveDevin(p.Command) {
 			continue
 		}
-		lock, ok := c.lockForPIDs(devinDescendantPIDs(b.raw.Processes, p.PID))
+		lock, ok := c.lockForPIDs(devinDescendantPIDs(obs.Processes, p.PID))
 		if !ok {
-			unexplained = append(unexplained, unexplainedDevinTask(b, p))
+			unexplained = append(unexplained, unexplainedDevinSession(obs, p))
 			continue
 		}
-		task := devinTaskForLock(b, p, lock)
-		candidate := devinLiveTask{task: task, lock: lock}
+		session := devinSessionForLock(obs, p, lock)
+		candidate := devinLiveSession{session: session, lock: lock}
 		if previous, exists := matched[lock.SessionID]; !exists || devinLockNewer(lock, previous.lock) {
 			matched[lock.SessionID] = candidate
 		}
 	}
 
-	tasks := make([]Task, 0, len(matched)+len(unexplained))
+	sessions := make([]ports.Session, 0, len(matched)+len(unexplained))
 	for _, candidate := range matched {
-		tasks = append(tasks, candidate.task)
+		sessions = append(sessions, candidate.session)
 	}
-	return append(tasks, unexplained...)
+	return append(sessions, unexplained...)
 }
 
-type devinLiveTask struct {
-	task Task
-	lock devinLock
+type devinLiveSession struct {
+	session ports.Session
+	lock    devinLock
 }
 
 // devinLockNewer is a deterministic choice between two locks of one
@@ -351,62 +352,54 @@ func devinDescendantPIDs(processes []process, root int) map[int]bool {
 	return pids
 }
 
-func devinTaskForLock(b *taskBuilder, p process, lock devinLock) Task {
+func devinSessionForLock(obs ports.HostObservation, p process, lock devinLock) ports.Session {
 	cwd := lock.CWD
 	if cwd == "" {
-		cwd = b.raw.ProcessCWDs[p.PID]
+		cwd = obs.ProcessCWDs[p.PID]
 	}
-	task := Task{
-		Host:      b.host,
-		ID:        b.id(AgentDevin, lock.SessionID, 0),
-		Agent:     AgentDevin,
+	sinceMillis := firstNonZero(lock.LastActivityAt, lock.CreatedAt) * 1000
+	return ports.Session{
 		SessionID: lock.SessionID,
 		CWD:       cwd,
+		Log:       devinLogVersion(lock.LastActivityAt, lock.MaxMessageCreatedAt, lock.MaxMessageRowID, lock.MainChainID),
+		StartedAt: lock.CreatedAt * 1000,
 		PID:       p.PID,
-		StartedAt: b.hostMillis(lock.CreatedAt * 1000),
-		Location:  b.locate(p.PID),
+		Evidence: []domainagent.Evidence{
+			{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},
+			{Source: domainagent.SourceStateFile, Reading: domainagent.ReadingNoSession, Since: sinceMillis},
+		},
 	}
-	task.Log = devinLogVersion(lock.LastActivityAt, lock.MaxMessageCreatedAt, lock.MaxMessageRowID, lock.MainChainID)
-	sinceMillis := firstNonZero(lock.LastActivityAt, lock.CreatedAt) * 1000
-	b.decide(&task, running(), domainagent.Evidence{
-		Source: domainagent.SourceStateFile, Reading: domainagent.ReadingNoSession, Since: sinceMillis,
-	})
-	return task
 }
 
-func unexplainedDevinTask(b *taskBuilder, p process) Task {
-	task := Task{
-		Host:     b.host,
-		ID:       b.id(AgentDevin, "", p.PID),
-		Agent:    AgentDevin,
-		CWD:      b.raw.ProcessCWDs[p.PID],
-		PID:      p.PID,
-		Location: b.locate(p.PID),
+func unexplainedDevinSession(obs ports.HostObservation, p process) ports.Session {
+	return ports.Session{
+		CWD: obs.ProcessCWDs[p.PID],
+		PID: p.PID,
+		Evidence: []domainagent.Evidence{
+			{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},
+			{Source: domainagent.SourceStateFile, Reading: domainagent.ReadingNoSession},
+		},
 	}
-	b.decide(&task, running(), domainagent.Evidence{
-		Source: domainagent.SourceStateFile, Reading: domainagent.ReadingNoSession,
-	})
-	return task
 }
 
-// stoppedCandidates are the sessions no live task handles. A running task
-// with no session ID (no lock explained it) is most likely writing the
-// newest session row in its directory; that row is its own, not a second,
-// stopped task.
-func (c *devinCollected) stoppedCandidates(_ *taskBuilder, live []Task) []stoppedCandidate {
+// StoppedSessions are the sessions no live session handles. A running
+// session with no session ID (no lock explained it) is most likely writing
+// the newest session row in its directory; that row is its own, not a
+// second, stopped session.
+func (c *devinCollected) StoppedSessions(_ ports.HostObservation, live []ports.Session) []ports.StoppedSession {
 	liveSessions := map[string]bool{}
 	claimedLogs := map[string]int{}
-	for _, task := range live {
+	for _, session := range live {
 		switch {
-		case task.SessionID != "":
-			liveSessions[task.SessionID] = true
-		case task.PID > 0 && task.CWD != "":
-			claimedLogs[task.CWD]++
+		case session.SessionID != "":
+			liveSessions[session.SessionID] = true
+		case session.PID > 0 && session.CWD != "":
+			claimedLogs[session.CWD]++
 		}
 	}
 
 	seen := map[string]bool{}
-	var candidates []stoppedCandidate
+	var stopped []ports.StoppedSession
 	for _, session := range c.Sessions {
 		if liveSessions[session.SessionID] || seen[session.SessionID] {
 			continue
@@ -416,23 +409,23 @@ func (c *devinCollected) stoppedCandidates(_ *taskBuilder, live []Task) []stoppe
 			claimedLogs[session.CWD]--
 			continue
 		}
-		candidates = append(candidates, stoppedCandidate{
-			agent: AgentDevin, sessionID: session.SessionID, cwd: session.CWD, modTime: session.LastActivityAt,
+		stopped = append(stopped, ports.StoppedSession{
+			SessionID: session.SessionID, CWD: session.CWD, ModTime: session.LastActivityAt,
 		})
 	}
-	return candidates
+	return stopped
 }
 
 // devinLogVersion is the fingerprint of the transcript behind one Devin
 // session row: its newest activity or message time, the newest message row,
 // and the current main-chain head. A moved chain head is part of the identity
 // because a revert can leave max(row_id) unchanged while changing the chain.
-func devinLogVersion(lastActivityAt, maxMessageCreatedAt, maxMessageRowID, mainChainID int64) *LogVersion {
+func devinLogVersion(lastActivityAt, maxMessageCreatedAt, maxMessageRowID, mainChainID int64) *ports.LogVersion {
 	modTime := lastActivityAt
 	if maxMessageCreatedAt > modTime {
 		modTime = maxMessageCreatedAt
 	}
-	version := LogVersion{ModTime: modTime, Size: maxMessageRowID}
+	version := ports.LogVersion{ModTime: modTime, Size: maxMessageRowID}
 	if mainChainID > 0 {
 		version.File = fmt.Sprintf("chain:%d", mainChainID)
 	}
@@ -442,22 +435,24 @@ func devinLogVersion(lastActivityAt, maxMessageCreatedAt, maxMessageRowID, mainC
 	return nil
 }
 
-// addLogVersion sets a stopped task's log version from the newest sessions
-// row of its session. A live task's own lock metadata wins when it already
-// carries a fingerprint, since the lock section is the live observation.
-func (c *devinCollected) addLogVersion(task *Task) {
-	if task.SessionID == "" || task.Log != nil {
-		return
+// LogVersionFor returns a stopped session's log version from the newest
+// sessions row of its session. A live session's own lock metadata wins when
+// it already carries a fingerprint, since the lock section is the live
+// observation.
+func (c *devinCollected) LogVersionFor(sessionID string, current *ports.LogVersion) *ports.LogVersion {
+	if sessionID == "" || current != nil {
+		return current
 	}
 	var newest *devinSession
 	for i := range c.Sessions {
 		session := &c.Sessions[i]
-		if session.SessionID == task.SessionID && (newest == nil || session.LastActivityAt > newest.LastActivityAt) {
+		if session.SessionID == sessionID && (newest == nil || session.LastActivityAt > newest.LastActivityAt) {
 			newest = session
 		}
 	}
-	if newest != nil {
-		task.Log = devinLogVersion(
-			newest.LastActivityAt, newest.MaxMessageCreatedAt, newest.MaxMessageRowID, newest.MainChainID)
+	if newest == nil {
+		return nil
 	}
+	return devinLogVersion(
+		newest.LastActivityAt, newest.MaxMessageCreatedAt, newest.MaxMessageRowID, newest.MainChainID)
 }

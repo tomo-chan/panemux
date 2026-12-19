@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"panemux/internal/agent"
+	"panemux/internal/ports"
 )
 
 // fixtureRaw is one host's collection written as tests write it: the common
@@ -34,7 +35,7 @@ func (f fixtureRaw) snapshot() rawSnapshot {
 		Processes:   f.Processes,
 		TmuxPanes:   f.TmuxPanes,
 		Now:         f.Now,
-		Agents: map[agent.ID]agentCollected{
+		Agents: map[agent.ID]ports.AgentCollection{
 			agent.Claude: &claudeCollected{StateFiles: f.StateFiles, Transcripts: f.Transcripts},
 			agent.Codex: &codexCollected{
 				Ages: f.CodexAges, Open: f.CodexOpen, Rollouts: f.CodexRollouts, Permissions: f.CodexPermissions,

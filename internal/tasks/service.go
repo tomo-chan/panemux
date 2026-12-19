@@ -477,7 +477,7 @@ func (s *Service) collectRaw(
 				continue
 			}
 			result.BoardAgents = append(result.BoardAgents, BoardAgent{
-				Agent: def.ID, PID: proc.PID, Location: builder.locate(proc.PID),
+				Agent: def.ID, PID: proc.PID, Location: builder.locationFor(proc.PID),
 			})
 		}
 	}

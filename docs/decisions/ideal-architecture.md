@@ -310,3 +310,41 @@ agree when two panes show one tmux session.
   to compare are one function now. The rule is checked by table tests of `findTaskPanes`,
   `findTaskPane`, `taskOpenAction` and `isWaitVisible`, and by dashboard, popup and `App` tests
   with two panes on one tmux session.
+
+## Collection speaks in ports before the drivers move (2026-12-19)
+
+The first stage-4 change creates `internal/ports` and makes collection cross that boundary in
+plain values, without moving the vendor files out of `internal/tasks` yet. It is the seam the
+later per-vendor moves use, not the final `AgentDriver`: launch, resume and summary already
+accept strings, readers and log versions, so only collection needed a new interface.
+
+- **A driver receives one `HostObservation`**: the host name and clock, the process list and
+  its PID index, and each process's working directory. Locations are deliberately not part of
+  that input: the location walk stays in the core because it reads panemux's own tmux and
+  pane-ID observation rather than a vendor format, and the core resolves a process lazily only
+  when a returned session, diagnostic or board agent uses it. An ordinary deep process tree
+  therefore never pays for the walk. The vendor process-classification helpers also stay in
+  `internal/tasks` for now; moving them with their vendor is part of the later driver moves,
+  and widening this pull request to move them would mix the seam with the move.
+- **A driver returns `Session` values, not tasks**: a session carries the identity material
+  (session ID and PID), working directory, start time on the host's clock, log version, and
+  `internal/domain/agent` evidence. Its location is zero for an ordinary process-bound session;
+  the core resolves that lazily, while a driver can still name a vendor-specific arrangement
+  such as codex's daemon. The task core still owns the public ID, the host-to-local clock
+  conversion, ordering, the stopped-session cap, and `Reduce`. This keeps API identity and time
+  semantics in one place while leaving each vendor the reading of its own files.
+- **Stopped sessions are narrower than live ones**: a driver returns each resumable log as a
+  `StoppedSession` (session ID, working directory and log modification time). The core owns
+  merging vendors by time and constructing the single exited-process evidence of a stopped
+  task, because those are cross-vendor collection rules rather than vendor knowledge.
+- **`Location` and `LogVersion` moved by alias**: `internal/tasks` re-exports the ports types
+  as aliases so the API, summaries and launch/resume code keep their names and values
+  unchanged. The alias is deliberate compatibility scaffolding, not a second representation.
+- **Diagnostics are optional capabilities**: `StateFileDiagnostics` reports unreadable vendor
+  files and `FormatDiagnostics` reports unknown statuses, events, malformed rows and observed
+  versions as plain facts. The task core bounds untrusted text, counts the facts and attaches
+  process locations, so the security treatment stays outside vendor code. They are optional
+  because not every agent has state-file diagnostics or a format report.
+- **Behavior is pinned, not redesigned**: the characterization tests are unchanged. Tests that
+  were bound to the old unexported method names were updated only for the renamed signatures;
+  the sections, scripts, evidence, ordering and public values are the same.

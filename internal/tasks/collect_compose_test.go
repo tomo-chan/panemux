@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agent"
+	"panemux/internal/ports"
 )
 
 // The composed scripts carry every section under its qualified name: the
@@ -55,15 +56,15 @@ func TestCollectAdapters_MatchTheRegistry(t *testing.T) {
 }
 
 type fakeAdapter struct {
-	secs  []collectSection
+	secs  []ports.CollectSection
 	hints []string
 }
 
-func (f fakeAdapter) sections() []collectSection   { return f.secs }
-func (f fakeAdapter) processHints() []string       { return f.hints }
-func (f fakeAdapter) newCollected() agentCollected { return &claudeCollected{} }
-func (f fakeAdapter) stateNote(Task) string        { return "" }
-func (f fakeAdapter) withSections(s ...collectSection) fakeAdapter {
+func (f fakeAdapter) Sections() []ports.CollectSection      { return f.secs }
+func (f fakeAdapter) ProcessHints() []string                { return f.hints }
+func (f fakeAdapter) NewCollection() ports.AgentCollection  { return &claudeCollected{} }
+func (f fakeAdapter) StateNote(ports.StateNoteInput) string { return "" }
+func (f fakeAdapter) withSections(s ...ports.CollectSection) fakeAdapter {
 	f.secs = s
 	return f
 }
@@ -71,10 +72,12 @@ func (f fakeAdapter) withSections(s ...collectSection) fakeAdapter {
 func TestComposeCollect_RejectsAMismatchedRegistration(t *testing.T) {
 	collects := agent.Definition{ID: "third", Capabilities: []agent.Capability{agent.Detect, agent.Collect}}
 	detectsOnly := agent.Definition{ID: "fourth", Capabilities: []agent.Capability{agent.Detect}}
-	ok := fakeAdapter{hints: []string{"third"}}.withSections(collectSection{name: "state", stage: stageLive})
+	ok := fakeAdapter{hints: []string{"third"}}.withSections(ports.CollectSection{Name: "state", Stage: ports.StageLive})
 
 	defs := []agent.Definition{collects}
-	only := func(a collectAdapter) []registeredCollect { return []registeredCollect{{id: "third", adapter: a}} }
+	only := func(a ports.CollectionDriver) []registeredCollect {
+		return []registeredCollect{{id: "third", adapter: a}}
+	}
 	tests := []struct {
 		name     string
 		want     string
@@ -91,10 +94,12 @@ func TestComposeCollect_RejectsAMismatchedRegistration(t *testing.T) {
 		{"two adapters for one agent", `"third" is registered twice`, defs,
 			[]registeredCollect{{id: "third", adapter: ok}, {id: "third", adapter: ok}}},
 		{"a duplicate section", `section "third/state" is declared twice`, defs, only(ok.withSections(
-			collectSection{name: "state"}, collectSection{name: "state", stage: stageStopped}))},
+			ports.CollectSection{Name: "state"}, ports.CollectSection{Name: "state", Stage: ports.StageStopped}))},
+		{"an unknown collect stage", `invalid collect stage 99`, defs, only(ok.withSections(
+			ports.CollectSection{Name: "state", Stage: ports.CollectStage(99)}))},
 		{"a section name with a slash", `invalid section name "a/b"`, defs,
-			only(ok.withSections(collectSection{name: "a/b"}))},
-		{"an empty section name", `invalid section name ""`, defs, only(ok.withSections(collectSection{name: ""}))},
+			only(ok.withSections(ports.CollectSection{Name: "a/b"}))},
+		{"an empty section name", `invalid section name ""`, defs, only(ok.withSections(ports.CollectSection{Name: ""}))},
 		{"a process hint the prefilter cannot carry", `invalid process hint "a|b"`, defs,
 			only(fakeAdapter{secs: ok.secs, hints: []string{"a|b"}})},
 		{"no process hint", `"third" has no process hint`, defs, only(fakeAdapter{secs: ok.secs})},
@@ -117,8 +122,8 @@ func TestComposeCollect_RejectsAMismatchedRegistration(t *testing.T) {
 func TestComposeCollect_OrdersSectionsByStage(t *testing.T) {
 	defs := []agent.Definition{{ID: "third", Capabilities: []agent.Capability{agent.Collect}}}
 	adapter := fakeAdapter{hints: []string{"third"}}.withSections(
-		collectSection{name: "logs", stage: stageStopped, script: "echo logs\n"},
-		collectSection{name: "state", stage: stageLive, files: true, script: "echo state\n"},
+		ports.CollectSection{Name: "logs", Stage: ports.StageStopped, Script: "echo logs\n"},
+		ports.CollectSection{Name: "state", Stage: ports.StageLive, Files: true, Script: "echo state\n"},
 	)
 	plan, err := composeCollect(defs, []registeredCollect{{id: "third", adapter: adapter}})
 	require.NoError(t, err)
@@ -131,6 +136,21 @@ func TestComposeCollect_OrdersSectionsByStage(t *testing.T) {
 	assert.True(t, strings.HasSuffix(plan.full.script, collectEnd))
 	assert.True(t, strings.HasSuffix(plan.live.script, collectEnd))
 	assert.Contains(t, plan.full.script, `~ /third/`)
+}
+
+// Composition owns the boundary between two fragments: a section script
+// that is valid shell without a final newline must not consume the next
+// section's header.
+func TestComposeCollect_TerminatesAScriptFragmentWithoutANewline(t *testing.T) {
+	defs := []agent.Definition{{ID: "third", Capabilities: []agent.Capability{agent.Collect}}}
+	adapter := fakeAdapter{hints: []string{"third"}}.withSections(
+		ports.CollectSection{Name: "state", Stage: ports.StageLive, Script: "printf x"},
+	)
+	plan, err := composeCollect(defs, []registeredCollect{{id: "third", adapter: adapter}})
+	require.NoError(t, err)
+
+	assert.Contains(t, plan.live.script, "printf x\necho '::section ps'")
+	assert.NotContains(t, plan.live.script, "printf xecho '::section ps'")
 }
 
 // The cwd and env prefilter is composed from the adapters' hints, and lets
@@ -157,7 +177,7 @@ var taskRuleSampleCommands = []string{
 func TestCollectPrefilter_CoversEveryTaskRule(t *testing.T) {
 	var hints []string
 	for _, r := range collectAdapters() {
-		hints = append(hints, r.adapter.processHints()...)
+		hints = append(hints, r.adapter.ProcessHints()...)
 	}
 	for _, hint := range hints {
 		assert.Contains(t, collectPlan.prefilter, hint)
