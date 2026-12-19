@@ -90,9 +90,8 @@ const maxStoppedTasks = 50
 // shallower, and the bound also ends a cycle in a malformed `ps` listing.
 const maxParentWalk = 64
 
-// validSessionID is the shape a Claude Code session id must have before it
-// is used in an id or a file name. It matches internal/session's own
-// validClaudeSessionID.
+// validSessionID is the shape a vendor session ID must have before it is
+// used in an ID or a file name.
 var validSessionID = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 // validTmuxSessionName is the tmux session name a pane config accepts. It
@@ -104,19 +103,15 @@ var validTmuxSessionName = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 // internal/session's validPaneEnvID, the only IDs a pane's shell is given.
 var validPaneID = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
-// claudeState is the part of ~/.claude/sessions/<pid>.json the dashboard
-// reads, as internal/session's one parser reads it.
-type claudeState = session.ClaudeSessionState
-
-// UnreadableReason is why a Claude Code state file could not be read.
+// UnreadableReason is why a vendor state file could not be read.
 type UnreadableReason string
 
 // Unreadable reasons: the file is not a JSON object, its pid is missing or
-// not a positive integer, or its sessionId is missing or not a session ID.
+// not a positive integer, or its session ID is missing or invalid.
 const (
-	UnreadableNotJSON          = UnreadableReason(session.ClaudeStateNotJSON)
-	UnreadableInvalidPID       = UnreadableReason(session.ClaudeStateInvalidPID)
-	UnreadableInvalidSessionID = UnreadableReason(session.ClaudeStateInvalidSessionID)
+	UnreadableNotJSON          = UnreadableReason(ports.StateFileNotJSON)
+	UnreadableInvalidPID       = UnreadableReason(ports.StateFileInvalidPID)
+	UnreadableInvalidSessionID = UnreadableReason(ports.StateFileInvalidSessionID)
 )
 
 // Bounds, in runes, on the host-supplied text an unreadable state file
@@ -126,9 +121,9 @@ const (
 	maxUnreadableDetail   = 120
 )
 
-// UnreadableStateFile is a state file under ~/.claude/sessions that could
-// not be read (issue #313). It is not a task; the dashboard shows it as a
-// diagnostic so the operator can compare it with what panemux reads.
+// UnreadableStateFile is a vendor state file that could not be read
+// (issue #313). It is not a task; the dashboard shows it as a diagnostic so
+// the operator can compare it with what panemux reads.
 type UnreadableStateFile struct {
 	// Location is where PID runs, present with PID.
 	Location *Location        `json:"location,omitempty"`
@@ -140,7 +135,7 @@ type UnreadableStateFile struct {
 	// SourceName is the file's full name, which tells two files apart when
 	// their bounded File is the same.
 	SourceName string `json:"-"`
-	// PID is the live claude process the file name (<pid>.json) names;
+	// PID is the live agent process the file name (<pid>.json) names;
 	// omitted when the name carries no pid.
 	PID int `json:"pid,omitempty"`
 }

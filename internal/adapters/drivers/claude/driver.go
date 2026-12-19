@@ -9,6 +9,7 @@ import "panemux/internal/ports"
 type Driver struct{}
 
 var (
+	_ ports.AgentDriver      = Driver{}
 	_ ports.CollectionDriver = Driver{}
 	_ ports.LaunchDriver     = Driver{}
 	_ ports.ResumeDriver     = Driver{}

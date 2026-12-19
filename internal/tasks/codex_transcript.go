@@ -11,21 +11,55 @@ import (
 
 const codexMessageType = "message"
 
-// buildCodexTranscriptScript reads a standard Codex rollout using the same
-// byte framing and mtime/size/path ordering as the stopped-session collector.
-// Only a UUID enters the fixed glob; neither log content nor a caller's path
-// selects a command. Task collection and reader selection must agree.
+// codexTranscriptScriptTemplate is the same byte framing and
+// mtime/size/path ordering as the stopped-session collector, with Codex's
+// rollout location and multi-key sort fixed in the script. The only value in
+// it is a session ID that passed validUUID and is single-quoted.
+const codexTranscriptScriptTemplate = `set -u
+LC_ALL=C
+export LC_ALL
+sid='{{SESSION_ID}}'
+if stat -c %Y / >/dev/null 2>&1; then
+	mtime() { stat -c '%Y %s' "$1"; }
+else
+	mtime() { stat -f '%m %z' "$1"; }
+fi
+best=$(for p in "$HOME"/.codex/sessions/*/*/*/"rollout-"*-"$sid.jsonl"; do
+	[ -f "$p" ] || continue
+	t=$(mtime "$p" 2>/dev/null) && echo "$t $p"
+done | sort -k1,1nr -k2,2nr -k3r | head -n 1)
+best=${best#* }
+best=${best#* }
+if [ -z "$best" ]; then
+	echo '::panemux-transcript none'
+	exit 0
+fi
+size=$(wc -c <"$best" | tr -d ' ')
+echo "::panemux-transcript v1 $size"
+if [ "$size" -le {{WHOLE}} ]; then
+	head -c "$size" "$best"
+else
+	head -c {{HEAD}} "$best"
+	tail -c {{TAIL}} "$best"
+fi
+echo
+echo '::end'
+exit 0
+`
+
+// buildCodexTranscriptScript reads a standard Codex rollout. Only a UUID
+// enters the fixed glob; neither log content nor a caller's path selects a
+// command. Task collection and reader selection must agree.
 func buildCodexTranscriptScript(sessionID string) (string, error) {
 	if !validUUID.MatchString(sessionID) {
 		return "", fmt.Errorf("%w: invalid codex session ID", ErrInvalidSummary)
 	}
-	script, err := buildTranscriptScript(sessionID)
-	if err != nil { //coverage:exempt a valid UUID also passes validSessionID
-		return "", err
-	}
-	script = strings.Replace(script, `"$HOME"/.claude/projects/*/"$sid.jsonl"`,
-		`"$HOME"/.codex/sessions/*/*/*/"rollout-"*-"$sid.jsonl"`, 1)
-	return strings.ReplaceAll(script, "sort -rn", "sort -k1,1nr -k2,2nr -k3r"), nil
+	return strings.NewReplacer(
+		"{{SESSION_ID}}", sessionID,
+		"{{WHOLE}}", strconv.Itoa(transcriptHeadBytes+transcriptTailBytes),
+		"{{HEAD}}", strconv.Itoa(transcriptHeadBytes),
+		"{{TAIL}}", strconv.Itoa(transcriptTailBytes),
+	).Replace(codexTranscriptScriptTemplate), nil
 }
 
 func buildCodexTranscriptScriptForLog(sessionID string, log LogVersion) (string, error) {

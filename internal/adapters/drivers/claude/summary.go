@@ -10,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -54,15 +53,9 @@ const summarySystemPrompt = "You summarize excerpts of coding-agent conversation
 // fraction of its cost (issue #353).
 const summaryModel = "haiku"
 
-// maxModelIDBytes bounds a model ID read from claude's answer, and
-// validModelID is the shape one has; a name that is not one is reported as
-// unknownModel, since it could be any text.
-const (
-	maxModelIDBytes = 100
-	unknownModel    = "unknown"
-)
-
-var validModelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@/\[\]-]*$`)
+// unknownModel replaces a model name that is not a model ID, since it
+// could be any text.
+const unknownModel = "unknown"
 
 // summaryArgs is the argv after the command name.
 func summaryArgs(sessionID string) []string {
@@ -211,5 +204,5 @@ func unexpectedModel(usage map[string]json.RawMessage) string {
 
 // validModelIDString reports whether s can be shown and logged as a model ID.
 func validModelIDString(s string) bool {
-	return len(s) <= maxModelIDBytes && validModelID.MatchString(s)
+	return ports.ValidModelIDString(s)
 }

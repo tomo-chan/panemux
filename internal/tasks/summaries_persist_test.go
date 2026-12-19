@@ -633,7 +633,7 @@ func TestPersistedSummaries_AModelOtherThanHaikuIsShownAndLoggedOnce(t *testing.
 
 	logged := f.logged()
 	assert.Equal(t, 1, strings.Count(logged, "claude-opus-5-5"), "logged once per model: %s", logged)
-	assert.Contains(t, logged, summaryModel)
+	assert.Contains(t, logged, "haiku")
 	assert.NotContains(t, logged, "race", "the conversation is never logged")
 
 	second := f.start(t)

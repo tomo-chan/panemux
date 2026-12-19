@@ -1,6 +1,9 @@
 package ports
 
-import "context"
+import (
+	"context"
+	"regexp"
+)
 
 // Summary is what a summarizing agent made of a conversation: what the task
 // is and where it stands, and the work left, most immediate first.
@@ -76,4 +79,17 @@ const (
 	MaxSummaryTextBytes = 1 << 10
 	MaxSummaryRemaining = 10
 	MaxSummaryItemBytes = 300
+
+	// MaxModelIDBytes bounds a model ID a runner reports. The shape is the
+	// one the core may store, show and log; anything else must be replaced
+	// by the runner before it is reported.
+	MaxModelIDBytes = 100
 )
+
+var validModelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@/\[\]-]*$`)
+
+// ValidModelIDString reports whether s can be stored, shown and logged as a
+// model ID.
+func ValidModelIDString(s string) bool {
+	return len(s) <= MaxModelIDBytes && validModelID.MatchString(s)
+}

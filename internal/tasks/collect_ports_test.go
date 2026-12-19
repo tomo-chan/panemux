@@ -12,13 +12,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The vendor collection implementations still live in this package, but
-// their function signatures already speak in ports values rather than the
-// task core's own assembly types. Parsing the files keeps that true while
-// the drivers are moved one at a time.
+// The vendor collection implementations still in this package speak in
+// ports values rather than the task core's own assembly types. Parsing the
+// files keeps that true while the remaining drivers are moved one at a time;
+// Claude's implementation is already in its driver package.
 func TestVendorCollectionSignaturesDoNotUseTaskInternals(t *testing.T) {
 	forbidden := regexp.MustCompile(`\b(?:taskBuilder|Task|rawSnapshot)\b`)
-	for _, name := range []string{"claude.go", "codex.go", "devin.go", "fixture_agent.go", "fixture_agent_off.go"} {
+	for _, name := range []string{"codex.go", "devin.go", "fixture_agent.go", "fixture_agent_off.go"} {
 		fset := token.NewFileSet()
 		file, err := parser.ParseFile(fset, name, nil, 0)
 		require.NoError(t, err, name)

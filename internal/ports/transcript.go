@@ -187,11 +187,11 @@ func formatMessage(message ConversationMessage, limit int) string {
 	return "[" + message.Role + "] " + TruncateUTF8(message.Text, limit) + "\n\n"
 }
 
-// truncationMark marks where TruncateUTF8 cut a string.
-const truncationMark = "…"
+// TruncationMark marks where TruncateUTF8 cut a string.
+const TruncationMark = "…"
 
 // TruncateUTF8 cuts s to at most limit bytes, on a character boundary, and
-// marks the cut with truncationMark, which it adds past the limit.
+// marks the cut with TruncationMark, which it adds past the limit.
 func TruncateUTF8(s string, limit int) string {
 	if len(s) <= limit {
 		return s
@@ -200,5 +200,5 @@ func TruncateUTF8(s string, limit int) string {
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return s[:cut] + truncationMark
+	return s[:cut] + TruncationMark
 }

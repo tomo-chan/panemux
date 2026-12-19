@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"panemux/internal/agent"
+	claudedriver "panemux/internal/adapters/drivers/claude"
+	"panemux/internal/ports"
 )
 
 // launchAdapters is every agent panemux can start a new session of, each
@@ -16,7 +18,7 @@ import (
 // declarations in step.
 func launchAdapters() []registeredLaunch {
 	return append([]registeredLaunch{
-		{id: agent.Claude, adapter: claudeLaunch{}},
+		{id: agent.Claude, adapter: launchPortAdapter{driver: claudedriver.Driver{}}},
 		{id: agent.Codex, adapter: codexLaunch{}},
 		{id: agent.Devin, adapter: devinLaunch{}},
 	}, fixtureLaunchAdapters()...)
@@ -24,7 +26,7 @@ func launchAdapters() []registeredLaunch {
 
 func resumeAdapters() []registeredResume {
 	return []registeredResume{
-		{id: agent.Claude, adapter: claudeLaunch{}},
+		{id: agent.Claude, adapter: resumePortAdapter{driver: claudedriver.Driver{}}},
 		{id: agent.Codex, adapter: codexLaunch{}},
 		{id: agent.Devin, adapter: devinLaunch{}},
 	}
@@ -79,6 +81,30 @@ type resumeAdapter interface {
 	resumeCommand() string
 	refusals() map[string]string
 }
+
+// launchPortAdapter and resumePortAdapter expose a ports driver through the
+// core's launch and resume contracts. The contracts still have unexported
+// method names, which a type in another package cannot implement, so the
+// composition root does only this method translation; validation and command
+// composition stay here.
+type launchPortAdapter struct{ driver ports.LaunchDriver }
+
+func (a launchPortAdapter) newSession(r io.Reader) (string, string, error) {
+	return a.driver.NewSession(r)
+}
+func (a launchPortAdapter) validNewSessionID(id string) bool { return a.driver.ValidNewSessionID(id) }
+func (a launchPortAdapter) newCommand() string               { return a.driver.NewCommand() }
+func (a launchPortAdapter) note() string                     { return a.driver.LaunchNote() }
+func (a launchPortAdapter) refusals() map[string]string      { return a.driver.LaunchRefusals() }
+
+type resumePortAdapter struct{ driver ports.ResumeDriver }
+
+func (a resumePortAdapter) validSessionID(id string) bool { return a.driver.ValidResumeSessionID(id) }
+func (a resumePortAdapter) tmuxSessionFor(id string) string {
+	return a.driver.TmuxSessionFor(id)
+}
+func (a resumePortAdapter) resumeCommand() string          { return a.driver.ResumeCommand() }
+func (a resumePortAdapter) refusals() map[string]string    { return a.driver.ResumeRefusals() }
 
 // launchPlanned is the launch script composed from the adapters, and what
 // it takes to fill it.
@@ -267,36 +293,6 @@ func LaunchAgents() []string {
 		ids = append(ids, string(id))
 	}
 	return ids
-}
-
-// claudeLaunch starts and resumes Claude Code. A new session is given a
-// session ID panemux mints, so the task and its labels are known before
-// claude has written anything.
-type claudeLaunch struct{}
-
-func (claudeLaunch) newSession(r io.Reader) (string, string, error) {
-	id, err := newSessionID(r)
-	if err != nil {
-		return "", "", err
-	}
-	return id, tmuxSessionForTask(id), nil
-}
-
-func (claudeLaunch) validNewSessionID(id string) bool { return validUUID.MatchString(id) }
-func (claudeLaunch) validSessionID(id string) bool    { return validUUID.MatchString(id) }
-func (claudeLaunch) tmuxSessionFor(id string) string  { return tmuxSessionForTask(id) }
-func (claudeLaunch) refusals() map[string]string      { return nil }
-func (claudeLaunch) note() string                     { return "" }
-
-// A claude resume passes the session ID as "--resume=<id>": `--resume`
-// takes an optional value, and an ID given as a separate argument that
-// began with "-" would be parsed as an option.
-func (claudeLaunch) newCommand() string {
-	return `  run='cd -- "$4" || exit 1; exec "$2" "--session-id=$3" -- "$1"'`
-}
-
-func (claudeLaunch) resumeCommand() string {
-	return `  resume='cd -- "$1" || exit 1; exec "$2" "--resume=$3"'`
 }
 
 // codexLaunch starts and resumes codex. Codex picks a new session's ID

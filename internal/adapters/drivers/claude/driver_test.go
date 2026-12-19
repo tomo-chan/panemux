@@ -8,6 +8,9 @@ import (
 
 func TestDriverImplementsTheClaudeCapabilityPorts(t *testing.T) {
 	var driver any = Driver{}
+	if _, ok := driver.(ports.AgentDriver); !ok {
+		t.Error("Driver does not implement the complete agent driver port")
+	}
 	if _, ok := driver.(ports.CollectionDriver); !ok {
 		t.Error("Driver does not implement the collection port")
 	}

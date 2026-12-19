@@ -106,8 +106,15 @@ type fixtureLog struct {
 }
 
 // fixtureCollected is the fixture agent's part of one host's output.
+
+// fixtureStateFile is one file a collection section carried.
+type fixtureStateFile struct {
+	Name string
+	Data []byte
+}
+
 type fixtureCollected struct {
-	files  []stateFile
+	files  []fixtureStateFile
 	logs   []fixtureLog
 	states []fixtureState
 }
@@ -127,7 +134,7 @@ func (c *fixtureCollected) AddRow(_, line string) {
 }
 
 func (c *fixtureCollected) AddFile(_, name string, data []byte) {
-	c.files = append(c.files, stateFile{Name: name, Data: data})
+	c.files = append(c.files, fixtureStateFile{Name: name, Data: data})
 }
 
 // Prepared reads the state files, leaving out any that is not JSON or names

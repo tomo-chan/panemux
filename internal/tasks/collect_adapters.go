@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"panemux/internal/agent"
+	claudedriver "panemux/internal/adapters/drivers/claude"
 	"panemux/internal/ports"
 )
 
@@ -17,7 +18,7 @@ import (
 // registry's declarations in step.
 func collectAdapters() []registeredCollect {
 	return append([]registeredCollect{
-		{id: agent.Claude, adapter: claudeCollect{}},
+		{id: agent.Claude, adapter: claudedriver.Driver{}},
 		{id: agent.Codex, adapter: codexCollect{}},
 		{id: agent.Devin, adapter: devinCollect{}},
 	}, fixtureCollectAdapters()...)

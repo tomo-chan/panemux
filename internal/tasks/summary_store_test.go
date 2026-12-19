@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	claudedriver "panemux/internal/adapters/drivers/claude"
 	"panemux/internal/agent"
 	"panemux/internal/fileops"
 	"panemux/internal/homedir"
@@ -162,20 +163,21 @@ func TestSummaryStore_MovesAsideAFileItCannotUse(t *testing.T) {
 // A summary cut at its limit carries the cut's mark past the limit, and the
 // file keeps it: loading it again neither moves the file aside nor drops it.
 func TestSummaryStore_KeepsASummaryCutAtItsLimit(t *testing.T) {
-	out, err := json.Marshal(map[string]any{"structured_output": map[string]any{
-		"summary":   strings.Repeat("a", maxSummaryTextBytes+50),
-		"remaining": slices.Repeat([]string{strings.Repeat("b", maxSummaryItemBytes+50)}, maxSummaryRemaining),
-	}})
-	require.NoError(t, err)
-	summary, err := parseSummaryOutput(out)
-	require.NoError(t, err)
+	remaining := slices.Repeat([]string{strings.Repeat("b", maxSummaryItemBytes+50)}, maxSummaryRemaining)
+	for i := range remaining {
+		remaining[i] = truncateUTF8(remaining[i], maxSummaryItemBytes)
+	}
+	summary := Summary{
+		Text:      truncateUTF8(strings.Repeat("a", maxSummaryTextBytes+50), maxSummaryTextBytes),
+		Remaining: remaining,
+	}
 	require.Len(t, summary.Text, maxSummaryTextBytes+len(truncationMark))
 	entry := sampleStoredSummary("", AgentClaude, "s10")
 	entry.Text, entry.Remaining = summary.Text, summary.Remaining
 
 	path := filepath.Join(t.TempDir(), "task-summaries.json")
 	store := NewSummaryStore(path)
-	_, _, err = store.load(storeNow, summaryPlan)
+	_, _, err := store.load(storeNow, summaryPlan)
 	require.NoError(t, err)
 	require.NoError(t, store.save(1, []storedSummary{entry}))
 	loaded, moved, err := NewSummaryStore(path).load(storeNow, summaryPlan)
@@ -332,8 +334,7 @@ func TestSummarizerVersion_FollowsTheAgentsInstruction(t *testing.T) {
 			summaryPipelineVersion, agent, instruction, summarySchema))
 		return hex.EncodeToString(sum[:])
 	}
-	assert.Equal(t, version(AgentClaude, summaryInstruction+"\x00"+summarySystemPrompt+"\x00"+summaryModel),
-		summarizerVersion(AgentClaude))
+	assert.Equal(t, version(AgentClaude, claudedriver.Driver{}.RunnerVersion()), summarizerVersion(AgentClaude))
 	assert.Equal(t, version(AgentCodex, codexSummaryInstruction), summarizerVersion(AgentCodex))
 	assert.Equal(t, version(AgentDevin, devinSummaryInstruction), summarizerVersion(AgentDevin))
 }
