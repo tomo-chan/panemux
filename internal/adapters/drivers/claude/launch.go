@@ -28,13 +28,15 @@ func (Driver) LaunchRefusals() map[string]string   { return nil }
 func (Driver) ResumeRefusals() map[string]string   { return nil }
 func (Driver) LaunchNote() string                  { return "" }
 
-// A claude resume passes the session ID as "--resume=<id>": `--resume`
-// takes an optional value, and an ID given as a separate argument that
-// began with "-" would be parsed as an option.
+// NewCommand is Claude Code's fixed launch fragment. The prompt follows
+// "--", so a prompt that looks like an option is still a prompt.
 func (Driver) NewCommand() string {
 	return `  run='cd -- "$4" || exit 1; exec "$2" "--session-id=$3" -- "$1"'`
 }
 
+// ResumeCommand passes the session ID as "--resume=<id>": `--resume` takes
+// an optional value, and an ID given as a separate argument that began with
+// "-" would be parsed as an option.
 func (Driver) ResumeCommand() string {
 	return `  resume='cd -- "$1" || exit 1; exec "$2" "--resume=$3"'`
 }

@@ -92,7 +92,7 @@ func (Driver) LogScript(sessionID string, _ ports.LogVersion) (string, error) {
 func (Driver) Excerpt(out []byte, _ string) (string, bool, error) {
 	data, err := ports.ParseTranscriptOutput(out)
 	if err != nil {
-		return "", false, err
+		return "", false, err //nolint:wrapcheck // preserve transcript parse errors
 	}
 	excerpt, ok := buildExcerpt(data)
 	return excerpt, ok, nil

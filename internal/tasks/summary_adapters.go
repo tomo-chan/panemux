@@ -5,8 +5,8 @@ import (
 	"encoding/hex"
 	"fmt"
 
-	"panemux/internal/agent"
 	claudedriver "panemux/internal/adapters/drivers/claude"
+	"panemux/internal/agent"
 	"panemux/internal/ports"
 )
 
@@ -81,10 +81,10 @@ func (a summarySourcePortAdapter) validSessionID(id string) bool {
 	return a.driver.ValidSummarySessionID(id)
 }
 func (a summarySourcePortAdapter) logScript(sessionID string, log LogVersion) (string, error) {
-	return a.driver.LogScript(sessionID, log)
+	return a.driver.LogScript(sessionID, log) //nolint:wrapcheck // transparent driver adapter
 }
 func (a summarySourcePortAdapter) excerpt(out []byte, sessionID string) (string, bool, error) {
-	return a.driver.Excerpt(out, sessionID)
+	return a.driver.Excerpt(out, sessionID) //nolint:wrapcheck // transparent driver adapter
 }
 func (a summarySourcePortAdapter) version() string { return a.driver.SourceVersion() }
 

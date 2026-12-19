@@ -41,11 +41,31 @@ func TestParseTranscriptRow(t *testing.T) {
 			want: Transcript{ModTime: 1790346000, SessionID: "5d0b91c2", CWD: "/workspace/user/project", Size: 2048},
 			ok:   true,
 		},
-		"two fields":       {line: "3\tonly-two-fields.jsonl", want: Transcript{ModTime: 3, SessionID: "only-two-fields"}, ok: true},
-		"quoted cwd":       {line: "4\tquoted.jsonl\t\"cwd\":\"/a\\\"b\"", want: Transcript{ModTime: 4, SessionID: "quoted", CWD: `/a"b`}, ok: true},
-		"broken cwd":       {line: "5\tbroken.jsonl\t\"cwd\":\"/unterminated", want: Transcript{ModTime: 5, SessionID: "broken"}, ok: true},
-		"bad size":         {line: "6\tbad-size.jsonl\t\"cwd\":\"/s\"\tlots", want: Transcript{ModTime: 6, SessionID: "bad-size", CWD: "/s"}, ok: true},
-		"negative size":    {line: "7\tnegative-size.jsonl\t\t-1", want: Transcript{ModTime: 7, SessionID: "negative-size"}, ok: true},
+		"two fields": {
+			line: "3\tonly-two-fields.jsonl",
+			want: Transcript{ModTime: 3, SessionID: "only-two-fields"},
+			ok:   true,
+		},
+		"quoted cwd": {
+			line: "4\tquoted.jsonl\t\"cwd\":\"/a\\\"b\"",
+			want: Transcript{ModTime: 4, SessionID: "quoted", CWD: `/a"b`},
+			ok:   true,
+		},
+		"broken cwd": {
+			line: "5\tbroken.jsonl\t\"cwd\":\"/unterminated",
+			want: Transcript{ModTime: 5, SessionID: "broken"},
+			ok:   true,
+		},
+		"bad size": {
+			line: "6\tbad-size.jsonl\t\"cwd\":\"/s\"\tlots",
+			want: Transcript{ModTime: 6, SessionID: "bad-size", CWD: "/s"},
+			ok:   true,
+		},
+		"negative size": {
+			line: "7\tnegative-size.jsonl\t\t-1",
+			want: Transcript{ModTime: 7, SessionID: "negative-size"},
+			ok:   true,
+		},
 		"no tab":           {line: "no tab at all"},
 		"bad timestamp":    {line: "bad\tname.jsonl\t"},
 		"wrong suffix":     {line: "1\tno-suffix\t"},
@@ -80,7 +100,9 @@ func TestCollectedLiveSessionsReadsStateFiles(t *testing.T) {
 			assert.Equal(t, 121, session.PID)
 			assert.Equal(t, int64(1000), session.StartedAt)
 			require.Len(t, session.Evidence, 2)
-			assert.Equal(t, domainagent.Evidence{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning}, session.Evidence[0])
+			assert.Equal(t, domainagent.Evidence{
+				Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning,
+			}, session.Evidence[0])
 			assert.Equal(t, domainagent.Evidence{
 				Source: domainagent.SourceStateFile, Reading: reading, Since: 3000,
 				WaitingFor: "input", WaitStart: 3000, WaitKind: "input",
@@ -108,7 +130,9 @@ func TestCollectedLiveSessionsIncludesAClaudeNoStateFileExplains(t *testing.T) {
 	assert.Empty(t, sessions[0].SessionID)
 	assert.Equal(t, 121, sessions[0].PID)
 	assert.Equal(t, "/workspace/user/project", sessions[0].CWD)
-	assert.Equal(t, []domainagent.Evidence{{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning}}, sessions[0].Evidence)
+	assert.Equal(t, []domainagent.Evidence{{
+		Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning,
+	}}, sessions[0].Evidence)
 }
 
 func TestCollectedStoppedSessions(t *testing.T) {
@@ -164,7 +188,8 @@ func TestCollectedStateFileProblems(t *testing.T) {
 func TestCollectedInspectFormats(t *testing.T) {
 	collected := &Collected{StateFiles: []StateFile{
 		{Name: "5.json", Data: []byte(`{"pid":5,"sessionId":"s5","status":"busy","statusUpdatedAt":5000,"version":"2.1.0"}`)},
-		{Name: "6.json", Data: []byte(`{"pid":6,"sessionId":"s6","status":"pondering","statusUpdatedAt":9000,"version":"2.2.0"}`)},
+		{Name: "6.json", Data: []byte(`{"pid":6,"sessionId":"s6","status":"pondering",` +
+			`"statusUpdatedAt":9000,"version":"2.2.0"}`)},
 		{Name: "7.json", Data: []byte(`{"pid":7,"sessionId":"s7"}`)},
 		{Name: "8.json", Data: []byte("{")},
 		{Name: "9.json", Data: []byte("{")},

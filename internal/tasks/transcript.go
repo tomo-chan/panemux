@@ -50,7 +50,7 @@ type contentBlock = ports.ContentBlock
 // the length the header announces, never by looking for a marker, since the
 // log itself can hold any text.
 func parseTranscriptOutput(out []byte) (transcriptData, error) {
-	return ports.ParseTranscriptOutput(out)
+	return ports.ParseTranscriptOutput(out) //nolint:wrapcheck // preserve transcript parse errors
 }
 
 // formatExcerpt applies the shared text budgets after an agent-specific reader

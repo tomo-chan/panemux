@@ -77,8 +77,8 @@ type Collected struct {
 	states []readState
 }
 
-// addRow reads a transcripts row: the state section declares files, so its
-// lines reach addFile instead.
+// AddRow reads a transcripts row: the state section declares files, so its
+// lines reach AddFile instead.
 func (c *Collected) AddRow(_, line string) {
 	if tr, ok := parseTranscriptRow(line); ok {
 		c.Transcripts = append(c.Transcripts, tr)

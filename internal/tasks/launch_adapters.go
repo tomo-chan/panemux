@@ -6,8 +6,8 @@ import (
 	"regexp"
 	"strings"
 
-	"panemux/internal/agent"
 	claudedriver "panemux/internal/adapters/drivers/claude"
+	"panemux/internal/agent"
 	"panemux/internal/ports"
 )
 
@@ -90,7 +90,7 @@ type resumeAdapter interface {
 type launchPortAdapter struct{ driver ports.LaunchDriver }
 
 func (a launchPortAdapter) newSession(r io.Reader) (string, string, error) {
-	return a.driver.NewSession(r)
+	return a.driver.NewSession(r) //nolint:wrapcheck // transparent driver adapter
 }
 func (a launchPortAdapter) validNewSessionID(id string) bool { return a.driver.ValidNewSessionID(id) }
 func (a launchPortAdapter) newCommand() string               { return a.driver.NewCommand() }
@@ -103,8 +103,8 @@ func (a resumePortAdapter) validSessionID(id string) bool { return a.driver.Vali
 func (a resumePortAdapter) tmuxSessionFor(id string) string {
 	return a.driver.TmuxSessionFor(id)
 }
-func (a resumePortAdapter) resumeCommand() string          { return a.driver.ResumeCommand() }
-func (a resumePortAdapter) refusals() map[string]string    { return a.driver.ResumeRefusals() }
+func (a resumePortAdapter) resumeCommand() string       { return a.driver.ResumeCommand() }
+func (a resumePortAdapter) refusals() map[string]string { return a.driver.ResumeRefusals() }
 
 // launchPlanned is the launch script composed from the adapters, and what
 // it takes to fill it.
