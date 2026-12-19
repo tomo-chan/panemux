@@ -108,6 +108,11 @@ next option (so `codex -i a.png review` is interactive). Because Claude matches 
 
 Consumers implement declared capabilities and validate their registration maps at startup and in
 contract tests—any declaration without an adapter, or adapter without a declaration, fails startup.
+Claude Code's collection, launch, resume and summary implementations live in
+`internal/adapters/drivers/claude` behind the `internal/ports` capability interfaces; the
+registration functions below are still the composition roots and translate them into the task core's
+method contracts. Codex, Devin CLI and the fixture agent keep their implementations in
+`internal/tasks` until their own driver moves.
 
 - **Collection (`collectAdapters` in `internal/tasks/collect_adapters.go`)**: implements
   `ports.CollectionDriver`, declares `<agent ID>/<name>` collection script sections, converts rows
@@ -124,10 +129,10 @@ contract tests—any declaration without an adapter, or adapter without a declar
   (`locate` → `WorkdirSession{SessionKey, PID, cwd, log}`, `workdirs` → all session and subagent
   directories) over a host fetch abstraction. Panes match agents via `agent.MatchInteractiveSession`;
   tasks carry `Task.WorkdirSession` (#420). `session.ParseClaudeSessionState` is the single parser
-  for `~/.claude/sessions` files (wrapped by `internal/tasks` for unreadable-file diagnostics). For
-  Devin CLI, the adapter finds the session lock recording the interactive process's PID or its
-  `devin acp` descendant's and reads the session's recorded working directory from `sessions.db`
-  with `sqlite3 -readonly`.
+  for `~/.claude/sessions` files; Claude's collection driver uses it and reports unreadable-file
+  diagnostics through the collection port. For Devin CLI, the adapter finds the session lock
+  recording the interactive process's PID or its `devin acp` descendant's and reads the session's
+  recorded working directory from `sessions.db` with `sqlite3 -readonly`.
 - **Summaries (`summaryAdapters` in `internal/tasks/summary_adapters.go`)**: each adapter provides a
   `summarySource` (session ID rule, fixed log-reading script, excerpt builder) and `summaryRunner`
   (runs the agent's own CLI on the panemux host). Common code owns scheduling, excerpt-hash reuse,
@@ -166,9 +171,9 @@ branch on agent name:
 |---|---|---|---|---|
 | `detect` | `Detection` (Task rule, Board `ProcessRule`) in `internal/agent/agent.go` | `registered()` (`internal/agent/registry.go`) | `TestRegisteredDefinitionsAreValid` | `agents[].capabilities`; processes recognized |
 | `collect` | `ports.CollectionDriver` (`internal/ports`) | `collectAdapters` | `TestCollectAdapters_MatchTheRegistry`, `TestCollectPrefilter_CoversEveryTaskRule` | Tasks listed; `hosts[].availability` (`collect`); Mark done & labels |
-| `launch` | `launchAdapter` (`internal/tasks/launch_adapters.go`) | `launchAdapters` | `TestLaunchAdapters_MatchTheRegistry` | `hosts[].availability` (`launch`); New task dialog; `POST /api/tasks` |
-| `resume` | `resumeAdapter` (`internal/tasks/launch_adapters.go`) | `resumeAdapters` | `TestLaunchAdapters_MatchTheRegistry` | `tasks[].actions.resume`; Resume button; `POST /api/tasks/resume` |
-| `summary` | `summarySource` & `summaryRunner` (`internal/tasks/summary_adapters.go`) | `summaryAdapters` | `TestSummaryAdapters_MatchTheRegistry`, `TestSummaryAdapters_Contract` | `tasks[].actions.summary`, `tasks[].summary`; Work & Summarize |
+| `launch` | `launchAdapter` (`internal/tasks/launch_adapters.go`); moved drivers implement `ports.LaunchDriver` | `launchAdapters` | `TestLaunchAdapters_MatchTheRegistry` | `hosts[].availability` (`launch`); New task dialog; `POST /api/tasks` |
+| `resume` | `resumeAdapter` (`internal/tasks/launch_adapters.go`); moved drivers implement `ports.ResumeDriver` | `resumeAdapters` | `TestLaunchAdapters_MatchTheRegistry` | `tasks[].actions.resume`; Resume button; `POST /api/tasks/resume` |
+| `summary` | `summarySource` & `summaryRunner` (`internal/tasks/summary_adapters.go`); moved drivers implement `ports.SummarySource` & `ports.SummaryRunner` | `summaryAdapters` | `TestSummaryAdapters_MatchTheRegistry`, `TestSummaryAdapters_Contract` | `tasks[].actions.summary`, `tasks[].summary`; Work & Summarize |
 | `workdir` | `workdirAdapter` (`internal/session/workdir.go`) | `workdirAdapters` | `TestWorkdirAdaptersMatchDeclarations` | Pane header working directory and log follow agent session |
 | `board` | `MessageClient` / `Participation` (`internal/board`), implemented by `internal/agmsg` | `internal/agmsg/agent_adapters.go` | `TestBoardAdapters_MatchTheRegistry` | Detected for Agent Board display (detection never joins) |
 | `usage` | — (declared by no agent yet, [#345](https://github.com/tomo-chan/panemux/issues/345)) | — | — | — |
