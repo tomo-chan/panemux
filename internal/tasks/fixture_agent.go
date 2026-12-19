@@ -160,7 +160,6 @@ func (c *fixtureCollected) LiveSessions(obs ports.HostObservation) []ports.Sessi
 		sessions = append(sessions, ports.Session{
 			SessionID: st.SessionID,
 			CWD:       st.CWD,
-			Location:  obs.Locations[st.PID],
 			PID:       st.PID,
 			Evidence: []domainagent.Evidence{
 				{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},

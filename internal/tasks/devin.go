@@ -363,7 +363,6 @@ func devinSessionForLock(obs ports.HostObservation, p process, lock devinLock) p
 		CWD:       cwd,
 		Log:       devinLogVersion(lock.LastActivityAt, lock.MaxMessageCreatedAt, lock.MaxMessageRowID, lock.MainChainID),
 		StartedAt: lock.CreatedAt * 1000,
-		Location:  obs.Locations[p.PID],
 		PID:       p.PID,
 		Evidence: []domainagent.Evidence{
 			{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},
@@ -374,9 +373,8 @@ func devinSessionForLock(obs ports.HostObservation, p process, lock devinLock) p
 
 func unexplainedDevinSession(obs ports.HostObservation, p process) ports.Session {
 	return ports.Session{
-		CWD:      obs.ProcessCWDs[p.PID],
-		Location: obs.Locations[p.PID],
-		PID:      p.PID,
+		CWD: obs.ProcessCWDs[p.PID],
+		PID: p.PID,
 		Evidence: []domainagent.Evidence{
 			{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},
 			{Source: domainagent.SourceStateFile, Reading: domainagent.ReadingNoSession},

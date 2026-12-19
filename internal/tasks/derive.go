@@ -162,7 +162,7 @@ func buildTasksWithDiagnostics(
 ) ([]Task, []UnreadableStateFile, map[agent.ID]formatReport) {
 	b := newTaskBuilder(host, raw, collectedAt)
 	live := b.liveTasks()
-	tasks := b.withLogVersions(append(live, b.stoppedTasks(live)...))
+	tasks := b.withLogVersions(append(live, b.stoppedTasks()...))
 	var unreadable []UnreadableStateFile
 	formats := map[agent.ID]formatReport{}
 	for _, a := range b.agents {
@@ -195,7 +195,7 @@ func (b *taskBuilder) unreadableStateFile(problem ports.StateFileProblem) Unread
 		Detail:     boundedText(problem.Detail, maxUnreadableDetail),
 	}
 	if problem.PID > 0 {
-		location := b.locate(problem.PID)
+		location := b.locationFor(problem.PID)
 		file.PID, file.Location = problem.PID, &location
 	}
 	return file
@@ -220,6 +220,12 @@ type taskBuilder struct {
 	panes       map[int]tmuxPane
 	host        string
 	observation ports.HostObservation
+	// liveSessions are each adapter's live sessions as the adapter returned
+	// them, kept for that adapter's stopped-session narrowing.
+	liveSessions map[agent.ID][]ports.Session
+	// locationCache is the locations resolved for sessions and diagnostics,
+	// computed lazily so ordinary processes never walk their parent chain.
+	locationCache map[int]ports.Location
 	// agents are the adapters' prepared parts, in registration order. An
 	// adapter the output has no part for gets an empty one.
 	agents []builderAgent
@@ -233,11 +239,12 @@ type builderAgent struct {
 
 func newTaskBuilder(host string, raw rawSnapshot, collectedAt time.Time) *taskBuilder {
 	b := &taskBuilder{
-		host:        host,
-		raw:         raw,
-		collectedAt: collectedAt,
-		procs:       make(map[int]process, len(raw.Processes)),
-		panes:       make(map[int]tmuxPane, len(raw.TmuxPanes)),
+		host:          host,
+		raw:           raw,
+		collectedAt:   collectedAt,
+		procs:         make(map[int]process, len(raw.Processes)),
+		panes:         make(map[int]tmuxPane, len(raw.TmuxPanes)),
+		locationCache: make(map[int]ports.Location),
 	}
 	for _, p := range raw.Processes {
 		b.procs[p.PID] = p
@@ -251,10 +258,6 @@ func newTaskBuilder(host string, raw rawSnapshot, collectedAt time.Time) *taskBu
 		Processes:    append([]ports.Process(nil), raw.Processes...),
 		ProcessByPID: b.procs,
 		ProcessCWDs:  raw.ProcessCWDs,
-		Locations:    make(map[int]ports.Location, len(raw.Processes)),
-	}
-	for _, p := range raw.Processes {
-		b.observation.Locations[p.PID] = b.locate(p.PID)
 	}
 	for _, r := range collectPlan.full.adapters {
 		collected, ok := raw.Agents[r.id]
@@ -269,8 +272,11 @@ func newTaskBuilder(host string, raw rawSnapshot, collectedAt time.Time) *taskBu
 // liveTasks are every adapter's running tasks, ordered by ID.
 func (b *taskBuilder) liveTasks() []Task {
 	var live []Task
+	b.liveSessions = make(map[agent.ID][]ports.Session, len(b.agents))
 	for _, a := range b.agents {
-		for _, session := range a.collected.LiveSessions(b.observation) {
+		sessions := a.collected.LiveSessions(b.observation)
+		b.liveSessions[a.id] = append([]ports.Session(nil), sessions...)
+		for _, session := range sessions {
 			live = append(live, b.taskForSession(a.id, session))
 		}
 	}
@@ -285,6 +291,10 @@ func (b *taskBuilder) liveTasks() []Task {
 // state reduction.
 func (b *taskBuilder) taskForSession(id agent.ID, session ports.Session) Task {
 	vendor := string(id)
+	location := session.Location
+	if location.Kind == "" {
+		location = b.locationFor(session.PID)
+	}
 	task := Task{
 		Host:      b.host,
 		ID:        b.id(vendor, session.SessionID, session.PID),
@@ -293,10 +303,11 @@ func (b *taskBuilder) taskForSession(id agent.ID, session ports.Session) Task {
 		CWD:       session.CWD,
 		Log:       session.Log,
 		StartedAt: b.hostMillis(session.StartedAt),
-		Location:  session.Location,
+		Location:  location,
 		PID:       session.PID,
 	}
-	b.decide(&task, session.Evidence...)
+	evidence := append([]domainagent.Evidence(nil), session.Evidence...)
+	b.decide(&task, evidence...)
 	return task
 }
 
@@ -304,16 +315,10 @@ func (b *taskBuilder) taskForSession(id agent.ID, session ports.Session) Task {
 // the agents and at most maxStoppedTasks of them together. Each adapter
 // narrows its own logs; among equal times the adapters' registration order,
 // and each adapter's own order, are kept.
-func (b *taskBuilder) stoppedTasks(live []Task) []Task {
+func (b *taskBuilder) stoppedTasks() []Task {
 	var candidates []stoppedCandidate
 	for _, a := range b.agents {
-		var own []ports.Session
-		for _, task := range live {
-			if task.Agent == string(a.id) {
-				own = append(own, ports.Session{SessionID: task.SessionID, CWD: task.CWD, PID: task.PID})
-			}
-		}
-		for _, session := range a.collected.StoppedSessions(b.observation, own) {
+		for _, session := range a.collected.StoppedSessions(b.observation, b.liveSessions[a.id]) {
 			candidates = append(candidates, stoppedCandidate{
 				agent: string(a.id), sessionID: session.SessionID, cwd: session.CWD, modTime: session.ModTime,
 			})
@@ -389,6 +394,18 @@ func (t Task) Key() agent.SessionKey {
 // by its process, pid, while it has none.
 func (b *taskBuilder) id(agent, sessionID string, pid int) string {
 	return domainagent.Key{Host: b.host, Vendor: agent, SessionID: sessionID}.ID(pid)
+}
+
+// locationFor resolves the one process a session, diagnostic or board agent
+// is bound to. Results are cached within this collection; no process's
+// parents are walked before a driver or the board actually uses that process.
+func (b *taskBuilder) locationFor(pid int) Location {
+	if location, ok := b.locationCache[pid]; ok {
+		return location
+	}
+	location := b.locate(pid)
+	b.locationCache[pid] = location
+	return location
 }
 
 // locate walks from pid up its parents until one is a tmux pane's process.

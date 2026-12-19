@@ -95,6 +95,8 @@ func TestComposeCollect_RejectsAMismatchedRegistration(t *testing.T) {
 			[]registeredCollect{{id: "third", adapter: ok}, {id: "third", adapter: ok}}},
 		{"a duplicate section", `section "third/state" is declared twice`, defs, only(ok.withSections(
 			ports.CollectSection{Name: "state"}, ports.CollectSection{Name: "state", Stage: ports.StageStopped}))},
+		{"an unknown collect stage", `invalid collect stage 99`, defs, only(ok.withSections(
+			ports.CollectSection{Name: "state", Stage: ports.CollectStage(99)}))},
 		{"a section name with a slash", `invalid section name "a/b"`, defs,
 			only(ok.withSections(ports.CollectSection{Name: "a/b"}))},
 		{"an empty section name", `invalid section name ""`, defs, only(ok.withSections(ports.CollectSection{Name: ""}))},
@@ -134,6 +136,21 @@ func TestComposeCollect_OrdersSectionsByStage(t *testing.T) {
 	assert.True(t, strings.HasSuffix(plan.full.script, collectEnd))
 	assert.True(t, strings.HasSuffix(plan.live.script, collectEnd))
 	assert.Contains(t, plan.full.script, `~ /third/`)
+}
+
+// Composition owns the boundary between two fragments: a section script
+// that is valid shell without a final newline must not consume the next
+// section's header.
+func TestComposeCollect_TerminatesAScriptFragmentWithoutANewline(t *testing.T) {
+	defs := []agent.Definition{{ID: "third", Capabilities: []agent.Capability{agent.Collect}}}
+	adapter := fakeAdapter{hints: []string{"third"}}.withSections(
+		ports.CollectSection{Name: "state", Stage: ports.StageLive, Script: "printf x"},
+	)
+	plan, err := composeCollect(defs, []registeredCollect{{id: "third", adapter: adapter}})
+	require.NoError(t, err)
+
+	assert.Contains(t, plan.live.script, "printf x\necho '::section ps'")
+	assert.NotContains(t, plan.live.script, "printf xecho '::section ps'")
 }
 
 // The cwd and env prefilter is composed from the adapters' hints, and lets

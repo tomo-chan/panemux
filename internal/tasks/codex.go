@@ -694,9 +694,8 @@ func (c *codexCollected) tuiSessions(obs ports.HostObservation) []ports.Session 
 			continue
 		}
 		session := ports.Session{
-			CWD:      obs.ProcessCWDs[p.PID],
-			PID:      p.PID,
-			Location: obs.Locations[p.PID],
+			CWD: obs.ProcessCWDs[p.PID],
+			PID: p.PID,
 		}
 		elapsed, known := c.Ages[p.PID]
 		if ok {

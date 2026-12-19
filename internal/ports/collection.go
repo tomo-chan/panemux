@@ -73,8 +73,9 @@ type CollectSection struct {
 	// Name is the section's name within its agent's namespace.
 	Name string
 	// Script prints the section's rows. The composer prints its "::section"
-	// line; the script must not print directives other than "::file", and
-	// that only when Files is set.
+	// line and ends the fragment with a newline when the script does not;
+	// the script must not print directives other than "::file", and that
+	// only when Files is set.
 	Script string
 	Stage  CollectStage
 	// Files is whether the section is a list of "::file <name>" blocks.
@@ -89,14 +90,11 @@ type Process struct {
 }
 
 // HostObservation is what one host collection observed before any agent
-// interpreted it. Now is Unix seconds on the host's own clock. Locations is
-// the caller's resolution of each process PID to where it runs; it has an
-// entry for every PID in Processes.
+// interpreted it. Now is Unix seconds on the host's own clock.
 type HostObservation struct {
 	Host         string
 	ProcessCWDs  map[int]string
 	ProcessByPID map[int]Process
-	Locations    map[int]Location
 	Processes    []Process
 	Now          int64
 }
@@ -128,8 +126,12 @@ type Location struct {
 
 // Session is one running agent session as its driver read it. SessionID and
 // PID are the material the caller uses for the session's public ID; StartedAt
-// is Unix milliseconds on the host's clock, zero when unknown. Evidence is
-// the observation internal/domain/agent's Reduce decides the state from.
+// is Unix milliseconds on the host's clock, zero when unknown. Location is
+// zero for an ordinary process-bound session; the caller resolves it from
+// PID. A driver sets it only for a vendor-specific arrangement such as a
+// daemon.
+// Evidence is the observation internal/domain/agent's Reduce decides the
+// state from.
 type Session struct {
 	SessionID string
 	CWD       string

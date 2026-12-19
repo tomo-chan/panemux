@@ -130,8 +130,7 @@ func composeCollect(defs []agent.Definition, adapters []registeredCollect) (coll
 		for _, p := range parts {
 			name := qualifiedSection(p.owner, p.section.Name)
 			run.sections = append(run.sections, name)
-			script.WriteString("echo '::section " + name + "'\n")
-			script.WriteString(p.section.Script)
+			writeCollectSection(&script, name, p.section.Script)
 		}
 		script.WriteString(collectEnd)
 		run.script = script.String()
@@ -140,6 +139,17 @@ func composeCollect(defs []agent.Definition, adapters []registeredCollect) (coll
 	plans.live = build(live)
 	plans.full = build(append(live[:len(live):len(live)], stopped...))
 	return plans, nil
+}
+
+// writeCollectSection writes one section's header and fragment. Composition
+// terminates the fragment, so a valid shell command without a final newline
+// cannot consume the next header.
+func writeCollectSection(script *strings.Builder, name, fragment string) {
+	script.WriteString("echo '::section " + name + "'\n")
+	script.WriteString(fragment)
+	if !strings.HasSuffix(fragment, "\n") {
+		script.WriteByte('\n')
+	}
 }
 
 func qualifiedSection(owner agent.ID, name string) string {
@@ -175,6 +185,11 @@ func validateCollectAdapters(defs []agent.Definition, adapters []registeredColle
 		for _, s := range r.adapter.Sections() {
 			if !validSectionName.MatchString(s.Name) {
 				return fmt.Errorf("collect adapter %q: invalid section name %q", r.id, s.Name)
+			}
+			switch s.Stage {
+			case ports.StageLive, ports.StageStopped:
+			default:
+				return fmt.Errorf("collect adapter %q: section %q has invalid collect stage %d", r.id, s.Name, s.Stage)
 			}
 			name := qualifiedSection(r.id, s.Name)
 			if sections[name] {

@@ -188,7 +188,6 @@ func (c *claudeCollected) liveStateSessions(obs ports.HostObservation) []ports.S
 			CWD:       st.CWD,
 			PID:       st.PID,
 			StartedAt: st.StartedAt,
-			Location:  obs.Locations[st.PID],
 			Evidence: []domainagent.Evidence{
 				{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},
 				{
@@ -261,9 +260,8 @@ func (c *claudeCollected) unexplainedSessions(obs ports.HostObservation, known [
 			continue
 		}
 		sessions = append(sessions, ports.Session{
-			CWD:      obs.ProcessCWDs[p.PID],
-			PID:      p.PID,
-			Location: obs.Locations[p.PID],
+			CWD: obs.ProcessCWDs[p.PID],
+			PID: p.PID,
 			Evidence: []domainagent.Evidence{
 				{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},
 			},
