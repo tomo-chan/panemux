@@ -1,4 +1,4 @@
-package tasks
+package claude
 
 import (
 	"sort"
@@ -10,10 +10,9 @@ import (
 	"panemux/internal/ports"
 )
 
-// claudeCollect is Claude Code's collect adapter. Its live section is
-// ~/.claude/sessions, one state file per running session, and its stopped
-// section the conversation logs directly under ~/.claude/projects/*/.
-type claudeCollect struct{}
+// The driver's live section is ~/.claude/sessions, one state file per running
+// session, and its stopped section the conversation logs directly under
+// ~/.claude/projects/*/.
 
 // Claude Code's sections, within the "claude" namespace.
 const (
@@ -21,24 +20,24 @@ const (
 	claudeSectionTranscripts = "transcripts"
 )
 
-func (claudeCollect) Sections() []ports.CollectSection {
+func (Driver) Sections() []ports.CollectSection {
 	return []ports.CollectSection{
 		{Name: claudeSectionState, Stage: ports.StageLive, Files: true, Script: claudeStateScript},
 		{Name: claudeSectionTranscripts, Stage: ports.StageStopped, Script: claudeTranscriptsScript},
 	}
 }
 
-func (claudeCollect) ProcessHints() []string { return []string{string(agent.Claude)} }
+func (Driver) ProcessHints() []string { return []string{string(agent.Claude)} }
 
-func (claudeCollect) NewCollection() ports.AgentCollection { return &claudeCollected{} }
+func (Driver) NewCollection() ports.AgentCollection { return &Collected{} }
 
-func (claudeCollect) StateNote(input ports.StateNoteInput) string {
+func (Driver) StateNote(input ports.StateNoteInput) string {
 	switch {
-	case input.State == StateRun:
+	case input.State == domainagent.StateRun:
 		return "claude reports no detailed state; the dashboard only knows it is running."
-	case input.State == StateUnknown && input.SessionID != "":
+	case input.State == domainagent.StateUnknown && input.SessionID != "":
 		return "Claude Code reported a status the dashboard does not recognize."
-	case input.State == StateUnknown:
+	case input.State == domainagent.StateUnknown:
 		return "The session state file under ~/.claude/sessions could not be read or has an unexpected format."
 	}
 	return ""
@@ -70,28 +69,28 @@ done | sort -rn | head -n 100 | while read -r t s p; do
 done
 `
 
-// claudeCollected is Claude Code's part of one host's output.
-type claudeCollected struct {
-	StateFiles  []stateFile
-	Transcripts []transcript
+// Collected is Claude Code's part of one host's output.
+type Collected struct {
+	StateFiles  []StateFile
+	Transcripts []Transcript
 	// states are StateFiles read, set by prepared.
 	states []readState
 }
 
-// addRow reads a transcripts row: the state section declares files, so its
-// lines reach addFile instead.
-func (c *claudeCollected) AddRow(_, line string) {
+// AddRow reads a transcripts row: the state section declares files, so its
+// lines reach AddFile instead.
+func (c *Collected) AddRow(_, line string) {
 	if tr, ok := parseTranscriptRow(line); ok {
 		c.Transcripts = append(c.Transcripts, tr)
 	}
 }
 
-func (c *claudeCollected) AddFile(_, name string, data []byte) {
-	c.StateFiles = append(c.StateFiles, stateFile{Name: name, Data: data})
+func (c *Collected) AddFile(_, name string, data []byte) {
+	c.StateFiles = append(c.StateFiles, StateFile{Name: name, Data: data})
 }
 
-func (c *claudeCollected) Prepared() ports.AgentCollection {
-	p := &claudeCollected{StateFiles: c.StateFiles, Transcripts: c.Transcripts}
+func (c *Collected) Prepared() ports.AgentCollection {
+	p := &Collected{StateFiles: c.StateFiles, Transcripts: c.Transcripts}
 	for _, file := range c.StateFiles {
 		p.states = append(p.states, readStateFile(file))
 	}
@@ -100,7 +99,7 @@ func (c *claudeCollected) Prepared() ports.AgentCollection {
 
 // LiveSessions are the sessions the state files name, and the interactive
 // claude processes none of them explains.
-func (c *claudeCollected) LiveSessions(obs ports.HostObservation) []ports.Session {
+func (c *Collected) LiveSessions(obs ports.HostObservation) []ports.Session {
 	live := c.liveStateSessions(obs)
 	return append(live, c.unexplainedSessions(obs, live)...)
 }
@@ -109,7 +108,7 @@ func (c *claudeCollected) LiveSessions(obs ports.HostObservation) []ports.Sessio
 // session with no session ID (its state file is unreadable or missing) is
 // most likely writing the newest log in its directory; that log is its own,
 // not a second, stopped session.
-func (c *claudeCollected) StoppedSessions(_ ports.HostObservation, live []ports.Session) []ports.StoppedSession {
+func (c *Collected) StoppedSessions(_ ports.HostObservation, live []ports.Session) []ports.StoppedSession {
 	liveSessions := map[string]bool{}
 	claimedLogs := map[string]int{}
 	for _, session := range live {
@@ -120,7 +119,7 @@ func (c *claudeCollected) StoppedSessions(_ ports.HostObservation, live []ports.
 			claimedLogs[session.CWD]++
 		}
 	}
-	transcripts := append([]transcript(nil), c.Transcripts...)
+	transcripts := append([]Transcript(nil), c.Transcripts...)
 	sort.SliceStable(transcripts, func(i, j int) bool { return transcripts[i].ModTime > transcripts[j].ModTime })
 
 	seen := map[string]bool{}
@@ -141,13 +140,13 @@ func (c *claudeCollected) StoppedSessions(_ ports.HostObservation, live []ports.
 	return stopped
 }
 
-// LogVersionFor returns a session's transcript version from its newest
-// transcript.
-func (c *claudeCollected) LogVersionFor(sessionID string, current *ports.LogVersion) *ports.LogVersion {
+// LogVersionFor returns a session's Transcript version from its newest
+// Transcript.
+func (c *Collected) LogVersionFor(sessionID string, current *ports.LogVersion) *ports.LogVersion {
 	if sessionID == "" {
 		return current
 	}
-	var newest *transcript
+	var newest *Transcript
 	for i, tr := range c.Transcripts {
 		if tr.SessionID == sessionID && (newest == nil || tr.ModTime > newest.ModTime) {
 			newest = &c.Transcripts[i]
@@ -160,7 +159,7 @@ func (c *claudeCollected) LogVersionFor(sessionID string, current *ports.LogVers
 }
 
 // liveStateSessions are the running sessions the state files name.
-func (c *claudeCollected) liveStateSessions(obs ports.HostObservation) []ports.Session {
+func (c *Collected) liveStateSessions(obs ports.HostObservation) []ports.Session {
 	bySession := map[string]ports.Session{}
 	sinceMillis := map[string]int64{}
 
@@ -173,7 +172,7 @@ func (c *claudeCollected) liveStateSessions(obs ports.HostObservation) []ports.S
 		if !liveClaude(obs, st.PID) {
 			// A leftover file: its process exited, or its pid now belongs
 			// to something else. The session shows up as stopped through
-			// its transcript instead.
+			// its Transcript instead.
 			continue
 		}
 
@@ -211,7 +210,7 @@ func (c *claudeCollected) liveStateSessions(obs ports.HostObservation) []ports.S
 // the pid in the file's name (Claude Code names it <pid>.json) is no longer
 // a claude process, which makes the file a leftover. A file whose name
 // carries no pid cannot be checked and is kept.
-func (c *claudeCollected) StateFileProblems(obs ports.HostObservation) []ports.StateFileProblem {
+func (c *Collected) StateFileProblems(obs ports.HostObservation) []ports.StateFileProblem {
 	var files []ports.StateFileProblem
 	for _, state := range c.states {
 		if state.reason == "" {
@@ -219,7 +218,7 @@ func (c *claudeCollected) StateFileProblems(obs ports.HostObservation) []ports.S
 		}
 		file := ports.StateFileProblem{
 			Name:   state.name,
-			Reason: string(state.reason),
+			Reason: stateFileProblemReason(state.reason),
 			Detail: state.detail,
 		}
 		if pid, ok := stateFilePID(state.name); ok {
@@ -239,7 +238,7 @@ func (c *claudeCollected) StateFileProblems(obs ports.HostObservation) []ports.S
 // readable state file names, by its content or by its file name. Without
 // them, a Claude Code release that moved, stopped writing or changed
 // ~/.claude/sessions would show every running agent as stopped.
-func (c *claudeCollected) unexplainedSessions(obs ports.HostObservation, known []ports.Session) []ports.Session {
+func (c *Collected) unexplainedSessions(obs ports.HostObservation, known []ports.Session) []ports.Session {
 	explained := map[int]bool{}
 	for _, session := range known {
 		explained[session.PID] = true
@@ -256,7 +255,7 @@ func (c *claudeCollected) unexplainedSessions(obs ports.HostObservation, known [
 
 	var sessions []ports.Session
 	for _, p := range obs.Processes {
-		if explained[p.PID] || !isInteractiveClaude(p.Command) {
+		if explained[p.PID] || !agent.IsInteractiveClaude(p.Command) {
 			continue
 		}
 		sessions = append(sessions, ports.Session{
@@ -272,7 +271,7 @@ func (c *claudeCollected) unexplainedSessions(obs ports.HostObservation, known [
 
 func liveClaude(obs ports.HostObservation, pid int) bool {
 	proc, alive := obs.ProcessByPID[pid]
-	return alive && isClaudeProcess(proc.Command)
+	return alive && agent.IsClaudeProcess(proc.Command)
 }
 
 // stateFilePID reads the pid out of a state file named <pid>.json.
@@ -288,12 +287,12 @@ func stateFilePID(name string) (int, bool) {
 	return pid, true
 }
 
-type stateFile struct {
+type StateFile struct {
 	Name string
 	Data []byte
 }
 
-type transcript struct {
+type Transcript struct {
 	SessionID string
 	CWD       string
 	ModTime   int64
@@ -302,20 +301,20 @@ type transcript struct {
 	Size int64
 }
 
-func parseTranscriptRow(line string) (transcript, bool) {
+func parseTranscriptRow(line string) (Transcript, bool) {
 	parts := strings.SplitN(line, "\t", 4)
 	if len(parts) < 2 {
-		return transcript{}, false
+		return Transcript{}, false
 	}
 	modTime, err := strconv.ParseInt(parts[0], 10, 64)
 	if err != nil {
-		return transcript{}, false
+		return Transcript{}, false
 	}
 	sessionID, ok := strings.CutSuffix(parts[1], ".jsonl")
-	if !ok || !validSessionID.MatchString(sessionID) {
-		return transcript{}, false
+	if !ok || !validClaudeSessionID.MatchString(sessionID) {
+		return Transcript{}, false
 	}
-	tr := transcript{ModTime: modTime, SessionID: sessionID}
+	tr := Transcript{ModTime: modTime, SessionID: sessionID}
 	if len(parts) >= 3 {
 		tr.CWD = transcriptCWD(parts[2])
 	}
@@ -335,7 +334,7 @@ func parseTranscriptRow(line string) (transcript, bool) {
 // unless it is a leftover of a process that is gone), and one whose status
 // is not one claudeStatusReading knows. A missing status is read as an older
 // Claude Code's, not a new format. The versions are the live sessions'.
-func (c *claudeCollected) InspectFormats(obs ports.HostObservation) ports.FormatFacts {
+func (c *Collected) InspectFormats(obs ports.HostObservation) ports.FormatFacts {
 	var facts ports.FormatFacts
 	for _, state := range c.states {
 		if state.reason != "" {
@@ -343,7 +342,7 @@ func (c *claudeCollected) InspectFormats(obs ports.HostObservation) ports.Format
 				continue
 			}
 			facts.Observations = append(facts.Observations, ports.FormatObservation{
-				Kind: string(state.reason), Example: state.name + ": " + state.detail,
+				Kind: stateFileProblemReason(state.reason), Example: state.name + ": " + state.detail,
 			})
 			continue
 		}

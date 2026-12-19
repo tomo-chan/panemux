@@ -4,8 +4,22 @@ import (
 	"slices"
 	"strings"
 
+	claudedriver "panemux/internal/adapters/drivers/claude"
 	"panemux/internal/agent"
 	"panemux/internal/ports"
+)
+
+// The task-core fixtures still write Claude sessions in the shape the driver
+// returns. These aliases are test compatibility scaffolding while the rest
+// of the fixture harness moves to ports values.
+type claudeCollected = claudedriver.Collected
+type transcript = claudedriver.Transcript
+type stateFile = claudedriver.StateFile
+
+const (
+	claudeStatusBusy    = "busy"
+	claudeStatusWaiting = "waiting"
+	claudeStatusIdle    = "idle"
 )
 
 // fixtureRaw is one host's collection written as tests write it: the common

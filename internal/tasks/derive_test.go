@@ -443,7 +443,7 @@ func TestIsClaudeProcess(t *testing.T) {
 		"":                                   false,
 	}
 	for command, want := range cases {
-		assert.Equal(t, want, isClaudeProcess(command), command)
+		assert.Equal(t, want, agent.IsClaudeProcess(command), command)
 	}
 }
 

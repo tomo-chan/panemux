@@ -348,3 +348,50 @@ accept strings, readers and log versions, so only collection needed a new interf
 - **Behavior is pinned, not redesigned**: the characterization tests are unchanged. Tests that
   were bound to the old unexported method names were updated only for the renamed signatures;
   the sections, scripts, evidence, ordering and public values are the same.
+
+## Stage 4, second PR: Claude's driver moves behind ports (2026-12-19)
+
+The second stage-4 change moves Claude Code's collection, launch, resume and summary
+implementations from `internal/tasks` to `internal/adapters/drivers/claude`. The task core still
+owns composition, execution, scheduling, task assembly, API identity and persistence; the driver
+owns only Claude's formats and command fragments.
+
+- **`ports.AgentDriver` is a composition, not a new method set**: the port now names the complete
+  driver contract by embedding `CollectionDriver`, `LaunchDriver`, `ResumeDriver`, `SummarySource`
+  and `SummaryRunner`. The composition roots still consume the narrower interfaces because
+  collection, launch, resume and summary are separate pipelines today. This keeps the stage-4 end
+  state visible without forcing a large registry rewrite before the other vendors move.
+- **Small translation adapters stay at the composition root**: the existing task-core contracts use
+  unexported method names, which a type in another package cannot implement. `internal/tasks`
+  therefore wraps the driver in method-only adapters for launch, resume and summary. They contain no
+  vendor logic or validation; command composition, refusal handling, host execution, scheduling and
+  persistence stay in the core. Collection needs no wrapper because `CollectionDriver` was already
+  exported in the first stage-4 change.
+- **The summary and transcript contract is panemux's, so its plain values and pure codecs live in
+  ports**: the prompt, answer schema, output bounds, byte framing, excerpt budgets and excerpt
+  formatting are shared cross-agent rules rather than Claude behavior. Moving only the types would
+  have made the Claude driver duplicate the same security-sensitive framing or import
+  `internal/tasks`. The pure helpers in `internal/ports` operate only on their arguments and keep
+  the package free of imports beyond the standard library and `internal/domain/agent`; each driver
+  still owns which vendor records it treats as conversation messages and how its own CLI is run.
+- **Codex no longer derives its transcript script by editing Claude's**: that string replacement was
+  safe only while both templates lived in one package. Codex now has its own template with the same
+  byte framing and its own paths and ordering. This is a behavior-preserving rewrite required by the
+  move, not a change to the codex driver, which moves in the next stage-4 PR.
+- **The state-file parser stays in `internal/session` for now**: it is the one parser shared with
+  pane working-directory resolution, and `internal/session` must not depend on an adapter. Claude's
+  driver imports that existing parser, just as the old task adapter did, and maps its problems onto
+  the collection port's diagnostic vocabulary. Moving the parser itself belongs with the later
+  working-directory/session boundary work; it was not Claude-specific code left in `internal/tasks`.
+- **Process recognition remains registry data**: the driver uses the registered Claude process rules
+  in `internal/agent` instead of copying command-line matching into the driver. The registry already
+  owns vendor detection rules for tasks and panes; duplicating them would create two rules that could
+  drift.
+- **Compatibility aliases in `internal/tasks` are temporary**: codex, devin and the fixture agent
+  still use the core's existing summary and transcript names, so those names remain aliases or thin
+  delegations to `internal/ports` until their own driver moves. They are not new behavior and are
+  removed with the remaining stage-4 moves.
+- **The security scope moves with the fragment**: the common launch script and its heredoc handling
+  remain in `internal/tasks/launch.go`, while Claude's agent command fragments are in the driver's
+  `launch.go`; both stay in the mutation scope. The new driver package is added to the coverage
+  scope. Characterization tests and externally visible behavior are unchanged.

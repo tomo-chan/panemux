@@ -43,8 +43,8 @@ import (
 type SummaryState string
 
 // Summary states. Unreadable is a log in which no message was understood —
-// a Claude Code release that changed the log's format — which is not sent
-// to claude.
+// for example because a vendor release changed the log's format — which is
+// not sent to the summarizing agent.
 const (
 	SummaryPending    SummaryState = "pending"
 	SummaryReady      SummaryState = "ready"

@@ -5,7 +5,9 @@ import (
 	"encoding/hex"
 	"fmt"
 
+	claudedriver "panemux/internal/adapters/drivers/claude"
 	"panemux/internal/agent"
+	"panemux/internal/ports"
 )
 
 // summaryAdapters is every agent panemux can summarize the sessions of,
@@ -17,7 +19,11 @@ import (
 // declarations in step.
 func summaryAdapters() []registeredSummary {
 	return append([]registeredSummary{
-		{id: agent.Claude, source: claudeSummarySource{}, runner: claudeSummaryRunner{}},
+		{
+			id:     agent.Claude,
+			source: summarySourcePortAdapter{driver: claudedriver.Driver{}},
+			runner: summaryRunnerPortAdapter{driver: claudedriver.Driver{}},
+		},
 		{id: agent.Codex, source: codexSummarySource{}, runner: codexSummaryRunner{}},
 		{id: agent.Devin, source: devinSummarySource{}, runner: devinSummaryRunner{}},
 	}, fixtureSummaryAdapters()...)
@@ -64,6 +70,31 @@ type summaryRunner interface {
 	unexpectedModelWarning(model string) string
 	newSummarizer() SummarizeFunc
 }
+
+// summarySourcePortAdapter and summaryRunnerPortAdapter expose a ports
+// driver through the core's summary contracts. As with launch and resume,
+// the core contracts' unexported method names cannot be implemented from
+// another package; these adapters only translate methods.
+type summarySourcePortAdapter struct{ driver ports.SummarySource }
+
+func (a summarySourcePortAdapter) validSessionID(id string) bool {
+	return a.driver.ValidSummarySessionID(id)
+}
+func (a summarySourcePortAdapter) logScript(sessionID string, log LogVersion) (string, error) {
+	return a.driver.LogScript(sessionID, log) //nolint:wrapcheck // transparent driver adapter
+}
+func (a summarySourcePortAdapter) excerpt(out []byte, sessionID string) (string, bool, error) {
+	return a.driver.Excerpt(out, sessionID) //nolint:wrapcheck // transparent driver adapter
+}
+func (a summarySourcePortAdapter) version() string { return a.driver.SourceVersion() }
+
+type summaryRunnerPortAdapter struct{ driver ports.SummaryRunner }
+
+func (a summaryRunnerPortAdapter) version() string { return a.driver.RunnerVersion() }
+func (a summaryRunnerPortAdapter) unexpectedModelWarning(model string) string {
+	return a.driver.UnexpectedModelWarning(model)
+}
+func (a summaryRunnerPortAdapter) newSummarizer() SummarizeFunc { return a.driver.NewSummarizer() }
 
 // summaryPlanned is the summary adapters, checked against the registry.
 type summaryPlanned struct {
@@ -167,40 +198,6 @@ func summarizerVersion(agentName string) string {
 func errSummaryCLIMissing(id agent.ID) error {
 	return fmt.Errorf("%s CLI was not found on the panemux host", id)
 }
-
-type claudeSummarySource struct{}
-
-func (claudeSummarySource) validSessionID(id string) bool { return validSessionID.MatchString(id) }
-
-func (claudeSummarySource) logScript(sessionID string, _ LogVersion) (string, error) {
-	return buildTranscriptScript(sessionID)
-}
-
-func (claudeSummarySource) excerpt(out []byte, _ string) (string, bool, error) {
-	data, err := parseTranscriptOutput(out)
-	if err != nil {
-		return "", false, err
-	}
-	excerpt, ok := buildExcerpt(data)
-	return excerpt, ok, nil
-}
-
-func (claudeSummarySource) version() string { return "" }
-
-type claudeSummaryRunner struct{}
-
-// version holds Claude's system prompt and model, which decide its answer
-// too (issue #353).
-func (claudeSummaryRunner) version() string {
-	return summaryInstruction + "\x00" + summarySystemPrompt + "\x00" + summaryModel
-}
-
-func (claudeSummaryRunner) unexpectedModelWarning(model string) string {
-	return fmt.Sprintf("claude answered with %s, not %s, which costs many times more; "+
-		"the account's availableModels setting may not allow %s", model, summaryModel, summaryModel)
-}
-
-func (claudeSummaryRunner) newSummarizer() SummarizeFunc { return newClaudeSummarizer(claudeBin, nil) }
 
 type codexSummarySource struct{}
 

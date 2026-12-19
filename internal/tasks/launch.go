@@ -94,9 +94,9 @@ func (e *LaunchError) Error() string {
 // of the agent process, and Linux refuses a single argument over 128 KiB.
 const maxPromptBytes = 32 << 10
 
-// validUUID is the only session ID a launch or resume passes to claude.
-// validSessionID is looser — it accepts a leading "-", and `claude --resume`
-// also takes a session title — so a resume re-checks against this.
+// validUUID is the session ID shape several agents use. validSessionID is
+// looser — it accepts a leading "-", and some agents also take a session
+// title — so a resume re-checks against the agent's own rule.
 var validUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // validHeredocTag is the random part of the heredoc terminators.
@@ -486,9 +486,8 @@ func newRandomTmuxSession(r io.Reader) (string, error) {
 	return "task-" + hex.EncodeToString(b[:]), nil
 }
 
-// newSessionID mints a version 4 UUID for a new claude session, which the
-// launch pins with --session-id so the task — and its labels — are known
-// before claude has written anything.
+// newSessionID mints a version 4 UUID for an agent whose launch pins the
+// session ID before the agent has written anything.
 func newSessionID(r io.Reader) (string, error) {
 	var b [16]byte
 	if _, err := io.ReadFull(r, b[:]); err != nil {
