@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.0.0](https://github.com/tomo-chan/panemux/compare/v0.32.1...v1.0.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* remove the Agent Board panel, its REST routes, the Command Center and the Board MCP server ([#615](https://github.com/tomo-chan/panemux/issues/615))
+
+### Features
+
+* add full Devin CLI support ([#625](https://github.com/tomo-chan/panemux/issues/625)) ([dea9a10](https://github.com/tomo-chan/panemux/commit/dea9a1073a051a7c1825d49fec3da94b8847128b))
+* an Attention queue of waiting tasks above the task board ([#604](https://github.com/tomo-chan/panemux/issues/604)) ([42c9e09](https://github.com/tomo-chan/panemux/commit/42c9e090994e556c0cc11dfb2aef061b5018ece5))
+* bind a task to a pane only when exactly one pane shows it ([#623](https://github.com/tomo-chan/panemux/issues/623)) ([87fa218](https://github.com/tomo-chan/panemux/commit/87fa218bcd0d9318700959c145334ab5847bb245))
+* one glyph, label and color for each agent state ([#602](https://github.com/tomo-chan/panemux/issues/602)) ([f233227](https://github.com/tomo-chan/panemux/commit/f233227c84f4cb5417f6131f195699ebd6fa4155))
+* replace the browser's periodic reads with event stream touches ([#603](https://github.com/tomo-chan/panemux/issues/603)) ([44b47d8](https://github.com/tomo-chan/panemux/commit/44b47d80b7db44bdf265ede28c9957d05f7c457b))
+* require the instance token on every API and WebSocket ([#601](https://github.com/tomo-chan/panemux/issues/601)) ([cf40a73](https://github.com/tomo-chan/panemux/commit/cf40a730510c9ab3b23f4827feaba8ad6a7b0235))
+
+
+### Bug Fixes
+
+* **session:** keep slow ssh_tmux panes live when a redraw misses its deadline ([#608](https://github.com/tomo-chan/panemux/issues/608)) ([10a96c5](https://github.com/tomo-chan/panemux/commit/10a96c502e1d7a17ef2e40f598c77d1371efd417))
+
+
+### Code Refactoring
+
+* remove the Agent Board panel, its REST routes, the Command Center and the Board MCP server ([#615](https://github.com/tomo-chan/panemux/issues/615)) ([7e54e2b](https://github.com/tomo-chan/panemux/commit/7e54e2b0bcdcd4608c7746bf601c0fb9e5b1c07c))
+
 ## [0.32.1](https://github.com/tomo-chan/panemux/compare/v0.32.0...v0.32.1) (2026-12-09)
 
 
