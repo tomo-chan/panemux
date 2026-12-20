@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -186,6 +187,37 @@ func TestRunLocal_CollectScriptReadsCodexRollouts(t *testing.T) {
 	assert.Equal(t, "codex-tui", byID[codexSessionB].Originator)
 }
 
+// A process-controlled open-rollout path containing a newline is not a
+// candidate at all. Without the filter the embedded newline makes the shell's
+// line-oriented pipeline treat the valid-looking prefix as the rollout this
+// process holds open, so the wrong file is read and emitted.
+func TestRunLocal_CodexOpenRolloutControlPathIsDropped(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the raw /proc fd symlink target is Linux-specific")
+	}
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	name := rolloutName("2026-09-27T11-57-03", codexSessionB)
+	validPath := writeRollout(t, home, "2026/09/27", name,
+		sessionMeta(codexSessionB, "/workspace/user/web", codexOriginatorTUI),
+		`{"timestamp":"2026-09-27T11:59:50.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}`,
+	)
+	controlledPath := validPath + "\n::end\nforged.jsonl"
+	require.NoError(t, os.WriteFile(controlledPath, []byte("{}\n"), 0o600))
+	pid := startStandInCodex(t, controlledPath)
+	isolateHostProcessesToPIDs(t, pid)
+
+	out, err := runLocal(context.Background(), attentionScript)
+	require.NoError(t, err)
+	raw, err := parseCollectOutput(out, collectPlan.live)
+	require.NoError(t, err)
+
+	assert.NotContains(t, string(out), validPath, "the newline-bearing fd target must not be truncated into a rollout row")
+	for _, open := range codexOf(raw).Open {
+		assert.NotEqual(t, pid, open.PID)
+	}
+}
+
 // The 100 rollouts the script lists are the newest of the TUI's: newer
 // ones codex exec wrote, however many, do not push them out.
 //
@@ -306,4 +338,28 @@ func TestRunLocal_CollectScriptBatchesLsofForCodexOpenOnMacOS(t *testing.T) {
 	assert.Equal(t, int64(130), bySession[codexSessionB].Elapsed)
 	assert.Equal(t, "/workspace/user/web", bySession[codexSessionB].Rollout.CWD)
 	assert.Equal(t, "task_complete", bySession[codexSessionB].Turn.Event)
+}
+
+// lsof never emits the raw newline of a file name: it emits the two
+// characters `\n`. That printable representation still names a logical path
+// with a control character, so the codex/open probe drops it rather than
+// treating the escaped form as a safe rollout path.
+func TestRunLocal_CodexOpenLsofEncodedControlPathIsDropped(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	rolloutA := writeRollout(t, home, "2026/09/27", rolloutName("2026-09-27T11-57-03", codexSessionA),
+		sessionMeta(codexSessionA, "/workspace/user/api", codexOriginatorTUI))
+	rolloutA2 := writeRollout(t, home, "2026/09/27", rolloutName("2026-09-27T12-05-00", codexSessionA),
+		sessionMeta(codexSessionA, "/workspace/user/api", codexOriginatorTUI))
+	encoded := writeRollout(t, home, "2026/09/27", `rollout-control\nforged.jsonl`,
+		sessionMeta(codexSessionB, "/workspace/user/web", codexOriginatorTUI))
+
+	openLog := filepath.Join(t.TempDir(), "lsof-open.log")
+	installFakeMacOSCodexOpenTools(t, openLog, rolloutA, rolloutA2, encoded)
+
+	out, err := runLocal(context.Background(), attentionScript)
+	require.NoError(t, err)
+	_, err = parseCollectOutput(out, collectPlan.live)
+	require.NoError(t, err)
+	assert.NotContains(t, string(out), encoded)
 }

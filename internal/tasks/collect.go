@@ -113,6 +113,35 @@ exe_value_safe() {
 	case $1 in ''|*[[:cntrl:]]*) return 1 ;; esac
 	printf '%s\n' "$1"
 }
+
+# lsof prints control bytes in file names as printable escapes rather than
+# raw bytes. Drop those name rows before a consumer mistakes the escaped
+# representation for a safe path; caret notation is ambiguous and fails closed.
+lsof_names_without_controls() {
+	awk '
+		function encoded_control(s,   i, bs, c, hex) {
+			if (s ~ /[[:cntrl:]]/) return 1
+			if (s ~ /\^[@-_]/) return 1
+			i = 1
+			while (i <= length(s)) {
+				if (substr(s, i, 1) != "\\") { i++; continue }
+				bs = 0
+				while (substr(s, i + bs, 1) == "\\") bs++
+				i += bs
+				if (bs % 2 == 0) continue
+				c = substr(s, i, 1)
+				if (c ~ /^[bfrnt]$/) return 1
+				if (c == "x") {
+					hex = substr(s, i + 1, 2)
+					if (hex ~ /^(0[0-9a-fA-F]|1[0-9a-fA-F]|7[fF])$/) return 1
+				}
+			}
+			return 0
+		}
+		/^n/ { if (!encoded_control(substr($0, 2))) print; next }
+		{ print }
+	'
+}
 exe() {
 	case $1 in ''|*[!0-9]*) return 1 ;; esac
 	if [ "$use_proc_exe" = yes ]; then
@@ -239,34 +268,12 @@ if [ -n "$agents" ]; then
 		agent_pids=$(printf '%s\n' "$agents" |
 			awk '$1 ~ /^[0-9]+$/ { if (s != "") s = s ","; s = s $1 } END { print s }')
 		if [ -n "$agent_pids" ]; then
-			lsof -n -P -a -p "$agent_pids" -d cwd -Fpn 2>/dev/null | awk '
-				function encoded_control(s,   i, bs, c, hex) {
-					if (s ~ /[[:cntrl:]]/) return 1
-					# lsof uses caret notation for some control bytes. That
-					# notation is indistinguishable from the same printable
-					# characters, so it fails closed.
-					if (s ~ /\^[@-_]/) return 1
-					i = 1
-					while (i <= length(s)) {
-						if (substr(s, i, 1) != "\\") { i++; continue }
-						bs = 0
-						while (substr(s, i + bs, 1) == "\\") bs++
-						i += bs
-						if (bs % 2 == 0) continue
-						c = substr(s, i, 1)
-						if (c ~ /^[bfrnt]$/) return 1
-						if (c == "x") {
-							hex = substr(s, i + 1, 2)
-							if (hex ~ /^(0[0-9a-fA-F]|1[0-9a-fA-F]|7[fF])$/) return 1
-						}
-					}
-					return 0
-				}
+			lsof -n -P -a -p "$agent_pids" -d cwd -Fpn 2>/dev/null | lsof_names_without_controls | awk '
 				/^p[0-9]+$/ { pid = substr($0, 2); seen = 0; next }
 				/^n/ && pid != "" && !seen {
 					seen = 1
 					c = substr($0, 2)
-					if (c != "" && !encoded_control(c)) print pid " " c
+					if (c != "") print pid " " c
 				}'
 		fi
 	fi

@@ -186,8 +186,11 @@ it when it contains a control character. macOS `lsof -F` does not print a raw ne
 name: it uses printable C-style, caret, or hexadecimal escapes (a newline is the two characters
 `\n`), with literal backslashes doubled. The collector recognizes escape forms representing control
 characters and omits such a cwd row; caret notation is indistinguishable from the same printable
-characters and fails closed. The Linux `argv` section is hex-encoded exact argv for candidate agent
-processes only and is limited to complete NUL-terminated vectors of at most 64 KiB.
+characters and fails closed. Codex's open-rollout probe follows the same rule: a Linux
+`/proc/<pid>/fd` target containing a control character is dropped before the path is read or
+printed, and macOS `lsof` names pass through the same escaped-control filter. The Linux `argv`
+section is hex-encoded exact argv for candidate agent processes only and is limited to complete
+NUL-terminated vectors of at most 64 KiB.
 
 ## States
 

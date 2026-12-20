@@ -103,6 +103,7 @@ if [ -n "$codex_procs" ]; then
 		printf '%s\n' "$codex_procs" | while read -r pid et; do
 			for fd in "/proc/$pid/fd"/*; do
 				p=$(readlink "$fd" 2>/dev/null) || continue
+				p=$(exe_value_safe "$p") || continue
 				case ${p##*/} in rollout-*.jsonl) printf '%s\t%s\t%s\n' "$pid" "$et" "$p" ;; esac
 			done
 		done
@@ -112,7 +113,7 @@ if [ -n "$codex_procs" ]; then
 		if [ -n "$codex_pids" ]; then
 			{
 				printf '%s\n' "$codex_procs" | awk '{ printf "E\t%s\t%s\n", $1, $2 }'
-				lsof -n -P -p "$codex_pids" -Fpn 2>/dev/null
+				lsof -n -P -p "$codex_pids" -Fpn 2>/dev/null | lsof_names_without_controls
 			} | awk '
 				/^E\t/ {
 					n = split($0, a, "\t")

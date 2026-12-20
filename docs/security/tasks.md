@@ -38,8 +38,10 @@ every `ssh_connections` host without letting request, config, or host text becom
   notation failing closed. Linux also
   carries the exact argv of prefiltered candidate agents as hex-encoded `/proc/<pid>/cmdline` bytes
   (NUL-terminated, at most 64 KiB), so NULs, spaces, and newlines cannot become protocol rows; Go
-  rejects malformed or truncated rows. Codex open-file probes
-  retain only `rollout-*.jsonl`, read with `head`/`tail`/`grep`/`awk` (never executed). The sole
+  rejects malformed or truncated rows. Codex open-file probes apply the same process-path
+  rule before a rollout path is read or printed: a Linux `/proc/<pid>/fd` target containing a
+  control character is dropped, and the shared macOS `lsof` filter drops escaped-control names.
+  They retain only `rollout-*.jsonl`, read with `head`/`tail`/`grep`/`awk` (never executed). The sole
   interpolated SQLite value in `sqlite3 -readonly ~/.codex/thread_history_1.sqlite` is the stripped
   session ID restricted to lowercase hex and `-` (`stdin` `/dev/null`, double-quoted query; Go
   additionally requires a UUID).
@@ -53,6 +55,11 @@ every `ssh_connections` host without letting request, config, or host text becom
   row IDs and chain IDs, and the full session-ID shape `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` before
   using any row. The stopped-session query itself is constant and reads only visible (`hidden = 0`)
   rows.
+- Outside the process executable/cwd/open-fd probes, the remaining path-bearing agent rows do not
+  carry raw kernel-reported paths: Claude and Codex stopped-session rows carry file basenames whose
+  session IDs Go revalidates, embedded transcript cwd values are JSON strings Go decodes (malformed
+  fragments decode to empty), and Devin CLI working directories are the final tab-separated field
+  after SQL removes carriage returns and line feeds.
 - All task routes and `/ws/tasks/events` apply the [shared browser request guard](auth.md#shared-browser-request-guard).
   Task records write `~/.config/panemux/tasks.json` via `fileops.AtomicWrite` and render labels as
   plain text; event frames omit conversations, prompts, command lines, and PIDs.
