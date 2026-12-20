@@ -151,10 +151,10 @@ excerpt on stdin, compile-time instruction after `--`) with:
 
 ### Codex summary runner and rollout reader
 
-`internal/tasks/codex_summary.go` runs literal `codex` (no shell, empty temp dir, excerpt + fixed
-instruction on stdin) with fixed argv `exec --ephemeral --skip-git-repo-check --color never
---output-schema <private file> --output-last-message <private file> -`. It intentionally preserves
-the operator's auth, global instructions, MCP, hooks, and managed policies (never approving or
+`internal/adapters/drivers/codex/summary.go` runs literal `codex` (no shell, empty temp dir,
+excerpt + fixed instruction on stdin) with fixed argv `exec --ephemeral --skip-git-repo-check
+--color never --output-schema <private file> --output-last-message <private file> -`. It intentionally
+preserves the operator's auth, global instructions, MCP, hooks, and managed policies (never approving or
 relaxing permissions, without guaranteeing a tool-free runtime). Stdout/stderr are discarded; the
 answer file is opened without following final symlinks and nonblocking (`O_NOFOLLOW`/regular file
 check under deadline, 64 KiB cap) before applying the same 1 KiB / 10×300B limits.
