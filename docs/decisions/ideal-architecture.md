@@ -438,3 +438,47 @@ Codex's rollout formats, permission records, command fragments, transcript reade
 - **The security scope moves with the fragment**: Codex's `launch.go` joins Claude's in the
   mutation scope beside the core launch script, and the driver package joins the coverage scope.
   Characterization tests and externally visible behavior are unchanged.
+
+## Stage 4, fourth PR: Devin CLI's driver moves behind ports (2026-12-20)
+
+The fourth stage-4 change moves Devin CLI's collection, launch, resume and summary implementations
+from `internal/tasks` to `internal/adapters/drivers/devin`. The task core keeps composition,
+execution, scheduling, task assembly, API identity and persistence; the driver owns Devin's lock
+and database formats, command fragments, transcript reader and summary CLI.
+
+- **No port changed**: the composed `AgentDriver` contract and its narrower capability interfaces
+  already carry every value Devin needs. The driver is stateless, like Claude's and Codex's, and no
+  vendor-independent type or method was widened for this move.
+- **The composition roots translate methods only**: collection registers `devindriver.Driver{}`
+  directly because `ports.CollectionDriver` is exported. Launch, resume and summary use the same
+  method-only adapters as Claude and Codex because the task-core contracts still use unexported
+  method names. Request validation, launch-script composition, host execution, summary scheduling
+  and persistence remain in `internal/tasks`.
+- **Vendor session rules stay in the driver**: Devin's slug validation, lock and `sessions.db` row
+  parsing, process-descendant lock matching, transcript version counters, random tmux name for a
+  new session, deterministic SHA-256 tmux name for a resume, `--` prompt handover and
+  `--resume=<id>` form moved with the implementation. The generic `no-devin` refusal remains core
+  wire vocabulary because the core generates it for a registered launch agent whose CLI is missing.
+- **Process recognition remains registry data**: the driver uses `internal/agent`'s Devin task rule
+  instead of copying command-line matching, as the Claude and Codex drivers do.
+- **The collection record is exported, evidence construction is not**: `Collected`, `Lock` and
+  `Session` are plain driver data so collection fixtures can hold the driver's part of a snapshot
+  across the package boundary. Sessions and evidence still cross only as `internal/ports` values,
+  and `internal/domain/agent` remains the one place states are decided.
+- **The summary boundary is unchanged**: the shared prompt, schema, excerpt limits and transcript
+  framing stay in `internal/ports`; Devin's recursive main-chain query, message filtering, prompt
+  file, private working directory and print-mode invocation live in the driver. Its summarizer
+  version string is byte-for-byte the old one, so saved summaries do not become outdated. The fixed
+  missing-CLI error text is reproduced in the driver because the runner executes there and the
+  driver must not import the task core.
+- **Tests move with ownership**: row parsers, collection fragments, transcript-chain extraction,
+  summarizer execution, command fragments and the package boundary are tested in the driver
+  package. End-to-end collection composition, launch-script composition, task assembly, summary
+  scheduling, persistence and characterization tests stay in `internal/tasks` because those
+  behaviors are still owned there.
+- **The security scope moves with the fragment**: Devin CLI's `launch.go` joins the other driver
+  launch fragments in the mutation scope beside the core launch script, and the driver package
+  joins the coverage scope. Characterization tests and externally visible behavior are unchanged.
+- **Working-directory resolution is outside this move**: the per-pane workdir capability still
+  lives in `internal/session`, for Devin as for the other agents. It is not part of the stage-4
+  `AgentDriver` composition moved here and remains later boundary work.

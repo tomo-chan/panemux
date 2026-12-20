@@ -108,11 +108,12 @@ next option (so `codex -i a.png review` is interactive). Because Claude matches 
 
 Consumers implement declared capabilities and validate their registration maps at startup and in
 contract tests—any declaration without an adapter, or adapter without a declaration, fails startup.
-Claude Code's and Codex's collection, launch, resume and summary implementations live in
-`internal/adapters/drivers/claude` and `internal/adapters/drivers/codex` behind the
-`internal/ports` capability interfaces; the registration functions below are still the composition
-roots and translate them into the task core's method contracts. Devin CLI and the fixture agent keep
-their implementations in `internal/tasks` until their own driver moves.
+Claude Code's, Codex's and Devin CLI's collection, launch, resume and summary implementations
+live in `internal/adapters/drivers/claude`, `internal/adapters/drivers/codex` and
+`internal/adapters/drivers/devin` behind the `internal/ports` capability interfaces; the
+registration functions below are still the composition roots and translate them into the task
+core's method contracts. The fixture agent keeps its implementations in `internal/tasks` until its
+own driver moves.
 
 - **Collection (`collectAdapters` in `internal/tasks/collect_adapters.go`)**: implements
   `ports.CollectionDriver`, declares `<agent ID>/<name>` collection script sections, converts rows
