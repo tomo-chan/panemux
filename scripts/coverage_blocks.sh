@@ -293,18 +293,42 @@ awk -v module="$module" '
 # Implementation files only. A branch that changes a test file has not created
 # an obligation for some block elsewhere to be covered, and test files never
 # appear in a coverage profile in the first place.
-changed=""
-for f in $(git diff --name-only "$merge_base" HEAD); do
-	case "$f" in
-	*_test.go) ;;
-	*.go) changed="$changed $f" ;;
-	esac
-done
+#
+# Parse the rename pairs as well as the paths. They matter below: diffing only
+# the destination path of a rename shows that path as a new file, which makes
+# every line in it "changed" even when the move changed nothing. Passing both
+# sides of the rename to git lets its rename detection produce the real content
+# diff instead. `-M` is explicit so a caller's diff.renames=false cannot turn
+# the gate back into the whole-file version.
+: > "$tmp/changed"
+: > "$tmp/renamed"
+git -C "$repo_root" diff -M --name-status "$merge_base" HEAD |
+	while IFS="$tab" read -r status first second; do
+		rename_from=""
+		case $status in
+		R*)
+			f=$second
+			rename_from=$first
+			;;
+		*) f=$first ;;
+		esac
+		case $f in
+		*_test.go) ;;
+		*.go)
+			printf '%s\n' "$f" >> "$tmp/changed"
+			[ -z "$rename_from" ] || printf '%s%s%s\n' "$f" "$tab" "$rename_from" >> "$tmp/renamed"
+			;;
+		esac
+	done
 
-if [ -z "$changed" ]; then
+if [ ! -s "$tmp/changed" ]; then
 	echo "coverage-blocks: no Go implementation changed against $base — nothing to check."
 	exit 0
 fi
+
+rename_source() {
+	awk -F"$tab" -v file="$1" '$1 == file { print $2; exit }' "$tmp/renamed"
+}
 
 # touched_lines <file> — the line numbers this branch added or modified, against
 # the file as it stands now. -U0 keeps the hunk headers exact so no untouched
@@ -318,7 +342,14 @@ fi
 # says it must run from the repository root, and `repo_root` above exists
 # precisely so it does not have to.
 touched_lines() {
-	git -C "$repo_root" diff -U0 "$merge_base" HEAD -- "$1" |
+	file=$1
+	rename_from=${2:-}
+	if [ -n "$rename_from" ]; then
+		diff_output=$(git -C "$repo_root" diff -M -U0 "$merge_base" HEAD -- "$rename_from" "$file")
+	else
+		diff_output=$(git -C "$repo_root" diff -M -U0 "$merge_base" HEAD -- "$file")
+	fi
+	printf '%s\n' "$diff_output" |
 		awk '
 			/^@@/ {
 				plus = $3
@@ -337,7 +368,8 @@ touched_lines() {
 : > "$tmp/measured_changed"
 bare_marker=0
 
-for f in $changed; do
+while IFS= read -r f; do
+	[ -n "$f" ] || continue
 	dir=$(dirname "$f")
 	if ! grep -qx -- "$dir" "$tmp/measured_dirs"; then
 		printf '%s\n' "$f" >> "$tmp/unmeasured"
@@ -348,7 +380,7 @@ for f in $changed; do
 	awk -F"$tab" -v want="$f" '$1 == want' "$tmp/zero" > "$tmp/blocks" || true
 	[ -s "$tmp/blocks" ] || continue
 
-	touched_lines "$f" > "$tmp/touched"
+	touched_lines "$f" "$(rename_source "$f")" > "$tmp/touched"
 	[ -s "$tmp/touched" ] || continue
 
 	# A block is in scope when ANY line this branch touched falls inside it —
@@ -362,7 +394,7 @@ for f in $changed; do
 			}
 		}
 	' "$tmp/touched" "$tmp/blocks" >> "$tmp/findings"
-done
+done < "$tmp/changed"
 
 unmeasured_note() {
 	[ -s "$tmp/unmeasured" ] || return 0

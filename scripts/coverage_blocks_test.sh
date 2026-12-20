@@ -406,6 +406,69 @@ expect_status 0 "a changed file outside the profile does not fail the gate" "$re
 expect_output "unmeasured/a.go" "the gate names the changed file it could not measure"
 expect_no_output "was executed" "the gate does not claim an unmeasured file was covered"
 
+# A pure cross-directory rename is not a content change. Git only reports the
+# rename when BOTH paths are in the diff's pathspec; diffing the new path alone
+# shows the file as newly added, which would make every pre-existing uncovered
+# block in it "changed" and fail a move whose content did not change at all.
+repo=$(new_repo) || exit 1
+write_pkg "$repo"
+commit_on_main "$repo" add-source
+mkdir -p "$repo/cmd/panemux"
+cat > "$repo/coverage.out" << 'EOF'
+mode: set
+example/cmd/panemux/a.go:5.28,6.11 1 1
+example/cmd/panemux/a.go:6.11,8.3 1 0
+EOF
+(
+	cd "$repo" || exit 1
+	git mv pkg/a.go cmd/panemux/a.go
+	git commit -qm rename
+) > /dev/null 2>&1
+expect_status 0 "a pure rename does not make the file's old gaps changed" "$repo" --base main
+expect_output "nothing to report" "the pure rename leaves the gate with nothing to report"
+
+# The same protection must hold when the rename carries a real edit elsewhere
+# in the file: only that edit is in scope, not the whole destination file.
+repo=$(new_repo) || exit 1
+write_pkg "$repo"
+commit_on_main "$repo" add-source
+mkdir -p "$repo/cmd/panemux"
+cat > "$repo/coverage.out" << 'EOF'
+mode: set
+example/cmd/panemux/a.go:5.28,6.11 1 1
+example/cmd/panemux/a.go:6.11,8.3 1 0
+EOF
+(
+	cd "$repo" || exit 1
+	git mv pkg/a.go cmd/panemux/a.go
+	git add cmd/panemux/a.go
+	git commit -qm rename-stage
+) > /dev/null 2>&1
+rewrite "$repo/cmd/panemux/a.go" 'func Other' 'func RenamedOther'
+(cd "$repo" && git add cmd/panemux/a.go && git commit -qm rename-and-edit)
+expect_status 0 "an edit elsewhere in a renamed file does not widen to the whole file" "$repo" --base main
+
+# But an edit inside an uncovered block of that renamed file is still a finding:
+# rename awareness must narrow the line set, never erase it.
+repo=$(new_repo) || exit 1
+write_pkg "$repo"
+commit_on_main "$repo" add-source
+mkdir -p "$repo/cmd/panemux"
+cat > "$repo/coverage.out" << 'EOF'
+mode: set
+example/cmd/panemux/a.go:5.28,6.11 1 1
+example/cmd/panemux/a.go:6.11,8.3 1 0
+EOF
+(
+	cd "$repo" || exit 1
+	git mv pkg/a.go cmd/panemux/a.go
+	git add cmd/panemux/a.go
+	git commit -qm rename-stage
+) > /dev/null 2>&1
+rewrite "$repo/cmd/panemux/a.go" 'errors.New("boom")' 'errors.New("bang")'
+(cd "$repo" && git add cmd/panemux/a.go && git commit -qm rename-and-edit-inside)
+expect_status 1 "an edit inside an uncovered block of a renamed file still fails" "$repo" --base main
+
 # ── The escape hatch ──────────────────────────────────────────────────────────
 
 # marked_pkg <repo> <marker-line-6> <marker-line-7> — same shape as write_pkg,

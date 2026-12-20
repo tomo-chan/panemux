@@ -201,6 +201,78 @@ else
 	pass "reports survivors on changed lines only"
 fi
 
+# A cross-directory rename is not a content edit. Without both sides of the
+# rename in the diff pathspec, git shows the destination as a new file and every
+# pre-existing mutant in it becomes one "on a changed line".
+moved_rename_fixture() {
+	repo=$(new_repo) || return 1
+	cat > "$repo/pkg/moved.go" <<'EOF'
+package pkg
+
+func Old(n int) bool {
+	if n > 3 {
+		return true
+	}
+	return false
+}
+EOF
+	commit_on_main "$repo" "pre-existing moved candidate"
+	mkdir -p "$repo/cmd/panemux"
+	(cd "$repo" && git mv pkg/moved.go cmd/panemux/moved.go) > /dev/null 2>&1
+	write_report "$repo/rep.json" '{"go_module":"example","files":[
+ {"file_name":"cmd/panemux/moved.go","mutations":[
+   {"type":"CONDITIONALS_BOUNDARY","status":"LIVED","line":4,"column":5}]}]}'
+}
+
+checks=$((checks + 1))
+moved_rename_fixture || exit 1
+commit_on_branch "$repo" "rename moved.go"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -ne 0 ]; then
+	fail "a pure rename does not make the file's old mutants changed" "exit $rc: $out"
+elif ! printf '%s' "$out" | grep -qi 'nothing was measured'; then
+	fail "the pure rename leaves no mutant on a changed line" "$out"
+else
+	pass "a pure rename does not widen mutation scope to the whole file"
+fi
+
+# A rename can still carry a real edit. An edit elsewhere in the destination
+# file must not scope the mutant on an untouched line.
+checks=$((checks + 1))
+moved_rename_fixture || exit 1
+cat >> "$repo/cmd/panemux/moved.go" <<'EOF'
+
+func Added(n int) int { return n }
+EOF
+commit_on_branch "$repo" "rename and append"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -ne 0 ]; then
+	fail "an edit elsewhere in a renamed file does not widen to the whole file" "exit $rc: $out"
+elif ! printf '%s' "$out" | grep -qi 'nothing was measured'; then
+	fail "the untouched mutant in the renamed file is still out of scope" "$out"
+else
+	pass "an edit elsewhere in a renamed file stays narrowly scoped"
+fi
+
+# The narrowing must not erase a real finding: editing the mutant's own line in
+# the renamed file still reports that survivor.
+checks=$((checks + 1))
+moved_rename_fixture || exit 1
+rewrite=$(mktemp "$work/rewrite.XXXXXX") || exit 1
+awk '{ sub(/if n > 3 \{/, "if n > 4 {"); print }' "$repo/cmd/panemux/moved.go" > "$rewrite" && mv "$rewrite" "$repo/cmd/panemux/moved.go"
+commit_on_branch "$repo" "rename and edit mutant line"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -ne 1 ]; then
+	fail "editing the mutant line in a renamed file still fails" "exit $rc: $out"
+elif ! printf '%s' "$out" | grep -q 'cmd/panemux/moved.go:4'; then
+	fail "the survivor on the edited renamed line is reported" "$out"
+else
+	pass "an edited mutant line in a renamed file is still reported"
+fi
+
 # ── 2. A skipped mutant on a changed line is reported as undecided ────────────
 #
 # The fail-open this closes: `gremlins --diff` decides for itself what changed.

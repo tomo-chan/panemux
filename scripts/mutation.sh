@@ -275,24 +275,44 @@ outside_build() {
 	printf '%s\n' "$ignored" | grep -qxF -- "$(basename "$1")"
 }
 
-changed=""
-outside=""
-for f in $(git -C "$repo_root" diff --name-only "$merge_base" HEAD); do
-	case $f in
-	*_test.go) ;;
-	*.go)
-		if outside_build "$f"; then
-			outside="$outside $f"
-		else
-			changed="$changed $f"
-		fi
-		;;
-	esac
-done
+: > "$tmp/changed"
+: > "$tmp/outside"
+: > "$tmp/renamed"
+# Keep the rename pairs. Diffing only the destination path of a rename shows
+# that path as a new file, which makes every mutant in it one on a changed
+# line even when the move changed nothing. `-M` is explicit so a caller's
+# diff.renames=false cannot turn the gate back into the whole-file version.
+git -C "$repo_root" diff -M --name-status "$merge_base" HEAD |
+	while IFS="$tab" read -r status first second; do
+		rename_from=""
+		case $status in
+		R*)
+			f=$second
+			rename_from=$first
+			;;
+		*) f=$first ;;
+		esac
+		case $f in
+		*_test.go) ;;
+		*.go)
+			[ -z "$rename_from" ] || printf '%s%s%s\n' "$f" "$tab" "$rename_from" >> "$tmp/renamed"
+			if outside_build "$f"; then
+				printf '%s\n' "$f" >> "$tmp/outside"
+			else
+				printf '%s\n' "$f" >> "$tmp/changed"
+			fi
+			;;
+		esac
+	done
 
-if [ -n "$outside" ]; then
+if [ -s "$tmp/outside" ]; then
+	outside=$(awk '{ printf " %s", $0 }' "$tmp/outside")
 	echo "mutation: left out, as panemux_fixture_agent files the default build does not compile:$outside"
 fi
+
+rename_source() {
+	awk -F"$tab" -v file="$1" '$1 == file { print $2; exit }' "$tmp/renamed"
+}
 
 # mutation_scope.txt, when the repository has one, lists the directories and
 # files this gate measures, one per line (# comments and blank lines ignored):
@@ -312,21 +332,25 @@ if [ -f "$scope_file" ]; then
 			exit 1
 		fi
 	done
-	in_scope=""
-	out_of_scope=""
-	for f in $changed; do
+	: > "$tmp/in-scope"
+	: > "$tmp/out-of-scope"
+	while IFS= read -r f; do
+		[ -n "$f" ] || continue
 		hit=""
 		for d in $scopes; do
 			case $f in "$d" | "$d"/*) hit=1 ;; esac
 		done
-		if [ -n "$hit" ]; then in_scope="$in_scope $f"; else out_of_scope="$out_of_scope $f"; fi
-	done
-	if [ -n "$out_of_scope" ]; then
+		if [ -n "$hit" ]; then printf '%s\n' "$f" >> "$tmp/in-scope"; else printf '%s\n' "$f" >> "$tmp/out-of-scope"; fi
+	done < "$tmp/changed"
+	if [ -s "$tmp/out-of-scope" ]; then
+		out_of_scope=$(awk '{ printf " %s", $0 }' "$tmp/out-of-scope")
 		echo "mutation: left out, as outside mutation_scope.txt:$out_of_scope"
 	fi
-	changed=$in_scope
+	changed_file=$tmp/in-scope
+else
+	changed_file=$tmp/changed
 fi
-if [ -z "$changed" ]; then
+if [ ! -s "$changed_file" ]; then
 	echo "mutation: no Go implementation changed against $base — nothing to check."
 	exit 0
 fi
@@ -440,7 +464,14 @@ awk -v OFS="$tab" '
 # every touched-line set would come back empty, and this would report nothing
 # having analysed nothing. #188 found exactly that bug in the per-block gate.
 touched_lines() {
-	git -C "$repo_root" diff -U0 "$merge_base" HEAD -- "$1" |
+	file=$1
+	rename_from=${2:-}
+	if [ -n "$rename_from" ]; then
+		diff_output=$(git -C "$repo_root" diff -M -U0 "$merge_base" HEAD -- "$rename_from" "$file")
+	else
+		diff_output=$(git -C "$repo_root" diff -M -U0 "$merge_base" HEAD -- "$file")
+	fi
+	printf '%s\n' "$diff_output" |
 		awk '
 			/^@@/ {
 				plus = $3
@@ -480,7 +511,8 @@ bare_marker=0
 untyped_marker=0
 malformed_marker=0
 
-for f in $changed; do
+while IFS= read -r f; do
+	[ -n "$f" ] || continue
 	# Both spellings of the path. gremlins reports repository-relative paths;
 	# `<module>/<path>` is what coverage.out uses, and accepting it costs one
 	# comparison. Guessing wrong would leave every finding unmatched, which is
@@ -512,7 +544,7 @@ for f in $changed; do
 	# nothing to "what the touched files held". A zero-scope run then claimed
 	# there were no mutants anywhere in those files about a file that still
 	# holds them, which is the one sentence this counter exists to get right.
-	touched_lines "$f" | sort -un > "$tmp/touched"
+	touched_lines "$f" "$(rename_source "$f")" | sort -un > "$tmp/touched"
 	[ -s "$tmp/touched" ] || continue
 
 	while IFS="$tab" read -r line status type; do
@@ -749,7 +781,7 @@ $above" ;;
 		esac
 		printf '%s%s%s%s%s%s%s\n' "$f" "$tab" "$line" "$tab" "$type" "$tab" "$note" >> "$tmp/findings"
 	done < "$tmp/file_mutations"
-done
+done < "$changed_file"
 
 kept_count=$(wc -l < "$tmp/findings" | tr -d ' ')
 exempt_count=$(wc -l < "$tmp/exempt" | tr -d ' ')
