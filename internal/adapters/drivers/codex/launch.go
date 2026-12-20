@@ -6,7 +6,10 @@ import (
 	"io"
 )
 
-const codexTooOldRefusal = "codex-too-old"
+const (
+	codexTooOldRefusal = "codex-too-old"
+	codexTooOldMessage = "codex on the host is too old: it has no --no-daemon option"
+)
 
 // NewSession names a new Codex session. Codex picks a new session's ID
 // itself, once it has been given its first instruction, so a new session has
@@ -29,11 +32,11 @@ func (Driver) LaunchNote() string {
 }
 
 func (Driver) LaunchRefusals() map[string]string {
-	return map[string]string{codexTooOldRefusal: "codex on the host is too old: it has no --no-daemon option"}
+	return map[string]string{codexTooOldRefusal: codexTooOldMessage}
 }
 
 func (Driver) ResumeRefusals() map[string]string {
-	return map[string]string{codexTooOldRefusal: "codex on the host is too old: it has no --no-daemon option"}
+	return map[string]string{codexTooOldRefusal: codexTooOldMessage}
 }
 
 // codexPrelude refuses a codex whose help lists no --no-daemon, and sets

@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -394,20 +393,4 @@ func parseProcessRow(line string) (process, bool) {
 		return process{}, false
 	}
 	return process{PID: pid, PPID: ppid, Command: strings.Join(fields[2:], " ")}, true
-}
-
-// transcriptCWD decodes the `"cwd":"..."` fragment grep found in a
-// transcript. Anything it cannot decode as a JSON string yields "": the
-// working directory is only a label and a git lookup key, and a session
-// without one is still listed.
-func transcriptCWD(fragment string) string {
-	value, ok := strings.CutPrefix(fragment, `"cwd":`)
-	if !ok {
-		return ""
-	}
-	var cwd string
-	if err := json.Unmarshal([]byte(value), &cwd); err != nil {
-		return ""
-	}
-	return cwd
 }

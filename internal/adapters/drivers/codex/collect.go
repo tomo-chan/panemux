@@ -796,7 +796,9 @@ func (c *Collected) InspectFormats(obs ports.HostObservation) ports.FormatFacts 
 	facts := ports.FormatFacts{Observations: append([]ports.FormatObservation(nil), c.malformed...)}
 	sessions := map[string]bool{}
 	for _, o := range c.Open {
-		if proc, alive := obs.ProcessByPID[o.PID]; !alive || !agent.IsCodexProgram(proc.Command) || sessions[o.Rollout.SessionID] {
+		if proc, alive := obs.ProcessByPID[o.PID]; !alive ||
+			!agent.IsCodexProgram(proc.Command) || sessions[o.Rollout.SessionID] {
+
 			continue
 		}
 		sessions[o.Rollout.SessionID] = true
