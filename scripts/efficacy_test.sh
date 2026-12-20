@@ -299,6 +299,256 @@ GO
 expect_output 1 "SURVIVOR: ./cmd/panemux TestSub" \
 	"a gitignored go:embed target does not make the gate vacuous" "$embedded"
 
+# --- moved implementations are reverted where they moved to ------------------
+#
+# The review reproduction for the cross-directory move bug: both files move,
+# the implementation and its real test change, and a tautology rides along.
+# Reverting the destination as though it were a new file removes the moved
+# implementation altogether, so the package stops building and even the
+# tautology is miscounted as red. The correct revert puts the merge-base
+# implementation at the destination: TestA goes red on behaviour, while the
+# tautology survives and is named.
+renamed=$(mktemp -d "$work/renamed.XXXXXX") || exit 1
+(
+	cd "$renamed" || exit 1
+	git_init
+	printf 'module sample\n\ngo 1.25\n' > go.mod
+	mkdir -p pkg
+	cat > pkg/a.go <<'GO'
+package sample
+
+func A() int { return 1 }
+
+func Padding() int {
+	total := 0
+	total += 1
+	total += 2
+	total += 3
+	total += 4
+	total += 5
+	return total
+}
+GO
+	cat > pkg/a_test.go <<'GO'
+package sample
+
+import "testing"
+
+func TestA(t *testing.T) {
+	if A() != 1 {
+		t.Fatal("A is wrong")
+	}
+}
+
+func TestPadding(t *testing.T) {
+	if Padding() != 15 {
+		t.Fatal("Padding is wrong")
+	}
+}
+GO
+	git add -A && git commit -q -m "base"
+	git checkout -q -b work
+
+	mkdir -p cmd/panemux
+	git mv pkg/a.go cmd/panemux/a.go
+	git mv pkg/a_test.go cmd/panemux/a_test.go
+	rewrite cmd/panemux/a.go 'return 1' 'return 2'
+	rewrite cmd/panemux/a_test.go 'if A() != 1 {' 'if A() != 2 {'
+	cat >> cmd/panemux/a_test.go <<'GO'
+
+func TestTautology(t *testing.T) {
+	if 2+2 != 4 {
+		t.Fatal("arithmetic is broken")
+	}
+}
+GO
+	git add -A && git commit -q -m "move and change A"
+)
+expect_output 1 "SURVIVOR: ./cmd/panemux TestTautology" \
+	"a moved implementation is reverted at its destination" "$renamed"
+
+# The review reproduction itself uses files this small. Their content change is
+# large relative to their size, so git reports an add/delete pair rather than a
+# rename pair. Because the same basename disappears in one directory and appears
+# in another, treating the destination as an unrelated new file can recreate the
+# vacuous-build failure the review found. That ambiguous move must fail closed.
+renametiny=$(mktemp -d "$work/renametiny.XXXXXX") || exit 1
+(
+	cd "$renametiny" || exit 1
+	git_init
+	printf 'module sample\n\ngo 1.25\n' > go.mod
+	mkdir -p pkg
+	cat > pkg/a.go <<'GO'
+package sample
+
+func A() int { return 1 }
+GO
+	cat > pkg/a_test.go <<'GO'
+package sample
+
+import "testing"
+
+func TestA(t *testing.T) {
+	if A() != 1 {
+		t.Fatal("A is wrong")
+	}
+}
+GO
+	git add -A && git commit -q -m "base"
+	git checkout -q -b work
+
+	mkdir -p cmd/panemux
+	git mv pkg/a.go cmd/panemux/a.go
+	git mv pkg/a_test.go cmd/panemux/a_test.go
+	rewrite cmd/panemux/a.go 'return 1' 'return 2'
+	rewrite cmd/panemux/a_test.go 'if A() != 1 {' 'if A() != 2 {'
+	cat >> cmd/panemux/a_test.go <<'GO'
+
+func TestTautology(t *testing.T) {
+	if 2+2 != 4 {
+		t.Fatal("arithmetic is broken")
+	}
+}
+GO
+	git add -A && git commit -q -m "move and change A"
+)
+expect_output 1 "cannot determine a renamed implementation" \
+	"an add/delete pair shaped like a move fails closed" "$renametiny"
+
+# A newline is a valid filename byte, but the gate's target tables are
+# line-oriented. It must say so and fail closed rather than risk reverting a
+# partial path.
+newlinepath=$(mktemp -d "$work/newlinepath.XXXXXX") || exit 1
+(
+	cd "$newlinepath" || exit 1
+	git_init
+	printf 'module sample\n\ngo 1.25\n' > go.mod
+	newline=$(printf '\nx')
+	newline=${newline%x}
+	newline_file="a${newline}b.go"
+	cat > "$newline_file" <<'GO'
+package sample
+
+func A() int { return 1 }
+GO
+	git add -A && git commit -q -m "base"
+	git checkout -q -b work
+	rewrite "$newline_file" 'return 1' 'return 2'
+	git add -A && git commit -q -m "edit a newline path"
+)
+expect_output 1 "a changed path contains a newline" \
+	"a newline in a changed path fails closed" "$newlinepath"
+
+# A move that changes no test content does not change the test. Treating the
+# destination as a new file makes every pre-existing test in it changed, which
+# is both a false positive and the cost this gate exists to avoid.
+puremove=$(mktemp -d "$work/puremove.XXXXXX") || exit 1
+(
+	cd "$puremove" || exit 1
+	git_init
+	printf 'module sample\n\ngo 1.25\n' > go.mod
+	mkdir -p pkg
+	cat > pkg/a.go <<'GO'
+package sample
+
+func A() int { return 1 }
+
+func Padding() int {
+	total := 0
+	total += 1
+	total += 2
+	total += 3
+	total += 4
+	total += 5
+	return total
+}
+GO
+	cat > pkg/a_test.go <<'GO'
+package sample
+
+import "testing"
+
+func TestA(t *testing.T) {
+	if A() != 1 {
+		t.Fatal("A is wrong")
+	}
+}
+
+func TestPadding(t *testing.T) {
+	if Padding() != 15 {
+		t.Fatal("Padding is wrong")
+	}
+}
+GO
+	git add -A && git commit -q -m "base"
+	git checkout -q -b work
+
+	mkdir -p cmd/panemux
+	git mv pkg/a.go cmd/panemux/a.go
+	git mv pkg/a_test.go cmd/panemux/a_test.go
+	git add -A && git commit -q -m "pure move"
+)
+checks=$((checks + 1))
+listing=$(run_efficacy "$puremove" --changed-tests)
+funcs=$(printf '%s' "$listing" | sed -n 's/^go test funcs: *//p')
+if [ -z "$funcs" ]; then
+	pass "a pure test rename selects no test function"
+else
+	fail "a pure test rename selects no test function" \
+		"wanted no selected functions, got: '$funcs'"
+fi
+
+# If restoring the merge-base content at the destination leaves the moved
+# implementation itself unable to build, the move is outside what the gate can
+# judge. That is an error, not red evidence: the test binary never ran.
+moveconflict=$(mktemp -d "$work/moveconflict.XXXXXX") || exit 1
+(
+	cd "$moveconflict" || exit 1
+	git_init
+	printf 'module sample\n\ngo 1.25\n' > go.mod
+	mkdir -p pkg cmd/panemux
+	cat > pkg/a.go <<'GO'
+package moved
+
+func A() int { return 1 }
+
+func Padding() int {
+	total := 0
+	total += 1
+	total += 2
+	total += 3
+	total += 4
+	total += 5
+	return total
+}
+GO
+	cat > cmd/panemux/existing.go <<'GO'
+package cmd
+
+func Existing() int { return 1 }
+GO
+	git add -A && git commit -q -m "base"
+	git checkout -q -b work
+
+	git mv pkg/a.go cmd/panemux/a.go
+	rewrite cmd/panemux/a.go 'package moved' 'package cmd'
+	rewrite cmd/panemux/a.go 'return 1' 'return 2'
+	cat > cmd/panemux/a_test.go <<'GO'
+package cmd
+
+import "testing"
+
+func TestA(t *testing.T) {
+	if A() != 2 {
+		t.Fatal("A is wrong")
+	}
+}
+GO
+	git add -A && git commit -q -m "move A into another package"
+)
+expect_output 1 "cannot judge renamed implementation" \
+	"an unbuildable moved implementation fails closed" "$moveconflict"
+
 # --- a branch already red at HEAD is an error, not a pass --------------------
 #
 # "It failed after the revert" only means something if it passed before. A test

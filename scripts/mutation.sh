@@ -175,6 +175,7 @@ panemux_toolchain_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 panemux_runtime_scripts="$panemux_toolchain_root/scripts"
 . "$panemux_runtime_scripts/runtime-env.sh"
 panemux_runtime "$panemux_toolchain_root" || exit 1
+. "$panemux_runtime_scripts/diff_names.sh"
 
 base=${MUTATION_BASE:-}
 report=""
@@ -282,28 +283,58 @@ outside_build() {
 # that path as a new file, which makes every mutant in it one on a changed
 # line even when the move changed nothing. `-M` is explicit so a caller's
 # diff.renames=false cannot turn the gate back into the whole-file version.
-git -C "$repo_root" diff -M --name-status "$merge_base" HEAD |
-	while IFS="$tab" read -r status first second; do
-		rename_from=""
-		case $status in
-		R*)
-			f=$second
-			rename_from=$first
-			;;
-		*) f=$first ;;
-		esac
-		case $f in
-		*_test.go) ;;
-		*.go)
-			[ -z "$rename_from" ] || printf '%s%s%s\n' "$f" "$tab" "$rename_from" >> "$tmp/renamed"
-			if outside_build "$f"; then
-				printf '%s\n' "$f" >> "$tmp/outside"
-			else
-				printf '%s\n' "$f" >> "$tmp/changed"
-			fi
-			;;
-		esac
-	done
+if ! diff_name_status "$repo_root" "$merge_base" HEAD "$tmp/name-status"; then
+	echo "mutation: ERROR — could not parse the NUL-terminated diff for $base."
+	echo "  Without exact paths the gate cannot know which lines changed, so it fails closed."
+	exit 1
+fi
+while IFS="$tab" read -r status_hex first_hex second_hex; do
+	[ -n "$status_hex" ] || continue
+	if diff_names_hex_has_byte "$first_hex$second_hex" 0a; then
+		echo "mutation: ERROR — a changed path contains a newline."
+		echo "  The gate's line-oriented internal tables cannot represent it losslessly,"
+		echo "  so it fails closed rather than risking the wrong path."
+		exit 1
+	fi
+	diff_names_hex_decode "$status_hex" || {
+		echo "mutation: ERROR — malformed encoded diff status."
+		exit 1
+	}
+	status=$diff_names_decoded
+	diff_names_hex_decode "$first_hex" || {
+		echo "mutation: ERROR — malformed encoded diff path."
+		exit 1
+	}
+	first=$diff_names_decoded
+	second=""
+	if [ -n "$second_hex" ]; then
+		diff_names_hex_decode "$second_hex" || {
+			echo "mutation: ERROR — malformed encoded rename destination."
+			exit 1
+		}
+		second=$diff_names_decoded
+	fi
+	rename_from=""
+	case $status in
+	R*)
+		f=$second
+		rename_from=$first
+		;;
+	C*) f=$second ;;
+	*) f=$first ;;
+	esac
+	case $f in
+	*_test.go) ;;
+	*.go)
+		[ -z "$rename_from" ] || printf '%s%s%s\n' "$second_hex" "$tab" "$first_hex" >> "$tmp/renamed"
+		if outside_build "$f"; then
+			printf '%s\n' "$f" >> "$tmp/outside"
+		else
+			printf '%s\n' "$f" >> "$tmp/changed"
+		fi
+		;;
+	esac
+done < "$tmp/name-status"
 
 if [ -s "$tmp/outside" ]; then
 	outside=$(awk '{ printf " %s", $0 }' "$tmp/outside")
@@ -311,7 +342,11 @@ if [ -s "$tmp/outside" ]; then
 fi
 
 rename_source() {
-	awk -F"$tab" -v file="$1" '$1 == file { print $2; exit }' "$tmp/renamed"
+	diff_names_hex_encode "$1"
+	rs_hex=$(awk -F"$tab" -v file="$diff_names_encoded" '$1 == file { print $2; exit }' "$tmp/renamed")
+	[ -n "$rs_hex" ] || return 0
+	diff_names_hex_decode "$rs_hex"
+	printf '%s' "$diff_names_decoded"
 }
 
 # mutation_scope.txt, when the repository has one, lists the directories and
@@ -416,11 +451,30 @@ if ! grep -q '"files"' "$report_path"; then
 	exit 1
 fi
 
-# One mutation per line, as file<TAB>line<TAB>status<TAB>type. Braces become
-# record separators so each mutation object is read whole — pairing a status
-# with the type and line from its OWN record rather than reading ahead into the
-# next one.
+# One mutation per line, as line<TAB>status<TAB>type<TAB>file. The file is
+# last so a tab in it does not shift the fields. Braces become record
+# separators so each mutation object is read whole — pairing a status with the
+# type and line from its OWN record rather than reading ahead into the next
+# one.
 awk -v OFS="$tab" '
+	function json_unescape(s,   out, i, c, e) {
+		out = ""
+		for (i = 1; i <= length(s); i++) {
+			c = substr(s, i, 1)
+			if (c != "\\") { out = out c; continue }
+			i++
+			e = substr(s, i, 1)
+			if (e == "t") out = out "\t"
+			else if (e == "n") out = out "\n"
+			else if (e == "r") out = out "\r"
+			else if (e == "b") out = out "\b"
+			else if (e == "f") out = out "\f"
+			else if (e == "\"" || e == "\\" || e == "/") out = out e
+			else if (e == "u") { out = out "\\u" substr(s, i + 1, 4); i += 4 }
+			else out = out e
+		}
+		return out
+	}
 	{
 		s = $0
 		gsub(/[{}]/, "\n", s)
@@ -433,6 +487,7 @@ awk -v OFS="$tab" '
 					if (match(seg, /:[ \t]*"[^"]*"$/)) {
 						cur = substr(seg, RSTART + 1, RLENGTH - 1)
 						gsub(/^[ \t]*"|"$/, "", cur)
+						cur = json_unescape(cur)
 					}
 				}
 			}
@@ -447,7 +502,7 @@ awk -v OFS="$tab" '
 			if (match(r, /"line"[ \t]*:[ \t]*[0-9]+/)) {
 				seg = substr(r, RSTART, RLENGTH); sub(/^"line"[ \t]*:[ \t]*/, "", seg); ln = seg
 			}
-			if (cur != "" && ln != "" && st != "") print cur, ln, st, ty
+			if (cur != "" && ln != "" && st != "") print ln, st, ty, cur
 		}
 	}
 ' "$report_path" > "$tmp/mutations"
@@ -533,7 +588,8 @@ while IFS= read -r f; do
 	# to load-bearing and loud.
 	MOD="$module" FILE="$f" awk -F"$tab" -v OFS="$tab" '
 		BEGIN { mod = ENVIRON["MOD"]; file = ENVIRON["FILE"]; alt = (mod == "") ? "" : mod "/" file }
-		$1 == file || (alt != "" && $1 == alt) { print $2, $3, $4 }
+		function tailfile(  out, i) { out = $4; for (i = 5; i <= NF; i++) out = out "\t" $i; return out }
+		tailfile() == file || (alt != "" && tailfile() == alt) { print $1, $2, $3 }
 	' "$tmp/mutations" > "$tmp/file_mutations"
 	file_mutant_count=$((file_mutant_count + $(wc -l < "$tmp/file_mutations" | tr -d ' ')))
 	[ -s "$tmp/file_mutations" ] || continue
@@ -755,18 +811,18 @@ $above" ;;
 			if [ "$kind" != survivor ]; then
 				label="${label:+$label, }$status"
 			fi
-			printf '%s%s%s%s%s%s%s\n' "$f" "$tab" "$line" "$tab" "$type" "$tab" "$label" >> "$tmp/exempt"
+			printf '%s%s%s%s%s%s%s\n' "$line" "$tab" "$type" "$tab" "$label" "$tab" "$f" >> "$tmp/exempt"
 			continue
 			;;
 		esac
 
 		case $kind in
 		skipped)
-			printf '%s%s%s%s%s%s%s\n' "$f" "$tab" "$line" "$tab" "$type" "$tab" "$status" >> "$tmp/skipped"
+			printf '%s%s%s%s%s%s%s\n' "$line" "$tab" "$type" "$tab" "$status" "$tab" "$f" >> "$tmp/skipped"
 			continue
 			;;
 		undecided)
-			printf '%s%s%s%s%s%s%s\n' "$f" "$tab" "$line" "$tab" "$type" "$tab" "$status" >> "$tmp/undecided"
+			printf '%s%s%s%s%s%s%s\n' "$line" "$tab" "$type" "$tab" "$status" "$tab" "$f" >> "$tmp/undecided"
 			continue
 			;;
 		esac
@@ -779,7 +835,7 @@ $above" ;;
 			note="//mutation:exempt on this line names $claimed"
 			;;
 		esac
-		printf '%s%s%s%s%s%s%s\n' "$f" "$tab" "$line" "$tab" "$type" "$tab" "$note" >> "$tmp/findings"
+		printf '%s%s%s%s%s%s%s\n' "$line" "$tab" "$type" "$tab" "$note" "$tab" "$f" >> "$tmp/findings"
 	done < "$tmp/file_mutations"
 done < "$changed_file"
 
@@ -819,7 +875,10 @@ exempt_list() {
 	[ -s "$tmp/exempt" ] || return 0
 	echo
 	echo "  Exempt by //mutation:exempt:"
-	awk -F"$tab" '{ if ($4 == "") printf "    %s:%s  %s\n", $1, $2, $3; else printf "    %s:%s  %s  — %s\n", $1, $2, $3, $4 }' "$tmp/exempt"
+	awk -F"$tab" '
+		function tailfile(  out, i) { out = $4; for (i = 5; i <= NF; i++) out = out "\t" $i; return out }
+		{ file = tailfile(); if ($3 == "") printf "    %s:%s  %s\n", file, $1, $2; else printf "    %s:%s  %s  — %s\n", file, $1, $2, $3 }
+	' "$tmp/exempt"
 }
 
 undecided_list() {
@@ -827,7 +886,10 @@ undecided_list() {
 	echo
 	echo "  Undecided — these mutants sit on lines this branch changed and never"
 	echo "  reached a verdict, so nothing is known about them either way:"
-	awk -F"$tab" '{ printf "    %s:%s  %s  (%s)\n", $1, $2, $3, $4 }' "$tmp/undecided"
+	awk -F"$tab" '
+		function tailfile(  out, i) { out = $4; for (i = 5; i <= NF; i++) out = out "\t" $i; return out }
+		{ printf "    %s:%s  %s  (%s)\n", tailfile(), $1, $2, $3 }
+	' "$tmp/undecided"
 	echo
 	# Only the statuses that can actually land in this list. SKIPPED used to be
 	# described here and now has its own section and its own consequence, so
@@ -845,7 +907,10 @@ skipped_list() {
 	echo
 	echo "  Skipped by gremlins — on lines this branch changed, but gremlins' own"
 	echo "  diff disagrees and did not run them. Not a failure on its own:"
-	awk -F"$tab" '{ printf "    %s:%s  %s  (%s)\n", $1, $2, $3, $4 }' "$tmp/skipped"
+	awk -F"$tab" '
+		function tailfile(  out, i) { out = $4; for (i = 5; i <= NF; i++) out = out "\t" $i; return out }
+		{ printf "    %s:%s  %s  (%s)\n", tailfile(), $1, $2, $3 }
+	' "$tmp/skipped"
 	echo
 	echo "  gremlins sets SKIPPED purely from its own diff, never from a test"
 	echo "  result, and its changed-line window is an approximation: it takes"
@@ -999,7 +1064,10 @@ echo "  passes through. Either an assertion is missing, or the mutant is one"
 echo "  of the kinds worth waiving — a tuning constant, or a branch that needs"
 echo "  fault injection to reach."
 echo
-awk -F"$tab" '{ if ($4 == "") printf "    %s:%s  %s\n", $1, $2, $3; else printf "    %s:%s  %s\n        %s\n", $1, $2, $3, $4 }' "$tmp/findings"
+awk -F"$tab" '
+	function tailfile(  out, i) { out = $4; for (i = 5; i <= NF; i++) out = out "\t" $i; return out }
+	{ file = tailfile(); if ($3 == "") printf "    %s:%s  %s\n", file, $1, $2; else printf "    %s:%s  %s\n        %s\n", file, $1, $2, $3 }
+' "$tmp/findings"
 exempt_list
 undecided_list
 skipped_list

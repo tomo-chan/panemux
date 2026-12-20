@@ -64,6 +64,9 @@
 
 set -u
 
+panemux_script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+. "$panemux_script_dir/diff_names.sh"
+
 profile=coverage.out
 base=${COVERAGE_BLOCKS_BASE:-}
 summary_only=0
@@ -127,19 +130,27 @@ if [ -f "$repo_root/go.mod" ]; then
 fi
 
 # Sum per unique block, then emit the zero-count ones as
-# file<TAB>startLine<TAB>endLine<TAB>statements, plus a TOTALS line.
+# startLine<TAB>endLine<TAB>statements<TAB>file, plus a TOTALS line. The file
+# comes last so a tab in the filename stays inside the final field instead of
+# shifting the numeric fields.
 #
 # A profile line is `path:startLine.startCol,endLine.endCol numStmts count`.
-# The path is matched by anchoring the position/extent suffix at the end rather
-# than by splitting on ":", which would break on any path containing one.
+# The two numeric trailing fields are matched at end-of-line rather than by
+# splitting the line on whitespace: a filename may itself contain a tab or a
+# space. The path is then matched by anchoring the position/extent suffix at
+# the end rather than by splitting on ":", which would break on any path
+# containing one.
 awk -v module="$module" -v OFS="$tab" '
 	NR == 1 && /^mode:/ { next }
-	NF != 3 { next }
+	!match($0, /[ \t]+[0-9]+[ \t]+[0-9]+$/) { next }
 	{
-		key = $1
+		key = substr($0, 1, RSTART - 1)
+		rest = substr($0, RSTART)
+		sub(/^[ \t]+/, "", rest)
+		split(rest, fields, /[ \t]+/)
 		if (!(key in stmts)) { order[++n] = key }
-		stmts[key] = $2 + 0
-		count[key] += $3 + 0
+		stmts[key] = fields[1] + 0
+		count[key] += fields[2] + 0
 	}
 	END {
 		prefix = module "/"
@@ -163,11 +174,11 @@ awk -v module="$module" -v OFS="$tab" '
 			split(span, ends, ",")
 			split(ends[1], a, ".")
 			split(ends[2], b, ".")
-			print file, a[1] + 0, b[1] + 0, stmts[key]
+			print a[1] + 0, b[1] + 0, stmts[key], file
 		}
 		print "TOTALS", zero, zerostmts, total, totalstmts > "/dev/stderr"
 	}
-' "$profile" 2> "$tmp/totals" | sort -t"$tab" -k1,1 -k2,2n > "$tmp/zero"
+' "$profile" 2> "$tmp/totals" | sort -t"$tab" -k4,4 -k1,1n > "$tmp/zero"
 
 read -r _ zero_blocks zero_stmts total_blocks total_stmts < "$tmp/totals"
 
@@ -202,14 +213,18 @@ if [ -z "$base" ]; then
 	if [ "$zero_blocks" -gt 0 ]; then
 		echo
 		awk -F"$tab" '
-			$1 != last { printf "  %s\n", $1; last = $1 }
-			{ printf "    %s:%s-%s  %s stmt(s)\n", $1, $2, $3, $4 }
+			function tailfile(  out, i) { out = $4; for (i = 5; i <= NF; i++) out = out "\t" $i; return out }
+			{ file = tailfile() }
+			file != last { printf "  %s\n", file; last = file }
+			{ printf "    %s:%s-%s  %s stmt(s)\n", file, $1, $2, $3 }
 		' "$tmp/zero"
 		echo
 		echo "  by file:"
-		awk -F"$tab" '{ blocks[$1]++; stmts[$1] += $4 }
-			END { for (f in blocks) printf "  %5d blocks %5d stmts  %s\n", blocks[f], stmts[f], f }' \
-			"$tmp/zero" | sort -k1,1rn -k3,3rn
+		awk -F"$tab" '
+			function tailfile(  out, i) { out = $4; for (i = 5; i <= NF; i++) out = out "\t" $i; return out }
+			{ file = tailfile(); blocks[file]++; stmts[file] += $3 }
+			END { for (f in blocks) printf "  %5d blocks %5d stmts  %s\n", blocks[f], stmts[f], f }
+		' "$tmp/zero" | sort -k1,1rn -k3,3rn
 	fi
 	echo
 	echo "  This is a report, not a gate. The gate runs against a base ref:"
@@ -253,11 +268,12 @@ fi
 # was measured.
 awk -v module="$module" '
 	NR == 1 && /^mode:/ { next }
-	NF != 3 { next }
+	!match($0, /[ \t]+[0-9]+[ \t]+[0-9]+$/) { next }
 	{
-		pos = match($1, /:[0-9]+\.[0-9]+,[0-9]+\.[0-9]+$/)
+		key = substr($0, 1, RSTART - 1)
+		pos = match(key, /:[0-9]+\.[0-9]+,[0-9]+\.[0-9]+$/)
 		if (pos == 0) next
-		file = substr($1, 1, pos - 1)
+		file = substr(key, 1, pos - 1)
 		if (module != "" && substr(file, 1, length(module) + 1) == module "/") {
 			file = substr(file, length(module) + 2)
 		}
@@ -267,26 +283,28 @@ awk -v module="$module" '
 	}
 ' "$profile" | sort -u > "$tmp/measured_dirs"
 
-# Every line in the profile that opens a block, as `file:line`. A marker on the
-# line ABOVE a block is only that block's when no other block opens there — a
-# nested `if`, an `else` on the following line, or a second statement in a
-# one-line body all put another block's opening line directly above this one,
-# and reading a marker across that boundary waives a block nobody exempted and
-# nobody wrote a reason for.
-awk -v module="$module" '
+# Every line in the profile that opens a block, as line<TAB>file. The file is
+# last for the same reason as in the zero-block table. A marker on the line
+# ABOVE a block is only that block's when no other block opens there — a nested
+# `if`, an `else` on the following line, or a second statement in a one-line
+# body all put another block's opening line directly above this one, and reading
+# a marker across that boundary waives a block nobody exempted and nobody wrote
+# a reason for.
+awk -v module="$module" -v OFS="$tab" '
 	NR == 1 && /^mode:/ { next }
-	NF != 3 { next }
+	!match($0, /[ \t]+[0-9]+[ \t]+[0-9]+$/) { next }
 	{
-		pos = match($1, /:[0-9]+\.[0-9]+,[0-9]+\.[0-9]+$/)
+		key = substr($0, 1, RSTART - 1)
+		pos = match(key, /:[0-9]+\.[0-9]+,[0-9]+\.[0-9]+$/)
 		if (pos == 0) next
-		file = substr($1, 1, pos - 1)
+		file = substr(key, 1, pos - 1)
 		if (module != "" && substr(file, 1, length(module) + 1) == module "/") {
 			file = substr(file, length(module) + 2)
 		}
-		span = substr($1, pos + 1)
+		span = substr(key, pos + 1)
 		split(span, ends, ",")
 		split(ends[1], a, ".")
-		print file ":" a[1] + 0
+		print a[1] + 0, file
 	}
 ' "$profile" | sort -u > "$tmp/block_starts"
 
@@ -302,24 +320,54 @@ awk -v module="$module" '
 # the gate back into the whole-file version.
 : > "$tmp/changed"
 : > "$tmp/renamed"
-git -C "$repo_root" diff -M --name-status "$merge_base" HEAD |
-	while IFS="$tab" read -r status first second; do
-		rename_from=""
-		case $status in
-		R*)
-			f=$second
-			rename_from=$first
-			;;
-		*) f=$first ;;
-		esac
-		case $f in
-		*_test.go) ;;
-		*.go)
-			printf '%s\n' "$f" >> "$tmp/changed"
-			[ -z "$rename_from" ] || printf '%s%s%s\n' "$f" "$tab" "$rename_from" >> "$tmp/renamed"
-			;;
-		esac
-	done
+if ! diff_name_status "$repo_root" "$merge_base" HEAD "$tmp/name-status"; then
+	echo "coverage-blocks: ERROR — could not parse the NUL-terminated diff for $base."
+	echo "  Without exact paths the gate cannot know which lines changed, so it fails closed."
+	exit 1
+fi
+while IFS="$tab" read -r status_hex first_hex second_hex; do
+	[ -n "$status_hex" ] || continue
+	if diff_names_hex_has_byte "$first_hex$second_hex" 0a; then
+		echo "coverage-blocks: ERROR — a changed path contains a newline."
+		echo "  The gate's line-oriented internal tables cannot represent it losslessly,"
+		echo "  so it fails closed rather than risking the wrong path."
+		exit 1
+	fi
+	diff_names_hex_decode "$status_hex" || {
+		echo "coverage-blocks: ERROR — malformed encoded diff status."
+		exit 1
+	}
+	status=$diff_names_decoded
+	diff_names_hex_decode "$first_hex" || {
+		echo "coverage-blocks: ERROR — malformed encoded diff path."
+		exit 1
+	}
+	first=$diff_names_decoded
+	second=""
+	if [ -n "$second_hex" ]; then
+		diff_names_hex_decode "$second_hex" || {
+			echo "coverage-blocks: ERROR — malformed encoded rename destination."
+			exit 1
+		}
+		second=$diff_names_decoded
+	fi
+	rename_from=""
+	case $status in
+	R*)
+		f=$second
+		rename_from=$first
+		;;
+	C*) f=$second ;;
+	*) f=$first ;;
+	esac
+	case $f in
+	*_test.go) ;;
+	*.go)
+		printf '%s\n' "$f" >> "$tmp/changed"
+		[ -z "$rename_from" ] || printf '%s%s%s\n' "$second_hex" "$tab" "$first_hex" >> "$tmp/renamed"
+		;;
+	esac
+done < "$tmp/name-status"
 
 if [ ! -s "$tmp/changed" ]; then
 	echo "coverage-blocks: no Go implementation changed against $base — nothing to check."
@@ -327,7 +375,11 @@ if [ ! -s "$tmp/changed" ]; then
 fi
 
 rename_source() {
-	awk -F"$tab" -v file="$1" '$1 == file { print $2; exit }' "$tmp/renamed"
+	diff_names_hex_encode "$1"
+	rs_hex=$(awk -F"$tab" -v file="$diff_names_encoded" '$1 == file { print $2; exit }' "$tmp/renamed")
+	[ -n "$rs_hex" ] || return 0
+	diff_names_hex_decode "$rs_hex"
+	printf '%s' "$diff_names_decoded"
 }
 
 # touched_lines <file> — the line numbers this branch added or modified, against
@@ -377,7 +429,11 @@ while IFS= read -r f; do
 	fi
 	printf '%s\n' "$f" >> "$tmp/measured_changed"
 
-	awk -F"$tab" -v want="$f" '$1 == want' "$tmp/zero" > "$tmp/blocks" || true
+	WANT="$f" awk -F"$tab" '
+		BEGIN { want = ENVIRON["WANT"] }
+		function tailfile(  out, i) { out = $4; for (i = 5; i <= NF; i++) out = out "\t" $i; return out }
+		tailfile() == want
+	' "$tmp/zero" > "$tmp/blocks" || true
 	[ -s "$tmp/blocks" ] || continue
 
 	touched_lines "$f" "$(rename_source "$f")" > "$tmp/touched"
@@ -389,7 +445,7 @@ while IFS= read -r f; do
 	awk -F"$tab" '
 		NR == FNR { touched[$1 + 0] = 1; next }
 		{
-			for (l = $2 + 0; l <= $3 + 0; l++) {
+			for (l = $1 + 0; l <= $2 + 0; l++) {
 				if (l in touched) { print; next }
 			}
 		}
@@ -421,13 +477,14 @@ fi
 # reason recorded there"), and an exemption nobody has to justify is how an
 # allowlist turns into a place gaps go to be forgotten.
 : > "$tmp/kept"
-while IFS="$tab" read -r file start end stmts; do
+while IFS="$tab" read -r start end stmts file; do
 	src="$repo_root/$file"
 	marker=""
 	if [ -f "$src" ]; then
 		marker=$(sed -n "${start}p" "$src" 2> /dev/null)
 		above=$((start - 1))
-		if [ "$above" -ge 1 ] && ! grep -qxF "$file:$above" "$tmp/block_starts"; then
+		above_key=$(printf '%s%s%s' "$above" "$tab" "$file")
+		if [ "$above" -ge 1 ] && ! grep -qxF -- "$above_key" "$tmp/block_starts"; then
 			marker="$marker
 $(sed -n "${above}p" "$src" 2> /dev/null)"
 		fi
@@ -435,13 +492,13 @@ $(sed -n "${above}p" "$src" 2> /dev/null)"
 	case "$marker" in
 	*//coverage:exempt*)
 		if printf '%s\n' "$marker" | grep -Eq '//coverage:exempt[[:space:]]+[^[:space:]]'; then
-			printf '%s%s%s%s%s%s%s\n' "$file" "$tab" "$start" "$tab" "$end" "$tab" "$stmts" >> "$tmp/exempt"
+			printf '%s%s%s%s%s%s%s\n' "$start" "$tab" "$end" "$tab" "$stmts" "$tab" "$file" >> "$tmp/exempt"
 			continue
 		fi
 		bare_marker=1
 		;;
 	esac
-	printf '%s%s%s%s%s%s%s\n' "$file" "$tab" "$start" "$tab" "$end" "$tab" "$stmts" >> "$tmp/kept"
+	printf '%s%s%s%s%s%s%s\n' "$start" "$tab" "$end" "$tab" "$stmts" "$tab" "$file" >> "$tmp/kept"
 done < "$tmp/findings"
 
 exempt_count=$(wc -l < "$tmp/exempt" | tr -d ' ')
@@ -457,7 +514,10 @@ exempt_list() {
 	[ -s "$tmp/exempt" ] || return 0
 	echo
 	echo "  Exempt by //coverage:exempt:"
-	awk -F"$tab" '{ printf "    %s:%s-%s\n", $1, $2, $3 }' "$tmp/exempt"
+	awk -F"$tab" '
+		function tailfile(  out, i) { out = $4; for (i = 5; i <= NF; i++) out = out "\t" $i; return out }
+		{ printf "    %s:%s-%s\n", tailfile(), $1, $2 }
+	' "$tmp/exempt"
 }
 
 # The branch-wide hatch, applied last so its output still says what it waved
@@ -480,7 +540,10 @@ echo "coverage-blocks: $kept_count block(s) this branch changed never executed$e
 exempt_list
 unmeasured_note
 echo
-awk -F"$tab" '{ printf "  %s:%s-%s  %s stmt(s)\n", $1, $2, $3, $4 }' "$tmp/kept"
+awk -F"$tab" '
+	function tailfile(  out, i) { out = $4; for (i = 5; i <= NF; i++) out = out "\t" $i; return out }
+	{ printf "  %s:%s-%s  %s stmt(s)\n", tailfile(), $1, $2, $3 }
+' "$tmp/kept"
 echo
 echo "  Each of these is a block the test suite never entered, on a line this"
 echo "  branch changed. Cover it, or mark it with a reason:"

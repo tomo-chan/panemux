@@ -52,6 +52,7 @@ panemux_toolchain_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 panemux_runtime_scripts="$panemux_toolchain_root/scripts"
 . "$panemux_runtime_scripts/runtime-env.sh"
 panemux_runtime "$panemux_toolchain_root" || exit 1
+. "$panemux_runtime_scripts/diff_names.sh"
 
 base=${EFFICACY_BASE:-origin/main}
 repo_root=$(git rev-parse --show-toplevel)
@@ -72,23 +73,6 @@ if ! git rev-parse --verify --quiet "$base" > /dev/null; then
 	exit 1
 fi
 
-merge_base=$(git merge-base "$base" HEAD)
-changed=$(git diff --name-only "$merge_base" HEAD)
-
-go_tests=""
-go_impl=""
-fe_tests=""
-fe_impl=""
-
-for f in $changed; do
-	case "$f" in
-	*_test.go) go_tests="$go_tests $f" ;;
-	*.go) go_impl="$go_impl $f" ;;
-	frontend/*.test.ts | frontend/*.test.tsx) fe_tests="$fe_tests $f" ;;
-	frontend/src/*.ts | frontend/src/*.tsx) fe_impl="$fe_impl $f" ;;
-	esac
-done
-
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/panemux-efficacy.XXXXXX") || exit 1
 worktree=""
 cleanup() {
@@ -99,11 +83,102 @@ trap cleanup EXIT
 
 tab=$(printf '\t')
 
+merge_base=$(git merge-base "$base" HEAD)
+
+go_tests=""
+go_impl=""
+fe_tests=""
+fe_impl=""
+
+: > "$tmp/renamed"
+: > "$tmp/go_renamed_impl_pkgs.raw"
+: > "$tmp/go_impl_added_basenames"
+: > "$tmp/go_impl_deleted_basenames"
+if ! diff_name_status "$repo_root" "$merge_base" HEAD "$tmp/name-status"; then
+	echo "efficacy: ERROR — could not parse the NUL-terminated diff for $base."
+	echo "  Without exact rename pairs the gate cannot know what to revert,"
+	echo "  so it fails closed."
+	exit 1
+fi
+while IFS="$tab" read -r status_hex first_hex second_hex; do
+	[ -n "$status_hex" ] || continue
+	if diff_names_hex_has_byte "$first_hex$second_hex" 0a; then
+		echo "efficacy: ERROR — a changed path contains a newline."
+		echo "  The gate's line-oriented target tables cannot represent it losslessly,"
+		echo "  so it fails closed rather than reverting the wrong path."
+		exit 1
+	fi
+	diff_names_hex_decode "$status_hex" || {
+		echo "efficacy: ERROR — malformed encoded diff status."
+		exit 1
+	}
+	status=$diff_names_decoded
+	diff_names_hex_decode "$first_hex" || {
+		echo "efficacy: ERROR — malformed encoded diff path."
+		exit 1
+	}
+	first=$diff_names_decoded
+	second=""
+	if [ -n "$second_hex" ]; then
+		diff_names_hex_decode "$second_hex" || {
+			echo "efficacy: ERROR — malformed encoded rename destination."
+			exit 1
+		}
+		second=$diff_names_decoded
+	fi
+	rename_from=""
+	case $status in
+	R*)
+		f=$second
+		rename_from=$first
+		printf '%s%s%s\n' "$second_hex" "$tab" "$first_hex" >> "$tmp/renamed"
+		;;
+	C*) f=$second ;;
+	*) f=$first ;;
+	esac
+	case "$f" in
+	*_test.go) go_tests="$go_tests $f" ;;
+	*.go)
+		go_impl="$go_impl $f"
+		case $status in
+		A) printf '%s\n' "${f##*/}" >> "$tmp/go_impl_added_basenames" ;;
+		D) printf '%s\n' "${f##*/}" >> "$tmp/go_impl_deleted_basenames" ;;
+		esac
+		if [ -n "$rename_from" ]; then
+			printf './%s\n' "$(dirname "$f")" >> "$tmp/go_renamed_impl_pkgs.raw"
+		fi
+		;;
+	frontend/*.test.ts | frontend/*.test.tsx) fe_tests="$fe_tests $f" ;;
+	frontend/src/*.ts | frontend/src/*.tsx) fe_impl="$fe_impl $f" ;;
+	esac
+done < "$tmp/name-status"
+sort -u "$tmp/go_renamed_impl_pkgs.raw" > "$tmp/go_renamed_impl_pkgs"
+sort -u "$tmp/go_impl_added_basenames" -o "$tmp/go_impl_added_basenames"
+sort -u "$tmp/go_impl_deleted_basenames" -o "$tmp/go_impl_deleted_basenames"
+comm -12 "$tmp/go_impl_added_basenames" "$tmp/go_impl_deleted_basenames" > "$tmp/ambiguous_move_basenames"
+
+rename_source() {
+	diff_names_hex_encode "$1"
+	rs_hex=$(awk -F"$tab" -v file="$diff_names_encoded" '$1 == file { print $2; exit }' "$tmp/renamed")
+	[ -n "$rs_hex" ] || return 0
+	diff_names_hex_decode "$rs_hex"
+	printf '%s' "$diff_names_decoded"
+}
+
 # touched_lines <file> — the line numbers this branch added or modified in
 # <file>, one per line, against the file as it stands now. -U0 keeps the hunk
-# headers exact so no untouched neighbour is swept in.
+# headers exact so no untouched neighbour is swept in. A rename passes both
+# sides to git: diffing only the destination shows the move as a new file and
+# makes every pre-existing line look changed.
 touched_lines() {
-	git diff -U0 "$merge_base" HEAD -- "$1" |
+	file=$1
+	rename_from=${2:-}
+	if [ -n "$rename_from" ]; then
+		diff_output=$(git diff -M -U0 "$merge_base" HEAD -- "$rename_from" "$file")
+	else
+		diff_output=$(git diff -M -U0 "$merge_base" HEAD -- "$file")
+	fi
+	printf '%s\n' "$diff_output" |
 		awk '
 			/^@@/ {
 				# @@ -a,b +c,d @@ — take c and d.
@@ -130,7 +205,7 @@ touched_lines() {
 changed_test_funcs() {
 	file=$1
 
-	touched_lines "$file" > "$tmp/touched"
+	touched_lines "$file" "$(rename_source "$file")" > "$tmp/touched"
 	[ -s "$tmp/touched" ] || return 0
 
 	# Every top-level test function in the file as it stands now, with the
@@ -217,7 +292,7 @@ changed_test_funcs() {
 changed_fe_test_names() {
 	file=$1
 
-	touched_lines "$file" > "$tmp/fe_touched"
+	touched_lines "$file" "$(rename_source "$file")" > "$tmp/fe_touched"
 	[ -s "$tmp/fe_touched" ] || return 0
 
 	awk -v bare="$tmp/bare_markers" -v file="$file" '
@@ -367,6 +442,18 @@ if [ "${EFFICACY_EXEMPT:-}" = "1" ]; then
 	echo "  Use this only for a change whose tests are not expected to go red without it:"
 	echo "  a pure refactor, or a test-only rename. Say which in the pull request."
 	exit 0
+fi
+
+if [ -s "$tmp/ambiguous_move_basenames" ]; then
+	ambiguous_basename=$(sed -n '1p' "$tmp/ambiguous_move_basenames")
+	echo "efficacy: ERROR — cannot determine a renamed implementation for '$ambiguous_basename'."
+	echo "  A Go implementation file with that basename is both added and deleted by"
+	echo "  this branch, but git's rename detection did not pair the two paths."
+	echo "  Reverting them as unrelated add/delete entries can turn the resulting"
+	echo "  build failure into vacuous red evidence, so the gate fails closed."
+	echo "  Split the move and the content edit into separate commits, or apply the"
+	echo "  efficacy-exempt escape hatch with an explicit justification."
+	exit 1
 fi
 
 # Each stack is judged only against its own reverted implementation. A branch
@@ -667,7 +754,7 @@ if [ "$fe_count" -gt 0 ]; then
 					printf '%s\n' "$fename"
 				else
 					# shellcheck disable=SC2046 # one argument per touched line is the intent
-					fe_titles_at "$fefile" $(touched_lines "frontend/$fefile")
+					fe_titles_at "$fefile" $(touched_lines "frontend/$fefile" "$(rename_source "frontend/$fefile")")
 				fi
 			done > "$tmp/fe_names"
 		sort -u "$tmp/fe_names" -o "$tmp/fe_names"
@@ -719,8 +806,19 @@ fi
 
 revert() {
 	for f in $1; do
-		if git -C "$worktree" cat-file -e "$merge_base:$f" 2> /dev/null; then
-			git -C "$worktree" checkout "$merge_base" -- "$f"
+		rename_from=$(rename_source "$f")
+		base_path=$f
+		[ -z "$rename_from" ] || base_path=$rename_from
+		if git -C "$worktree" cat-file -e "$merge_base:$base_path" 2> /dev/null; then
+			if [ -n "$rename_from" ]; then
+				# A rename's semantic revert is not "delete the destination". It
+				# is the merge-base implementation, still at the path whose
+				# package the changed test now exercises.
+				mkdir -p "$worktree/$(dirname "$f")"
+				git -C "$worktree" show "$merge_base:$base_path" > "$worktree/$f"
+			else
+				git -C "$worktree" checkout "$merge_base" -- "$f"
+			fi
 		else
 			# Added by this branch: reverting means it never existed.
 			rm -f "$worktree/$f"
@@ -734,9 +832,36 @@ revert() {
 echo "efficacy: phase 2 — the same tests, with this branch's implementation reverted"
 
 survivors=0
+unjudgeable=0
+: > "$tmp/unjudgeable_pkgs"
+
+# A cross-package move can make the merge-base file impossible to compile at
+# its destination — most directly when the destination package already has a
+# different package clause. That is not evidence about any test: the test
+# binary never built. Check the implementation alone, without test files, and
+# fail closed instead of counting that compile breakage as red.
+if [ "$go_count" -gt 0 ] && [ -s "$tmp/go_renamed_impl_pkgs" ]; then
+	while IFS= read -r pkg; do
+		[ -n "$pkg" ] || continue
+		if (cd "$worktree" && go build "$pkg") > "$tmp/renamed-build.log" 2>&1; then
+			continue
+		fi
+		echo "  ERROR: cannot judge renamed implementation in $pkg."
+		echo "         Restoring the merge-base content at the move destination leaves"
+		echo "         the implementation itself unable to build, so a test build failure"
+		echo "         here would not be evidence that any test went red."
+		sed 's/^/         /' "$tmp/renamed-build.log"
+		printf '%s\n' "$pkg" >> "$tmp/unjudgeable_pkgs"
+		unjudgeable=$((unjudgeable + 1))
+	done < "$tmp/go_renamed_impl_pkgs"
+fi
 
 while IFS="$tab" read -r pkg fn; do
 	[ -n "$fn" ] || continue
+	if grep -qxF -- "$pkg" "$tmp/unjudgeable_pkgs"; then
+		echo "  not red-checked, because its renamed implementation cannot be judged: $pkg $fn"
+		continue
+	fi
 	run=$((run + 1))
 	case $(go_verdict "$pkg" "$fn" "$tmp/rev.log") in
 	fail | broken)
@@ -824,6 +949,13 @@ while IFS= read -r fefile; do
 done < "$tmp/checkable_fe_files"
 
 echo
+if [ "$unjudgeable" -gt 0 ]; then
+	echo "efficacy: FAIL — $unjudgeable package(s) containing renamed implementation"
+	echo "  could not be judged after the semantic revert. Fail closed rather than"
+	echo "  counting their build failure as red; see above."
+	exit 1
+fi
+
 if [ "$survivors" -gt 0 ]; then
 	echo "efficacy: FAIL — $survivors of $run changed test(s) survived the revert."
 	exit 1

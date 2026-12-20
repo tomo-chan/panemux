@@ -273,6 +273,73 @@ else
 	pass "an edited mutant line in a renamed file is still reported"
 fi
 
+# The same rename with a tab and a non-ASCII byte in the filename. Without
+# `-z`, git C-quotes both in --name-status output; the parser then records a
+# quoted spelling that names no file, and the edited mutant line disappears
+# from scope rather than reaching the survivor logic.
+checks=$((checks + 1))
+tab=$(printf '\t')
+repo=$(new_repo) || exit 1
+odd_src="pkg/moved${tab}é.go"
+odd_dst="cmd/panemux/moved${tab}é.go"
+cat > "$repo/$odd_src" <<'EOF'
+package pkg
+
+func Old(n int) bool {
+	if n > 3 {
+		return true
+	}
+	return false
+}
+EOF
+commit_on_main "$repo" "pre-existing oddly named moved candidate"
+mkdir -p "$repo/cmd/panemux"
+(cd "$repo" && git mv "$odd_src" "$odd_dst") > /dev/null 2>&1
+awk '{ sub(/if n > 3 \{/, "if n > 4 {"); print }' "$repo/$odd_dst" > "$repo/rewritten" &&
+	mv "$repo/rewritten" "$repo/$odd_dst"
+json_dst=$(printf '%s' "$odd_dst" | sed "s/\\\\/\\\\\\\\/g; s/$tab/\\\\t/g; s/\"/\\\\\"/g")
+printf '{"go_module":"example","files":[{"file_name":"%s","mutations":[{"type":"CONDITIONALS_BOUNDARY","status":"LIVED","line":4,"column":5}]}]}' \
+	"$json_dst" > "$repo/rep.json"
+commit_on_branch "$repo" "rename an oddly named file and edit its mutant line"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+needle="$odd_dst:4"
+if [ "$rc" -ne 1 ]; then
+	fail "editing a mutant line in a tab/non-ASCII rename still fails" "exit $rc: $out"
+elif ! printf '%s' "$out" | grep -qF -- "$needle"; then
+	fail "the survivor in the tab/non-ASCII rename names the real path" "$out"
+else
+	pass "a tab/non-ASCII rename keeps its edited mutant line in scope"
+fi
+
+# A newline is valid in a filename but not in this gate's line-oriented
+# internal tables. It must fail closed rather than risk measuring a partial
+# path.
+checks=$((checks + 1))
+newline=$(printf '\nx')
+newline=${newline%x}
+repo=$(new_repo) || exit 1
+newline_file="pkg/moved${newline}é.go"
+cat > "$repo/$newline_file" <<'EOF'
+package pkg
+
+func Old() int { return 1 }
+EOF
+commit_on_main "$repo" "pre-existing newline path"
+awk '{ sub(/return 1/, "return 2"); print }' "$repo/$newline_file" > "$repo/rewritten" &&
+	mv "$repo/rewritten" "$repo/$newline_file"
+write_report "$repo/rep.json" '{"go_module":"example","files":[]}'
+commit_on_branch "$repo" "edit a newline path"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -ne 1 ]; then
+	fail "a newline in a changed path fails closed" "exit $rc: $out"
+elif ! printf '%s' "$out" | grep -q 'a changed path contains a newline'; then
+	fail "the newline failure says why" "$out"
+else
+	pass "a newline in a changed path fails closed"
+fi
+
 # ── 2. A skipped mutant on a changed line is reported as undecided ────────────
 #
 # The fail-open this closes: `gremlins --diff` decides for itself what changed.
