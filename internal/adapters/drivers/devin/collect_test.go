@@ -29,14 +29,6 @@ func devinProcess(pid, ppid int, command string) ports.Process {
 	return ports.Process{PID: pid, PPID: ppid, Command: command}
 }
 
-func devinLockRow(pid int, sessionID string, createdAt, lastActivityAt int64, cwd string) Lock {
-	return Lock{PID: pid, SessionID: sessionID, CreatedAt: createdAt, LastActivityAt: lastActivityAt, CWD: cwd}
-}
-
-func devinSessionRow(sessionID string, createdAt, lastActivityAt int64, cwd string) Session {
-	return Session{SessionID: sessionID, CreatedAt: createdAt, LastActivityAt: lastActivityAt, CWD: cwd}
-}
-
 func devinLockLine(
 	pid, sessionID, createdAt, lastActivityAt, maxMessageCreatedAt, maxMessageRowID, mainChainID, cwd string,
 ) string {

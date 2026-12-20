@@ -30,9 +30,6 @@ const (
 	maxSummaryRemaining = ports.MaxSummaryRemaining
 	maxSummaryItemBytes = ports.MaxSummaryItemBytes
 
-	// summaryInstructionDetails is the part of the prompt independent of how
-	// the excerpt reaches the agent.
-	summaryInstructionDetails = ports.SummaryInstructionDetails
 	// summarySchema is the structured answer the runners are asked for.
 	summarySchema = ports.SummarySchema
 )

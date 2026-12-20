@@ -28,14 +28,15 @@ func (Driver) LaunchNote() string {
 		"has started its session. If it stops at a start-up screen, open the task's pane to answer it."
 }
 
-// A devin prompt follows "--": devin parses an unguarded leading "-" as an
-// option. A resume passes the session ID as "--resume=<id>": --resume takes
-// an optional value, and Devin recognizes a subcommand-shaped separate value
-// as the subcommand instead.
+// NewCommand is the fixed launch fragment. A devin prompt follows "--":
+// devin parses an unguarded leading "-" as an option.
 func (Driver) NewCommand() string {
 	return `  run='cd -- "$4" || exit 1; exec "$2" -- "$1"'`
 }
 
+// ResumeCommand is the fixed resume fragment. The session ID is passed as
+// "--resume=<id>": --resume takes an optional value, and Devin recognizes a
+// subcommand-shaped separate value as the subcommand instead.
 func (Driver) ResumeCommand() string {
 	return `  resume='cd -- "$1" || exit 1; exec "$2" "--resume=$3"'`
 }

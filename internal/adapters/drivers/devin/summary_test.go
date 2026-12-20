@@ -47,11 +47,6 @@ func devinAssistantMessage(id, text string) string {
 		map[string]any{"message_id": id})
 }
 
-func devinTranscript(text string) []byte {
-	body := devinUserMessage("u", text) + "\n"
-	return transcriptOutput(len(body), body)
-}
-
 func devinSQLQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }

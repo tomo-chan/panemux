@@ -451,12 +451,3 @@ func (b *taskBuilder) hostMillis(millis int64) *time.Time {
 	t := b.collectedAt.Add(-age)
 	return &t
 }
-
-func firstNonZero(values ...int64) int64 {
-	for _, v := range values {
-		if v > 0 {
-			return v
-		}
-	}
-	return 0
-}
