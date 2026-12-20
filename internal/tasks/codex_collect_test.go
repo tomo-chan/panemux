@@ -3,7 +3,6 @@ package tasks
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,46 +86,48 @@ func writeCodexHome(t *testing.T, home string) (live, livePath string, withSQLit
 	return live, livePath, true
 }
 
-// startStandInCodex starts a process named codex that holds path open, and
-// waits until the descriptor is actually open before returning its PID.
-func startStandInCodex(t *testing.T, path string) int {
+// The test binary is the stand-in codex process: its executable, not a
+// symlink that resolves to sh, is named codex. The environment variable is
+// set only for that stand-in copy, never for the test run itself.
+func init() {
+	if os.Getenv("PANEMUX_TASKS_TEST_CODEX_STANDIN") != "1" {
+		return
+	}
+	time.Sleep(30 * time.Second)
+	os.Exit(0)
+}
+
+// standInCodexExecutable links the test binary into a temporary directory as
+// codex, copying it only when the temporary directory is on another filesystem.
+func standInCodexExecutable(t *testing.T) string {
 	t.Helper()
-	shPath, err := exec.LookPath("sh")
+	source, err := os.Executable()
 	require.NoError(t, err)
 	fake := filepath.Join(t.TempDir(), "codex")
-	require.NoError(t, os.Symlink(shPath, fake))
-	readyR, readyW, err := os.Pipe()
+	if linkErr := os.Link(source, fake); linkErr == nil {
+		return fake
+	}
+	binary, err := os.ReadFile(source) //nolint:gosec // the running test binary itself
 	require.NoError(t, err)
-	defer func() { _ = readyR.Close() }()
-	defer func() { _ = readyW.Close() }()
-	// ExtraFiles[0] is inherited as fd 3; open the rollout on fd 4, signal
-	// readiness on fd 3, then close fd 3 before sleeping. The trailing ":"
-	// keeps sh from exec'ing sleep, which would take over the process name.
-	standIn := `exec 4>>"$0"; printf ok >&3; exec 3>&-; sleep 30; :`
-	cmd := exec.Command(fake, "-c", standIn, path) //nolint:gosec // test stand-in
-	cmd.ExtraFiles = []*os.File{readyW}
+	require.NoError(t, os.WriteFile(fake, binary, 0o700)) //nolint:gosec // G306: an executable fixture
+	return fake
+}
+
+// startStandInCodex starts a process whose executable is named codex, holding
+// path open on an inherited descriptor, and returns its PID.
+func startStandInCodex(t *testing.T, path string) int {
+	t.Helper()
+	rollout, err := os.OpenFile(path, os.O_RDWR, 0)
+	require.NoError(t, err)
+	defer func() { _ = rollout.Close() }()
+	cmd := exec.Command(standInCodexExecutable(t)) //nolint:gosec // test stand-in
+	cmd.Env = append(os.Environ(), "PANEMUX_TASKS_TEST_CODEX_STANDIN=1")
+	cmd.ExtraFiles = []*os.File{rollout}
 	require.NoError(t, cmd.Start())
-	_ = readyW.Close()
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	})
-	type readyResult struct {
-		err  error
-		data []byte
-	}
-	ready := make(chan readyResult, 1)
-	go func() {
-		data, readErr := io.ReadAll(readyR)
-		ready <- readyResult{data: data, err: readErr}
-	}()
-	select {
-	case res := <-ready:
-		require.NoError(t, res.err)
-		require.Equal(t, "ok", string(res.data), "stand-in codex failed before opening rollout")
-	case <-time.After(5 * time.Second):
-		t.Fatal("stand-in codex did not open rollout in time")
-	}
 	return cmd.Process.Pid
 }
 
