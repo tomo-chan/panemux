@@ -1,15 +1,16 @@
 // Package ports carries the plain values and interfaces between panemux's
 // application core and the adapters that integrate one coding agent. It is
-// deliberately small: the core owns composition, task assembly and state
-// reduction, while an adapter owns only how its agent is observed.
+// deliberately small: the core owns composition, task assembly, state
+// reduction and scheduling, while an adapter owns only how its agent is
+// observed, started and asked for a summary.
 package ports
 
 import domainagent "panemux/internal/domain/agent"
 
 // CollectionDriver is an agent's part of host collection: the fixed script
 // sections that read what the agent writes, and the parser that reads their
-// rows. Launch, resume and summary keep their existing adapters until those
-// drivers move; this interface covers collection alone.
+// rows. Launch, resume and summary are separate capability interfaces so the
+// core can compose each pipeline independently.
 type CollectionDriver interface {
 	// Sections are the driver's sections, named without its namespace.
 	Sections() []CollectSection
@@ -170,6 +171,15 @@ type StateNoteInput struct {
 	SessionID string
 	Location  Location
 }
+
+// The reasons a vendor session file can be unreadable. They are plain wire
+// values rather than vendor-specific types so the core can carry any driver's
+// diagnostic without knowing its parser.
+const (
+	StateFileNotJSON          = "not_json"
+	StateFileInvalidPID       = "invalid_pid"
+	StateFileInvalidSessionID = "invalid_session_id"
+)
 
 // StateFileProblem is one vendor session file that could not be read. Name
 // and Detail are still host-supplied text; the caller bounds and sanitizes

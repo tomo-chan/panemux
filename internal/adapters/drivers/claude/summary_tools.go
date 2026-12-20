@@ -1,4 +1,4 @@
-package tasks
+package claude
 
 const summaryToolBash = "Bash"
 

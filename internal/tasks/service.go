@@ -51,8 +51,8 @@ type HostResult struct {
 	Name   string     `json:"name"`
 	Status HostStatus `json:"status"`
 	Error  string     `json:"error,omitempty"`
-	// UnreadableStateFiles are the host's Claude Code state files that could
-	// not be read (issue #313). Only a full collection reports them.
+	// UnreadableStateFiles are the host's vendor state files that could not
+	// be read (issue #313). Only a full collection reports them.
 	UnreadableStateFiles []UnreadableStateFile `json:"unreadable_state_files,omitempty"`
 }
 
