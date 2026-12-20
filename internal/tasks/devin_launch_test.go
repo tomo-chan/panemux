@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	devindriver "panemux/internal/adapters/drivers/devin"
 	"panemux/internal/agent"
 )
 
@@ -36,55 +36,11 @@ func devinParams(t *testing.T, mode launchMode, cwd, prompt string) launchParams
 	p := launchParams{agent: AgentDevin, mode: mode, cwd: cwd, prompt: prompt, tag: testTag}
 	if mode == launchResume {
 		p.sessionID = devinSessionA
-		p.tmuxSession = tmuxSessionForDevin(devinSessionA)
+		p.tmuxSession = devindriver.Driver{}.TmuxSessionFor(devinSessionA)
 	} else {
 		p.tmuxSession = "task-0a1b2c3d"
 	}
 	return p
-}
-
-// Devin picks a new session's slug itself once it runs. A launch therefore
-// has no session ID, only a random tmux session name; a resume accepts only
-// Devin CLI's session-ID shape and gets a deterministic tmux session name
-// from a hash of the slug, since the slug itself can be 128 characters long.
-func TestDevinLaunchAdapter(t *testing.T) {
-	adapter := devinLaunch{}
-	id, tmuxSession, err := adapter.newSession(bytes.NewReader([]byte{0x0f, 0x0e, 0x0d, 0x0c}))
-	require.NoError(t, err)
-	assert.Empty(t, id)
-	assert.Equal(t, "task-0f0e0d0c", tmuxSession)
-	_, _, err = adapter.newSession(bytes.NewReader(nil))
-	assert.Error(t, err)
-
-	assert.True(t, adapter.validNewSessionID(""))
-	assert.False(t, adapter.validNewSessionID(devinSessionA), "a new devin task cannot be pinned to a session ID")
-
-	for _, id := range []string{"persistent-boursin", "abc123", "ABC_123-x", strings.Repeat("a", 128)} {
-		assert.True(t, adapter.validSessionID(id), id)
-	}
-	for _, id := range []string{
-		"", "-leading", "_leading", "bad id", "bad;id", "bad/id", ".hidden", strings.Repeat("a", 129),
-	} {
-		assert.False(t, adapter.validSessionID(id), id)
-	}
-
-	assert.Equal(t, "task-c810dc23", adapter.tmuxSessionFor("persistent-boursin"))
-	assert.Equal(t, "task-6ca13d52", adapter.tmuxSessionFor("abc123"))
-	assert.Len(t, adapter.tmuxSessionFor(strings.Repeat("a", 128)), 13)
-	assert.Regexp(t, validTmuxSessionName, adapter.tmuxSessionFor(strings.Repeat("a", 128)))
-	assert.Equal(t,
-		"Devin CLI chooses its session ID once it has started its session, so the labels are recorded once devin "+
-			"has started its session. If it stops at a start-up screen, open the task's pane to answer it.",
-		adapter.note())
-	assert.Nil(t, adapter.refusals())
-	assert.Equal(t, `  run='cd -- "$4" || exit 1; exec "$2" -- "$1"'`, adapter.newCommand())
-	assert.Equal(t, `  resume='cd -- "$1" || exit 1; exec "$2" "--resume=$3"'`, adapter.resumeCommand())
-}
-
-func TestTmuxSessionForDevin(t *testing.T) {
-	assert.Equal(t, "task-c810dc23", tmuxSessionForDevin("persistent-boursin"))
-	assert.Equal(t, "task-6ca13d52", tmuxSessionForDevin("abc123"))
-	assert.Regexp(t, validTmuxSessionName, tmuxSessionForDevin(strings.Repeat("a", 128)))
 }
 
 // A new devin task: the first instruction is devin's single argument after

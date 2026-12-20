@@ -1,4 +1,4 @@
-package tasks
+package devin
 
 import (
 	"bytes"
@@ -161,8 +161,8 @@ func createDevinSummaryDB(t *testing.T, home string) {
 
 func readDevinSummaryOutput(ctx context.Context, t *testing.T, sessionID string) []byte {
 	t.Helper()
-	source := devinSummarySource{}
-	script, err := source.logScript(sessionID, LogVersion{})
+	source := Driver{}
+	script, err := source.LogScript(sessionID, LogVersion{})
 	require.NoError(t, err)
 	out, err := runLocal(ctx, script)
 	require.NoError(t, err)
@@ -208,20 +208,20 @@ func assertDevinChainMessages(
 }
 
 func TestDevinSummarySource_ValidSessionID(t *testing.T) {
-	source := devinSummarySource{}
+	source := Driver{}
 	for _, id := range []string{devinSummaryTestSession, "abc123", "ABC_123-x", strings.Repeat("a", 128)} {
-		assert.True(t, source.validSessionID(id), id)
+		assert.True(t, source.ValidSummarySessionID(id), id)
 	}
 	for _, id := range []string{
 		"", "-leading", "_leading", "bad id", "bad;id", "bad/id", ".hidden", "a'b", "$(x)", "a\nb", strings.Repeat("a", 129),
 	} {
-		assert.False(t, source.validSessionID(id), id)
+		assert.False(t, source.ValidSummarySessionID(id), id)
 	}
 }
 
 func TestDevinSummarySource_LogScriptValidationAndShape(t *testing.T) {
-	source := devinSummarySource{}
-	script, err := source.logScript(devinSummaryTestSession, LogVersion{})
+	source := Driver{}
+	script, err := source.LogScript(devinSummaryTestSession, LogVersion{})
 	require.NoError(t, err)
 	assert.Contains(t, script, "sid='"+devinSummaryTestSession+"'")
 	assert.Contains(t, script, `db="$HOME/.local/share/devin/cli/sessions.db"`)
@@ -241,12 +241,12 @@ func TestDevinSummarySource_LogScriptValidationAndShape(t *testing.T) {
 	assert.NotContains(t, script, "{{")
 
 	for _, id := range []string{"", "bad;id", "a'b", "a b", "../x", "$(x)", "a\nb", strings.Repeat("a", 129)} {
-		script, err := source.logScript(id, LogVersion{})
+		script, err := source.LogScript(id, LogVersion{})
 		assert.ErrorIs(t, err, ErrInvalidSummary, id)
 		assert.EqualError(t, err, "invalid task summary request: invalid devin session ID")
 		assert.Empty(t, script, "an invalid ID never reaches a script")
 	}
-	assert.Empty(t, source.version())
+	assert.Empty(t, source.SourceVersion())
 }
 
 // The fixed script reads the visible session's user-input and assistant rows
@@ -260,8 +260,8 @@ func TestRunLocal_DevinSummaryLogScriptReadsTheSessionDatabase(t *testing.T) {
 	t.Setenv("TMPDIR", tmpRoot)
 	createDevinSummaryDB(t, home)
 
-	source := devinSummarySource{}
-	script, err := source.logScript(devinSummaryTestSession, LogVersion{})
+	source := Driver{}
+	script, err := source.LogScript(devinSummaryTestSession, LogVersion{})
 	require.NoError(t, err)
 	out, err := runLocal(context.Background(), script)
 	require.NoError(t, err)
@@ -287,7 +287,7 @@ func TestRunLocal_DevinSummaryLogScriptReadsTheSessionDatabase(t *testing.T) {
 	assert.Equal(t, "user", messages[0].Role, "main-chain order, not insertion order")
 	assert.Equal(t, "assistant", messages[1].Role)
 
-	excerpt, ok, err := source.excerpt(out, devinSummaryTestSession)
+	excerpt, ok, err := source.Excerpt(out, devinSummaryTestSession)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Contains(t, excerpt, "[user] Fix the flaky test")
@@ -347,7 +347,7 @@ func TestRunLocal_DevinSummaryFollowsSummarizedFromAcrossCompaction(t *testing.T
 	assert.Equal(t, []string{"original instruction", "pre-compaction answer", "post-compaction answer"},
 		devinSummaryMessagesFromOutput(t, out))
 
-	excerpt, ok, err := devinSummarySource{}.excerpt(out, devinSummaryTestSession)
+	excerpt, ok, err := Driver{}.Excerpt(out, devinSummaryTestSession)
 	require.NoError(t, err)
 	require.True(t, ok)
 	firstUser := strings.Index(excerpt, "[user] original instruction")
@@ -497,9 +497,9 @@ func TestRunLocal_DevinSummaryNullMainChainFallsBackToNodeOrder(t *testing.T) {
 func TestRunLocal_DevinSummaryLogScriptReportsNoTranscript(t *testing.T) {
 	home := t.TempDir()
 	homedir.SetForTest(t, home)
-	source := devinSummarySource{}
+	source := Driver{}
 
-	script, err := source.logScript(devinSummaryTestSession, LogVersion{})
+	script, err := source.LogScript(devinSummaryTestSession, LogVersion{})
 	require.NoError(t, err)
 	out, err := runLocal(context.Background(), script)
 	require.NoError(t, err)
@@ -509,13 +509,13 @@ func TestRunLocal_DevinSummaryLogScriptReportsNoTranscript(t *testing.T) {
 	createDevinSummaryDB(t, home)
 	for _, id := range []string{"missing-session", "hidden-session"} {
 		t.Run(id, func(t *testing.T) {
-			script, err := source.logScript(id, LogVersion{})
+			script, err := source.LogScript(id, LogVersion{})
 			require.NoError(t, err)
 			out, err := runLocal(context.Background(), script)
 			require.NoError(t, err)
 			_, err = parseTranscriptOutput(out)
 			assert.ErrorIs(t, err, ErrNoTranscript)
-			_, ok, err := source.excerpt(out, id)
+			_, ok, err := source.Excerpt(out, id)
 			assert.False(t, ok)
 			require.EqualError(t, err, "devin conversation log could not be read")
 		})
@@ -553,7 +553,7 @@ func TestDevinSummarySource_ExcerptKeepsOnlyConversationText(t *testing.T) {
 	)
 	out := transcriptOutput(len(body), string(body))
 
-	excerpt, ok, err := devinSummarySource{}.excerpt(out, devinSummaryTestSession)
+	excerpt, ok, err := Driver{}.Excerpt(out, devinSummaryTestSession)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Contains(t, excerpt, "[user] Fix the race")
@@ -580,7 +580,7 @@ func TestDevinSummarySource_ExcerptDeduplicatesMessageIDs(t *testing.T) {
 		idlessReply,
 		idlessReply,
 	)
-	excerpt, ok, err := devinSummarySource{}.excerpt(transcriptOutput(len(body), string(body)), devinSummaryTestSession)
+	excerpt, ok, err := Driver{}.Excerpt(transcriptOutput(len(body), string(body)), devinSummaryTestSession)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, 2, strings.Count(excerpt, "Repeated request"), "distinct message IDs are distinct conversation")
@@ -590,7 +590,7 @@ func TestDevinSummarySource_ExcerptDeduplicatesMessageIDs(t *testing.T) {
 	emptyFirst := devinMessage("assistant", " ", map[string]any{"message_id": "replayed"})
 	actual := devinAssistantMessage("replayed", "Actual answer")
 	body = lines(emptyFirst, actual, actual)
-	excerpt, ok, err = devinSummarySource{}.excerpt(transcriptOutput(len(body), string(body)), devinSummaryTestSession)
+	excerpt, ok, err = Driver{}.Excerpt(transcriptOutput(len(body), string(body)), devinSummaryTestSession)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, 1, strings.Count(excerpt, "Actual answer"), "an empty replay does not consume the ID")
@@ -599,7 +599,7 @@ func TestDevinSummarySource_ExcerptDeduplicatesMessageIDs(t *testing.T) {
 	numericID := devinMessage("assistant", "Numeric ID reply", map[string]any{"message_id": 1})
 	stringID := devinMessage("assistant", "String ID reply", map[string]any{"message_id": "1"})
 	body = lines(emptyID, emptyID, numericID, stringID)
-	excerpt, ok, err = devinSummarySource{}.excerpt(transcriptOutput(len(body), string(body)), devinSummaryTestSession)
+	excerpt, ok, err = Driver{}.Excerpt(transcriptOutput(len(body), string(body)), devinSummaryTestSession)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, 2, strings.Count(excerpt, "Empty ID reply"), "empty IDs are not identities")
@@ -630,7 +630,7 @@ func TestBuildDevinExcerpt_BoundsAndPartialLines(t *testing.T) {
 }
 
 func TestDevinSummarySource_ExcerptEmptyOrUnreadableLog(t *testing.T) {
-	source := devinSummarySource{}
+	source := Driver{}
 	for name, body := range map[string][]byte{
 		"empty":      nil,
 		"not json":   lines("hello", "world"),
@@ -639,7 +639,7 @@ func TestDevinSummarySource_ExcerptEmptyOrUnreadableLog(t *testing.T) {
 		"wrong type": lines(devinMessage("user", 42, nil)),
 	} {
 		t.Run(name, func(t *testing.T) {
-			excerpt, ok, err := source.excerpt(transcriptOutput(len(body), string(body)), devinSummaryTestSession)
+			excerpt, ok, err := source.Excerpt(transcriptOutput(len(body), string(body)), devinSummaryTestSession)
 			require.NoError(t, err)
 			assert.False(t, ok)
 			assert.Empty(t, excerpt)
@@ -650,7 +650,7 @@ func TestDevinSummarySource_ExcerptEmptyOrUnreadableLog(t *testing.T) {
 		"none":    []byte("::panemux-transcript none\n"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			excerpt, ok, err := source.excerpt(out, devinSummaryTestSession)
+			excerpt, ok, err := source.Excerpt(out, devinSummaryTestSession)
 			require.EqualError(t, err, "devin conversation log could not be read")
 			assert.False(t, ok)
 			assert.Empty(t, excerpt)
@@ -885,9 +885,9 @@ func TestDevinSummarizer_CancellationKillsProcessGroup(t *testing.T) {
 }
 
 func TestDevinSummaryRunner(t *testing.T) {
-	runner := devinSummaryRunner{}
-	assert.Equal(t, devinSummaryInstruction, runner.version())
-	assert.NotEmpty(t, runner.version())
-	assert.Empty(t, runner.unexpectedModelWarning("model-x-1"), "devin uses the operator's own model setting")
-	assert.NotNil(t, runner.newSummarizer())
+	runner := Driver{}
+	assert.Equal(t, devinSummaryInstruction, runner.RunnerVersion())
+	assert.NotEmpty(t, runner.RunnerVersion())
+	assert.Empty(t, runner.UnexpectedModelWarning("model-x-1"), "devin uses the operator's own model setting")
+	assert.NotNil(t, runner.NewSummarizer())
 }
