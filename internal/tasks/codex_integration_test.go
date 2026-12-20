@@ -2,24 +2,47 @@ package tasks
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	codexdriver "panemux/internal/adapters/drivers/codex"
 	"panemux/internal/agent"
-	"panemux/internal/homedir"
 )
+
+func codexMessage(id, role, text string) string {
+	block := "input_text"
+	if role == "assistant" {
+		block = "output_text"
+	}
+	raw, _ := json.Marshal(map[string]any{"type": "response_item", "payload": map[string]any{
+		"type": "message", "id": id, "role": role, "content": []any{map[string]string{"type": block, "text": text}},
+	}})
+	return string(raw)
+}
 
 func codexTranscript(text string) []byte {
 	body := lines(`{"type":"session_meta","payload":{"id":"`+summarySessionID+`"}}`, codexMessage("u", "user", text))
 	return transcriptOutput(len(body), string(body))
+}
+
+func fakeCodex(t *testing.T, action string) string {
+	t.Helper()
+	dir := t.TempDir()
+	record := filepath.Join(dir, "record")
+	script := "#!/bin/sh\n{ pwd; for a in \"$@\"; do printf 'ARG:%s\\n' \"$a\"; done; echo STDIN:; cat; } > '" +
+		record + "'\n" + "while [ $# -gt 0 ]; do case \"$1\" in " +
+		"--output-last-message) shift; answer=$1;; --output-schema) shift; schema=$1;; esac; shift; done\n" + action + "\n"
+	//nolint:gosec // executable test fixture
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "codex"), []byte(script), 0o700))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return record
 }
 
 func TestSummaries_CodexRoutingStatesAndAgentIsolation(t *testing.T) {
@@ -94,87 +117,12 @@ func TestBuildTasks_CodexLogSelection(t *testing.T) {
 	}
 }
 
-func TestParseCodexTranscript_VerifiesSession(t *testing.T) {
-	_, err := parseCodexTranscriptOutput(codexTranscript("request"), summarySessionID)
-	require.NoError(t, err)
-	for _, body := range []string{
-		codexMessage("u", "user", "no meta"), `{"type":"session_meta","payload":{"id":"other"}}`,
-	} {
-		_, err = parseCodexTranscriptOutput(transcriptOutput(len(body), body), summarySessionID)
-		require.Error(t, err)
-	}
-}
-
-func TestCodexTranscriptReader_PinsFileAndRejectsChanges(t *testing.T) {
-	home := t.TempDir()
-	homedir.SetForTest(t, home)
-	root := filepath.Join(home, ".codex", "sessions", "2026", "10", "08")
-	require.NoError(t, os.MkdirAll(root, 0o700))
-	name := "rollout-2026-10-08T01-00-00-" + summarySessionID + ".jsonl"
-	path := filepath.Join(root, name)
-	body := lines(`{"type":"session_meta","payload":{"id":"`+summarySessionID+`"}}`, codexMessage("u", "user", "chosen"))
-	require.NoError(t, os.WriteFile(path, body, 0o600))
-	at := time.Unix(1000, 0)
-	require.NoError(t, os.Chtimes(path, at, at))
-	other := filepath.Join(root, "rollout-2026-10-08T02-00-00-"+summarySessionID+".jsonl")
-	require.NoError(t, os.WriteFile(other, []byte("other"), 0o600))
-	version := LogVersion{File: name, ModTime: 1000, Size: int64(len(body))}
-	script, err := buildCodexTranscriptScriptForLog(summarySessionID, version)
-	require.NoError(t, err)
-	out, err := runLocal(context.Background(), script)
-	require.NoError(t, err)
-	got, err := parseCodexTranscriptOutput(out, summarySessionID)
-	require.NoError(t, err)
-	assert.Equal(t, body, got.Head)
-	// A wrapper changes the file just after head has read it, inside the read window.
-	out, err = runLocal(context.Background(), `head() { command head "$@"; if [ "$1" = '-c' ]; then printf x >> "$3"; fi; }
-`+script)
-	require.NoError(t, err)
-	_, err = parseCodexTranscriptOutput(out, summarySessionID)
-	require.Error(t, err)
-	out, err = runLocal(context.Background(), script)
-	require.NoError(t, err)
-	_, err = parseCodexTranscriptOutput(out, summarySessionID)
-	require.Error(t, err, "changed before read")
-	for _, bad := range []LogVersion{{File: "../x"}, {File: name, Size: -1}, {File: name, ModTime: -1}} {
-		_, err = buildCodexTranscriptScriptForLog(summarySessionID, bad)
-		require.ErrorIs(t, err, ErrInvalidSummary)
-	}
-	require.NoError(t, os.Remove(path))
-	out, err = runLocal(context.Background(), script)
-	require.NoError(t, err)
-	_, err = parseCodexTranscriptOutput(out, summarySessionID)
-	require.Error(t, err, "never silently choose the other file")
-}
-
 func TestSummaries_CodexFIFOReleasesSlots(t *testing.T) {
 	fakeCodex(t, `printf x > "$answer"; rm "$answer"; mkfifo "$answer"`)
-	root := t.TempDir()
-	var mu sync.Mutex
-	var dirs []string
-	runner := newCodexSummarizerWithDirs(codexSummaryDirs{
-		mkdir: os.Mkdir,
-		mkdirTemp: func(string, string) (string, error) {
-			dir, err := os.MkdirTemp(root, "job-")
-			mu.Lock()
-			dirs = append(dirs, dir)
-			mu.Unlock()
-			return dir, err
-		},
-	})
+	runner := codexdriver.Driver{}.NewSummarizer()
 	s := New(Options{RunLocal: codexTestTranscriptForScript, Summarizers: codexOnly(runner), SummaryTimeout: fifoTimeout})
 	t.Cleanup(func() {
 		s.Close()
-		// A red test against the old reader releases its FIFO waits before returning.
-		mu.Lock()
-		created := append([]string(nil), dirs...)
-		mu.Unlock()
-		for _, dir := range created {
-			fd, err := syscall.Open(filepath.Join(dir, "answer.json"), syscall.O_WRONLY|syscall.O_NONBLOCK, 0)
-			if err == nil {
-				_ = syscall.Close(fd)
-			}
-		}
 		s.waitSummaries()
 	})
 	var list []Task
@@ -197,10 +145,6 @@ func TestSummaries_CodexFIFOReleasesSlots(t *testing.T) {
 		require.Equal(t, "codex's answer could not be read", view.Error)
 	}
 	assert.Empty(t, s.summarySlots)
-	for _, dir := range dirs {
-		_, err := os.Stat(dir)
-		assert.True(t, os.IsNotExist(err), "failed answers leave no private directory")
-	}
 	fakeCodex(t, `printf '%s' '{"summary":"Recovered","remaining":[]}' > "$answer"`)
 	_, err := s.RequestAgentSummary("", AgentCodex, list[0].SessionID)
 	require.NoError(t, err)

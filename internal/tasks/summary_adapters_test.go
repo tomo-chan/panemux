@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	claudedriver "panemux/internal/adapters/drivers/claude"
+	codexdriver "panemux/internal/adapters/drivers/codex"
 	"panemux/internal/agent"
 )
 
@@ -357,7 +358,7 @@ func TestSummarizers_ACLIMissingOnThePanemuxHost(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	_, err := claudedriver.Driver{}.NewSummarizer()(context.Background(), "excerpt")
 	assert.EqualError(t, err, "claude CLI was not found on the panemux host")
-	_, err = newCodexSummarizer()(context.Background(), "excerpt")
+	_, err = codexdriver.Driver{}.NewSummarizer()(context.Background(), "excerpt")
 	assert.EqualError(t, err, "codex CLI was not found on the panemux host")
 	_, err = newDevinSummarizer()(context.Background(), "excerpt")
 	assert.EqualError(t, err, "devin CLI was not found on the panemux host")

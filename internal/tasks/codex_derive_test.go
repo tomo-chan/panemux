@@ -393,14 +393,6 @@ func TestBuildTasks_ADaemonSessionsStartIsTheDaemons(t *testing.T) {
 	}
 }
 
-func TestIsCodexDaemon(t *testing.T) {
-	assert.True(t, isCodexDaemon(codexDaemon(1).Command))
-	assert.True(t, isCodexDaemon("codex -c x=y app-server"))
-	assert.False(t, isCodexDaemon("codex exec app-server"))
-	assert.False(t, isCodexDaemon("codex"))
-	assert.False(t, isCodexDaemon("/usr/bin/app-server codex"))
-}
-
 func TestBuildTasks_StoppedAgentsShareTheCap(t *testing.T) {
 	raw := fixtureRaw{Now: 10_000}.snapshot()
 	for i := 0; i < maxStoppedTasks; i++ {

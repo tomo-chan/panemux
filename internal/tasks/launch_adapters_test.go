@@ -151,7 +151,7 @@ func TestLaunchScript_ComposesEachAdapterUnderItsAgentAndMode(t *testing.T) {
 // no-<agent> is worded from the agent's ID.
 func TestLaunchError_AdapterAndAgentRefusals(t *testing.T) {
 	assert.Equal(t, "codex on the host is too old: it has no --no-daemon option",
-		(&LaunchError{Code: RefusedCodexTooOld}).Error())
+		(&LaunchError{Code: refusedCodexTooOld}).Error())
 	assert.Equal(t, "claude was not found on the host", (&LaunchError{Code: refusedNoAgent(agent.Claude)}).Error())
 	assert.Equal(t, "devin was not found on the host", (&LaunchError{Code: RefusedNoDevin}).Error())
 	assert.Equal(t, `the host refused the launch ("no-cursor")`, (&LaunchError{Code: "no-cursor"}).Error(),

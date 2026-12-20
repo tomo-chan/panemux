@@ -117,35 +117,6 @@ func TestRunLocal_CollectScriptReadsCodexPermissionRecords(t *testing.T) {
 	assert.InDelta(t, time.Now().UnixMilli(), record.At, 10_000)
 }
 
-func TestParseCollectOutput_ReadsCodexPermissionRows(t *testing.T) {
-	raw, err := parseCollectOutput(fullOutput(
-		"::panemux-tasks v2",
-		"::now 1000",
-		"::section codex/permission",
-		codexSessionA+" "+codexTurnA+" 1790510400",
-		codexSessionB+" "+codexTurnB,
-		codexSessionB+" not-a-turn 1790510400",
-		"not-a-session "+codexTurnB+" 1790510400",
-		codexSessionB+" "+codexTurnB+" soon",
-		codexSessionB+" "+codexTurnB+" 0",
-		"",
-		"::end",
-	), collectPlan.full)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]codexPermission{
-		codexSessionA: {TurnID: codexTurnA, At: 1790510400000},
-	}, codexOf(raw).Permissions)
-}
-
-// The turn a task_started event starts is the turn a record names.
-func TestParseCodexTurn_ReadsTheStartedTurnsID(t *testing.T) {
-	started := `{"timestamp":"2026-09-27T11:58:30.057Z","type":"event_msg","payload":{"type":"task_started","turn_id":"` +
-		codexTurnA + `"}}`
-	assert.Equal(t, codexTurnA, parseCodexTurn("", started, "").TurnID)
-	complete := strings.Replace(started, "task_started", "task_complete", 1)
-	assert.Empty(t, parseCodexTurn("", complete, "").TurnID, "a finished turn is no turn to wait in")
-}
-
 func permissionRaw(turn codexTurn, records map[string]codexPermission) rawSnapshot {
 	raw := codexRaw(openRollout(31, codexSessionA, 30, turn))
 	codexOf(raw).Permissions = records

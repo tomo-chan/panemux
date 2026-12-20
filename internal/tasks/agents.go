@@ -2,10 +2,7 @@ package tasks
 
 import "panemux/internal/agent"
 
-// The task board's agents and their process rules come from the agent
-// registry.
-var codexTask = taskRule(agent.Codex)
-
+// taskRule is the task-board process rule of an agent in the registry.
 func taskRule(id agent.ID) agent.TaskRule {
 	d, ok := agent.Lookup(id)
 	//coverage:exempt runs only if registry.go drops a needed agent or rule, which TestRegisteredAgents forbids
@@ -14,9 +11,3 @@ func taskRule(id agent.ID) agent.TaskRule {
 	}
 	return *d.Detection.Task
 }
-
-// isCodexProgram is any codex process, interactive or not.
-func isCodexProgram(command string) bool { return codexTask.Process(command) }
-
-// isInteractiveCodex is a codex process that is a session.
-func isInteractiveCodex(command string) bool { return codexTask.IsInteractive(command) }

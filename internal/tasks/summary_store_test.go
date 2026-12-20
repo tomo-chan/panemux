@@ -14,6 +14,7 @@ import (
 	"time"
 
 	claudedriver "panemux/internal/adapters/drivers/claude"
+	codexdriver "panemux/internal/adapters/drivers/codex"
 	"panemux/internal/agent"
 	"panemux/internal/fileops"
 	"panemux/internal/homedir"
@@ -335,7 +336,7 @@ func TestSummarizerVersion_FollowsTheAgentsInstruction(t *testing.T) {
 		return hex.EncodeToString(sum[:])
 	}
 	assert.Equal(t, version(AgentClaude, claudedriver.Driver{}.RunnerVersion()), summarizerVersion(AgentClaude))
-	assert.Equal(t, version(AgentCodex, codexSummaryInstruction), summarizerVersion(AgentCodex))
+	assert.Equal(t, version(AgentCodex, codexdriver.Driver{}.RunnerVersion()), summarizerVersion(AgentCodex))
 	assert.Equal(t, version(AgentDevin, devinSummaryInstruction), summarizerVersion(AgentDevin))
 }
 

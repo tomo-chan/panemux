@@ -724,7 +724,7 @@ func TestIsInteractiveCodex(t *testing.T) {
 		"node /usr/lib/node_modules/@openai/codex/bin/codex.js": false,
 	}
 	for command, want := range cases {
-		assert.Equal(t, want, isInteractiveCodex(command), command)
+		assert.Equal(t, want, agent.IsInteractiveCodex(command), command)
 	}
 }
 

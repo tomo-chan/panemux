@@ -1,0 +1,63 @@
+package codex
+
+import (
+	"os/exec"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"panemux/internal/agent"
+)
+
+// Command lines the agents' Task rules are checked against, lower case: the
+// script filter compares case-sensitively while the rules do not, a gap left
+// to #375.
+var taskRuleSampleCommands = []string{
+	"claude", "/usr/local/bin/claude --verbose", "claude -p hello", "claude-code",
+	"/home/user/.local/share/claude/versions/2.1.0", "claude --resume 5d0b91c2",
+	"node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js",
+	"bun /opt/claude-code/cli.js --continue", "deno run claude/cli.ts",
+	"codex", "/usr/local/bin/codex --yolo", "codex exec 'fix it'", "codex app-server --listen unix://",
+	"/opt/homebrew/bin/codex resume 01a0e2b9-d054-7cc2-9278-000000000001", "codex -c model=o3 review",
+	"codex-helper", "/usr/local/bin/codexx", "node /opt/codex/cli.js",
+	"devin", "/usr/local/bin/devin --cloud", "devin -p hi", "devin acp", "devin-helper",
+	"/Applications/Claude.app/Contents/MacOS/CLAUDE", "/opt/Claude-Code/bin/x", "NODE /x/Claude/cli.js",
+	"/usr/local/bin/CODEX", "Codex resume", "/usr/local/bin/DEVIN", "Devin --cloud",
+}
+
+// The codex/open section's own filter — the base name of a process's
+// program — passes every process codex's Task rule takes, and nothing else:
+// a process it drops is never matched to its open rollout.
+func TestCodexOpenFilter_PassesEveryProcessTheTaskRuleTakes(t *testing.T) {
+	m := regexp.MustCompile(`(?m)^awk '([^']*)'`).FindStringSubmatch(codexOpenScript)
+	require.NotNil(t, m, "codex/open's first awk program")
+	var rows []string
+	want := map[string]bool{}
+	for i, command := range taskRuleSampleCommands {
+		pid := strconv.Itoa(1000 + i)
+		rows = append(rows, "  "+pid+" 05:00 "+command)
+		want[pid] = agent.IsCodexProgram(command)
+	}
+	cmd := exec.Command("awk", m[1]) //nolint:gosec // the program is codexOpenScript's own constant
+	cmd.Stdin = strings.NewReader(strings.Join(rows, "\n") + "\n")
+	out, err := cmd.Output()
+	require.NoError(t, err)
+
+	got := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		pid, etime, ok := strings.Cut(line, " ")
+		require.True(t, ok, "%q", line)
+		assert.Equal(t, "05:00", etime, "%q", line)
+		got[pid] = true
+	}
+	for i, command := range taskRuleSampleCommands {
+		pid := strconv.Itoa(1000 + i)
+		assert.Equal(t, want[pid], got[pid], "%q", command)
+	}
+	assert.True(t, slices.ContainsFunc(taskRuleSampleCommands, agent.IsCodexProgram))
+}

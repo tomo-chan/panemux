@@ -11,7 +11,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	codexdriver "panemux/internal/adapters/drivers/codex"
 )
+
+func tmuxSessionForCodex(sessionID string) string {
+	return codexdriver.Driver{}.TmuxSessionFor(sessionID)
+}
+
+// refusedCodexTooOld is the launch script's wire code for a codex without
+// --no-daemon. The driver owns the refusal; the composition tests pin the word.
+const refusedCodexTooOld = "codex-too-old"
 
 // stubCodex lists --no-daemon in its help, as codex-cli 0.157.1 does.
 const stubCodex = `#!/bin/sh
@@ -133,7 +143,7 @@ func TestLaunchScript_RefusesACodexWithoutNoDaemon(t *testing.T) {
 
 			var launchErr *LaunchError
 			require.ErrorAs(t, err, &launchErr)
-			assert.Equal(t, RefusedCodexTooOld, launchErr.Code)
+			assert.Equal(t, refusedCodexTooOld, launchErr.Code)
 			assert.Equal(t, "codex on the host is too old: it has no --no-daemon option", launchErr.Error())
 			assert.NoFileExists(t, filepath.Join(h.log, "tmux.args"), "no tmux session is started")
 			assert.NoFileExists(t, filepath.Join(h.log, "codex.args"))
