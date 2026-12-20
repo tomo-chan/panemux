@@ -3,6 +3,7 @@ package tasks
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -152,6 +153,84 @@ func TestRunLocal_PrefilterUsesExecutablePathsWithSpaces(t *testing.T) {
 	}, raw.ProcessCWDs)
 }
 
+// A newline in a Linux cwd is process-controlled output. It is dropped rather
+// than becoming lines of the collection protocol; in particular it cannot
+// supply a premature ::end that makes the host's whole collection fail.
+func TestRunLocal_LinuxCwdWithControlCharactersIsDropped(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the /proc cwd probe runs only on Linux")
+	}
+	homedir.SetForTest(t, t.TempDir())
+	bin := t.TempDir()
+	data := t.TempDir()
+	for name, contents := range map[string]string{
+		"list": "401 1 /opt/codex/bin/codex\n",
+		"pids": "401\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(data, name), []byte(contents), 0o600))
+	}
+	writeExecutable(t, filepath.Join(bin, "ps"), `#!/bin/sh
+d='`+data+`'
+case "$*" in
+"-U "*" -o pid=,ppid=,command=") cat "$d/list" ;;
+"-U "*" -o pid=) cat "$d/pids" ;;
+"-U "*" -o pid=,etime=,command=") exit 0 ;;
+*) exit 0 ;;
+esac
+`)
+	writeExecutable(t, filepath.Join(bin, "readlink"), `#!/bin/sh
+case $1 in
+/proc/401/exe) printf '/opt/codex/bin/codex\n' ;;
+/proc/401/cwd) printf '/cwd/a\n::end\nb\n' ;;
+*) exit 1 ;;
+esac
+`)
+	writeExecutable(t, filepath.Join(bin, "tmux"), "#!/bin/sh\nexit 0\n")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	out, err := runLocal(t.Context(), attentionScript)
+	require.NoError(t, err)
+	raw, err := parseCollectOutput(out, collectPlan.live)
+	require.NoError(t, err)
+	assert.Empty(t, raw.ProcessCWDs)
+}
+
+// macOS lsof prints a newline in a filename as the two characters `\n`.
+// The logical cwd still contains a control character, so the row is dropped;
+// an escaped lsof representation must not bypass the same rule as /proc.
+func TestRunLocal_DarwinEncodedControlCwdIsDropped(t *testing.T) {
+	homedir.SetForTest(t, t.TempDir())
+	bin := t.TempDir()
+	data := t.TempDir()
+	rows := strings.Join([]string{
+		"505 1 /opt/codex/bin/codex",
+		"506 1 /opt/codex/bin/codex",
+		"507 1 /opt/codex/bin/codex",
+		"508 1 /opt/codex/bin/codex",
+	}, "\n") + "\n"
+	withoutPPIDRows := strings.Join([]string{
+		"505 /opt/codex/bin/codex",
+		"506 /opt/codex/bin/codex",
+		"507 /opt/codex/bin/codex",
+		"508 /opt/codex/bin/codex",
+	}, "\n") + "\n"
+	for name, contents := range map[string]string{
+		"list":         rows,
+		"without-ppid": withoutPPIDRows,
+		"executables":  withoutPPIDRows,
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(data, name), []byte(contents), 0o600))
+	}
+
+	installPrefilterFakeDarwinTools(t, bin, data)
+
+	out, err := runLocal(t.Context(), attentionScript)
+	require.NoError(t, err)
+	raw, err := parseCollectOutput(out, collectPlan.live)
+	require.NoError(t, err)
+	assert.Empty(t, raw.ProcessCWDs)
+}
+
 // installPrefilterFakeDarwinTools makes uname say Darwin and ps answer the
 // process-list, command-only and comm forms collectScript uses. lsof reports
 // a distinct cwd for every fixture process so the prefilter's choices are visible.
@@ -179,6 +258,10 @@ for pid in $(printf '%s' "$pids" | tr ',' ' '); do
 	502) printf 'p502\nfcwd\nn/workspace/user/desktop cli\n' ;;
 	503) printf 'p503\nfcwd\nn/workspace/user/spaced codex\n' ;;
 	504) printf 'p504\nfcwd\nn/workspace/user/script cli\n' ;;
+	505) printf 'p505\nfcwd\nn/cwd/a\\n::end\\nb\n' ;;
+	506) printf 'p506\nfcwd\nn/cwd/a\\tb\n' ;;
+	507) printf 'p507\nfcwd\nn/cwd/a^Gb\n' ;;
+	508) printf 'p508\nfcwd\nn/cwd/a\\x1fb\n' ;;
 	esac
 done
 `)

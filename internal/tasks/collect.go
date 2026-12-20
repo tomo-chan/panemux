@@ -90,8 +90,10 @@ var (
 )
 
 // collectPreamble starts every run: the header, the host's clock, and the
-// shell helpers the sections share (uid, mtime printing a file's
-// modification time and size, and exe printing a process's executable value).
+// shell helpers the sections share (uid, mtime printing a file's modification
+// time and size, exe printing a process's executable value, and exe_value_safe
+// keeping a control character in a process-controlled path out of the line
+// protocol).
 const collectPreamble = `LC_ALL=C
 export LC_ALL
 echo '::panemux-tasks v2'
@@ -192,7 +194,8 @@ const cwdSectionScriptAfterCI = `' '
 			# A claude-code script path can itself contain spaces, so the
 			# whitespace fallback below would cut it before the claude-code
 			# component. The npm package suffix has no space and is still
-			# recognizable in the whole rendered command.
+			# recognizable in the whole rendered command. This only widens
+			# the probe set; the task rule examines argv[1] alone.
 			scriptSuffix = "/@anthropic-ai/claude-code/cli.js"
 			at = index(text, scriptSuffix)
 			after = substr(text, at + length(scriptSuffix), 1)
@@ -230,15 +233,41 @@ if [ -n "$agents" ]; then
 	if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc/$$/fd ]; then
 		for pid in $agents; do
 			c=$(readlink "/proc/$pid/cwd" 2>/dev/null)
-			if [ -n "$c" ]; then echo "$pid $c"; fi
+			if c=$(exe_value_safe "$c"); then printf '%s %s\n' "$pid" "$c"; fi
 		done
 	else
 		agent_pids=$(printf '%s\n' "$agents" |
 			awk '$1 ~ /^[0-9]+$/ { if (s != "") s = s ","; s = s $1 } END { print s }')
 		if [ -n "$agent_pids" ]; then
 			lsof -n -P -a -p "$agent_pids" -d cwd -Fpn 2>/dev/null | awk '
+				function encoded_control(s,   i, bs, c, hex) {
+					if (s ~ /[[:cntrl:]]/) return 1
+					# lsof uses caret notation for some control bytes. That
+					# notation is indistinguishable from the same printable
+					# characters, so it fails closed.
+					if (s ~ /\^[@-_]/) return 1
+					i = 1
+					while (i <= length(s)) {
+						if (substr(s, i, 1) != "\\") { i++; continue }
+						bs = 0
+						while (substr(s, i + bs, 1) == "\\") bs++
+						i += bs
+						if (bs % 2 == 0) continue
+						c = substr(s, i, 1)
+						if (c ~ /^[bfrnt]$/) return 1
+						if (c == "x") {
+							hex = substr(s, i + 1, 2)
+							if (hex ~ /^(0[0-9a-fA-F]|1[0-9a-fA-F]|7[fF])$/) return 1
+						}
+					}
+					return 0
+				}
 				/^p[0-9]+$/ { pid = substr($0, 2); seen = 0; next }
-				/^n/ && pid != "" && !seen { seen = 1; c = substr($0, 2); if (c != "") print pid " " c }'
+				/^n/ && pid != "" && !seen {
+					seen = 1
+					c = substr($0, 2)
+					if (c != "" && !encoded_control(c)) print pid " " c
+				}'
 		fi
 	fi
 fi

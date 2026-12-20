@@ -11,11 +11,10 @@ import (
 var claudeAliases = []string{claudeCodeName}
 
 const (
-	claudeCodeName         = "claude-code"
-	claudeCodeScriptSuffix = "/@anthropic-ai/claude-code/cli.js"
-	nodeInterpreter        = "node"
-	printFlag              = "--print"
-	codexExec              = "exec"
+	claudeCodeName  = "claude-code"
+	nodeInterpreter = "node"
+	printFlag       = "--print"
+	codexExec       = "exec"
 )
 
 // The arguments that make a process a headless run rather than a session.
@@ -40,8 +39,13 @@ const devinVerified = "devin 3000.17.20"
 // How Claude Code shows in `ps` depends on how it was installed: a native
 // binary under .../claude/versions/<version>
 // or named claude, or node running .../@anthropic-ai/claude-code/cli.js.
-// Only the program is looked at, so a process that merely has a file under
-// ~/.claude as an argument (an editor, `tail`, a hook) does not pass for one.
+// Only the program and its first script argument are looked at, so a process
+// that merely has a file under ~/.claude or cli.js as a later argument (an
+// editor, `tail`, a hook, or another node program) does not pass for one.
+// Without exact argv that first script argument is whitespace-rendered: an
+// npm-installed script below a directory containing spaces is therefore not
+// detected on macOS, where this collection cannot recover exact argv. Keeping
+// that boundary unambiguous is left to richer resident-agent collection.
 // The exact, case-sensitive comparison keeps a desktop application's Claude
 // and Claude Helper executables from passing for the lower-case CLI.
 func IsClaudeProcess(command, executable string, exactArgv ...[]string) bool {
@@ -55,26 +59,7 @@ func IsClaudeProcess(command, executable string, exactArgv ...[]string) bool {
 	if !scriptInterpreters[strings.ToLower(filepath.Base(program))] {
 		return false
 	}
-	if len(args) > 0 && namesClaude(args[0]) {
-		return true
-	}
-	if len(exactArgv) > 0 && len(exactArgv[0]) > 0 && exactArgv[0][0] != "" {
-		return false
-	}
-	return commandHasClaudeScript(command)
-}
-
-// commandHasClaudeScript recognizes the npm package's cli.js even when a
-// space in the directory above it makes the rendered command's first script
-// field only a prefix of that path. The suffix itself has no space, so its
-// end is still a boundary in the rendered command.
-func commandHasClaudeScript(command string) bool {
-	at := strings.Index(command, claudeCodeScriptSuffix)
-	if at < 0 {
-		return false
-	}
-	end := at + len(claudeCodeScriptSuffix)
-	return end == len(command) || command[end] == ' ' || command[end] == '\t'
+	return len(args) > 0 && namesClaude(args[0])
 }
 
 // splitInvocation separates a process into the program whose executable

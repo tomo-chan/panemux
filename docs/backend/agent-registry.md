@@ -95,7 +95,7 @@ yields no agent even if a later rule could match.
 | Rule | Consumer | Matching semantics |
 |---|---|---|
 | Board | Agent Board pane detection (`BoardAgents` in the shared host observation) | Program basename against patterns (trailing `*` matches any suffix) with no exclude token in argv |
-| Task | Task collection and pane workdirs (`ActiveWorkdirGetter` via `MatchInteractiveSession` for `workdir` agents) | Claude Code: exact lower-case path component `claude` or `claude-code` in the host-reported executable value (or `argv[0]` fallback), or in the script a `node`/`bun`/`deno` executable runs, excluding `-p`/`--print`. Codex: exact lower-case executable basename `codex` whose first positional argument is not a non-interactive subcommand. Devin CLI: case-insensitive basename `devin` with no print/help/version flag (including clustered or attached short forms) or non-interactive subcommand (`list`, `cloud`, `ssh`, `acp`, `daemon`, `connect`, `worker`, and the rest verified in `devin 3000.17.20`) before `--`; Devin recognizes such a subcommand even after a path or where a separate option value would be, while everything after `--` is prompt text |
+| Task | Task collection and pane workdirs (`ActiveWorkdirGetter` via `MatchInteractiveSession` for `workdir` agents) | Claude Code: exact lower-case path component `claude` or `claude-code` in the host-reported executable value (or `argv[0]` fallback), or in the first script argument a `node`/`bun`/`deno` executable runs, excluding `-p`/`--print`. Codex: exact lower-case executable basename `codex` whose first positional argument is not a non-interactive subcommand. Devin CLI: case-insensitive basename `devin` with no print/help/version flag (including clustered or attached short forms) or non-interactive subcommand (`list`, `cloud`, `ssh`, `acp`, `daemon`, `connect`, `worker`, and the rest verified in `devin 3000.17.20`) before `--`; Devin recognizes such a subcommand even after a path or where a separate option value would be, while everything after `--` is prompt text |
 
 Board exclude tokens are `-p`/`--print` (Claude), `exec` (Codex), and, for Devin, `-p`, `--print`,
 `acp`, `daemon`, `connect`, or `worker`; none are verified for the other four agents. Codex's
@@ -107,8 +107,12 @@ value and, on Linux, exact argv. Exact argv is parsed verbatim; otherwise argume
 when the rendered command begins with the whole executable value, spaces included, with the legacy
 first-field fallback kept only when no value was reported. A symlinked or otherwise mismatched
 spelling leaves the arguments unknown rather than searching for the basename inside directories or
-arguments. Pane workdir detection has no separate executable or exact-argv source and uses the
-command-only fallback. Only registered agents with Board rules are detected.
+arguments. For Claude run by an interpreter, only argv[1] (or the first whitespace-rendered script
+field without exact argv) is the script candidate; the whole command is never searched for a later
+`cli.js` argument. Consequently an npm-installed Claude script below a directory containing spaces
+is not detected on macOS, where task collection cannot recover exact argv. Pane workdir detection
+has no separate executable or exact-argv source and uses the command-only fallback. Only registered
+agents with Board rules are detected.
 
 The exact lower-case Claude and Codex names are deliberate: the macOS desktop applications have
 capitalized executable files such as `Claude.app/Contents/MacOS/Claude` and the standalone

@@ -181,8 +181,13 @@ thread history and stopped sessions outside `$HOME/.codex` are not found).
 The `exe` value has OS-specific meaning: Linux reports the resolved executable path with the
 kernel's ` (deleted)` suffix removed, while macOS reports argv[0]. Both are process-controlled
 detection hints, never trusted proof of provenance; values containing control characters are
-omitted. The Linux `argv` section is hex-encoded exact argv for candidate agent processes only and
-is limited to complete NUL-terminated vectors of at most 64 KiB.
+omitted. The same rule applies to process cwd rows. Linux reads the raw `readlink` value and drops
+it when it contains a control character. macOS `lsof -F` does not print a raw newline in a file
+name: it uses printable C-style, caret, or hexadecimal escapes (a newline is the two characters
+`\n`), with literal backslashes doubled. The collector recognizes escape forms representing control
+characters and omits such a cwd row; caret notation is indistinguishable from the same printable
+characters and fails closed. The Linux `argv` section is hex-encoded exact argv for candidate agent
+processes only and is limited to complete NUL-terminated vectors of at most 64 KiB.
 
 ## States
 
@@ -196,15 +201,18 @@ is limited to complete NUL-terminated vectors of at most 64 KiB.
 | `stop` | No live process handling session | Conversation log / `codex-tui` rollout / visible Devin CLI session row with no live process |
 
 - Claude matching requires an exact lower-case path component `claude` or `claude-code` in the
-  host-reported executable value, or in the script a `node`/`bun`/`deno` executable runs. The
-  npm script is also recognized by its documented `/@anthropic-ai/claude-code/cli.js` suffix when
-  a space above it makes the rendered arguments ambiguous. On Linux the exact argv is used verbatim;
-  without it, arguments are read only when the command begins with the whole host-reported value,
-  while an empty value keeps the legacy first-field fallback. A mismatched spelling fails closed
-  rather than guessing an argv[0] boundary inside a directory or argument. `-p`/`--print` remains
-  headless. State files count only while their `pid` matches such a process (`procStart` unused);
-  duplicate live files keep the newest update; `/resume` switches `sessionId` in place (previous
-  becomes stopped).
+  host-reported executable value, or in the first script argument a `node`/`bun`/`deno` executable
+  runs. On Linux the exact argv is used verbatim. Without it, arguments are read only when the
+  command begins with the whole host-reported value, while an empty value keeps the legacy
+  first-field fallback; only the first whitespace-rendered script argument is then examined. An
+  npm-installed Claude script below a directory containing spaces is therefore not detected on
+  macOS, where this collection cannot recover exact argv. That fail-closed limitation keeps a
+  `cli.js` path passed as a later argument to another program from being mistaken for Claude;
+  unambiguous exact-argv collection is left to the resident-agent design. A mismatched spelling
+  fails closed rather than guessing an argv[0] boundary inside a directory or argument.
+  `-p`/`--print` remains headless. State files count only while their `pid` matches such a process
+  (`procStart` unused); duplicate live files keep the newest update; `/resume` switches `sessionId`
+  in place (previous becomes stopped).
 - Unreadable state files are diagnostics, never tasks; a live process without readable state
   becomes `unknown` with process CWD, claiming that directory's newest log so it is not duplicated
   as stopped.

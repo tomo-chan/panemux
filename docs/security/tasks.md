@@ -31,7 +31,11 @@ every `ssh_connections` host without letting request, config, or host text becom
   values are `readlink /proc/<pid>/exe` after the kernel's ` (deleted)` suffix is removed, while on
   macOS `ps -o comm=` supplies argv[0] instead of executable provenance. Either value is
   process-controlled data: it is never trusted to choose a file to read or a program to run. A value
-  containing a control character is dropped rather than printed into the line protocol. Linux also
+  containing a control character is dropped rather than printed into the line protocol. Process cwd
+  rows follow the same rule for Linux's raw `readlink` value. macOS `lsof -F` prints non-printable
+  filename bytes in printable C-style, caret, or hexadecimal escapes rather than as raw bytes; the
+  collector rejects rows whose escaped name represents a control character, with ambiguous caret
+  notation failing closed. Linux also
   carries the exact argv of prefiltered candidate agents as hex-encoded `/proc/<pid>/cmdline` bytes
   (NUL-terminated, at most 64 KiB), so NULs, spaces, and newlines cannot become protocol rows; Go
   rejects malformed or truncated rows. Codex open-file probes

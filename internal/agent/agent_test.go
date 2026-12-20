@@ -269,10 +269,9 @@ func TestClaudeProcessExactArgvWithSpaces(t *testing.T) {
 	)
 	assertClaudeExecutableCases(t, []claudeExecutableCase{
 		{
-			name:       "node script below a directory with spaces",
+			name:       "node script below a directory with spaces is not detected without exact argv",
 			command:    nodeInterpreter + " " + nodeScript,
 			executable: "/usr/bin/node",
-			process:    true,
 		},
 		{
 			name:        "exact argv keeps the spaced node script interactive",
@@ -302,6 +301,28 @@ func TestClaudeProcessExactArgvWithSpaces(t *testing.T) {
 			argv:        []string{spacedCLI, "--verbose"},
 			process:     true,
 			interactive: true,
+		},
+	})
+}
+
+// Without exact argv, the rendered command's first whitespace-separated
+// script field is the only script candidate. The npm cli.js path is data when
+// it appears later in another node program's arguments, even if it sits below
+// a directory whose spaces make the rendered boundary ambiguous.
+func TestClaudeProcessDoesNotSearchTheWholeCommand(t *testing.T) {
+	const spacedScript = "/home/demo/home dir with spaces/.npm/lib/node_modules/@anthropic-ai/claude-code/cli.js"
+	assertClaudeExecutableCases(t, []claudeExecutableCase{
+		{
+			name:        "npm script without spaces remains the argv1 fallback",
+			command:     nodeInterpreter + " /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js",
+			executable:  nodeInterpreter,
+			process:     true,
+			interactive: true,
+		},
+		{
+			name:       "a later script-shaped argument is not argv1",
+			command:    nodeInterpreter + " /opt/other.js " + spacedScript,
+			executable: nodeInterpreter,
 		},
 	})
 }
