@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	claudedriver "panemux/internal/adapters/drivers/claude"
+	codexdriver "panemux/internal/adapters/drivers/codex"
 	"panemux/internal/agent"
 	"panemux/internal/ports"
 )
@@ -24,7 +25,11 @@ func summaryAdapters() []registeredSummary {
 			source: summarySourcePortAdapter{driver: claudedriver.Driver{}},
 			runner: summaryRunnerPortAdapter{driver: claudedriver.Driver{}},
 		},
-		{id: agent.Codex, source: codexSummarySource{}, runner: codexSummaryRunner{}},
+		{
+			id:     agent.Codex,
+			source: summarySourcePortAdapter{driver: codexdriver.Driver{}},
+			runner: summaryRunnerPortAdapter{driver: codexdriver.Driver{}},
+		},
 		{id: agent.Devin, source: devinSummarySource{}, runner: devinSummaryRunner{}},
 	}, fixtureSummaryAdapters()...)
 }
@@ -198,34 +203,3 @@ func summarizerVersion(agentName string) string {
 func errSummaryCLIMissing(id agent.ID) error {
 	return fmt.Errorf("%s CLI was not found on the panemux host", id)
 }
-
-type codexSummarySource struct{}
-
-func (codexSummarySource) validSessionID(id string) bool {
-	return validSessionID.MatchString(id) && validUUID.MatchString(id)
-}
-
-func (codexSummarySource) logScript(sessionID string, log LogVersion) (string, error) {
-	return buildCodexTranscriptScriptForLog(sessionID, log)
-}
-
-func (codexSummarySource) excerpt(out []byte, sessionID string) (string, bool, error) {
-	data, err := parseCodexTranscriptOutput(out, sessionID)
-	if err != nil {
-		return "", false, err
-	}
-	excerpt, ok := buildCodexExcerpt(data)
-	return excerpt, ok, nil
-}
-
-func (codexSummarySource) version() string { return "" }
-
-type codexSummaryRunner struct{}
-
-func (codexSummaryRunner) version() string { return codexSummaryInstruction }
-
-// unexpectedModelWarning is "": Codex summarizes with the operator's own
-// model setting, so no model is unexpected.
-func (codexSummaryRunner) unexpectedModelWarning(string) string { return "" }
-
-func (codexSummaryRunner) newSummarizer() SummarizeFunc { return newCodexSummarizer() }

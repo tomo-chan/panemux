@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	claudedriver "panemux/internal/adapters/drivers/claude"
+	codexdriver "panemux/internal/adapters/drivers/codex"
 	"panemux/internal/agent"
 	"panemux/internal/ports"
 )
@@ -19,7 +20,7 @@ import (
 func collectAdapters() []registeredCollect {
 	return append([]registeredCollect{
 		{id: agent.Claude, adapter: claudedriver.Driver{}},
-		{id: agent.Codex, adapter: codexCollect{}},
+		{id: agent.Codex, adapter: codexdriver.Driver{}},
 		{id: agent.Devin, adapter: devinCollect{}},
 	}, fixtureCollectAdapters()...)
 }

@@ -9,8 +9,8 @@ import (
 // The byte framing, conversation-message shape and excerpt budgets used when
 // a task's log is read for its summary. They are panemux's cross-agent
 // contract and live in internal/ports; these aliases keep the core's existing
-// names while codex, devin and the fixture agent move in later stage-4
-// changes. Each agent's own reader selects which records are messages.
+// names while devin and the fixture agent move in later stage-4 changes.
+// Each agent's own reader selects which records are messages.
 
 // ErrInvalidSummary is a summary request refused before anything ran.
 var ErrInvalidSummary = ports.ErrInvalidSummary
@@ -30,11 +30,10 @@ const (
 	excerptMessageBytes = ports.ExcerptMessageBytes
 	excerptRecentBytes  = ports.ExcerptRecentBytes
 
-	excerptFirstHeading  = ports.ExcerptFirstHeading
-	excerptRecentHeading = ports.ExcerptRecentHeading
-	logRoleUser          = ports.LogRoleUser
-	logRoleAssistant     = ports.LogRoleAssistant
-	truncationMark       = ports.TruncationMark
+	excerptFirstHeading = ports.ExcerptFirstHeading
+	logRoleUser         = ports.LogRoleUser
+	logRoleAssistant    = ports.LogRoleAssistant
+	truncationMark      = ports.TruncationMark
 )
 
 // transcriptData is what the host sent of one log. Whole means Head is the
@@ -43,8 +42,6 @@ type transcriptData = ports.TranscriptData
 
 // logMessage is one message of the conversation: who said it and its text.
 type logMessage = ports.ConversationMessage
-
-type contentBlock = ports.ContentBlock
 
 // parseTranscriptOutput reads the fetch script's output. The body is read by
 // the length the header announces, never by looking for a marker, since the

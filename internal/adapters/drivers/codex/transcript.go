@@ -1,4 +1,4 @@
-package tasks
+package codex
 
 import (
 	"bytes"
@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"panemux/internal/ports"
 )
 
 const codexMessageType = "message"
@@ -52,17 +54,17 @@ exit 0
 // command. Task collection and reader selection must agree.
 func buildCodexTranscriptScript(sessionID string) (string, error) {
 	if !validUUID.MatchString(sessionID) {
-		return "", fmt.Errorf("%w: invalid codex session ID", ErrInvalidSummary)
+		return "", fmt.Errorf("%w: invalid codex session ID", ports.ErrInvalidSummary)
 	}
 	return strings.NewReplacer(
 		"{{SESSION_ID}}", sessionID,
-		"{{WHOLE}}", strconv.Itoa(transcriptHeadBytes+transcriptTailBytes),
-		"{{HEAD}}", strconv.Itoa(transcriptHeadBytes),
-		"{{TAIL}}", strconv.Itoa(transcriptTailBytes),
+		"{{WHOLE}}", strconv.Itoa(ports.TranscriptHeadBytes+ports.TranscriptTailBytes),
+		"{{HEAD}}", strconv.Itoa(ports.TranscriptHeadBytes),
+		"{{TAIL}}", strconv.Itoa(ports.TranscriptTailBytes),
 	).Replace(codexTranscriptScriptTemplate), nil
 }
 
-func buildCodexTranscriptScriptForLog(sessionID string, log LogVersion) (string, error) {
+func buildCodexTranscriptScriptForLog(sessionID string, log ports.LogVersion) (string, error) {
 	script, err := buildCodexTranscriptScript(sessionID)
 	if err != nil {
 		return "", err
@@ -72,7 +74,7 @@ func buildCodexTranscriptScriptForLog(sessionID string, log LogVersion) (string,
 	}
 	id, ok := rolloutSessionID(log.File)
 	if !ok || id != sessionID || log.ModTime < 0 || log.Size < 0 {
-		return "", ErrInvalidSummary
+		return "", ports.ErrInvalidSummary
 	}
 	script = strings.Replace(script, `"rollout-"*-"$sid.jsonl"`, "'"+log.File+"'", 1)
 	version := strconv.FormatInt(log.ModTime, 10) + " " + strconv.FormatInt(log.Size, 10)
@@ -83,10 +85,10 @@ func buildCodexTranscriptScriptForLog(sessionID string, log LogVersion) (string,
 	return script, nil
 }
 
-func parseCodexTranscriptOutput(out []byte, sessionID string) (transcriptData, error) {
-	data, err := parseTranscriptOutput(out)
+func parseCodexTranscriptOutput(out []byte, sessionID string) (ports.TranscriptData, error) {
+	data, err := ports.ParseTranscriptOutput(out)
 	if err != nil {
-		return transcriptData{}, errors.New("codex conversation log could not be read")
+		return ports.TranscriptData{}, errors.New("codex conversation log could not be read")
 	}
 	first, _, _ := bytes.Cut(data.Head, []byte("\n"))
 	var meta struct {
@@ -96,7 +98,7 @@ func parseCodexTranscriptOutput(out []byte, sessionID string) (transcriptData, e
 		} `json:"payload"`
 	}
 	if json.Unmarshal(first, &meta) != nil || meta.Type != "session_meta" || meta.Payload.ID != sessionID {
-		return transcriptData{}, errors.New("codex conversation log has an invalid session header")
+		return ports.TranscriptData{}, errors.New("codex conversation log has an invalid session header")
 	}
 	return data, nil
 }
@@ -105,17 +107,17 @@ func parseCodexTranscriptOutput(out []byte, sessionID string) (transcriptData, e
 // messages, never event_msg mirrors, reasoning, calls, results or attachments.
 // A message ID deduplicates replayed response items; identical text from
 // distinct messages (or messages without IDs) is legitimate conversation.
-func buildCodexExcerpt(data transcriptData) (string, bool) {
+func buildCodexExcerpt(data ports.TranscriptData) (string, bool) {
 	seen := map[string]bool{}
 	early := parseCodexLogMessages(data.Head, false, !data.Whole, seen)
 	recent := early
 	if !data.Whole {
 		recent = parseCodexLogMessages(data.Tail, true, false, seen)
 	}
-	return formatExcerpt(data.Whole, early, recent)
+	return ports.FormatExcerpt(data.Whole, early, recent)
 }
 
-func parseCodexLogMessages(chunk []byte, dropFirst, dropLast bool, seen map[string]bool) []logMessage {
+func parseCodexLogMessages(chunk []byte, dropFirst, dropLast bool, seen map[string]bool) []ports.ConversationMessage {
 	rows := bytes.Split(chunk, []byte("\n"))
 	if dropFirst {
 		rows = rows[1:]
@@ -123,22 +125,22 @@ func parseCodexLogMessages(chunk []byte, dropFirst, dropLast bool, seen map[stri
 	if dropLast {
 		rows = rows[:len(rows)-1]
 	}
-	var messages []logMessage
+	var messages []ports.ConversationMessage
 	for _, row := range rows {
 		var line struct {
 			Type    string `json:"type"`
 			Payload struct {
-				Type    string         `json:"type"`
-				ID      string         `json:"id"`
-				Role    string         `json:"role"`
-				Content []contentBlock `json:"content"`
+				Type    string               `json:"type"`
+				ID      string               `json:"id"`
+				Role    string               `json:"role"`
+				Content []ports.ContentBlock `json:"content"`
 			} `json:"payload"`
 		}
 		if json.Unmarshal(row, &line) != nil || line.Type != "response_item" || line.Payload.Type != codexMessageType {
 			continue
 		}
 		p := line.Payload
-		if p.Role != logRoleUser && p.Role != logRoleAssistant {
+		if p.Role != ports.LogRoleUser && p.Role != ports.LogRoleAssistant {
 			continue
 		}
 		if p.ID != "" && seen[p.ID] {
@@ -146,11 +148,11 @@ func parseCodexLogMessages(chunk []byte, dropFirst, dropLast bool, seen map[stri
 		}
 		var parts []string
 		for _, block := range p.Content {
-			if (p.Role == logRoleUser && block.Type == "input_text") ||
-				(p.Role == logRoleAssistant && block.Type == "output_text") {
+			if (p.Role == ports.LogRoleUser && block.Type == "input_text") ||
+				(p.Role == ports.LogRoleAssistant && block.Type == "output_text") {
 
 				text := strings.TrimSpace(block.Text)
-				if p.Role == logRoleUser {
+				if p.Role == ports.LogRoleUser {
 					text = codexConversationText(text)
 				}
 				if text != "" {
@@ -159,7 +161,7 @@ func parseCodexLogMessages(chunk []byte, dropFirst, dropLast bool, seen map[stri
 			}
 		}
 		if len(parts) > 0 {
-			messages = append(messages, logMessage{Role: p.Role, Text: strings.Join(parts, "\n")})
+			messages = append(messages, ports.ConversationMessage{Role: p.Role, Text: strings.Join(parts, "\n")})
 			if p.ID != "" {
 				seen[p.ID] = true
 			}

@@ -15,10 +15,10 @@ import (
 // The vendor collection implementations still in this package speak in
 // ports values rather than the task core's own assembly types. Parsing the
 // files keeps that true while the remaining drivers are moved one at a time;
-// Claude's implementation is already in its driver package.
+// Claude's and Codex's implementations are already in their driver packages.
 func TestVendorCollectionSignaturesDoNotUseTaskInternals(t *testing.T) {
 	forbidden := regexp.MustCompile(`\b(?:taskBuilder|Task|rawSnapshot)\b`)
-	for _, name := range []string{"codex.go", "devin.go", "fixture_agent.go", "fixture_agent_off.go"} {
+	for _, name := range []string{"devin.go", "fixture_agent.go", "fixture_agent_off.go"} {
 		fset := token.NewFileSet()
 		file, err := parser.ParseFile(fset, name, nil, 0)
 		require.NoError(t, err, name)

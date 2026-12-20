@@ -52,15 +52,12 @@ const (
 	RefusedNoCWD  = "no-cwd"
 	// RefusedNoClaude, RefusedNoCodex and RefusedNoDevin are refusedNoAgent
 	// of each: the script found no binary of the agent.
-	RefusedNoClaude = "no-claude"
-	RefusedNoCodex  = "no-codex"
-	RefusedNoDevin  = "no-devin"
-	// RefusedCodexTooOld is a codex whose help lists no --no-daemon
-	// (codex-cli 0.142.2 has none, and exits 2 on it); codexLaunch declares it.
-	RefusedCodexTooOld = "codex-too-old"
-	RefusedTmuxExists  = "tmux-exists"
-	RefusedTmuxFailed  = "tmux-failed"
-	RefusedPromptFile  = "prompt-file"
+	RefusedNoClaude   = "no-claude"
+	RefusedNoCodex    = "no-codex"
+	RefusedNoDevin    = "no-devin"
+	RefusedTmuxExists = "tmux-exists"
+	RefusedTmuxFailed = "tmux-failed"
+	RefusedPromptFile = "prompt-file"
 	// RefusedShellNoHandover is a login shell whose startup files never handed
 	// over to the agent (for example, an rc that runs `exec zsh` or `exit`).
 	RefusedShellNoHandover = "shell-no-handover"
@@ -457,14 +454,6 @@ func parseLaunchOutput(out []byte) error {
 // gets the same name its launch did.
 func tmuxSessionForTask(sessionID string) string {
 	return "task-" + sessionID[:8]
-}
-
-// tmuxSessionForCodex names the tmux session a codex resume creates: "task-"
-// and the last eight characters of the session ID. Codex's IDs are version 7
-// UUIDs, which begin with their creation time, so two sessions started within
-// a minute share their first eight characters; the last eight are random.
-func tmuxSessionForCodex(sessionID string) string {
-	return "task-" + sessionID[len(sessionID)-8:]
 }
 
 // tmuxSessionForDevin names the tmux session a devin resume creates:

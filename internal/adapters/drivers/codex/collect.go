@@ -1,6 +1,7 @@
-package tasks
+package codex
 
 import (
+	"encoding/json"
 	"regexp"
 	"sort"
 	"strconv"
@@ -21,11 +22,10 @@ import (
 // with the process being alive. Checked on real codex-cli 0.142.2 and 0.157.1
 // (macOS) and 0.157.1 (Linux); see docs/backend/tasks/collection.md.
 
-// codexCollect is Codex's collect adapter. Its live sections are the
+// Driver is Codex's collect adapter. Its live sections are the
 // rollouts codex processes hold open and the approval requests its
 // PermissionRequest hook recorded (issue #384), and its stopped section the
 // rollouts under ~/.codex/sessions (issue #264).
-type codexCollect struct{}
 
 // Codex's sections, within the "codex" namespace.
 const (
@@ -38,7 +38,7 @@ const (
 // section looks for among the processes.
 const codexProgram = string(agent.Codex)
 
-func (codexCollect) Sections() []ports.CollectSection {
+func (Driver) Sections() []ports.CollectSection {
 	return []ports.CollectSection{
 		{Name: codexSectionOpen, Stage: ports.StageLive, Script: codexOpenScript},
 		{Name: codexSectionPermission, Stage: ports.StageLive, Script: codexPermissionScript},
@@ -46,25 +46,25 @@ func (codexCollect) Sections() []ports.CollectSection {
 	}
 }
 
-func (codexCollect) ProcessHints() []string { return []string{codexProgram} }
+func (Driver) ProcessHints() []string { return []string{codexProgram} }
 
-func (codexCollect) NewCollection() ports.AgentCollection { return &codexCollected{} }
+func (Driver) NewCollection() ports.AgentCollection { return &Collected{} }
 
-func (codexCollect) StateNote(input ports.StateNoteInput) string {
+func (Driver) StateNote(input ports.StateNoteInput) string {
 	if input.Location.Kind == ports.LocationDaemon {
 		return "This session runs in codex's shared daemon: codex was started without --no-daemon, and nothing on " +
 			"the host says which pane shows it. The dashboard's own starts use --no-daemon."
 	}
 	switch input.State {
-	case StateRun:
+	case domainagent.StateRun:
 		return "Codex has no session of its own yet: it is waiting for its first instruction, held at a start-up " +
 			"screen (trusting the directory, a new model, a usage limit), or running its session in codex's shared " +
 			"daemon, which the dashboard lists as a task of its own. Open the pane to see which. Done and labels " +
 			"become available on the session."
-	case StateBusy:
+	case domainagent.StateBusy:
 		return "Unless codex's permission hook is registered on this host, a command waiting for approval also " +
 			"shows as working."
-	case StateUnknown:
+	case domainagent.StateUnknown:
 		return "Neither codex's thread history nor the end of its session log says whether a turn is in progress."
 	}
 	return ""
@@ -177,13 +177,13 @@ done | sort -k1,1nr -k2,2nr -k3r | while read -r t s p; do
 done | head -n 100
 `
 
-// codexCollected is Codex's part of one host's output.
-type codexCollected struct {
+// Collected is Codex's part of one host's output.
+type Collected struct {
 	// Ages is how long each codex process has run, in seconds.
 	Ages map[int]int64
 	// Permissions is each session's latest approval request (issue #384),
 	// by session ID.
-	Permissions map[string]codexPermission
+	Permissions map[string]Permission
 	// malformed counts the codex/open and codex/rollouts rows that could
 	// not be read, each distinct row (malformedRows) once: a rollout open
 	// on two descriptors is listed twice. unreadable are the processes one
@@ -192,12 +192,12 @@ type codexCollected struct {
 	unreadable    map[int]bool
 	// Open is every rollout a codex process holds open, and Rollouts the
 	// rollouts under ~/.codex/sessions.
-	Open      []codexOpenRollout
-	Rollouts  []codexRollout
+	Open      []OpenRollout
+	Rollouts  []Rollout
 	malformed []ports.FormatObservation
 }
 
-func (c *codexCollected) AddRow(section, line string) {
+func (c *Collected) AddRow(section, line string) {
 	switch section {
 	case codexSectionOpen:
 		if pid, age, ok := parseCodexAgeRow(line); ok {
@@ -222,7 +222,7 @@ func (c *codexCollected) AddRow(section, line string) {
 	case codexSectionPermission:
 		if sessionID, record, ok := parseCodexPermissionRow(line); ok {
 			if c.Permissions == nil {
-				c.Permissions = map[string]codexPermission{}
+				c.Permissions = map[string]Permission{}
 			}
 			c.Permissions[sessionID] = record
 		}
@@ -235,7 +235,7 @@ func (c *codexCollected) AddRow(section, line string) {
 	}
 }
 
-func (c *codexCollected) addMalformed(section, line string) {
+func (c *Collected) addMalformed(section, line string) {
 	key := section + "\n" + line
 	if c.malformedRows[key] {
 		return
@@ -252,15 +252,15 @@ func (c *codexCollected) addMalformed(section, line string) {
 // AddFile is never called: no codex section declares files.
 //
 //coverage:exempt the parser calls AddFile only for a section that declares files, and none of codex's does
-func (c *codexCollected) AddFile(string, string, []byte) {}
+func (c *Collected) AddFile(string, string, []byte) {}
 
 // Prepared orders the rollouts newest first, each open one carrying the
 // file name it was found under.
-func (c *codexCollected) Prepared() ports.AgentCollection {
-	p := &codexCollected{
+func (c *Collected) Prepared() ports.AgentCollection {
+	p := &Collected{
 		Ages:        c.Ages,
-		Open:        append([]codexOpenRollout(nil), c.Open...),
-		Rollouts:    append([]codexRollout(nil), c.Rollouts...),
+		Open:        append([]OpenRollout(nil), c.Open...),
+		Rollouts:    append([]Rollout(nil), c.Rollouts...),
 		Permissions: c.Permissions,
 		malformed:   append([]ports.FormatObservation(nil), c.malformed...),
 		unreadable:  c.unreadable,
@@ -275,7 +275,7 @@ func (c *codexCollected) Prepared() ports.AgentCollection {
 
 // StoppedSessions are the interactive rollouts no live codex process
 // holds open, newest first.
-func (c *codexCollected) StoppedSessions(obs ports.HostObservation, _ []ports.Session) []ports.StoppedSession {
+func (c *Collected) StoppedSessions(obs ports.HostObservation, _ []ports.Session) []ports.StoppedSession {
 	held := c.heldSessions(obs)
 	seen := map[string]bool{}
 	var stopped []ports.StoppedSession
@@ -293,7 +293,7 @@ func (c *codexCollected) StoppedSessions(obs ports.HostObservation, _ []ports.Se
 
 // LogVersionFor returns a stopped session's rollout version; a live session
 // already carries the exact open rollout it was found from.
-func (c *codexCollected) LogVersionFor(sessionID string, current *ports.LogVersion) *ports.LogVersion {
+func (c *Collected) LogVersionFor(sessionID string, current *ports.LogVersion) *ports.LogVersion {
 	if current != nil {
 		return current
 	}
@@ -305,11 +305,11 @@ func (c *codexCollected) LogVersionFor(sessionID string, current *ports.LogVersi
 	return nil
 }
 
-// codexRollout is one rollout the collection found: its session ID (from the
+// Rollout is one rollout the collection found: its session ID (from the
 // file name), the cwd, originator and cli_version of its session_meta line,
 // and the file's modification time and size. Version is recorded, never
 // checked.
-type codexRollout struct {
+type Rollout struct {
 	File       string
 	SessionID  string
 	CWD        string
@@ -319,20 +319,20 @@ type codexRollout struct {
 	Size       int64
 }
 
-// codexOpenRollout is a rollout a codex process holds open.
-type codexOpenRollout struct {
+// OpenRollout is a rollout a codex process holds open.
+type OpenRollout struct {
 	// File is the rollout's base name, which starts with its creation time.
 	File    string
-	Rollout codexRollout
-	Turn    codexTurn
+	Rollout Rollout
+	Turn    Turn
 	PID     int
 	// Elapsed is how long the process has run, in seconds; -1 when ps did
 	// not say.
 	Elapsed int64
 }
 
-// codexTurn is what the collection read about a session's newest turn.
-type codexTurn struct {
+// Turn is what the collection read about a session's newest turn.
+type Turn struct {
 	// DBStatus and DBStartedAt are the newest thread_turns row (Unix
 	// seconds), empty and 0 without one.
 	DBStatus string
@@ -356,10 +356,10 @@ type codexTurn struct {
 	LastItemAt int64
 }
 
-// codexPermission is the approval request codex's PermissionRequest hook
+// Permission is the approval request codex's PermissionRequest hook
 // last recorded for a session (issue #384): its turn, and when (Unix
 // milliseconds, on the host's clock).
-type codexPermission struct {
+type Permission struct {
 	TurnID string
 	At     int64
 }
@@ -484,35 +484,35 @@ func parseCodexAgeRow(line string) (int, int64, bool) {
 }
 
 // parseCodexOpenRow reads one codex/open row (see codexOpenScript).
-func parseCodexOpenRow(line string) (codexOpenRollout, bool) {
+func parseCodexOpenRow(line string) (OpenRollout, bool) {
 	parts := strings.SplitN(line, "\t", 9)
 	if len(parts) < 9 {
-		return codexOpenRollout{}, false
+		return OpenRollout{}, false
 	}
 	pid, err := strconv.Atoi(parts[0])
 	if err != nil || pid <= 0 {
-		return codexOpenRollout{}, false
+		return OpenRollout{}, false
 	}
 	stamp := strings.Fields(parts[2])
 	if len(stamp) != 2 {
-		return codexOpenRollout{}, false
+		return OpenRollout{}, false
 	}
 	modTime, err1 := strconv.ParseInt(stamp[0], 10, 64)
 	size, err2 := strconv.ParseInt(stamp[1], 10, 64)
 	if err1 != nil || err2 != nil {
-		return codexOpenRollout{}, false
+		return OpenRollout{}, false
 	}
 	path := parts[8]
 	name := path[strings.LastIndex(path, "/")+1:]
 	sessionID, ok := rolloutSessionID(name)
 	if !ok {
-		return codexOpenRollout{}, false
+		return OpenRollout{}, false
 	}
-	return codexOpenRollout{
+	return OpenRollout{
 		PID:     pid,
 		Elapsed: parseEtime(parts[1]),
 		File:    name,
-		Rollout: codexRollout{
+		Rollout: Rollout{
 			File: name, SessionID: sessionID, CWD: transcriptCWD(parts[6]),
 			Originator: jsonFragmentString(parts[7], `"originator":`),
 			ModTime:    modTime, Size: size,
@@ -523,34 +523,34 @@ func parseCodexOpenRow(line string) (codexOpenRollout, bool) {
 
 // parseCodexPermissionRow reads one codex/permission row (see
 // codexPermissionScript).
-func parseCodexPermissionRow(line string) (string, codexPermission, bool) {
+func parseCodexPermissionRow(line string) (string, Permission, bool) {
 	fields := strings.Fields(line)
 	if len(fields) != 3 || !validUUID.MatchString(fields[0]) || !validUUID.MatchString(fields[1]) {
-		return "", codexPermission{}, false
+		return "", Permission{}, false
 	}
 	at, err := strconv.ParseInt(fields[2], 10, 64)
 	if err != nil || at <= 0 {
-		return "", codexPermission{}, false
+		return "", Permission{}, false
 	}
-	return fields[0], codexPermission{TurnID: fields[1], At: at * 1000}, true
+	return fields[0], Permission{TurnID: fields[1], At: at * 1000}, true
 }
 
 // parseCodexRolloutRow reads one codex/rollouts row (see codexRolloutsScript).
-func parseCodexRolloutRow(line string) (codexRollout, bool) {
+func parseCodexRolloutRow(line string) (Rollout, bool) {
 	parts := strings.SplitN(line, "\t", 6)
 	if len(parts) < 3 {
-		return codexRollout{}, false
+		return Rollout{}, false
 	}
 	modTime, err1 := strconv.ParseInt(parts[0], 10, 64)
 	size, err2 := strconv.ParseInt(parts[1], 10, 64)
 	if err1 != nil || err2 != nil {
-		return codexRollout{}, false
+		return Rollout{}, false
 	}
 	sessionID, ok := rolloutSessionID(parts[2])
 	if !ok {
-		return codexRollout{}, false
+		return Rollout{}, false
 	}
-	r := codexRollout{File: parts[2], SessionID: sessionID, ModTime: modTime, Size: size}
+	r := Rollout{File: parts[2], SessionID: sessionID, ModTime: modTime, Size: size}
 	if len(parts) >= 4 {
 		r.CWD = transcriptCWD(parts[3])
 	}
@@ -577,11 +577,27 @@ func jsonFragmentString(fragment, prefix string) string {
 	return s
 }
 
+// transcriptCWD decodes the `"cwd":"..."` fragment grep found in a
+// transcript. Anything it cannot decode as a JSON string yields "": the
+// working directory is only a label and a git lookup key, and a session
+// without one is still listed.
+func transcriptCWD(fragment string) string {
+	value, ok := strings.CutPrefix(fragment, `"cwd":`)
+	if !ok {
+		return ""
+	}
+	var cwd string
+	if err := json.Unmarshal([]byte(value), &cwd); err != nil {
+		return ""
+	}
+	return cwd
+}
+
 // parseCodexTurn reads the thread_turns row ("<status> <started_at>") and the
 // two rollout lines of a codex/open row. The lines are cut at 512 bytes, so
 // they are searched, not decoded.
-func parseCodexTurn(db, event, item string) codexTurn {
-	var turn codexTurn
+func parseCodexTurn(db, event, item string) Turn {
+	var turn Turn
 	// sqlite3 prints "<status> <started_at>"; anything else is not its answer.
 	if status, started, ok := strings.Cut(db, " "); ok && status != "" {
 		turn.DBStatus = status
@@ -627,7 +643,7 @@ func parseCodexTurn(db, event, item string) codexTurn {
 // LiveSessions are the interactive codex processes — each in the session
 // whose rollout it wrote last, or known only by its pid before it has one —
 // and the TUI sessions codex's shared daemon runs.
-func (c *codexCollected) LiveSessions(obs ports.HostObservation) []ports.Session {
+func (c *Collected) LiveSessions(obs ports.HostObservation) []ports.Session {
 	sessions := c.tuiSessions(obs)
 	return append(sessions, c.daemonSessions(obs)...)
 }
@@ -639,10 +655,10 @@ func (c *codexCollected) LiveSessions(obs ports.HostObservation) []ports.Session
 // no pane can be told to show. The daemon keeps a session's rollout open
 // after its TUI has exited, so such a session is not listed as stopped
 // while the daemon holds it. A session a TUI holds itself is that TUI's.
-func (c *codexCollected) daemonSessions(obs ports.HostObservation) []ports.Session {
+func (c *Collected) daemonSessions(obs ports.HostObservation) []ports.Session {
 	listed := map[string]bool{}
 	for _, o := range c.Open {
-		if proc, alive := obs.ProcessByPID[o.PID]; alive && isInteractiveCodex(proc.Command) {
+		if proc, alive := obs.ProcessByPID[o.PID]; alive && agent.IsInteractiveCodex(proc.Command) {
 			listed[o.Rollout.SessionID] = true
 		}
 	}
@@ -671,8 +687,8 @@ func (c *codexCollected) daemonSessions(obs ports.HostObservation) []ports.Sessi
 }
 
 // tuiSessions are the interactive codex processes.
-func (c *codexCollected) tuiSessions(obs ports.HostObservation) []ports.Session {
-	current := map[int]codexOpenRollout{}
+func (c *Collected) tuiSessions(obs ports.HostObservation) []ports.Session {
+	current := map[int]OpenRollout{}
 	for _, o := range c.Open {
 		prev, seen := current[o.PID]
 		// An equal name at an equal time is one file held on two descriptors,
@@ -686,7 +702,7 @@ func (c *codexCollected) tuiSessions(obs ports.HostObservation) []ports.Session 
 	var sessions []ports.Session
 	seenSessions := map[string]bool{}
 	for _, p := range obs.Processes {
-		if !isInteractiveCodex(p.Command) {
+		if !agent.IsInteractiveCodex(p.Command) {
 			continue
 		}
 		o, ok := current[p.PID]
@@ -737,8 +753,8 @@ func (c *codexCollected) tuiSessions(obs ports.HostObservation) []ports.Session 
 // inProgress for good, and resuming the session writes no new turn until it
 // is given one — so the session is idle. An approval request the permission
 // hook recorded for the turn in progress is the hook's evidence.
-func (c *codexCollected) codexEvidence(
-	obs ports.HostObservation, sessionID string, o codexOpenRollout,
+func (c *Collected) codexEvidence(
+	obs ports.HostObservation, sessionID string, o OpenRollout,
 ) []domainagent.Evidence {
 	inProgress, finished, startedMillis := codexTurnStatus(o.Turn)
 	modTime := o.Rollout.ModTime * 1000
@@ -776,11 +792,13 @@ func (c *codexCollected) codexEvidence(
 // thread_turns statuses and turn events this build does not know, once per
 // session a live codex process holds open, on however many descriptors. The
 // versions are the listed rollouts'.
-func (c *codexCollected) InspectFormats(obs ports.HostObservation) ports.FormatFacts {
+func (c *Collected) InspectFormats(obs ports.HostObservation) ports.FormatFacts {
 	facts := ports.FormatFacts{Observations: append([]ports.FormatObservation(nil), c.malformed...)}
 	sessions := map[string]bool{}
 	for _, o := range c.Open {
-		if proc, alive := obs.ProcessByPID[o.PID]; !alive || !isCodexProgram(proc.Command) || sessions[o.Rollout.SessionID] {
+		if proc, alive := obs.ProcessByPID[o.PID]; !alive ||
+			!agent.IsCodexProgram(proc.Command) || sessions[o.Rollout.SessionID] {
+
 			continue
 		}
 		sessions[o.Rollout.SessionID] = true
@@ -804,7 +822,7 @@ func (c *codexCollected) InspectFormats(obs ports.HostObservation) ports.FormatF
 // codexPermissionOfTurn reports whether record is a request of the turn in
 // progress: by its ID, or, when the turn's task_started is out of the
 // rollout's tail and the ID unknown, by being made since the turn started.
-func codexPermissionOfTurn(record codexPermission, turnID string, startedMillis int64) bool {
+func codexPermissionOfTurn(record Permission, turnID string, startedMillis int64) bool {
 	if turnID != "" {
 		return record.TurnID == turnID
 	}
@@ -814,7 +832,7 @@ func codexPermissionOfTurn(record codexPermission, turnID string, startedMillis 
 // codexTurnStatus reads whether the newest turn is in progress or finished,
 // and when it started (Unix milliseconds, 0 unknown). Neither is set when
 // nothing says.
-func codexTurnStatus(turn codexTurn) (inProgress, finished bool, startedMillis int64) {
+func codexTurnStatus(turn Turn) (inProgress, finished bool, startedMillis int64) {
 	switch turn.DBStatus {
 	case codexTurnInProgress:
 		return true, false, turn.DBStartedAt * 1000
@@ -837,10 +855,10 @@ func codexTurnStatus(turn codexTurn) (inProgress, finished bool, startedMillis i
 
 // heldSessions is every session whose rollout a live codex process
 // holds open, current or not: none of them is stopped.
-func (c *codexCollected) heldSessions(obs ports.HostObservation) map[string]bool {
+func (c *Collected) heldSessions(obs ports.HostObservation) map[string]bool {
 	held := map[string]bool{}
 	for _, o := range c.Open {
-		if proc, alive := obs.ProcessByPID[o.PID]; alive && isCodexProgram(proc.Command) {
+		if proc, alive := obs.ProcessByPID[o.PID]; alive && agent.IsCodexProgram(proc.Command) {
 			held[o.Rollout.SessionID] = true
 		}
 	}
@@ -852,17 +870,17 @@ func (c *codexCollected) heldSessions(obs ports.HostObservation) map[string]bool
 // app-server, as for the shared daemon (`codex app-server --listen unix://
 // --managed-daemon`).
 func isCodexDaemon(command string) bool {
-	if !isCodexProgram(command) {
+	if !agent.IsCodexProgram(command) {
 		return false
 	}
 	return agent.CodexSubcommand(command) == "app-server"
 }
 
-func codexLogVersion(r codexRollout) *ports.LogVersion {
+func codexLogVersion(r Rollout) *ports.LogVersion {
 	return &ports.LogVersion{File: r.File, ModTime: r.ModTime, Size: r.Size}
 }
 
-func newerCodexRollout(a, b codexRollout) bool {
+func newerCodexRollout(a, b Rollout) bool {
 	if a.ModTime != b.ModTime {
 		//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — the guard excludes equal modification times
 		return a.ModTime > b.ModTime

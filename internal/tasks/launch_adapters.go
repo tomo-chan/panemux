@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	claudedriver "panemux/internal/adapters/drivers/claude"
+	codexdriver "panemux/internal/adapters/drivers/codex"
 	"panemux/internal/agent"
 	"panemux/internal/ports"
 )
@@ -19,7 +20,7 @@ import (
 func launchAdapters() []registeredLaunch {
 	return append([]registeredLaunch{
 		{id: agent.Claude, adapter: launchPortAdapter{driver: claudedriver.Driver{}}},
-		{id: agent.Codex, adapter: codexLaunch{}},
+		{id: agent.Codex, adapter: launchPortAdapter{driver: codexdriver.Driver{}}},
 		{id: agent.Devin, adapter: devinLaunch{}},
 	}, fixtureLaunchAdapters()...)
 }
@@ -27,7 +28,7 @@ func launchAdapters() []registeredLaunch {
 func resumeAdapters() []registeredResume {
 	return []registeredResume{
 		{id: agent.Claude, adapter: resumePortAdapter{driver: claudedriver.Driver{}}},
-		{id: agent.Codex, adapter: codexLaunch{}},
+		{id: agent.Codex, adapter: resumePortAdapter{driver: codexdriver.Driver{}}},
 		{id: agent.Devin, adapter: devinLaunch{}},
 	}
 }
@@ -293,52 +294,6 @@ func LaunchAgents() []string {
 		ids = append(ids, string(id))
 	}
 	return ids
-}
-
-// codexLaunch starts and resumes codex. Codex picks a new session's ID
-// itself, once it has been given its first instruction, so a new session has
-// none at launch.
-type codexLaunch struct{}
-
-func (codexLaunch) newSession(r io.Reader) (string, string, error) {
-	name, err := newRandomTmuxSession(r)
-	return "", name, err
-}
-
-func (codexLaunch) validNewSessionID(id string) bool { return id == "" }
-
-// validSessionID refuses a session name: `codex resume` takes one too, and
-// only a listed UUID is passed.
-func (codexLaunch) validSessionID(id string) bool   { return validUUID.MatchString(id) }
-func (codexLaunch) tmuxSessionFor(id string) string { return tmuxSessionForCodex(id) }
-
-func (codexLaunch) note() string {
-	return "Codex chooses its session ID once it has started its session, so the labels are recorded once codex " +
-		"has started its session. If it stops at a start-up screen, open the task's pane to answer it."
-}
-
-func (codexLaunch) refusals() map[string]string {
-	return map[string]string{RefusedCodexTooOld: "codex on the host is too old: it has no --no-daemon option"}
-}
-
-// codexPrelude refuses a codex whose help lists no --no-daemon, and sets
-// codex: how the fixed `sh -c` runs it, with its own directory last on PATH,
-// without the shared daemon and without the update prompt (see
-// launchScriptTemplate).
-const codexPrelude = `  PATH=$PATH:${bin%/*} "$bin" --help </dev/null 2>/dev/null | grep -q -e '--no-daemon' ||
-    { say 'error codex-too-old'; exit 0; }
-  codex='PATH=$PATH:${2%/*}; export PATH; exec "$2" --no-daemon -c check_for_update_on_startup=false'
-`
-
-// A codex prompt and a codex resume's session ID both follow "--": codex
-// parses an unguarded leading "-" as an option, and `codex resume <id> '-h …'`
-// prints its help and exits 0.
-func (codexLaunch) newCommand() string {
-	return codexPrelude + `  run='cd -- "$4" || exit 1; '"$codex"' -- "$1"'`
-}
-
-func (codexLaunch) resumeCommand() string {
-	return codexPrelude + `  resume='cd -- "$1" || exit 1; '"$codex"' resume -- "$3"'`
 }
 
 // devinLaunch starts and resumes Devin CLI. Like codex, Devin picks a new

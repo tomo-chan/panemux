@@ -216,38 +216,6 @@ func TestCollectPrefilter_CoversEveryTaskRule(t *testing.T) {
 	}
 }
 
-// The codex/open section's own filter — the base name of a process's
-// program — passes every process codex's Task rule takes, and nothing else:
-// a process it drops is never matched to its open rollout.
-func TestCodexOpenFilter_PassesEveryProcessTheTaskRuleTakes(t *testing.T) {
-	m := regexp.MustCompile(`(?m)^awk '([^']*)'`).FindStringSubmatch(codexOpenScript)
-	require.NotNil(t, m, "codex/open's first awk program")
-	var rows []string
-	want := map[string]bool{}
-	for i, command := range taskRuleSampleCommands {
-		pid := strconv.Itoa(1000 + i)
-		rows = append(rows, "  "+pid+" 05:00 "+command)
-		want[pid] = agent.IsCodexProgram(command)
-	}
-	cmd := exec.Command("awk", m[1]) //nolint:gosec // the program is codexOpenScript's own constant
-	cmd.Stdin = strings.NewReader(strings.Join(rows, "\n") + "\n")
-	out, err := cmd.Output()
-	require.NoError(t, err)
-
-	got := map[string]bool{}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		pid, etime, ok := strings.Cut(line, " ")
-		require.True(t, ok, "%q", line)
-		assert.Equal(t, "05:00", etime, "%q", line)
-		got[pid] = true
-	}
-	for i, command := range taskRuleSampleCommands {
-		pid := strconv.Itoa(1000 + i)
-		assert.Equal(t, want[pid], got[pid], "%q", command)
-	}
-	assert.True(t, slices.ContainsFunc(taskRuleSampleCommands, agent.IsCodexProgram))
-}
-
 func TestParseCollectOutput_FailsWhenADeclaredSectionIsMissing(t *testing.T) {
 	for _, missing := range collectPlan.full.sections {
 		t.Run(missing, func(t *testing.T) {

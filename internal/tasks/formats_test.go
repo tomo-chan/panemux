@@ -108,33 +108,6 @@ func TestFormats_CodexUnknownStatusesAndEvents(t *testing.T) {
 	assert.Equal(t, StateUnknown, tasks[0].State)
 }
 
-func TestParseCodexTurn_AnUnknownTurnEventIsKeptApart(t *testing.T) {
-	turn := parseCodexTurn("",
-		`{"timestamp":"2026-09-27T11:58:30.057Z","type":"event_msg","payload":{"type":"turn_started","turn_id":"x"}}`, "")
-	assert.Empty(t, turn.Event)
-	assert.Equal(t, "turn_started", turn.UnknownEvent)
-	assert.Zero(t, turn.EventAt, "no time is read from an event this build does not know")
-
-	diff := parseCodexTurn("", `{"type":"event_msg","payload":{"type":"turn_diff","unified_diff":""}}`, "")
-	assert.Equal(t, codexTurn{}, diff, "turn_diff is not a turn's start or end")
-}
-
-// A codex/rollouts row carries the session_meta's cli_version last.
-func TestParseCollectOutput_CodexRolloutRowWithAVersion(t *testing.T) {
-	name := rolloutName("2026-09-27T11-57-03", codexSessionA)
-	raw, err := parseCollectOutput(fullOutput(
-		"::panemux-tasks v2",
-		"::now 5",
-		"::section codex/rollouts",
-		"7\t9\t"+name+"\t\"cwd\":\"/w\"\t\"originator\":\"codex-tui\"\t\"cli_version\":\"0.160.1\"",
-		"::end",
-	), collectPlan.full)
-	require.NoError(t, err)
-	require.Len(t, codexOf(raw).Rollouts, 1)
-	assert.Equal(t, "0.160.1", codexOf(raw).Rollouts[0].Version)
-	assert.Equal(t, codexOriginatorTUI, codexOf(raw).Rollouts[0].Originator)
-}
-
 // The script run for real reads the cli_version of each listed rollout.
 //
 //efficacy:exempt isolates the test from unrelated host processes (issue #408); version reading predates this branch
@@ -196,8 +169,8 @@ func TestFormats_CodexAnUnreadableOpenRowMakesItsProcessUnknown(t *testing.T) {
 	raw := codexRaw()
 	codex := raw.Agents[agent.Codex].(*codexCollected)
 	row := "31\t00:10\tnot a stamp\t\t\t\t\t\t/x/" + rolloutName("2026-09-27T11-57-03", codexSessionA)
-	codex.AddRow(codexSectionOpen, row)
-	codex.AddRow(codexSectionOpen, row)
+	codex.AddRow("open", row)
+	codex.AddRow("open", row)
 
 	tasks, _, formats := buildTasksWithDiagnostics("", raw, collectedAt)
 	require.Len(t, tasks, 1)

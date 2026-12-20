@@ -395,3 +395,46 @@ owns only Claude's formats and command fragments.
   remain in `internal/tasks/launch.go`, while Claude's agent command fragments are in the driver's
   `launch.go`; both stay in the mutation scope. The new driver package is added to the coverage
   scope. Characterization tests and externally visible behavior are unchanged.
+
+## Stage 4, third PR: Codex's driver moves behind ports (2026-12-20)
+
+The third stage-4 change moves Codex's collection, launch, resume and summary implementations from
+`internal/tasks` to `internal/adapters/drivers/codex`. As with Claude, the task core keeps
+composition, execution, scheduling, task assembly, API identity and persistence; the driver owns
+Codex's rollout formats, permission records, command fragments, transcript reader and summary CLI.
+
+- **No port changed**: the launch, resume, summary and composed `AgentDriver` contracts added for
+  Claude already carry the values Codex needs. Codex's driver is stateless and implements the same
+  composed port, so the two moved drivers have the same shape and no vendor-independent contract was
+  widened for this move.
+- **The composition roots translate methods only**: collection registers `codexdriver.Driver{}`
+  directly because `ports.CollectionDriver` is exported. Launch, resume and summary use the same
+  method-only adapters as Claude because the task-core contracts still use unexported method names.
+  Validation of requests, composition of the fixed launch script, host execution, summary scheduling
+  and persistence remain in `internal/tasks`.
+- **Vendor session rules stay in the driver**: Codex's UUID check, its last-eight-characters tmux
+  resume name, the random tmux name of a new session, the `--no-daemon` startup probe and the
+  `codex-too-old` refusal moved with the command fragments. The core still owns the generic
+  `no-codex` refusal because it is generated for every registered launch agent; the exported
+  Codex-specific refusal constant in the core was removed rather than left as a second owner of the
+  driver's wire code.
+- **Process recognition remains registry data**: the driver uses `internal/agent`'s Codex task rule
+  for interactive processes, all Codex processes and the `app-server` subcommand. It does not copy
+  command-line matching, so pane detection and task collection cannot drift apart.
+- **The collection record is exported, evidence construction is not**: `Collected`, `Rollout`,
+  `OpenRollout`, `Turn` and `Permission` are plain driver data so collection fixtures and tests can
+  hold the driver's part of a snapshot across the package boundary. The evidence reduction inputs
+  still go only through `internal/ports`, and `internal/domain/agent` remains the one place states
+  are decided.
+- **The summary boundary is unchanged**: the shared prompt, schema, excerpt limits and transcript
+  framing stay in `internal/ports`; Codex's rollout selection, session-meta check, message filtering
+  and CLI invocation stay in the driver. Its summarizer version string is byte-for-byte the old one,
+  so saved summaries do not become outdated. The fixed missing-CLI error text is reproduced in the
+  driver because the runner executes there and the driver must not import the task core.
+- **Tests move with ownership**: row parsers, rollout and permission evidence, transcript
+  extraction, summarizer execution and command fragments are tested in the driver package. The
+  end-to-end collection script, launch-script composition, task assembly, scheduling, persistence
+  and characterization tests stay in `internal/tasks` because those behaviors are still owned there.
+- **The security scope moves with the fragment**: Codex's `launch.go` joins Claude's in the
+  mutation scope beside the core launch script, and the driver package joins the coverage scope.
+  Characterization tests and externally visible behavior are unchanged.
