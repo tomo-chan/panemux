@@ -1117,7 +1117,7 @@ func TestTaskEventSource_ObservesTheCurrentCollector(t *testing.T) {
 // collectionSections are the sections internal/tasks's full collection
 // asks every host for (::panemux-tasks v2).
 var collectionSections = append([]string{
-	"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "tmux", "cwd", "env",
+	"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "exe", "tmux", "cwd", "env",
 	"claude/transcripts", "codex/rollouts", "devin/sessions",
 }, fixtureAgentCollectionSections...)
 

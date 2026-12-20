@@ -21,7 +21,7 @@ func TestCollectScripts_NameEverySectionInItsNamespace(t *testing.T) {
 	assert.True(t, strings.Contains(collectScript, "echo '"+collectHeader+"'"))
 	assert.Equal(t, "::panemux-tasks v2", collectHeader)
 	for _, name := range []string{
-		"ps", "tmux", sectionCWD, "env", "claude/state", "codex/open", "codex/permission", "devin/locks",
+		"ps", "exe", "tmux", sectionCWD, "env", "claude/state", "codex/open", "codex/permission", "devin/locks",
 	} {
 		assert.Contains(t, collectScript, "echo '::section "+name+"'", name)
 		assert.Contains(t, attentionScript, "echo '::section "+name+"'", name)
@@ -32,12 +32,12 @@ func TestCollectScripts_NameEverySectionInItsNamespace(t *testing.T) {
 	}
 	assert.Equal(t,
 		[]string{
-			"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "tmux", sectionCWD, "env",
+			"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "exe", "tmux", sectionCWD, "env",
 			"claude/transcripts", "codex/rollouts", "devin/sessions",
 		},
 		collectPlan.full.sections)
 	assert.Equal(t,
-		[]string{"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "tmux", sectionCWD, "env"},
+		[]string{"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "exe", "tmux", sectionCWD, "env"},
 		collectPlan.live.sections)
 }
 
@@ -128,14 +128,14 @@ func TestComposeCollect_OrdersSectionsByStage(t *testing.T) {
 	plan, err := composeCollect(defs, []registeredCollect{{id: "third", adapter: adapter}})
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"third/state", "ps", "tmux", sectionCWD, "env", "third/logs"}, plan.full.sections)
-	assert.Equal(t, []string{"third/state", "ps", "tmux", sectionCWD, "env"}, plan.live.sections)
+	assert.Equal(t, []string{"third/state", "ps", "exe", "tmux", sectionCWD, "env", "third/logs"}, plan.full.sections)
+	assert.Equal(t, []string{"third/state", "ps", "exe", "tmux", sectionCWD, "env"}, plan.live.sections)
 	assert.Less(t, strings.Index(plan.full.script, "echo state"), strings.Index(plan.full.script, "::section ps"))
 	assert.Greater(t, strings.Index(plan.full.script, "echo logs"), strings.Index(plan.full.script, "::section env"))
 	assert.NotContains(t, plan.live.script, "echo logs")
 	assert.True(t, strings.HasSuffix(plan.full.script, collectEnd))
 	assert.True(t, strings.HasSuffix(plan.live.script, collectEnd))
-	assert.Contains(t, plan.full.script, `~ /third/`)
+	assert.Contains(t, plan.full.script, "-v ci='third'")
 }
 
 // Composition owns the boundary between two fragments: a section script
@@ -157,8 +157,9 @@ func TestComposeCollect_TerminatesAScriptFragmentWithoutANewline(t *testing.T) {
 // through every process a task rule lists: a process it dropped would be
 // listed without its working directory or pane.
 // taskRuleSampleCommands are command lines the agents' Task rules are
-// checked against, lower case: the prefilters compare case-sensitively while
-// the rules do not, a gap left to #375.
+// checked against. The uppercase Claude and Codex rows are deliberate
+// negatives: their task rules match the lower-case CLI names exactly, while
+// Devin's legacy case-insensitive rule still passes.
 var taskRuleSampleCommands = []string{
 	"claude", "/usr/local/bin/claude --verbose", "claude -p hello", "claude-code",
 	"/home/user/.local/share/claude/versions/2.1.0", "claude --resume 5d0b91c2",
@@ -182,16 +183,21 @@ func TestCollectPrefilter_CoversEveryTaskRule(t *testing.T) {
 	for _, hint := range hints {
 		assert.Contains(t, collectPlan.prefilter, hint)
 	}
-	prefilter := regexp.MustCompile(`awk '(tolower\(\$2 " " \$3\) ~ /` +
-		regexp.QuoteMeta(collectPlan.prefilter) + `/ \{ print \$1 \})'`)
-	m := prefilter.FindStringSubmatch(collectScript)
-	require.NotNil(t, m, "the cwd section's prefilter")
+	matcher := regexp.MustCompile(`(?s)\t\} \| awk -F '\\t' -v cs='[^']*' -v ci='[^']*' '\n(.*?)\n'\n\)\nif`)
+	m := matcher.FindStringSubmatch(collectScript)
+	require.NotNil(t, m, "the cwd section's executable prefilter")
 	samples := slices.Concat(taskRuleSampleCommands, fixtureSampleCommands)
 	var rows []string
 	for i, command := range samples {
-		rows = append(rows, "  "+strconv.Itoa(1000+i)+" "+command)
+		rows = append(rows, "C\t"+strconv.Itoa(1000+i)+"\t"+command)
 	}
-	cmd := exec.Command("awk", m[1]) //nolint:gosec // the program is collectScript's own constant
+	rows = append(rows, prefilterExecutableRows()...)
+	//nolint:gosec // the program is collectScript's own constant
+	cmd := exec.Command("awk", "-F", "\t",
+		"-v", "cs="+collectPlan.prefilterCaseSensitive,
+		"-v", "ci="+collectPlan.prefilterCaseInsensitive,
+		m[1],
+	)
 	cmd.Stdin = strings.NewReader(strings.Join(rows, "\n") + "\n")
 	out, err := cmd.Output()
 	require.NoError(t, err)
@@ -206,7 +212,7 @@ func TestCollectPrefilter_CoversEveryTaskRule(t *testing.T) {
 		}
 		matched := 0
 		for _, command := range samples {
-			if !d.Detection.Task.Process(command) {
+			if !d.Detection.Task.Process(command, "") {
 				continue
 			}
 			matched++
@@ -214,6 +220,33 @@ func TestCollectPrefilter_CoversEveryTaskRule(t *testing.T) {
 		}
 		assert.Positive(t, matched, "%s matched none of the sample commands", d.ID)
 	}
+	assert.False(t, passed["2000"], "the desktop helper is not probed")
+	assert.False(t, passed["2001"], "the desktop application is not probed")
+	assert.True(t, passed["2002"], "desktop Claude Code below a path with spaces is probed")
+	assert.True(t, passed["2003"], "codex below a path with spaces is probed")
+}
+
+// prefilterExecutableRows are command/exe rows for the desktop application
+// helpers and spaced CLI installations of issue #629.
+func prefilterExecutableRows() []string {
+	const (
+		helper     = "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper"
+		app        = "/Applications/Claude.app/Contents/MacOS/Claude"
+		desktopCLI = "/Users/demo/home dir with spaces/Library/Application Support/Claude/claude-code-fixed/a/" +
+			"claude.app/Contents/MacOS/claude"
+		spacedCodex = "/Users/demo/home dir with spaces/.local/bin/codex"
+	)
+	var rows []string
+	for i, tc := range []struct{ command, executable string }{
+		{helper + " --type=renderer", helper},
+		{app, app},
+		{desktopCLI + " --args-from-env", desktopCLI},
+		{spacedCodex, spacedCodex},
+	} {
+		pid := strconv.Itoa(2000 + i)
+		rows = append(rows, "E\t"+pid+"\t"+tc.executable, "C\t"+pid+"\t"+tc.command)
+	}
+	return rows
 }
 
 func TestParseCollectOutput_FailsWhenADeclaredSectionIsMissing(t *testing.T) {
@@ -310,6 +343,7 @@ func parityOutput() (live, stopped []string) {
 		"  123    89 claude",
 		"  131    89 codex",
 		"  132    89 codex",
+		"::section exe",
 		"::section tmux",
 		"89 task-7c21",
 		"::section cwd",

@@ -156,6 +156,7 @@ files and own-user process tables:
 | `~/.claude/sessions/*.json` | Live Claude sessions: `pid`, `sessionId`, `cwd`, `status`, `waitingFor`, `statusUpdatedAt`, `updatedAt`, `startedAt`, `version` |
 | `~/.claude/projects/*/*.jsonl` changed in last `7 d` (newest `100`) | Stopped Claude sessions, first `"cwd"`, log mtime & size |
 | `ps -U <own uid> -o pid=,ppid=,command=` | Live process liveness, agent detection, parent chains |
+| Executable path of each such process (`readlink /proc/<pid>/exe` on Linux, `ps -p <pid> -o comm=` on macOS) | Agent detection independent of whitespace in the command column |
 | `tmux list-panes -a` with pane PID, session name, window-active and pane-active fields | Tmux session mapping and selected-pane Board detection |
 | Working directory of candidate agent PIDs | Fallback CWD when no state file or session row supplies one |
 | `PANEMUX_PANE_ID` in candidate process env (`/proc/<pid>/environ` Linux, `ps -E` macOS) | Pane lookup for agents outside tmux ([below](lifecycle.md#the-pane-of-an-agent-outside-tmux)) |
@@ -165,7 +166,7 @@ files and own-user process tables:
 | `~/.local/share/devin/cli/session_locks/*.lock`, joined with each valid session's row in `~/.local/share/devin/cli/sessions.db` via `sqlite3 -readonly` | Live Devin CLI sessions: lock PID, session ID, created/last-activity times, transcript version signals, working directory |
 | Visible (`hidden = 0`) rows of `~/.local/share/devin/cli/sessions.db` active in last `7 d` (newest `100`) via `sqlite3 -readonly`, with their `message_nodes` version signals | Stopped Devin CLI sessions |
 
-Line protocol: `::panemux-tasks v2`. Common sections: `ps`, `tmux`, `cwd`, `env`; agent sections
+Line protocol: `::panemux-tasks v2`. Common sections: `ps`, `exe`, `tmux`, `cwd`, `env`; agent sections
 namespaced by [registry ID](../agent-registry.md): `claude/state`, `claude/transcripts`,
 `codex/open`, `codex/permission` (emitted even without a hook), `codex/rollouts`, `devin/locks`,
 `devin/sessions`. Live sections
@@ -187,10 +188,12 @@ thread history and stopped sessions outside `$HOME/.codex` are not found).
 | `unknown` | Live process with unreadable/unknown state | Live Claude with missing/unreadable state or unknown `status`; live Codex with no turn info or unknown turn status/event |
 | `stop` | No live process handling session | Conversation log / `codex-tui` rollout / visible Devin CLI session row with no live process |
 
-- Claude matching requires a path component `claude` or `claude-code` (`argv[0]` or `node`/`bun`/
-  `deno` script) excluding `-p`/`--print`. State files count only while their `pid` matches such a
-  process (`procStart` unused); duplicate live files keep the newest update; `/resume` switches
-  `sessionId` in place (previous becomes stopped).
+- Claude matching requires an exact lower-case path component `claude` or `claude-code` in the
+  host-reported executable path, or in the script a `node`/`bun`/`deno` executable runs. When no
+  executable path was reported, `argv[0]` is the fallback. Arguments are read after removing that
+  whole executable path, so spaces in it do not shift them; `-p`/`--print` remains headless. State
+  files count only while their `pid` matches such a process (`procStart` unused); duplicate live
+  files keep the newest update; `/resume` switches `sessionId` in place (previous becomes stopped).
 - Unreadable state files are diagnostics, never tasks; a live process without readable state
   becomes `unknown` with process CWD, claiming that directory's newest log so it is not duplicated
   as stopped.

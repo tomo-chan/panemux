@@ -90,8 +90,12 @@ const codexOpenScript = `db="$HOME/.codex/thread_history_1.sqlite"
 tab=$(printf '\t')
 codex_procs=$(
 ps -U "$uid" -o pid=,etime=,command= 2>/dev/null |
-awk '{ n = tolower($3); sub(/.*\//, "", n); if (n == "` + codexProgram + `") print $1, $2 }' |
-cat
+while read -r pid et cmd; do
+	x=$(exe "$pid" 2>/dev/null)
+	if [ -z "$x" ]; then x=${cmd%% *}; fi
+	printf '%s\t%s\t%s\n' "$pid" "$et" "$x"
+done |
+awk -F '\t' '{ n = $3; sub(/.*\//, "", n); if (n == "` + codexProgram + `") print $1, $2 }'
 )
 if [ -n "$codex_procs" ]; then
 	printf '%s\n' "$codex_procs" | awk '{ printf "%s\t%s\n", $1, $2 }'
@@ -658,14 +662,15 @@ func (c *Collected) LiveSessions(obs ports.HostObservation) []ports.Session {
 func (c *Collected) daemonSessions(obs ports.HostObservation) []ports.Session {
 	listed := map[string]bool{}
 	for _, o := range c.Open {
-		if proc, alive := obs.ProcessByPID[o.PID]; alive && agent.IsInteractiveCodex(proc.Command) {
+		if proc, alive := obs.ProcessByPID[o.PID]; alive && agent.IsInteractiveCodex(proc.Command, proc.Executable) {
 			listed[o.Rollout.SessionID] = true
 		}
 	}
 	var sessions []ports.Session
 	for _, o := range c.Open {
 		proc, alive := obs.ProcessByPID[o.PID]
-		daemonTUISession := alive && isCodexDaemon(proc.Command) && o.Rollout.Originator == codexOriginatorTUI
+		daemonTUISession := alive && isCodexDaemon(proc.Command, proc.Executable) &&
+			o.Rollout.Originator == codexOriginatorTUI
 		if !daemonTUISession || listed[o.Rollout.SessionID] {
 			continue
 		}
@@ -702,7 +707,7 @@ func (c *Collected) tuiSessions(obs ports.HostObservation) []ports.Session {
 	var sessions []ports.Session
 	seenSessions := map[string]bool{}
 	for _, p := range obs.Processes {
-		if !agent.IsInteractiveCodex(p.Command) {
+		if !agent.IsInteractiveCodex(p.Command, p.Executable) {
 			continue
 		}
 		o, ok := current[p.PID]
@@ -797,7 +802,7 @@ func (c *Collected) InspectFormats(obs ports.HostObservation) ports.FormatFacts 
 	sessions := map[string]bool{}
 	for _, o := range c.Open {
 		if proc, alive := obs.ProcessByPID[o.PID]; !alive ||
-			!agent.IsCodexProgram(proc.Command) || sessions[o.Rollout.SessionID] {
+			!agent.IsCodexProgram(proc.Command, proc.Executable) || sessions[o.Rollout.SessionID] {
 
 			continue
 		}
@@ -858,7 +863,7 @@ func codexTurnStatus(turn Turn) (inProgress, finished bool, startedMillis int64)
 func (c *Collected) heldSessions(obs ports.HostObservation) map[string]bool {
 	held := map[string]bool{}
 	for _, o := range c.Open {
-		if proc, alive := obs.ProcessByPID[o.PID]; alive && agent.IsCodexProgram(proc.Command) {
+		if proc, alive := obs.ProcessByPID[o.PID]; alive && agent.IsCodexProgram(proc.Command, proc.Executable) {
 			held[o.Rollout.SessionID] = true
 		}
 	}
@@ -869,11 +874,11 @@ func (c *Collected) heldSessions(obs ports.HostObservation) map[string]bool {
 // argv[0]'s base name is codex and its first positional argument is
 // app-server, as for the shared daemon (`codex app-server --listen unix://
 // --managed-daemon`).
-func isCodexDaemon(command string) bool {
-	if !agent.IsCodexProgram(command) {
+func isCodexDaemon(command, executable string) bool {
+	if !agent.IsCodexProgram(command, executable) {
 		return false
 	}
-	return agent.CodexSubcommand(command) == "app-server"
+	return agent.CodexSubcommand(command, executable) == "app-server"
 }
 
 func codexLogVersion(r Rollout) *ports.LogVersion {

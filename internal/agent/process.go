@@ -29,28 +29,87 @@ const codexVerified = "codex-cli 0.157.0"
 const devinVerified = "devin 3000.17.20"
 
 // IsClaudeProcess reports whether a `ps` command line is a Claude Code
-// process: the program itself — argv[0], or the script a node, bun or deno
-// interpreter runs — has a path component named claude or claude-code. How
-// Claude Code shows in `ps` depends on how it was installed: a native binary
-// under .../claude/versions/<version> or named claude, or node running
-// .../@anthropic-ai/claude-code/cli.js. Only the program is looked at, so a
-// process that merely has a file under ~/.claude as an argument (an editor,
-// `tail`, a hook) does not pass for one.
-func IsClaudeProcess(command string) bool {
-	fields := strings.Fields(command)
-	if len(fields) == 0 {
+// process: the executable itself, or the script a node, bun or deno
+// interpreter runs, has a path component named exactly claude or claude-code.
+// executable is the process's executable path as the host reports it; when
+// it is empty the first command field is the fallback for collection output
+// that predates the executable rows. How Claude Code shows in `ps` depends on
+// how it was installed: a native binary under .../claude/versions/<version>
+// or named claude, or node running .../@anthropic-ai/claude-code/cli.js.
+// Only the program is looked at, so a process that merely has a file under
+// ~/.claude as an argument (an editor, `tail`, a hook) does not pass for one.
+// The exact, case-sensitive comparison keeps a desktop application's Claude
+// and Claude Helper executables from passing for the lower-case CLI.
+func IsClaudeProcess(command, executable string) bool {
+	program, args := splitInvocation(command, executable)
+	if program == "" {
 		return false
 	}
-	if namesClaude(fields[0]) {
+	if namesClaude(program) {
 		return true
 	}
-	return len(fields) > 1 && scriptInterpreters[strings.ToLower(filepath.Base(fields[0]))] && namesClaude(fields[1])
+	return len(args) > 0 && scriptInterpreters[strings.ToLower(filepath.Base(program))] && namesClaude(args[0])
+}
+
+// splitInvocation separates a command line into the program whose executable
+// the host reported and its arguments. When command begins with executable,
+// that whole path — spaces included — is removed rather than guessed one
+// whitespace field at a time. macOS sometimes reports only the executable's
+// base name; then the end of that base name as a command path component is
+// the end of argv[0]. An empty executable, or an argv[0] under a different
+// base name, leaves the old field boundary as the fallback.
+func splitInvocation(command, executable string) (string, []string) {
+	command = strings.TrimLeft(command, " \t")
+	fields := strings.Fields(command)
+	if len(fields) == 0 {
+		return "", nil
+	}
+	program, args := fields[0], fields[1:]
+	if executable == "" {
+		return program, args
+	}
+	program = executable
+	if rest, ok := stripExactProgram(command, executable); ok {
+		return program, strings.Fields(rest)
+	}
+	if rest, ok := stripProgramPath(command, filepath.Base(executable)); ok {
+		return program, strings.Fields(rest)
+	}
+	return program, args
+}
+
+func stripExactProgram(command, program string) (string, bool) {
+	if program == "" || !strings.HasPrefix(command, program) {
+		return "", false
+	}
+	rest := strings.TrimPrefix(command, program)
+	return rest, rest == "" || strings.HasPrefix(rest, " ") || strings.HasPrefix(rest, "\t")
+}
+
+// stripProgramPath finds name as the last component of the path command
+// starts with, even when earlier components of that path contain spaces.
+func stripProgramPath(command, name string) (string, bool) {
+	if rest, ok := stripExactProgram(command, name); ok {
+		return rest, true
+	}
+	needle := "/" + name
+	for offset := 0; ; {
+		at := strings.Index(command[offset:], needle)
+		if at < 0 {
+			return "", false
+		}
+		end := offset + at + len(needle)
+		if end == len(command) || command[end] == ' ' || command[end] == '\t' {
+			return command[end:], true
+		}
+		offset = end
+	}
 }
 
 var scriptInterpreters = map[string]bool{"node": true, "bun": true, "deno": true}
 
 func namesClaude(program string) bool {
-	for _, part := range strings.Split(strings.ToLower(program), "/") {
+	for _, part := range strings.Split(program, "/") {
 		if part == string(Claude) || slices.Contains(claudeAliases, part) {
 			return true
 		}
@@ -60,11 +119,12 @@ func namesClaude(program string) bool {
 
 // IsInteractiveClaude is a claude process that is not `claude -p` /
 // `claude --print`, which answer one prompt and exit.
-func IsInteractiveClaude(command string) bool {
-	if !IsClaudeProcess(command) {
+func IsInteractiveClaude(command, executable string) bool {
+	if !IsClaudeProcess(command, executable) {
 		return false
 	}
-	for _, field := range strings.Fields(command)[1:] {
+	_, args := splitInvocation(command, executable)
+	for _, field := range args {
 		if field == "-p" || field == printFlag {
 			return false
 		}
@@ -96,15 +156,16 @@ var codexValueOptions = map[string]bool{
 }
 
 // IsInteractiveCodex reports whether a `ps` command line is an interactive
-// codex session: argv[0]'s base name is codex, and the first positional
-// argument is not a non-interactive subcommand. Only that argument is looked
-// at, so a prompt that happens to contain "exec" is still a session.
-func IsInteractiveCodex(command string) bool {
-	fields := strings.Fields(command)
-	if len(fields) == 0 || strings.ToLower(filepath.Base(fields[0])) != string(Codex) {
+// codex session: the executable's base name is exactly codex, and the first
+// positional argument is not a non-interactive subcommand. Only that argument
+// is looked at, so a prompt that happens to contain "exec" is still a
+// session. executable falls back to argv[0] as in IsClaudeProcess.
+func IsInteractiveCodex(command, executable string) bool {
+	program, args := splitInvocation(command, executable)
+	if filepath.Base(program) != string(Codex) {
 		return false
 	}
-	return !codexNonInteractiveCommands[firstCodexPositional(fields[1:])]
+	return !codexNonInteractiveCommands[firstCodexPositional(args)]
 }
 
 // codexMultiValueOptions take every argument up to the next option as their
@@ -137,10 +198,9 @@ func firstCodexPositional(args []string) string {
 }
 
 // IsCodexProgram is any codex process, interactive or not.
-func IsCodexProgram(command string) bool {
-	fields := strings.Fields(command)
-	//mutation:exempt[CONDITIONALS_BOUNDARY] unreachable — parseProcessRow keeps only rows that have a command
-	return len(fields) > 0 && strings.ToLower(fieldBase(fields[0])) == string(Codex)
+func IsCodexProgram(command, executable string) bool {
+	program, _ := splitInvocation(command, executable)
+	return program != "" && fieldBase(program) == string(Codex)
 }
 
 func fieldBase(program string) string {
@@ -150,12 +210,12 @@ func fieldBase(program string) string {
 // CodexSubcommand is the first positional argument of a codex command line —
 // its subcommand, or a prompt — with option values skipped; "" when there is
 // none.
-func CodexSubcommand(command string) string {
-	fields := strings.Fields(command)
-	if len(fields) == 0 {
+func CodexSubcommand(command, executable string) string {
+	program, args := splitInvocation(command, executable)
+	if program == "" {
 		return ""
 	}
-	return firstCodexPositional(fields[1:])
+	return firstCodexPositional(args)
 }
 
 var devinNonInteractiveCommands = map[string]bool{
@@ -166,9 +226,9 @@ var devinNonInteractiveCommands = map[string]bool{
 	"connect": true, "worker": true, "help": true,
 }
 
-func IsDevinProgram(command string) bool {
-	fields := strings.Fields(command)
-	return len(fields) > 0 && strings.ToLower(fieldBase(fields[0])) == string(Devin)
+func IsDevinProgram(command, executable string) bool {
+	program, _ := splitInvocation(command, executable)
+	return program != "" && strings.ToLower(fieldBase(program)) == string(Devin)
 }
 
 // IsInteractiveDevin reports whether a `ps` command line is an interactive
@@ -177,11 +237,12 @@ func IsDevinProgram(command string) bool {
 // would be — while everything after "--" is prompt text. Unknown positional
 // arguments are accepted as paths or a prompt, so they still count as a
 // session.
-func IsInteractiveDevin(command string) bool {
-	if !IsDevinProgram(command) {
+func IsInteractiveDevin(command, executable string) bool {
+	if !IsDevinProgram(command, executable) {
 		return false
 	}
-	for _, arg := range strings.Fields(command)[1:] {
+	_, devinArgs := splitInvocation(command, executable)
+	for _, arg := range devinArgs {
 		if arg == "--" {
 			break
 		}

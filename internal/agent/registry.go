@@ -35,7 +35,10 @@ func shipped() []Definition {
 					Patterns: []string{string(Claude), claudeCodeName, string(Claude) + "-*"}, ExcludeTokens: claudeHeadless,
 					VerifiedWith: boardDetectionVerified, UnknownArgs: Accept,
 				},
-				Task: &TaskRule{Process: IsClaudeProcess, Interactive: IsInteractiveClaude, UnknownArgs: Accept},
+				Task: &TaskRule{
+					Process: IsClaudeProcess, Interactive: IsInteractiveClaude,
+					CaseSensitiveNames: true, UnknownArgs: Accept,
+				},
 			},
 		},
 		{
@@ -48,7 +51,7 @@ func shipped() []Definition {
 				},
 				Task: &TaskRule{
 					Process: IsCodexProgram, Interactive: IsInteractiveCodex,
-					VerifiedWith: codexVerified, UnknownArgs: Accept,
+					CaseSensitiveNames: true, VerifiedWith: codexVerified, UnknownArgs: Accept,
 				},
 			},
 		},
@@ -143,15 +146,15 @@ func MatchBoardProcess(command string) (Definition, bool) {
 // Task rule the task board lists sessions with, among the agents that declare
 // workdir: a pane finds its agent this way.
 func MatchInteractiveSession(command string) (Definition, bool) {
-	return defaultRegistry.matchInteractiveSession(command)
+	return defaultRegistry.matchInteractiveSession(command, "")
 }
 
-func (r *registry) matchInteractiveSession(command string) (Definition, bool) {
+func (r *registry) matchInteractiveSession(command, executable string) (Definition, bool) {
 	for _, d := range r.defs {
 		// As in match, the first agent whose program matches decides: a
 		// headless run of it is no agent's session.
-		if t := d.Detection.Task; t != nil && d.Has(Workdir) && t.Process(command) {
-			if !t.IsInteractive(command) {
+		if t := d.Detection.Task; t != nil && d.Has(Workdir) && t.Process(command, executable) {
+			if !t.IsInteractive(command, executable) {
 				return Definition{}, false
 			}
 			return d.clone(), true

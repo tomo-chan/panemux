@@ -14,9 +14,9 @@ import (
 	"panemux/internal/agent"
 )
 
-// Command lines the agents' Task rules are checked against, lower case: the
-// script filter compares case-sensitively while the rules do not, a gap left
-// to #375.
+// Command lines the agents' Task rules are checked against. Codex's exact
+// lower-case executable-name rule makes the upper-case rows deliberate negatives;
+// Devin's legacy rule remains case-insensitive.
 var taskRuleSampleCommands = []string{
 	"claude", "/usr/local/bin/claude --verbose", "claude -p hello", "claude-code",
 	"/home/user/.local/share/claude/versions/2.1.0", "claude --resume 5d0b91c2",
@@ -34,16 +34,33 @@ var taskRuleSampleCommands = []string{
 // program — passes every process codex's Task rule takes, and nothing else:
 // a process it drops is never matched to its open rollout.
 func TestCodexOpenFilter_PassesEveryProcessTheTaskRuleTakes(t *testing.T) {
-	m := regexp.MustCompile(`(?m)^awk '([^']*)'`).FindStringSubmatch(codexOpenScript)
-	require.NotNil(t, m, "codex/open's first awk program")
+	m := regexp.MustCompile(`(?m)^awk -F '\\t' '([^']*)'`).FindStringSubmatch(codexOpenScript)
+	require.NotNil(t, m, "codex/open's executable filter awk program")
 	var rows []string
 	want := map[string]bool{}
 	for i, command := range taskRuleSampleCommands {
 		pid := strconv.Itoa(1000 + i)
-		rows = append(rows, "  "+pid+" 05:00 "+command)
-		want[pid] = agent.IsCodexProgram(command)
+		executable := strings.Fields(command)[0]
+		rows = append(rows, pid+"\t05:00\t"+executable)
+		want[pid] = agent.IsCodexProgram(command, "")
 	}
-	cmd := exec.Command("awk", m[1]) //nolint:gosec // the program is codexOpenScript's own constant
+	for i, tc := range []struct{ command, executable string }{
+		{
+			command:    "/Users/demo/home dir with spaces/.local/bin/codex --yolo",
+			executable: "/Users/demo/home dir with spaces/.local/bin/codex",
+		},
+		{
+			command: "/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/A/Helpers/" +
+				"Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif) --type=utility",
+			executable: "/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/A/Helpers/" +
+				"Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)",
+		},
+	} {
+		pid := strconv.Itoa(2000 + i)
+		rows = append(rows, pid+"\t05:00\t"+tc.executable)
+		want[pid] = agent.IsCodexProgram(tc.command, tc.executable)
+	}
+	cmd := exec.Command("awk", "-F", "\t", m[1]) //nolint:gosec // the program is codexOpenScript's own constant
 	cmd.Stdin = strings.NewReader(strings.Join(rows, "\n") + "\n")
 	out, err := cmd.Output()
 	require.NoError(t, err)
@@ -55,9 +72,10 @@ func TestCodexOpenFilter_PassesEveryProcessTheTaskRuleTakes(t *testing.T) {
 		assert.Equal(t, "05:00", etime, "%q", line)
 		got[pid] = true
 	}
-	for i, command := range taskRuleSampleCommands {
-		pid := strconv.Itoa(1000 + i)
-		assert.Equal(t, want[pid], got[pid], "%q", command)
+	for pid, pass := range want {
+		assert.Equal(t, pass, got[pid], "pid %s", pid)
 	}
-	assert.True(t, slices.ContainsFunc(taskRuleSampleCommands, agent.IsCodexProgram))
+	assert.True(t, slices.ContainsFunc(taskRuleSampleCommands, func(command string) bool {
+		return agent.IsCodexProgram(command, "")
+	}))
 }

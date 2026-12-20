@@ -54,11 +54,14 @@ type plannedSection struct {
 // collectPlans are the full and the attention collection, composed from
 // the same adapters.
 type collectPlans struct {
-	// prefilter is the regular expression the cwd and env sections match
-	// a process's first two command fields against.
-	prefilter string
-	full      collectRun
-	live      collectRun
+	// prefilter is every normalized process-hint alternation, kept for the
+	// composition tests. The script matches the case-sensitive and
+	// case-insensitive parts separately against executable path components.
+	prefilter                string
+	prefilterCaseSensitive   string
+	prefilterCaseInsensitive string
+	full                     collectRun
+	live                     collectRun
 }
 
 var (
@@ -77,6 +80,52 @@ func mustComposeCollect(defs []agent.Definition, adapters []registeredCollect) c
 	return plans
 }
 
+type prefilterHintSets struct {
+	all             []string
+	caseSensitive   []string
+	caseInsensitive []string
+}
+
+// composePrefilterHints joins adapter process hints and Board-rule patterns,
+// normalized to literals the awk prefilter can carry. A trailing Board-rule
+// wildcard is broad already, so its separating hyphen goes with it.
+func composePrefilterHints(defs []agent.Definition, adapters []registeredCollect) prefilterHintSets {
+	byID := make(map[agent.ID]agent.Definition, len(defs))
+	for _, def := range defs {
+		byID[def.ID] = def
+	}
+	caseSensitive := func(id agent.ID) bool {
+		def, ok := byID[id]
+		return ok && def.Detection.Task != nil && def.Detection.Task.CaseSensitiveNames
+	}
+	var hints prefilterHintSets
+	addHint := func(id agent.ID, pattern string) {
+		hint := strings.TrimSuffix(strings.TrimSuffix(pattern, "*"), "-")
+		if hint == "" || slices.Contains(hints.all, hint) {
+			return
+		}
+		hints.all = append(hints.all, hint)
+		if caseSensitive(id) {
+			hints.caseSensitive = append(hints.caseSensitive, hint)
+		} else {
+			hints.caseInsensitive = append(hints.caseInsensitive, hint)
+		}
+	}
+	for _, r := range adapters {
+		for _, hint := range r.adapter.ProcessHints() {
+			addHint(r.id, hint)
+		}
+	}
+	for _, def := range defs {
+		if rule := def.Detection.Board; rule != nil {
+			for _, pattern := range rule.Patterns {
+				addHint(def.ID, pattern)
+			}
+		}
+	}
+	return hints
+}
+
 // composeCollect builds the two collection scripts: the preamble, each
 // adapter's live sections, the common sections, and — in the full
 // collection only — each adapter's stopped sections.
@@ -84,21 +133,12 @@ func composeCollect(defs []agent.Definition, adapters []registeredCollect) (coll
 	if err := validateCollectAdapters(defs, adapters); err != nil {
 		return collectPlans{}, err
 	}
-	var hints []string
-	for _, r := range adapters {
-		hints = append(hints, r.adapter.ProcessHints()...)
+	hints := composePrefilterHints(defs, adapters)
+	plans := collectPlans{
+		prefilter:                strings.Join(hints.all, "|"),
+		prefilterCaseSensitive:   strings.Join(hints.caseSensitive, "|"),
+		prefilterCaseInsensitive: strings.Join(hints.caseInsensitive, "|"),
 	}
-	for _, def := range defs {
-		if rule := def.Detection.Board; rule != nil {
-			for _, pattern := range rule.Patterns {
-				hint := strings.TrimSuffix(pattern, "*")
-				if !slices.Contains(hints, hint) {
-					hints = append(hints, hint)
-				}
-			}
-		}
-	}
-	plans := collectPlans{prefilter: strings.Join(hints, "|")}
 
 	type part struct {
 		owner   agent.ID
@@ -114,7 +154,7 @@ func composeCollect(defs []agent.Definition, adapters []registeredCollect) (coll
 			}
 		}
 	}
-	for _, s := range commonSections(plans.prefilter) {
+	for _, s := range commonSections(plans.prefilterCaseSensitive, plans.prefilterCaseInsensitive) {
 		live = append(live, part{section: s})
 	}
 

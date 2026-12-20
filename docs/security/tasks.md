@@ -14,7 +14,10 @@ The task dashboard ([behavior](../backend/tasks/collection.md)) collects on the 
 every `ssh_connections` host without letting request, config, or host text become command text:
 
 - `collectScript` and `attentionScript` compose once at startup from Go constants and collect
-  adapter fragments (`[a-z0-9-]` process hints only). Periodic attention collection runs with active
+  adapter fragments (`[a-z0-9-]` process hints only; registry wildcard patterns are normalized to
+  those literals before entering the awk alternation). Executable paths are data read by fixed
+  `readlink`/`ps` invocations and are never executed or spliced into a command. Periodic attention
+  collection runs with active
   subscribers or Board pane demand, at most once concurrently and 5 seconds after completion per
   host. REST full collection and explicit refresh use the same loop without overlapping scripts.
 - Execution runs `sh -s` with the script on stdin (local `HOME` from `internal/homedir` and
@@ -24,7 +27,9 @@ every `ssh_connections` host without letting request, config, or host text becom
 - Remote Git inspection validates host-reported CWD with `validRemotePath` + `shellQuotePath`;
   local Git uses `sanitizeGitExecDir` + `cmd.Dir`; `gh pr view` uses discrete argv and constant
   `prTaskFields`.
-- Only the collecting user's processes are listed (`ps -U "$(id -u)"`). Codex open-file probes
+- Only the collecting user's processes are listed (`ps -U "$(id -u)"`), and only their executable
+  paths are read (`readlink /proc/<pid>/exe` where `/proc` exists, otherwise fixed-column
+  `ps -p <pid> -o comm=`). Codex open-file probes
   retain only `rollout-*.jsonl`, read with `head`/`tail`/`grep`/`awk` (never executed). The sole
   interpolated SQLite value in `sqlite3 -readonly ~/.codex/thread_history_1.sqlite` is the stripped
   session ID restricted to lowercase hex and `-` (`stdin` `/dev/null`, double-quoted query; Go

@@ -78,7 +78,7 @@ func TestMatchInteractiveSession(t *testing.T) {
 	cases := map[string]ID{
 		"codex":                             Codex,
 		"/usr/local/bin/codex --model g5":   Codex,
-		"CODEX":                             Codex,
+		"CODEX":                             "",
 		"codex resume":                      Codex,
 		"codex fork":                        Codex,
 		"claude":                            Claude,
@@ -179,10 +179,10 @@ func TestIsClaudeProcess(t *testing.T) {
 		"tail -f /x/claude":                                           false,
 		"node":                                                        false,
 		"":                                                            false,
-		"/opt/Claude-Code/bin/x":                                      true,
+		"/opt/Claude-Code/bin/x":                                      false,
 	}
 	for command, want := range cases {
-		assert.Equal(t, want, IsClaudeProcess(command), command)
+		assert.Equal(t, want, IsClaudeProcess(command, ""), command)
 	}
 }
 
@@ -197,7 +197,42 @@ func TestIsInteractiveClaude(t *testing.T) {
 		"":                             false,
 	}
 	for command, want := range cases {
-		assert.Equal(t, want, IsInteractiveClaude(command), command)
+		assert.Equal(t, want, IsInteractiveClaude(command, ""), command)
+	}
+}
+
+// The executable path, rather than a whitespace-separated fragment of the
+// command column, decides whether a process is Claude Code. These are the
+// desktop application paths and spaced CLI installations of issue #629, with
+// placeholder user directories.
+func TestClaudeProcessExecutablePathWithSpaces(t *testing.T) {
+	const (
+		helper     = "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper"
+		app        = "/Applications/Claude.app/Contents/MacOS/Claude"
+		desktopCLI = "/Users/demo/Library/Application Support/Claude/claude-code-fixed/a/claude.app/Contents/MacOS/claude"
+		spacedCLI  = "/Users/demo/home dir with spaces/.local/bin/claude"
+		versioned  = "/Users/demo/home dir with spaces/.local/share/claude/versions/2.1.3"
+	)
+	cases := []struct {
+		name        string
+		command     string
+		executable  string
+		process     bool
+		interactive bool
+	}{
+		{"desktop helper is not the CLI", helper + " --type=renderer", helper, false, false},
+		{"desktop application is not the CLI", app, app, false, false},
+		{"desktop Claude Code", desktopCLI + " --args-from-env", desktopCLI, true, true},
+		{"desktop Claude Code print is headless", desktopCLI + " -p hello", desktopCLI, true, false},
+		{"CLI below a home directory with spaces", spacedCLI + " --verbose", spacedCLI, true, true},
+		{"versioned CLI below a path with spaces", versioned, versioned, true, true},
+		{"upper-case executable is not the lower-case CLI", "/usr/local/bin/CLAUDE", "/usr/local/bin/CLAUDE", false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.process, IsClaudeProcess(tc.command, tc.executable), "process")
+			assert.Equal(t, tc.interactive, IsInteractiveClaude(tc.command, tc.executable), "interactive")
+		})
 	}
 }
 
@@ -207,7 +242,7 @@ func TestCodexCommands(t *testing.T) {
 		program, interactive bool
 	}{
 		{"codex", "", true, true},
-		{"/usr/local/bin/Codex --model gpt-5", "", true, true},
+		{"/usr/local/bin/Codex --model gpt-5", "", false, false},
 		{"codex fix the exec bug", "fix", true, true},
 		{"codex -m exec", "", true, true},
 		{"codex --profile review resume", "resume", true, true},
@@ -225,11 +260,82 @@ func TestCodexCommands(t *testing.T) {
 		{"", "", false, false},
 	}
 	for _, tc := range cases {
-		assert.Equal(t, tc.program, IsCodexProgram(tc.command), "program %q", tc.command)
-		assert.Equal(t, tc.interactive, IsInteractiveCodex(tc.command), "interactive %q", tc.command)
+		assert.Equal(t, tc.program, IsCodexProgram(tc.command, ""), "program %q", tc.command)
+		assert.Equal(t, tc.interactive, IsInteractiveCodex(tc.command, ""), "interactive %q", tc.command)
 		if tc.program {
-			assert.Equal(t, tc.subcommand, CodexSubcommand(tc.command), "subcommand %q", tc.command)
+			assert.Equal(t, tc.subcommand, CodexSubcommand(tc.command, ""), "subcommand %q", tc.command)
 		}
+	}
+}
+
+// Codex's desktop application helpers are not the CLI, while a CLI below a
+// path with spaces is found from its executable path. The argument list is
+// what remains after that whole path, so exec is still a headless subcommand.
+func TestCodexProcessExecutablePathWithSpaces(t *testing.T) {
+	const (
+		aperitif = "/Applications/ChatGPT.app/Contents/Frameworks/" +
+			"Codex Framework.framework/Versions/A/Helpers/Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)"
+		computerUse = "/Applications/ChatGPT.app/Contents/Frameworks/" +
+			"Codex Computer Use.app/Contents/MacOS/SkyComputerUseService"
+		spacedCLI = "/Users/demo/home dir with spaces/.local/bin/codex"
+	)
+	cases := []struct {
+		name        string
+		command     string
+		executable  string
+		subcommand  string
+		process     bool
+		interactive bool
+	}{
+		{name: "desktop helper is not the CLI", command: aperitif + " --type=utility", executable: aperitif},
+		{name: "computer-use helper is not the CLI", command: computerUse, executable: computerUse},
+		{name: "CLI below a home directory with spaces", command: spacedCLI + " --yolo", executable: spacedCLI,
+			process: true, interactive: true},
+		{name: "exec after the spaced executable is headless", command: spacedCLI + " exec fix it", executable: spacedCLI,
+			subcommand: "exec", process: true},
+		{name: "bare comm still strips the spaced argv0", command: spacedCLI + " exec fix it", executable: "codex",
+			subcommand: "exec", process: true},
+		{
+			name:    "upper-case executable is not the lower-case CLI",
+			command: "/usr/local/bin/Codex", executable: "/usr/local/bin/Codex",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.process, IsCodexProgram(tc.command, tc.executable), "process")
+			assert.Equal(t, tc.interactive, IsInteractiveCodex(tc.command, tc.executable), "interactive")
+			if tc.process {
+				assert.Equal(t, tc.subcommand, CodexSubcommand(tc.command, tc.executable), "subcommand")
+			}
+		})
+	}
+}
+
+// The executable path is authoritative even when argv[0] spells it through a
+// link, while macOS's base-name-only comm still ends a spaced argv[0] at the
+// matching component. A differently named argv[0] keeps the legacy first-field
+// boundary rather than guessing inside a path with spaces.
+func TestSplitInvocationExecutableSpellings(t *testing.T) {
+	const desktopCLI = "/Users/demo/Library/Application Support/Claude/claude-code-fixed/a/" +
+		"claude.app/Contents/MacOS/claude"
+	cases := []struct {
+		name       string
+		command    string
+		executable string
+		args       []string
+	}{
+		{"exact executable with spaces", desktopCLI + " -p hello", desktopCLI, []string{"-p", "hello"}},
+		{"bare argv0 of a resolved executable", "claude -p hello", "/usr/local/libexec/claude", []string{"-p", "hello"}},
+		{"bare comm and a spaced argv0", desktopCLI + " -p hello", "claude", []string{"-p", "hello"}},
+		{"different argv0 keeps the field fallback", "/Users/demo/home dir/bin/not-claude exec", "/usr/local/bin/claude",
+			[]string{"dir/bin/not-claude", "exec"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			program, args := splitInvocation(tc.command, tc.executable)
+			assert.Equal(t, tc.executable, program)
+			assert.Equal(t, tc.args, args)
+		})
 	}
 }
 
@@ -243,7 +349,7 @@ func assertDevinInteractive(t *testing.T, cases []devinInteractiveCase) {
 	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.interactive, IsInteractiveDevin(tc.command), tc.command)
+			assert.Equal(t, tc.interactive, IsInteractiveDevin(tc.command, ""), tc.command)
 		})
 	}
 }
@@ -263,7 +369,7 @@ func TestDevinProgram(t *testing.T) {
 		"   ":                                  false,
 	}
 	for command, want := range cases {
-		assert.Equal(t, want, IsDevinProgram(command), command)
+		assert.Equal(t, want, IsDevinProgram(command, ""), command)
 	}
 }
 
@@ -405,23 +511,23 @@ func TestTaskRules(t *testing.T) {
 	claude, ok := Lookup(Claude)
 	require.True(t, ok)
 	require.NotNil(t, claude.Detection.Task)
-	assert.True(t, claude.Detection.Task.Process("claude -p"))
-	assert.False(t, claude.Detection.Task.Interactive("claude -p"))
-	assert.True(t, claude.Detection.Task.Interactive("claude"))
+	assert.True(t, claude.Detection.Task.Process("claude -p", ""))
+	assert.False(t, claude.Detection.Task.Interactive("claude -p", ""))
+	assert.True(t, claude.Detection.Task.Interactive("claude", ""))
 
 	codex, ok := Lookup(Codex)
 	require.True(t, ok)
 	require.NotNil(t, codex.Detection.Task)
-	assert.True(t, codex.Detection.Task.Process("codex exec"))
-	assert.False(t, codex.Detection.Task.Interactive("codex exec"))
-	assert.True(t, codex.Detection.Task.Interactive("codex"))
+	assert.True(t, codex.Detection.Task.Process("codex exec", ""))
+	assert.False(t, codex.Detection.Task.Interactive("codex exec", ""))
+	assert.True(t, codex.Detection.Task.Interactive("codex", ""))
 
 	devin, ok := Lookup(Devin)
 	require.True(t, ok)
 	require.NotNil(t, devin.Detection.Task)
-	assert.True(t, devin.Detection.Task.Process("devin -p hi"))
-	assert.False(t, devin.Detection.Task.Interactive("devin -p hi"))
-	assert.True(t, devin.Detection.Task.Interactive("devin"))
+	assert.True(t, devin.Detection.Task.Process("devin -p hi", ""))
+	assert.False(t, devin.Detection.Task.Interactive("devin -p hi", ""))
+	assert.True(t, devin.Detection.Task.Interactive("devin", ""))
 
 	for _, id := range []ID{Cursor, Gemini, GrokBuild, OpenCode} {
 		d, _ := Lookup(id)
@@ -476,15 +582,15 @@ func TestSessionKey(t *testing.T) {
 }
 
 func TestTaskRuleIsInteractive(t *testing.T) {
-	no := func(string) bool { return false }
-	assert.True(t, TaskRule{Process: anyProcess}.IsInteractive("x"), "nil Interactive: every process is a session")
-	assert.False(t, TaskRule{Process: no}.IsInteractive("x"))
-	assert.False(t, TaskRule{Process: anyProcess, Interactive: no}.IsInteractive("x"))
-	assert.True(t, TaskRule{Process: no, Interactive: anyProcess}.IsInteractive("x"))
+	no := func(string, string) bool { return false }
+	assert.True(t, TaskRule{Process: anyProcess}.IsInteractive("x", ""), "nil Interactive: every process is a session")
+	assert.False(t, TaskRule{Process: no}.IsInteractive("x", ""))
+	assert.False(t, TaskRule{Process: anyProcess, Interactive: no}.IsInteractive("x", ""))
+	assert.True(t, TaskRule{Process: no, Interactive: anyProcess}.IsInteractive("x", ""))
 }
 
 func TestCodexSubcommandOfEmptyCommand(t *testing.T) {
-	assert.Equal(t, "", CodexSubcommand(""))
-	assert.Equal(t, "", CodexSubcommand("   "))
-	assert.Equal(t, "", CodexSubcommand("codex"))
+	assert.Equal(t, "", CodexSubcommand("", ""))
+	assert.Equal(t, "", CodexSubcommand("   ", ""))
+	assert.Equal(t, "", CodexSubcommand("codex", ""))
 }

@@ -83,11 +83,13 @@ type CollectSection struct {
 	Files bool
 }
 
-// Process is one process of the host's own user.
+// Process is one process of the host's own user. Executable is the path of
+// the executable the process runs, empty when the host did not report it.
 type Process struct {
-	Command string
-	PID     int
-	PPID    int
+	Command    string
+	Executable string
+	PID        int
+	PPID       int
 }
 
 // HostObservation is what one host collection observed before any agent
