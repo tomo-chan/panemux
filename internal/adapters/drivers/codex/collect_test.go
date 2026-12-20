@@ -114,6 +114,12 @@ func TestJSONFragmentString(t *testing.T) {
 	assert.Empty(t, jsonFragmentString(`"originator":"a\q"`, `"originator":`), "not a string codex could have written")
 }
 
+func TestTranscriptCWD(t *testing.T) {
+	assert.Equal(t, "/workspace/user/api", transcriptCWD(`"cwd":"/workspace/user/api"`))
+	assert.Empty(t, transcriptCWD(`"originator":"codex-tui"`), "another key")
+	assert.Empty(t, transcriptCWD(`"cwd":"/workspace\q"`), "not a string codex could have written")
+}
+
 // A codex-rollouts row may end after the file name (no session_meta line
 // read) or after the cwd (no source in it).
 func TestCollected_ShortRolloutRows(t *testing.T) {
