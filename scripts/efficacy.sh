@@ -153,9 +153,14 @@ while IFS="$tab" read -r status_hex first_hex second_hex; do
 	esac
 done < "$tmp/name-status"
 sort -u "$tmp/go_renamed_impl_pkgs.raw" > "$tmp/go_renamed_impl_pkgs"
-sort -u "$tmp/go_impl_added_basenames" -o "$tmp/go_impl_added_basenames"
-sort -u "$tmp/go_impl_deleted_basenames" -o "$tmp/go_impl_deleted_basenames"
-comm -12 "$tmp/go_impl_added_basenames" "$tmp/go_impl_deleted_basenames" > "$tmp/ambiguous_move_basenames"
+# Any unpaired addition beside any unpaired deletion can be the two halves of
+# a move git did not detect. Do not guess which paths belong together: the
+# semantic revert needs the destination, and guessing it can turn compile
+# breakage into vacuous red evidence. Fail closed whenever both sides exist,
+# even when their basenames differ.
+if [ -s "$tmp/go_impl_added_basenames" ] && [ -s "$tmp/go_impl_deleted_basenames" ]; then
+	printf 'unpaired add/delete\n' > "$tmp/ambiguous_move_basenames"
+fi
 
 rename_source() {
 	diff_names_hex_encode "$1"
@@ -445,14 +450,16 @@ if [ "${EFFICACY_EXEMPT:-}" = "1" ]; then
 fi
 
 if [ -s "$tmp/ambiguous_move_basenames" ]; then
-	ambiguous_basename=$(sed -n '1p' "$tmp/ambiguous_move_basenames")
-	echo "efficacy: ERROR — cannot determine a renamed implementation for '$ambiguous_basename'."
-	echo "  A Go implementation file with that basename is both added and deleted by"
-	echo "  this branch, but git's rename detection did not pair the two paths."
+	echo "efficacy: ERROR — cannot determine a renamed implementation in this branch."
+	echo "  The branch both adds and deletes Go implementation files, but git's"
+	echo "  rename detection did not pair those add/delete entries as a move."
 	echo "  Reverting them as unrelated add/delete entries can turn the resulting"
 	echo "  build failure into vacuous red evidence, so the gate fails closed."
-	echo "  Split the move and the content edit into separate commits, or apply the"
-	echo "  efficacy-exempt escape hatch with an explicit justification."
+	echo "  If this move is intentional and the affected tests cannot go red, use"
+	echo "  the repository's exemption mechanisms: put '//efficacy:exempt <reason>'"
+	echo "  directly above each affected test, or apply the pull request's"
+	echo "  efficacy-exempt label. See the Red-check section of"
+	echo "  docs/engineering/quality-gates.md."
 	exit 1
 fi
 

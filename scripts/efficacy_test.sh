@@ -400,7 +400,25 @@ GO
 	mkdir -p cmd/panemux
 	git mv pkg/a.go cmd/panemux/a.go
 	git mv pkg/a_test.go cmd/panemux/a_test.go
-	rewrite cmd/panemux/a.go 'return 1' 'return 2'
+	cat > cmd/panemux/a.go <<'GO'
+package sample
+
+func A() int {
+	value := 0
+	value += 1
+	value += 1
+	return value
+}
+
+func Padding() int {
+	total := 0
+	total += 1
+	total += 2
+	total += 3
+	total += 4
+	return total
+}
+GO
 	rewrite cmd/panemux/a_test.go 'if A() != 1 {' 'if A() != 2 {'
 	cat >> cmd/panemux/a_test.go <<'GO'
 
@@ -412,8 +430,94 @@ func TestTautology(t *testing.T) {
 GO
 	git add -A && git commit -q -m "move and change A"
 )
-expect_output 1 "cannot determine a renamed implementation" \
-	"an add/delete pair shaped like a move fails closed" "$renametiny"
+checks=$((checks + 1))
+renametiny_out=$(run_efficacy "$renametiny")
+renametiny_status=$?
+if [ "$renametiny_status" -eq 1 ] &&
+	printf '%s' "$renametiny_out" | grep -q 'cannot determine a renamed implementation' &&
+	printf '%s' "$renametiny_out" | grep -qF -- '//efficacy:exempt <reason>' &&
+	printf '%s' "$renametiny_out" | grep -qF -- 'efficacy-exempt' &&
+	printf '%s' "$renametiny_out" | grep -qF -- 'docs/engineering/quality-gates.md' &&
+	! printf '%s' "$renametiny_out" | grep -q 'Split the move'; then
+	pass "an add/delete pair shaped like a move fails closed with a working exemption path"
+else
+	fail "an add/delete pair shaped like a move fails closed with a working exemption path" \
+		"exit $renametiny_status
+$renametiny_out"
+fi
+
+# The same failure is not limited to same-basename moves. When the destination
+# has a different basename, the add and delete can still be the two halves of
+# one move; treating them as independent recreates the vacuous build failure.
+renamedifferent=$(mktemp -d "$work/renamedifferent.XXXXXX") || exit 1
+(
+	cd "$renamedifferent" || exit 1
+	git_init
+	printf 'module sample\n\ngo 1.25\n' > go.mod
+	mkdir -p pkg
+	cat > pkg/a.go <<'GO'
+package sample
+
+func A() int { return 1 }
+GO
+	cat > pkg/a_test.go <<'GO'
+package sample
+
+import "testing"
+
+func TestA(t *testing.T) {
+	if A() != 1 {
+		t.Fatal("A is wrong")
+	}
+}
+GO
+	git add -A && git commit -q -m "base"
+	git checkout -q -b work
+
+	mkdir -p cmd/panemux
+	git mv pkg/a.go cmd/panemux/b.go
+	git mv pkg/a_test.go cmd/panemux/b_test.go
+	cat > cmd/panemux/b.go <<'GO'
+package sample
+
+func A() int {
+	value := 0
+	value += 1
+	value += 1
+	return value
+}
+
+func Padding() int {
+	total := 0
+	total += 1
+	total += 2
+	total += 3
+	total += 4
+	return total
+}
+GO
+	rewrite cmd/panemux/b_test.go 'if A() != 1 {' 'if A() != 2 {'
+	cat >> cmd/panemux/b_test.go <<'GO'
+
+func TestTautology(t *testing.T) {
+	if 2+2 != 4 {
+		t.Fatal("arithmetic is broken")
+	}
+}
+GO
+	git add -A && git commit -q -m "move and change A under another basename"
+)
+checks=$((checks + 1))
+renamedifferent_out=$(run_efficacy "$renamedifferent")
+renamedifferent_status=$?
+if [ "$renamedifferent_status" -eq 1 ] &&
+	printf '%s' "$renamedifferent_out" | grep -q 'cannot determine a renamed implementation'; then
+	pass "an add/delete pair across different basenames fails closed"
+else
+	fail "an add/delete pair across different basenames fails closed" \
+		"exit $renamedifferent_status
+$renamedifferent_out"
+fi
 
 # A newline is a valid filename byte, but the gate's target tables are
 # line-oriented. It must say so and fail closed rather than risk reverting a

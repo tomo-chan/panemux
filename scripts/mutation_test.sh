@@ -312,6 +312,94 @@ else
 	pass "a tab/non-ASCII rename keeps its edited mutant line in scope"
 fi
 
+# Gremlins writes its report with Go's json.Marshal, which escapes `<` as
+# `\u003c`. This reader deliberately does not decode Unicode escapes; treating
+# the undecoded spelling as a path makes the survivor vanish, so the only safe
+# verdict is to fail closed. The same is true for braces inside a JSON string
+# and for an escaped quote, both of which the structural awk scanner cannot
+# represent.
+unsupported_filename_fixture() {
+	uf_actual=$1
+	uf_report=$2
+	repo=$(new_repo) || return 1
+	cat > "$repo/$uf_actual" <<'EOF'
+package pkg
+
+func Old(n int) bool {
+	if n > 3 {
+		return true
+	}
+	return false
+}
+EOF
+	commit_on_main "$repo" "pre-existing awkwardly named file"
+	awk '{ sub(/if n > 3 \{/, "if n > 4 {"); print }' "$repo/$uf_actual" > "$repo/rewritten" &&
+		mv "$repo/rewritten" "$repo/$uf_actual"
+	write_report "$repo/rep.json" "$(printf '{"go_module":"example","files":[{"file_name":"%s","mutations":[{"type":"CONDITIONALS_BOUNDARY","status":"LIVED","line":4,"column":5}]}]}' "$uf_report")"
+}
+
+checks=$((checks + 1))
+bs=$(printf '\\')
+unsupported_filename_fixture 'pkg/a<b.go' "pkg/a${bs}u003cb.go" || exit 1
+commit_on_branch "$repo" "edit a file whose report name carries a unicode escape"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'file_name this reader cannot safely read'; then
+	pass "a unicode escape in a report file_name fails closed"
+else
+	fail "a unicode escape in a report file_name fails closed" "exit $rc: $out"
+fi
+
+checks=$((checks + 1))
+unsupported_filename_fixture 'pkg/a{b.go' 'pkg/a{b.go' || exit 1
+commit_on_branch "$repo" "edit a file whose name carries a brace"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'file_name this reader cannot safely read'; then
+	pass "a brace in a report file_name fails closed"
+else
+	fail "a brace in a report file_name fails closed" "exit $rc: $out"
+fi
+
+checks=$((checks + 1))
+quote=$(printf '%b' '\042')
+unsupported_filename_fixture "pkg/a${quote}b.go" "pkg/a${bs}${quote}b.go" || exit 1
+commit_on_branch "$repo" "edit a file whose report name carries an escaped quote"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'file_name this reader cannot safely read'; then
+	pass "an escaped quote in a report file_name fails closed"
+else
+	fail "an escaped quote in a report file_name fails closed" "exit $rc: $out"
+fi
+
+# A mutation object that the reader cannot turn into a complete row must not
+# disappear into the same green result as an empty report. Even without an
+# awkward filename, a missing required field means the report was not read.
+checks=$((checks + 1))
+repo=$(new_repo) || exit 1
+commit_on_main "$repo" "empty base"
+cat > "$repo/pkg/new.go" <<'EOF'
+package pkg
+
+func New(n int) bool {
+	if n > 7 {
+		return true
+	}
+	return false
+}
+EOF
+write_report "$repo/rep.json" '{"go_module":"example","files":[
+ {"file_name":"pkg/new.go","mutations":[{"type":"CONDITIONALS_BOUNDARY","status":"LIVED","column":5}]}]}'
+commit_on_branch "$repo" "add new.go"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'could not safely read every mutation entry'; then
+	pass "a mutation entry missing a required field fails closed"
+else
+	fail "a mutation entry missing a required field fails closed" "exit $rc: $out"
+fi
+
 # A newline is valid in a filename but not in this gate's line-oriented
 # internal tables. It must fail closed rather than risk measuring a partial
 # path.

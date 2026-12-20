@@ -451,6 +451,48 @@ if ! grep -q '"files"' "$report_path"; then
 	exit 1
 fi
 
+# The scanner below can represent raw path bytes and the tab escape used for
+# the control-path regression. It cannot represent Unicode escapes, escaped
+# quotes or backslashes, other control escapes, or braces inside a JSON string:
+# Go's json.Marshal writes `<` as \u003c, and braces are also this scanner's
+# record structure. Do not widen the reader piecemeal and do not guess at the
+# real path. Reject those spellings before extraction, because otherwise the
+# mutations under them vanish and the gate reports green having matched nothing.
+awk '
+	function unsupported_file_name(val,   i, c, e) {
+		if (val ~ /[{}]/) return 1
+		for (i = 1; i <= length(val); i++) {
+			c = substr(val, i, 1)
+			if (c != "\\") continue
+			i++
+			e = substr(val, i, 1)
+			if (e != "t") return 1
+		}
+		return 0
+	}
+	{
+		rest = $0
+		while (match(rest, /"file_name"[ \t]*:[ \t]*"[^"]*"/)) {
+			seg = substr(rest, RSTART, RLENGTH)
+			val = seg
+			sub(/^"file_name"[ \t]*:[ \t]*"/, "", val)
+			sub(/"$/, "", val)
+			if (unsupported_file_name(val)) bad = 1
+			rest = substr(rest, RSTART + RLENGTH)
+		}
+	}
+	END { if (bad) print "unsupported" }
+' "$report_path" > "$tmp/report-unsupported"
+if [ -s "$tmp/report-unsupported" ]; then
+	echo "mutation: ERROR — the gremlins report contains a file_name this reader cannot safely read."
+	echo "  Go's json.Marshal writes some valid path bytes as JSON escapes (for"
+	echo "  example '<' as \u003c), and braces or escaped quotes inside a file"
+	echo "  name are ambiguous to this report scanner. The gate does not decode"
+	echo "  or guess those paths, because treating them as absent would report"
+	echo "  green having measured nothing."
+	exit 1
+fi
+
 # One mutation per line, as line<TAB>status<TAB>type<TAB>file. The file is
 # last so a tab in it does not shift the fields. Braces become record
 # separators so each mutation object is read whole — pairing a status with the
@@ -506,6 +548,30 @@ awk -v OFS="$tab" '
 		}
 	}
 ' "$report_path" > "$tmp/mutations"
+
+# A mutation entry that cannot be turned into a row is not the same thing as
+# no mutation. gremlins v0.6.0's schema carries `status` only on mutation
+# objects, so count those keys in the report and compare them with the rows the
+# scanner produced. A missing line, an unreadable file_name, or a truncated
+# object otherwise disappears into "produced no mutants".
+report_entry_count=$(awk '
+	{
+		rest = $0
+		while (match(rest, /"status"[ \t]*:/)) {
+			count++
+			rest = substr(rest, RSTART + RLENGTH)
+		}
+	}
+	END { print count + 0 }
+' "$report_path")
+read_entry_count=$(wc -l < "$tmp/mutations" | tr -d ' ')
+if [ "$report_entry_count" -ne "$read_entry_count" ]; then
+	echo "mutation: ERROR — could not safely read every mutation entry in the gremlins report."
+	echo "  The report carries $report_entry_count mutation status entr$(test "$report_entry_count" -eq 1 && echo y || echo ies),"
+	echo "  but this reader produced $read_entry_count row$(test "$read_entry_count" -eq 1 && echo '' || echo s)."
+	echo "  Failing closed rather than treating unread entries as no mutations."
+	exit 1
+fi
 
 # ── Scoping to the diff ───────────────────────────────────────────────────────
 
