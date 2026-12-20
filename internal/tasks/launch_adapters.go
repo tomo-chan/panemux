@@ -8,6 +8,7 @@ import (
 
 	claudedriver "panemux/internal/adapters/drivers/claude"
 	codexdriver "panemux/internal/adapters/drivers/codex"
+	devindriver "panemux/internal/adapters/drivers/devin"
 	"panemux/internal/agent"
 	"panemux/internal/ports"
 )
@@ -21,7 +22,7 @@ func launchAdapters() []registeredLaunch {
 	return append([]registeredLaunch{
 		{id: agent.Claude, adapter: launchPortAdapter{driver: claudedriver.Driver{}}},
 		{id: agent.Codex, adapter: launchPortAdapter{driver: codexdriver.Driver{}}},
-		{id: agent.Devin, adapter: devinLaunch{}},
+		{id: agent.Devin, adapter: launchPortAdapter{driver: devindriver.Driver{}}},
 	}, fixtureLaunchAdapters()...)
 }
 
@@ -29,7 +30,7 @@ func resumeAdapters() []registeredResume {
 	return []registeredResume{
 		{id: agent.Claude, adapter: resumePortAdapter{driver: claudedriver.Driver{}}},
 		{id: agent.Codex, adapter: resumePortAdapter{driver: codexdriver.Driver{}}},
-		{id: agent.Devin, adapter: devinLaunch{}},
+		{id: agent.Devin, adapter: resumePortAdapter{driver: devindriver.Driver{}}},
 	}
 }
 

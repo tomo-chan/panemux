@@ -9,7 +9,7 @@ import (
 // The byte framing, conversation-message shape and excerpt budgets used when
 // a task's log is read for its summary. They are panemux's cross-agent
 // contract and live in internal/ports; these aliases keep the core's existing
-// names while devin and the fixture agent move in later stage-4 changes.
+// names while the fixture agent moves in a later stage-4 change.
 // Each agent's own reader selects which records are messages.
 
 // ErrInvalidSummary is a summary request refused before anything ran.
