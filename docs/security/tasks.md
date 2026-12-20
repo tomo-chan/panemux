@@ -27,9 +27,14 @@ every `ssh_connections` host without letting request, config, or host text becom
 - Remote Git inspection validates host-reported CWD with `validRemotePath` + `shellQuotePath`;
   local Git uses `sanitizeGitExecDir` + `cmd.Dir`; `gh pr view` uses discrete argv and constant
   `prTaskFields`.
-- Only the collecting user's processes are listed (`ps -U "$(id -u)"`), and only their executable
-  paths are read (`readlink /proc/<pid>/exe` where `/proc` exists, otherwise fixed-column
-  `ps -p <pid> -o comm=`). Codex open-file probes
+- Only the collecting user's processes are listed (`ps -U "$(id -u)"`). On Linux their executable
+  values are `readlink /proc/<pid>/exe` after the kernel's ` (deleted)` suffix is removed, while on
+  macOS `ps -o comm=` supplies argv[0] instead of executable provenance. Either value is
+  process-controlled data: it is never trusted to choose a file to read or a program to run. A value
+  containing a control character is dropped rather than printed into the line protocol. Linux also
+  carries the exact argv of prefiltered candidate agents as hex-encoded `/proc/<pid>/cmdline` bytes
+  (NUL-terminated, at most 64 KiB), so NULs, spaces, and newlines cannot become protocol rows; Go
+  rejects malformed or truncated rows. Codex open-file probes
   retain only `rollout-*.jsonl`, read with `head`/`tail`/`grep`/`awk` (never executed). The sole
   interpolated SQLite value in `sqlite3 -readonly ~/.codex/thread_history_1.sqlite` is the stripped
   session ID restricted to lowercase hex and `-` (`stdin` `/dev/null`, double-quoted query; Go
