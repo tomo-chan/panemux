@@ -1,4 +1,4 @@
-package tasks
+package devin
 
 import (
 	"fmt"
@@ -20,10 +20,9 @@ import (
 // #301), so a live Devin session is reported as running and never guessed
 // busy, waiting or idle. Checked against devin 3000.17.20.
 
-// devinCollect is Devin CLI's collect adapter. Its live section is the
-// session locks joined with their sessions.db rows, and its stopped section
-// the database's recent visible sessions.
-type devinCollect struct{}
+// Driver's live collection section is the session locks joined with their
+// sessions.db rows, and its stopped section the database's recent visible
+// sessions.
 
 // Devin CLI's sections, within the "devin" namespace.
 const (
@@ -37,19 +36,19 @@ const (
 // imports the other for it.
 var validDevinSessionID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 
-func (devinCollect) Sections() []ports.CollectSection {
+func (Driver) Sections() []ports.CollectSection {
 	return []ports.CollectSection{
 		{Name: devinSectionLocks, Stage: ports.StageLive, Script: devinLocksScript},
 		{Name: devinSectionSessions, Stage: ports.StageStopped, Script: devinSessionsScript},
 	}
 }
 
-func (devinCollect) ProcessHints() []string { return []string{string(agent.Devin)} }
+func (Driver) ProcessHints() []string { return []string{string(agent.Devin)} }
 
-func (devinCollect) NewCollection() ports.AgentCollection { return &devinCollected{} }
+func (Driver) NewCollection() ports.AgentCollection { return &Collected{} }
 
-func (devinCollect) StateNote(input ports.StateNoteInput) string {
-	if input.State == StateRun {
+func (Driver) StateNote(input ports.StateNoteInput) string {
+	if input.State == domainagent.StateRun {
 		return "Devin CLI reports no detailed turn state; the dashboard only knows it is running."
 	}
 	return ""
@@ -138,9 +137,9 @@ if [ -f "$db" ]; then
 fi
 `
 
-// devinLock is one session lock, joined with what sessions.db records of
+// Lock is one session lock, joined with what sessions.db records of
 // the session. Times are Unix seconds on the host's clock.
-type devinLock struct {
+type Lock struct {
 	SessionID           string
 	CWD                 string
 	CreatedAt           int64
@@ -151,9 +150,9 @@ type devinLock struct {
 	PID                 int
 }
 
-// devinSession is one row of Devin CLI's sessions table. Times are Unix
+// Session is one row of Devin CLI's sessions table. Times are Unix
 // seconds on the host's clock.
-type devinSession struct {
+type Session struct {
 	SessionID           string
 	CWD                 string
 	CreatedAt           int64
@@ -163,13 +162,13 @@ type devinSession struct {
 	MainChainID         int64
 }
 
-// devinCollected is Devin CLI's part of one host's output.
-type devinCollected struct {
-	Locks    []devinLock
-	Sessions []devinSession
+// Collected is Devin CLI's part of one host's output.
+type Collected struct {
+	Locks    []Lock
+	Sessions []Session
 }
 
-func (c *devinCollected) AddRow(section, line string) {
+func (c *Collected) AddRow(section, line string) {
 	switch section {
 	case devinSectionLocks:
 		if lock, ok := parseDevinLockRow(line); ok {
@@ -185,45 +184,45 @@ func (c *devinCollected) AddRow(section, line string) {
 // AddFile is never called: no devin section declares files.
 //
 //coverage:exempt the parser calls AddFile only for a section that declares files, and none of devin's does
-func (c *devinCollected) AddFile(string, string, []byte) {}
+func (c *Collected) AddFile(string, string, []byte) {}
 
-func parseDevinLockRow(line string) (devinLock, bool) {
+func parseDevinLockRow(line string) (Lock, bool) {
 	parts := strings.SplitN(line, "\t", 8)
 	if len(parts) != 8 {
-		return devinLock{}, false
+		return Lock{}, false
 	}
 	pid, err := strconv.Atoi(parts[0])
 	if err != nil || pid <= 0 || !validDevinSessionID.MatchString(parts[1]) {
-		return devinLock{}, false
+		return Lock{}, false
 	}
 	numbers := make([]int64, 5)
 	for i, field := range parts[2:7] {
 		value, ok := parseDevinOptionalNumber(field)
 		if !ok {
-			return devinLock{}, false
+			return Lock{}, false
 		}
 		numbers[i] = value
 	}
-	return devinLock{
+	return Lock{
 		PID: pid, SessionID: parts[1], CreatedAt: numbers[0], LastActivityAt: numbers[1],
 		MaxMessageCreatedAt: numbers[2], MaxMessageRowID: numbers[3], MainChainID: numbers[4], CWD: parts[7],
 	}, true
 }
 
-func parseDevinSessionRow(line string) (devinSession, bool) {
+func parseDevinSessionRow(line string) (Session, bool) {
 	parts := strings.SplitN(line, "\t", 7)
 	if len(parts) != 7 || !validDevinSessionID.MatchString(parts[1]) {
-		return devinSession{}, false
+		return Session{}, false
 	}
 	numbers := make([]int64, 5)
 	for i, field := range []string{parts[0], parts[2], parts[3], parts[4], parts[5]} {
 		value, ok := parseDevinRequiredNumber(field)
 		if !ok {
-			return devinSession{}, false
+			return Session{}, false
 		}
 		numbers[i] = value
 	}
-	return devinSession{
+	return Session{
 		SessionID: parts[1], CreatedAt: numbers[1], LastActivityAt: numbers[0],
 		MaxMessageCreatedAt: numbers[2], MaxMessageRowID: numbers[3], MainChainID: numbers[4], CWD: parts[6],
 	}, true
@@ -251,10 +250,10 @@ func parseDevinRequiredNumber(field string) (int64, bool) {
 
 // Prepared orders both kinds of rows newest first, so the first row of a
 // session is its newest one. It does not change the part it is called on.
-func (c *devinCollected) Prepared() ports.AgentCollection {
-	p := &devinCollected{
-		Locks:    append([]devinLock(nil), c.Locks...),
-		Sessions: append([]devinSession(nil), c.Sessions...),
+func (c *Collected) Prepared() ports.AgentCollection {
+	p := &Collected{
+		Locks:    append([]Lock(nil), c.Locks...),
+		Sessions: append([]Session(nil), c.Sessions...),
 	}
 	sort.SliceStable(p.Locks, func(i, j int) bool {
 		return devinLockActivity(p.Locks[i]) > devinLockActivity(p.Locks[j])
@@ -265,15 +264,15 @@ func (c *devinCollected) Prepared() ports.AgentCollection {
 	return p
 }
 
-func devinLockActivity(lock devinLock) int64 {
+func devinLockActivity(lock Lock) int64 {
 	return firstNonZero(lock.LastActivityAt, lock.CreatedAt)
 }
 
 // LiveSessions are the interactive devin processes. A lock recording the
 // process's PID or one of its descendants' (`devin acp` on devin 3000.17.20)
 // names its session; a process no lock explains is still listed by pid.
-func (c *devinCollected) LiveSessions(obs ports.HostObservation) []ports.Session {
-	matched := map[string]devinLiveSession{}
+func (c *Collected) LiveSessions(obs ports.HostObservation) []ports.Session {
+	matched := map[string]liveSession{}
 	var unexplained []ports.Session
 	for _, p := range obs.Processes {
 		if !agent.IsInteractiveDevin(p.Command) {
@@ -285,7 +284,7 @@ func (c *devinCollected) LiveSessions(obs ports.HostObservation) []ports.Session
 			continue
 		}
 		session := devinSessionForLock(obs, p, lock)
-		candidate := devinLiveSession{session: session, lock: lock}
+		candidate := liveSession{session: session, lock: lock}
 		if previous, exists := matched[lock.SessionID]; !exists || devinLockNewer(lock, previous.lock) {
 			matched[lock.SessionID] = candidate
 		}
@@ -298,15 +297,15 @@ func (c *devinCollected) LiveSessions(obs ports.HostObservation) []ports.Session
 	return append(sessions, unexplained...)
 }
 
-type devinLiveSession struct {
+type liveSession struct {
 	session ports.Session
-	lock    devinLock
+	lock    Lock
 }
 
 // devinLockNewer is a deterministic choice between two locks of one
 // session: newest activity, then the smaller PID (the parent before its
 // `devin acp` child).
-func devinLockNewer(lock, other devinLock) bool {
+func devinLockNewer(lock, other Lock) bool {
 	activity, otherActivity := devinLockActivity(lock), devinLockActivity(other)
 	if activity != otherActivity {
 		return activity > otherActivity
@@ -314,8 +313,8 @@ func devinLockNewer(lock, other devinLock) bool {
 	return lock.PID < other.PID
 }
 
-func (c *devinCollected) lockForPIDs(pids map[int]bool) (devinLock, bool) {
-	var best devinLock
+func (c *Collected) lockForPIDs(pids map[int]bool) (Lock, bool) {
+	var best Lock
 	found := false
 	for _, lock := range c.Locks {
 		if !pids[lock.PID] {
@@ -331,7 +330,7 @@ func (c *devinCollected) lockForPIDs(pids map[int]bool) (devinLock, bool) {
 
 // devinDescendantPIDs is root and every PID below it in the process table.
 // The seen set both ends a cycle in a malformed table and walks every branch.
-func devinDescendantPIDs(processes []process, root int) map[int]bool {
+func devinDescendantPIDs(processes []ports.Process, root int) map[int]bool {
 	children := map[int][]int{}
 	for _, p := range processes {
 		children[p.PPID] = append(children[p.PPID], p.PID)
@@ -352,7 +351,7 @@ func devinDescendantPIDs(processes []process, root int) map[int]bool {
 	return pids
 }
 
-func devinSessionForLock(obs ports.HostObservation, p process, lock devinLock) ports.Session {
+func devinSessionForLock(obs ports.HostObservation, p ports.Process, lock Lock) ports.Session {
 	cwd := lock.CWD
 	if cwd == "" {
 		cwd = obs.ProcessCWDs[p.PID]
@@ -371,7 +370,7 @@ func devinSessionForLock(obs ports.HostObservation, p process, lock devinLock) p
 	}
 }
 
-func unexplainedDevinSession(obs ports.HostObservation, p process) ports.Session {
+func unexplainedDevinSession(obs ports.HostObservation, p ports.Process) ports.Session {
 	return ports.Session{
 		CWD: obs.ProcessCWDs[p.PID],
 		PID: p.PID,
@@ -386,7 +385,7 @@ func unexplainedDevinSession(obs ports.HostObservation, p process) ports.Session
 // session with no session ID (no lock explained it) is most likely writing
 // the newest session row in its directory; that row is its own, not a
 // second, stopped session.
-func (c *devinCollected) StoppedSessions(_ ports.HostObservation, live []ports.Session) []ports.StoppedSession {
+func (c *Collected) StoppedSessions(_ ports.HostObservation, live []ports.Session) []ports.StoppedSession {
 	liveSessions := map[string]bool{}
 	claimedLogs := map[string]int{}
 	for _, session := range live {
@@ -439,11 +438,11 @@ func devinLogVersion(lastActivityAt, maxMessageCreatedAt, maxMessageRowID, mainC
 // sessions row of its session. A live session's own lock metadata wins when
 // it already carries a fingerprint, since the lock section is the live
 // observation.
-func (c *devinCollected) LogVersionFor(sessionID string, current *ports.LogVersion) *ports.LogVersion {
+func (c *Collected) LogVersionFor(sessionID string, current *ports.LogVersion) *ports.LogVersion {
 	if sessionID == "" || current != nil {
 		return current
 	}
-	var newest *devinSession
+	var newest *Session
 	for i := range c.Sessions {
 		session := &c.Sessions[i]
 		if session.SessionID == sessionID && (newest == nil || session.LastActivityAt > newest.LastActivityAt) {

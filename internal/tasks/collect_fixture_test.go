@@ -6,13 +6,14 @@ import (
 
 	claudedriver "panemux/internal/adapters/drivers/claude"
 	codexdriver "panemux/internal/adapters/drivers/codex"
+	devindriver "panemux/internal/adapters/drivers/devin"
 	"panemux/internal/agent"
 	"panemux/internal/ports"
 )
 
-// The task-core fixtures still write Claude and Codex sessions in the shape
-// the drivers return. These aliases are test compatibility scaffolding while
-// the rest of the fixture harness moves to ports values.
+// The task-core fixtures still write Claude, Codex and Devin CLI sessions in
+// the shape the drivers return. These aliases are test compatibility
+// scaffolding while the rest of the fixture harness moves to ports values.
 type claudeCollected = claudedriver.Collected
 type transcript = claudedriver.Transcript
 type stateFile = claudedriver.StateFile
@@ -22,6 +23,10 @@ type codexOpenRollout = codexdriver.OpenRollout
 type codexRollout = codexdriver.Rollout
 type codexTurn = codexdriver.Turn
 type codexPermission = codexdriver.Permission
+
+type devinCollected = devindriver.Collected
+type devinLock = devindriver.Lock
+type devinSession = devindriver.Session
 
 const (
 	claudeStatusBusy    = "busy"

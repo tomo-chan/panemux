@@ -166,9 +166,10 @@ developer instructions, and leading AGENTS/environment wrappers). Codex never fa
 
 ### Devin CLI summary runner and transcript reader
 
-`devinTranscriptScriptTemplate` runs as `sh -s` with constant byte counts. It validates the session
-ID in Go against `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` before composing the script; that allowlisted
-ID is the only text interpolated into SQL. The script first verifies that the visible (`hidden =
+`devinTranscriptScriptTemplate` in `internal/adapters/drivers/devin/summary.go` runs as `sh -s`
+with constant byte counts. It validates the session ID in Go against
+`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` before composing the script; that allowlisted ID is the only
+text interpolated into SQL. The script first verifies that the visible (`hidden =
 0`) session exists, then reads `message_nodes` through `sqlite3 -readonly` with `stdin` `/dev/null`.
 When the session's `main_chain_id` is set, a constant recursive CTE starts at that node and follows
 both `parent_node_id` within the same compaction segment and an integer
@@ -185,9 +186,9 @@ temporary transcript, and only user messages marked `metadata.is_user_input` plu
 messages with valid JSON are selected. Go parses only the bounded framed body and extracts
 conversation text.
 
-`newDevinSummarizer` executes literal `devin` (no shell) in a private `panemux-devin-summary-`
-temporary directory. Its `cwd` subdirectory is mode `0700`; the prompt file is mode `0600` and is
-written atomically before execution. Fixed argv is `devin -p --respect-workspace-trust=false
+`newDevinSummarizer` in the same driver executes literal `devin` (no shell) in a private
+`panemux-devin-summary-` temporary directory. Its `cwd` subdirectory is mode `0700`; the prompt
+file is mode `0600` and is written atomically before execution. Fixed argv is `devin -p --respect-workspace-trust=false
 --verbosity 0 --prompt-file <file>`: `--respect-workspace-trust=false` keeps print mode from
 stopping for workspace trust in the empty directory, and panemux passes no `--permission-mode`,
 `--model`, `--sandbox`, or `--config` flag—in particular no dangerous or autonomous

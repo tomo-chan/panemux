@@ -7,6 +7,7 @@ import (
 
 	claudedriver "panemux/internal/adapters/drivers/claude"
 	codexdriver "panemux/internal/adapters/drivers/codex"
+	devindriver "panemux/internal/adapters/drivers/devin"
 	"panemux/internal/agent"
 	"panemux/internal/ports"
 )
@@ -30,7 +31,11 @@ func summaryAdapters() []registeredSummary {
 			source: summarySourcePortAdapter{driver: codexdriver.Driver{}},
 			runner: summaryRunnerPortAdapter{driver: codexdriver.Driver{}},
 		},
-		{id: agent.Devin, source: devinSummarySource{}, runner: devinSummaryRunner{}},
+		{
+			id:     agent.Devin,
+			source: summarySourcePortAdapter{driver: devindriver.Driver{}},
+			runner: summaryRunnerPortAdapter{driver: devindriver.Driver{}},
+		},
 	}, fixtureSummaryAdapters()...)
 }
 

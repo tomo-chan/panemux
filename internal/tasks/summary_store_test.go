@@ -15,6 +15,7 @@ import (
 
 	claudedriver "panemux/internal/adapters/drivers/claude"
 	codexdriver "panemux/internal/adapters/drivers/codex"
+	devindriver "panemux/internal/adapters/drivers/devin"
 	"panemux/internal/agent"
 	"panemux/internal/fileops"
 	"panemux/internal/homedir"
@@ -337,7 +338,7 @@ func TestSummarizerVersion_FollowsTheAgentsInstruction(t *testing.T) {
 	}
 	assert.Equal(t, version(AgentClaude, claudedriver.Driver{}.RunnerVersion()), summarizerVersion(AgentClaude))
 	assert.Equal(t, version(AgentCodex, codexdriver.Driver{}.RunnerVersion()), summarizerVersion(AgentCodex))
-	assert.Equal(t, version(AgentDevin, devinSummaryInstruction), summarizerVersion(AgentDevin))
+	assert.Equal(t, version(AgentDevin, devindriver.Driver{}.RunnerVersion()), summarizerVersion(AgentDevin))
 }
 
 // A summary is made only for an agent with a summary adapter, by its ID.

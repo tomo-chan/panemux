@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -454,25 +453,6 @@ func parseLaunchOutput(out []byte) error {
 // gets the same name its launch did.
 func tmuxSessionForTask(sessionID string) string {
 	return "task-" + sessionID[:8]
-}
-
-// tmuxSessionForDevin names the tmux session a devin resume creates:
-// "task-" and eight hex digits of the session ID's SHA-256. Hashing the
-// whole slug, rather than taking an eight-character slice of one that can be
-// 128 characters long, keeps the name short, valid, and deterministic.
-func tmuxSessionForDevin(sessionID string) string {
-	sum := sha256.Sum256([]byte(sessionID))
-	return "task-" + hex.EncodeToString(sum[:4])
-}
-
-// newRandomTmuxSession names the tmux session of a task whose agent picks
-// its session ID itself: "task-" and eight random hex digits.
-func newRandomTmuxSession(r io.Reader) (string, error) {
-	var b [4]byte
-	if _, err := io.ReadFull(r, b[:]); err != nil {
-		return "", fmt.Errorf("generate tmux session name: %w", err)
-	}
-	return "task-" + hex.EncodeToString(b[:]), nil
 }
 
 // newSessionID mints a version 4 UUID for an agent whose launch pins the

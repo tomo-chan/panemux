@@ -8,6 +8,7 @@ import (
 
 	claudedriver "panemux/internal/adapters/drivers/claude"
 	codexdriver "panemux/internal/adapters/drivers/codex"
+	devindriver "panemux/internal/adapters/drivers/devin"
 	"panemux/internal/agent"
 	"panemux/internal/ports"
 )
@@ -21,7 +22,7 @@ func launchAdapters() []registeredLaunch {
 	return append([]registeredLaunch{
 		{id: agent.Claude, adapter: launchPortAdapter{driver: claudedriver.Driver{}}},
 		{id: agent.Codex, adapter: launchPortAdapter{driver: codexdriver.Driver{}}},
-		{id: agent.Devin, adapter: devinLaunch{}},
+		{id: agent.Devin, adapter: launchPortAdapter{driver: devindriver.Driver{}}},
 	}, fixtureLaunchAdapters()...)
 }
 
@@ -29,7 +30,7 @@ func resumeAdapters() []registeredResume {
 	return []registeredResume{
 		{id: agent.Claude, adapter: resumePortAdapter{driver: claudedriver.Driver{}}},
 		{id: agent.Codex, adapter: resumePortAdapter{driver: codexdriver.Driver{}}},
-		{id: agent.Devin, adapter: devinLaunch{}},
+		{id: agent.Devin, adapter: resumePortAdapter{driver: devindriver.Driver{}}},
 	}
 }
 
@@ -294,37 +295,4 @@ func LaunchAgents() []string {
 		ids = append(ids, string(id))
 	}
 	return ids
-}
-
-// devinLaunch starts and resumes Devin CLI. Like codex, Devin picks a new
-// session's ID itself once it runs, so a new session has none at launch.
-type devinLaunch struct{}
-
-func (devinLaunch) newSession(r io.Reader) (string, string, error) {
-	name, err := newRandomTmuxSession(r)
-	return "", name, err
-}
-
-func (devinLaunch) validNewSessionID(id string) bool { return id == "" }
-func (devinLaunch) validSessionID(id string) bool {
-	return validDevinSessionID.MatchString(id)
-}
-func (devinLaunch) tmuxSessionFor(id string) string { return tmuxSessionForDevin(id) }
-func (devinLaunch) refusals() map[string]string     { return nil }
-
-func (devinLaunch) note() string {
-	return "Devin CLI chooses its session ID once it has started its session, so the labels are recorded once devin " +
-		"has started its session. If it stops at a start-up screen, open the task's pane to answer it."
-}
-
-// A devin prompt follows "--": devin parses an unguarded leading "-" as an
-// option. A resume passes the session ID as "--resume=<id>": --resume takes
-// an optional value, and Devin recognizes a subcommand-shaped separate value
-// as the subcommand instead.
-func (devinLaunch) newCommand() string {
-	return `  run='cd -- "$4" || exit 1; exec "$2" -- "$1"'`
-}
-
-func (devinLaunch) resumeCommand() string {
-	return `  resume='cd -- "$1" || exit 1; exec "$2" "--resume=$3"'`
 }

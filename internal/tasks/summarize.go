@@ -9,8 +9,8 @@ import (
 // The shared summary shape and the bounds every agent's summary runner
 // honors (issue #258). The values live in internal/ports so a driver can
 // implement its runner without importing the task core; these aliases keep
-// the core's existing names while devin and the fixture agent move in later
-// stage-4 changes.
+// the core's existing names while the fixture agent moves in a later
+// stage-4 change.
 
 // Summary is what the summarizing agent made of a conversation: what the task
 // is and where it stands, and the work left, most immediate first.
@@ -30,9 +30,6 @@ const (
 	maxSummaryRemaining = ports.MaxSummaryRemaining
 	maxSummaryItemBytes = ports.MaxSummaryItemBytes
 
-	// summaryInstructionDetails is the part of the prompt independent of how
-	// the excerpt reaches the agent.
-	summaryInstructionDetails = ports.SummaryInstructionDetails
 	// summarySchema is the structured answer the runners are asked for.
 	summarySchema = ports.SummarySchema
 )

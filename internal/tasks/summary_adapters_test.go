@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	claudedriver "panemux/internal/adapters/drivers/claude"
 	codexdriver "panemux/internal/adapters/drivers/codex"
+	devindriver "panemux/internal/adapters/drivers/devin"
 	"panemux/internal/agent"
 )
 
@@ -162,6 +164,24 @@ func checkSummaryAdapterContract(t *testing.T, reg registeredSummary, sessionID 
 	assert.NotNil(t, reg.runner.newSummarizer())
 }
 
+// devinSummaryContractTranscript is one valid user-input row in Devin CLI's
+// message shape, framed as the summary contract sample needs it.
+func devinSummaryContractTranscript(text string) []byte {
+	body := devinMessageForSummaryContract(text) + "\n"
+	return transcriptOutput(len(body), body)
+}
+
+func devinMessageForSummaryContract(text string) string {
+	raw, err := json.Marshal(map[string]any{
+		"role": "user", "content": text, "message_id": "u",
+		"metadata": map[string]any{"is_user_input": true},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
+
 // summaryContractIDs are session IDs checked against every adapter: the
 // malformed ones no adapter may accept, and well-formed ones of several
 // shapes, each refused by some adapter's own rule.
@@ -174,7 +194,7 @@ func TestSummaryAdapters_Contract(t *testing.T) {
 	samples := map[agent.ID]summaryContractSample{
 		agent.Claude: {sessionID: "s10", log: conversationLog("Fix the test")},
 		agent.Codex:  {sessionID: summarySessionID, log: codexTranscript("Fix the test")},
-		agent.Devin:  {sessionID: devinSummaryTestSession, log: devinTranscript("Fix the test")},
+		agent.Devin:  {sessionID: "persistent-boursin", log: devinSummaryContractTranscript("Fix the test")},
 		thirdAgent:   {sessionID: "t-1", log: []byte("Fix the test")},
 	}
 	maps.Copy(samples, fixtureSummaryContractSamples)
@@ -360,7 +380,7 @@ func TestSummarizers_ACLIMissingOnThePanemuxHost(t *testing.T) {
 	assert.EqualError(t, err, "claude CLI was not found on the panemux host")
 	_, err = codexdriver.Driver{}.NewSummarizer()(context.Background(), "excerpt")
 	assert.EqualError(t, err, "codex CLI was not found on the panemux host")
-	_, err = newDevinSummarizer()(context.Background(), "excerpt")
+	_, err = devindriver.Driver{}.NewSummarizer()(context.Background(), "excerpt")
 	assert.EqualError(t, err, "devin CLI was not found on the panemux host")
 	_, err = exec.LookPath("claude")
 	require.Error(t, err, "the test's PATH has no claude")
