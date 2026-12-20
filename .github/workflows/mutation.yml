@@ -89,8 +89,8 @@ jobs:
 
       # Node and the dependency install are here for one reason, and it is not
       # the frontend tests — this job runs none. gremlins gathers coverage over
-      # the WHOLE module before mutating anything, so the root package has to
-      # compile, and main.go embeds frontend/dist. `make mutation` therefore
+      # the WHOLE module before mutating anything, so cmd/panemux and the
+      # frontend embed package have to compile. `make mutation` therefore
       # depends on build-frontend, exactly as `make coverage-go` does, and
       # coverage-blocks.yml carries these same two steps for the same reason.
       #

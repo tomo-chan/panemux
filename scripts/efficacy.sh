@@ -408,9 +408,9 @@ if ! git worktree add --detach "$worktree" HEAD > /dev/null 2>&1; then
 	exit 1
 fi
 
-# main.go embeds frontend/dist, which is gitignored and therefore absent from a
-# fresh worktree checkout. Without this placeholder the root package fails to
-# build before a single file has been reverted, and every root-package test
+# The frontend package embeds dist, which is gitignored and therefore absent
+# from a fresh worktree checkout. Without this placeholder cmd/panemux fails to
+# build before a single file has been reverted, and every command-package test
 # would "go red" for a reason that has nothing to do with the revert. Phase 1
 # below would catch that as an error rather than let it pass as a red, but a
 # placeholder is the actual fix — the gate is about behaviour, and no test here

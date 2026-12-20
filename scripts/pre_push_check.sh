@@ -16,12 +16,13 @@
 #                       -short (no -race) on the packages that hold them, never
 #                       on their importers
 #   <pkg>/testdata/...  that package's go vet, golangci-lint and go test -short
-#   coverage_packages.txt  the root package's go vet, golangci-lint and go test
+#   coverage_packages.txt  cmd/panemux's go vet, golangci-lint and go test
 #                       -short (runs TestCoverageScopeCoversEveryPackage)
 #   panemux_fixture_agent files  their package's go vet with that tag, and
 #                       make test-go-fixture-agent (internal packages only)
 #   frontend/src TS     tsc --noEmit, vitest related on the changed modules
 #   testdata/api-contract  the frontend contract test that parses those fixtures
+#   testdata/autolink-url-validation.json  its internal/config and frontend tests
 #   scripts/<x>.sh      scripts/<x>_test.sh, and the tmpdir guard for any .sh
 #   .claude/            the hook tests
 #   frontend/screenshots, frontend/e2e/*.sh  the screenshot fixtures' tests
@@ -50,6 +51,7 @@ remote=${1:-origin}
 toolchain_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 repo_root=$(git rev-parse --show-toplevel) || exit 1
 cd "$repo_root" || exit 1
+module=$(awk '$1 == "module" { print $2; exit }' go.mod)
 
 zero=0000000000000000000000000000000000000000
 work=$(mktemp -d "${TMPDIR:-/tmp}/panemux-pre-push.XXXXXX") || exit 1
@@ -133,6 +135,17 @@ has_fixture_agent_files() {
 	grep -lq '^//go:build.*panemux_fixture_agent' "$1"/*.go 2> /dev/null
 }
 
+# needs_frontend_build <dir> — compiling the package needs frontend/dist,
+# either because it embeds that directory or because it imports the package
+# that does.
+needs_frontend_build() {
+	if [ "$1" = frontend ] &&
+		grep -lEq '^//go:embed[[:space:]]+(all:)?dist([[:space:]]|$)' "$1"/*.go 2> /dev/null; then
+		return 0
+	fi
+	grep -lq "\"$module/frontend\"" "$1"/*.go 2> /dev/null
+}
+
 add_go_pkg() {
 	is_go_pkg "$1" || return 0
 	add "go-vet ./$1"
@@ -142,7 +155,7 @@ add_go_pkg() {
 		add "go-vet-fixture-agent ./$1"
 		add fixture-agent-tests
 	fi
-	[ "$1" = . ] && add build-frontend
+	needs_frontend_build "$1" && add build-frontend
 	return 0
 }
 
@@ -162,17 +175,24 @@ else
 			add tsc
 			;;
 		coverage_packages.txt)
-			add_go_pkg .
+			add_go_pkg cmd/panemux
 			;;
 		*.go)
 			[ -f "$f" ] && add "gofmt $f"
 			add_go_pkg "$(dirname "$f")"
 			;;
-		testdata/* | */testdata/*)
-			case "$f" in
-			testdata/*) add_go_pkg . ;;
-			*) add_go_pkg "${f%%/testdata/*}" ;;
-			esac
+		testdata/autolink-url-validation.json)
+			add_go_pkg internal/config
+			add tsc
+			add "vitest src/schemas/index.test.ts"
+			;;
+		testdata/*)
+			full="shared testdata outside a package changed ($f)"
+			add full
+			break
+			;;
+		*/testdata/*)
+			add_go_pkg "${f%%/testdata/*}"
 			;;
 		frontend/src/*.ts | frontend/src/*.tsx)
 			add tsc

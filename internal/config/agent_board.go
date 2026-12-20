@@ -60,7 +60,7 @@ func (c *Data) normalizeAgentBoard() {
 //
 // Deliberately not called by Load/Default/finishLoad — see finishLoad's own
 // doc comment for why. Callers that want the "auto-generate on first run"
-// behavior (currently only main.go's real startup path) must call this
+// behavior (currently only cmd/panemux/main.go's real startup path) must call this
 // explicitly after Load/LoadOrDefault has already succeeded.
 func (c *Config) EnsureAuthToken() {
 	if c.Server.AuthToken != "" {

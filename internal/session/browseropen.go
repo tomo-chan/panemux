@@ -72,8 +72,8 @@ exec "$target" "$@"
 `
 
 // browserShimEnabled gates the shim. It is process-wide because the session
-// factory builds sessions from pane config alone; main.go sets it once from
-// url_open.browser_shim. Default on.
+// factory builds sessions from pane config alone; cmd/panemux/main.go sets it
+// once from url_open.browser_shim. Default on.
 var browserShimEnabled atomic.Bool
 
 func init() {

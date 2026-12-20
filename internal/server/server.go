@@ -67,7 +67,7 @@ func New(
 	// A separate classic bundle runs only in an opaque preview origin.
 	// Empty frontendFS is used by API-only test servers; their Markdown stays
 	// readable without a runtime, with its original script-free policy.
-	if script, err := fs.ReadFile(frontendFS, "frontend/dist/preview-assets/mermaid.js"); err == nil {
+	if script, err := fs.ReadFile(frontendFS, "dist/preview-assets/mermaid.js"); err == nil {
 		runtime := preview.NewMermaidRuntime(script)
 		apiHandler.SetPreviewRuntime(runtime)
 		r.Get("/preview-assets/*", runtime.ServeHTTP)
@@ -125,7 +125,7 @@ func registerRoutes(
 }
 
 func registerFrontend(r chi.Router, frontendFS fs.FS) {
-	distFS, err := fs.Sub(frontendFS, "frontend/dist")
+	distFS, err := fs.Sub(frontendFS, "dist")
 	if err != nil {
 		r.Get("/*", http.FileServer(http.Dir("frontend/dist")).ServeHTTP)
 		return

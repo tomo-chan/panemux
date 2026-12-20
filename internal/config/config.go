@@ -240,7 +240,7 @@ func Load(path string) (*Config, error) {
 // explicit auth_token would always have a token silently filled in before
 // Validate ever saw it, and that check would only ever fire on a token-file
 // I/O failure. Running EnsureAuthToken only in the real startup path (see
-// main.go) after Load/LoadOrDefault has already succeeded makes that rule
+// cmd/panemux/main.go) after Load/LoadOrDefault has already succeeded makes that rule
 // mean what its own name says: an operator who points panemux at a
 // non-loopback host must have explicitly configured a token, not rely on
 // one having been silently generated for them.
@@ -640,7 +640,7 @@ func ExpandPanePaths(pane *PaneConfig) {
 // filepath.Join("", ".ssh/id_ed25519") is ".ssh/id_ed25519", which resolves
 // against whatever directory panemux was started in and so silently names the
 // wrong file rather than failing where an operator can see it. Leaving the ~/
-// in place is the diagnosable answer, and the one board.go's
+// in place is the diagnosable answer, and the one cmd/panemux/board.go's
 // Message adapter path resolution uses the same home-directory convention.
 func expandTilde(path string) string {
 	if !strings.HasPrefix(path, "~/") {

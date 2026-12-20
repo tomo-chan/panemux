@@ -8,7 +8,7 @@ before:
 
 builds:
   - id: panemux
-    main: .
+    main: ./cmd/panemux
     binary: panemux
     env:
       - CGO_ENABLED=0

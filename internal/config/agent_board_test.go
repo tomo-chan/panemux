@@ -29,7 +29,7 @@ layout:
 // lets the caller pre-set authTokenPath (impossible through the real Load
 // function, which always constructs a fresh, override-less Config
 // internally). It also calls EnsureAuthToken explicitly, mirroring what
-// main.go's real startup path does after Load succeeds — finishLoad itself
+// cmd/panemux/main.go's real startup path does after Load succeeds — finishLoad itself
 // deliberately never calls EnsureAuthToken; see finishLoad's own comment.
 func loadWithAuthTokenPath(t *testing.T, content, tokenPath string) (*Config, error) {
 	t.Helper()
@@ -292,7 +292,7 @@ func TestDefault_SetsAgentBoardDefaultsAndLeavesTokenEmpty(t *testing.T) {
 
 	// Default() must never touch the real filesystem for a token — see
 	// finishLoad's doc comment. AuthToken is only ever populated by an
-	// explicit EnsureAuthToken call, which the real startup path (main.go)
+	// explicit EnsureAuthToken call, which the real startup path (cmd/panemux/main.go)
 	// makes but Default() itself never does.
 	assert.Empty(t, cfg.Server.AuthToken)
 }

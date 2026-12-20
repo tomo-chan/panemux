@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -40,6 +41,10 @@ var ungatedPackages = map[string]string{
 	// A parser over the user's own ~/.ssh/config, with its own tests and no
 	// gate-worthy branching the measured packages do not already drive.
 	"panemux/internal/sshconfig": "a self-contained parser with its own tests",
+
+	// The embed-only asset owner carries no decisions; behavior built from
+	// those assets is measured in internal/server and cmd/panemux.
+	"panemux/frontend": "an embed-only asset package with no branching",
 }
 
 func TestCoverageScopeCoversEveryPackage(t *testing.T) {
@@ -152,9 +157,16 @@ func makeVariable(raw, name string) string {
 	return strings.Join(value, " ")
 }
 
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	require.NoError(t, err)
+	return root
+}
+
 func makefile(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile("Makefile")
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "Makefile"))
 	require.NoError(t, err)
 	return string(raw)
 }
@@ -164,7 +176,7 @@ func makefile(t *testing.T) string {
 func coveragePkgsFromFile(t *testing.T) []string {
 	t.Helper()
 
-	raw, err := os.ReadFile("coverage_packages.txt")
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "coverage_packages.txt"))
 	require.NoError(t, err)
 
 	var out []string
@@ -189,7 +201,9 @@ func coveragePkgsFromFile(t *testing.T) []string {
 func modulePackages(t *testing.T) []string {
 	t.Helper()
 
-	out, err := exec.Command("go", "list", "./...").Output()
+	cmd := exec.Command("go", "list", "./...")
+	cmd.Dir = repoRoot(t)
+	out, err := cmd.Output()
 	require.NoError(t, err, "go list ./... must succeed for this gate to mean anything")
 
 	var pkgs []string
@@ -202,19 +216,15 @@ func modulePackages(t *testing.T) []string {
 	return pkgs
 }
 
-// packagesMatching expands one coverage_packages.txt pattern ("." or "./x/...")
+// packagesMatching expands one coverage_packages.txt pattern ("./x/...")
 // against the module's real package list.
 func packagesMatching(t *testing.T, pattern string, all []string) []string {
 	t.Helper()
 
 	const module = "panemux"
 
-	if pattern == "." {
-		return []string{module}
-	}
-
 	require.True(t, strings.HasPrefix(pattern, "./"),
-		"unexpected coverage_packages.txt entry %q: expected \".\" or a \"./…\" pattern", pattern)
+		"unexpected coverage_packages.txt entry %q: expected a \"./…\" pattern", pattern)
 	prefix := module + "/" + strings.TrimSuffix(strings.TrimPrefix(pattern, "./"), "/...")
 
 	var out []string

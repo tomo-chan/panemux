@@ -245,12 +245,12 @@ GO
 expect_output 1 "SURVIVOR: ./b TestBye" \
 	"a real test in one package does not vouch for a tautology in another" "$masking"
 
-# --- the root package must build in the scratch worktree ---------------------
+# --- the command package must build in the scratch worktree ------------------
 #
-# main.go has `//go:embed frontend/dist` and .gitignore excludes it, so a fresh
-# `git worktree add` checkout cannot build the root package at all. Left alone,
-# every root-package test "goes red" with zero files reverted and the gate
-# passes everything — vacuously, for the packages where most of this
+# frontend/embed.go has `//go:embed dist` and .gitignore excludes the directory,
+# so a fresh `git worktree add` checkout cannot build cmd/panemux at all. Left
+# alone, every command-package test "goes red" with zero files reverted and the
+# gate passes everything — vacuously, for the package where most of this
 # repository's bootstrap and relay tests live.
 #
 # The fixture reproduces that exact shape, with a tautology inside it. The
@@ -262,25 +262,31 @@ embedded=$(mktemp -d "$work/embedded.XXXXXX") || exit 1
 	git_init
 	printf 'module sample\n\ngo 1.25\n' > go.mod
 	printf 'frontend/dist/\n' > .gitignore
-	cat > main.go <<'GO'
-package main
+	mkdir -p cmd/panemux frontend
+	cat > frontend/embed.go <<'GO'
+package frontend
 
 import "embed"
 
-//go:embed frontend/dist
-var assets embed.FS
-
-func main() { _ = assets }
+//go:embed dist
+var Assets embed.FS
 GO
-	printf 'package main\n\nimport "testing"\n\nfunc TestNothing(t *testing.T) {}\n' > main_test.go
+	cat > cmd/panemux/main.go <<'GO'
+package main
+
+import "sample/frontend"
+
+func main() { _ = frontend.Assets }
+GO
+	printf 'package main\n\nimport "testing"\n\nfunc TestNothing(t *testing.T) {}\n' > cmd/panemux/main_test.go
 	git add -A && git commit -q -m "base"
 	git checkout -q -b work
 
-	cat >> main.go <<'GO'
+	cat >> cmd/panemux/main.go <<'GO'
 
 func Sub(a, b int) int { return a - b }
 GO
-	cat >> main_test.go <<'GO'
+	cat >> cmd/panemux/main_test.go <<'GO'
 
 func TestSub(t *testing.T) {
 	if 3-1 != 2 {
@@ -290,7 +296,7 @@ func TestSub(t *testing.T) {
 GO
 	git add -A && git commit -q -m "add Sub with a tautology"
 )
-expect_output 1 "SURVIVOR: ./. TestSub" \
+expect_output 1 "SURVIVOR: ./cmd/panemux TestSub" \
 	"a gitignored go:embed target does not make the gate vacuous" "$embedded"
 
 # --- a branch already red at HEAD is an error, not a pass --------------------
