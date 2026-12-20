@@ -21,7 +21,7 @@ func TestCollectScripts_NameEverySectionInItsNamespace(t *testing.T) {
 	assert.True(t, strings.Contains(collectScript, "echo '"+collectHeader+"'"))
 	assert.Equal(t, "::panemux-tasks v2", collectHeader)
 	for _, name := range []string{
-		"ps", "exe", "tmux", sectionCWD, "env", "claude/state", "codex/open", "codex/permission", "devin/locks",
+		"ps", "exe", "tmux", sectionCWD, "argv", "env", "claude/state", "codex/open", "codex/permission", "devin/locks",
 	} {
 		assert.Contains(t, collectScript, "echo '::section "+name+"'", name)
 		assert.Contains(t, attentionScript, "echo '::section "+name+"'", name)
@@ -32,12 +32,12 @@ func TestCollectScripts_NameEverySectionInItsNamespace(t *testing.T) {
 	}
 	assert.Equal(t,
 		[]string{
-			"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "exe", "tmux", sectionCWD, "env",
+			"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "exe", "tmux", sectionCWD, "argv", "env",
 			"claude/transcripts", "codex/rollouts", "devin/sessions",
 		},
 		collectPlan.full.sections)
 	assert.Equal(t,
-		[]string{"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "exe", "tmux", sectionCWD, "env"},
+		[]string{"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "exe", "tmux", sectionCWD, "argv", "env"},
 		collectPlan.live.sections)
 }
 
@@ -128,8 +128,8 @@ func TestComposeCollect_OrdersSectionsByStage(t *testing.T) {
 	plan, err := composeCollect(defs, []registeredCollect{{id: "third", adapter: adapter}})
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"third/state", "ps", "exe", "tmux", sectionCWD, "env", "third/logs"}, plan.full.sections)
-	assert.Equal(t, []string{"third/state", "ps", "exe", "tmux", sectionCWD, "env"}, plan.live.sections)
+	assert.Equal(t, []string{"third/state", "ps", "exe", "tmux", sectionCWD, "argv", "env", "third/logs"}, plan.full.sections)
+	assert.Equal(t, []string{"third/state", "ps", "exe", "tmux", sectionCWD, "argv", "env"}, plan.live.sections)
 	assert.Less(t, strings.Index(plan.full.script, "echo state"), strings.Index(plan.full.script, "::section ps"))
 	assert.Greater(t, strings.Index(plan.full.script, "echo logs"), strings.Index(plan.full.script, "::section env"))
 	assert.NotContains(t, plan.live.script, "echo logs")
@@ -224,6 +224,7 @@ func TestCollectPrefilter_CoversEveryTaskRule(t *testing.T) {
 	assert.False(t, passed["2001"], "the desktop application is not probed")
 	assert.True(t, passed["2002"], "desktop Claude Code below a path with spaces is probed")
 	assert.True(t, passed["2003"], "codex below a path with spaces is probed")
+	assert.True(t, passed["2004"], "a Claude node script below a path with spaces is probed")
 }
 
 // prefilterExecutableRows are command/exe rows for the desktop application
@@ -242,6 +243,7 @@ func prefilterExecutableRows() []string {
 		{app, app},
 		{desktopCLI + " --args-from-env", desktopCLI},
 		{spacedCodex, spacedCodex},
+		{"node /home/demo/home dir with spaces/.npm/lib/node_modules/@anthropic-ai/claude-code/cli.js", "/usr/bin/node"},
 	} {
 		pid := strconv.Itoa(2000 + i)
 		rows = append(rows, "E\t"+pid+"\t"+tc.executable, "C\t"+pid+"\t"+tc.command)
@@ -349,6 +351,7 @@ func parityOutput() (live, stopped []string) {
 		"::section cwd",
 		"123 /workspace/user/unexplained",
 		"132 /workspace/user/fresh",
+		"::section argv",
 		"::section env",
 	}
 	stopped = []string{

@@ -29,6 +29,9 @@ func TestBuildTasks_ExecutablePathsWithSpacesDecideTheAgent(t *testing.T) {
 		codexUse = "/Applications/ChatGPT.app/Contents/Frameworks/" +
 			"Codex Computer Use.app/Contents/MacOS/SkyComputerUseService"
 		spacedCodex = "/Users/demo/home dir with spaces/.local/bin/codex"
+		nodeScript  = "/home/demo/home dir with spaces/.npm/lib/node_modules/@anthropic-ai/claude-code/cli.js"
+		codexLink   = "/home/demo/codex projects/bin/codex"
+		codexTarget = "/opt/codex/bin/codex"
 	)
 	out := fullOutput(
 		collectHeader,
@@ -44,6 +47,10 @@ func TestBuildTasks_ExecutablePathsWithSpacesDecideTheAgent(t *testing.T) {
 		"511 1 "+codexHelper+" --type=utility",
 		"512 1 "+codexUse,
 		"513 1 "+spacedCodex,
+		"505 1 node "+nodeScript,
+		"506 1 node "+nodeScript,
+		"514 1 "+codexLink,
+		"515 1 "+codexLink,
 		"::section exe",
 		"501 "+claudeHelper,
 		"502 "+desktopCLI,
@@ -52,10 +59,20 @@ func TestBuildTasks_ExecutablePathsWithSpacesDecideTheAgent(t *testing.T) {
 		"511 "+codexHelper,
 		"512 "+codexUse,
 		"513 "+spacedCodex,
+		"505 /usr/bin/node",
+		"506 /usr/bin/node",
+		"514 "+codexTarget,
+		"515 "+codexTarget,
 		"::section cwd",
 		"502 /workspace/user/project",
 		"504 /workspace/user/spaced claude",
 		"513 /workspace/user/spaced codex",
+		"505 /workspace/user/node script",
+		"514 /workspace/user/symlinked codex",
+		"515 /workspace/user/ambiguous codex",
+		"::section argv",
+		"505 "+hexArgv("node", nodeScript),
+		"514 "+hexArgv(codexLink),
 		"::end",
 	)
 
@@ -70,11 +87,15 @@ func TestBuildTasks_ExecutablePathsWithSpacesDecideTheAgent(t *testing.T) {
 	assert.Equal(t, map[string]State{
 		"local:claude:desktop-session": StateIdle,
 		"local:claude:pid-504":         StateUnknown,
+		"local:claude:pid-505":         StateUnknown,
 		"local:codex:pid-513":          StateRun,
+		"local:codex:pid-514":          StateRun,
 	}, ids, "desktop application internals are no tasks, while CLIs below paths with spaces are")
 	assert.Equal(t, "/workspace/user/project", findTask(t, tasks, "local:claude:desktop-session").CWD)
 	assert.Equal(t, "/workspace/user/spaced claude", findTask(t, tasks, "local:claude:pid-504").CWD)
+	assert.Equal(t, "/workspace/user/node script", findTask(t, tasks, "local:claude:pid-505").CWD)
 	assert.Equal(t, "/workspace/user/spaced codex", findTask(t, tasks, "local:codex:pid-513").CWD)
+	assert.Equal(t, "/workspace/user/symlinked codex", findTask(t, tasks, "local:codex:pid-514").CWD)
 }
 
 // The cwd/env prefilter uses the same executable path: it neither probes the

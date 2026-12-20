@@ -30,17 +30,20 @@ func fixtureAgents() []Definition {
 }
 
 // isFixtureProcess reports whether command's program is the fixture CLI.
-func isFixtureProcess(command, executable string) bool {
-	program, _ := splitInvocation(command, executable)
+func isFixtureProcess(command, executable string, exactArgv ...[]string) bool {
+	program, _, _ := splitInvocation(command, executable, exactArgv...)
 	return program != "" && filepath.Base(program) == string(FixtureAgent)
 }
 
 // isInteractiveFixture is a fixture process that is not a one-shot run.
-func isInteractiveFixture(command, executable string) bool {
-	if !isFixtureProcess(command, executable) {
+func isInteractiveFixture(command, executable string, exactArgv ...[]string) bool {
+	if !isFixtureProcess(command, executable, exactArgv...) {
 		return false
 	}
-	_, args := splitInvocation(command, executable)
+	_, args, argsKnown := splitInvocation(command, executable, exactArgv...)
+	if !argsKnown {
+		return false
+	}
 	for _, arg := range args {
 		if arg == fixtureHeadless {
 			return false

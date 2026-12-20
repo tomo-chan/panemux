@@ -156,12 +156,13 @@ func (r ProcessRule) Match(command string) bool {
 // TaskRule recognizes an agent's processes for the task board.
 type TaskRule struct {
 	// Process is any process of the agent, interactive or not. executable is
-	// the process's executable path when the host reported one; a rule falls
-	// back to command's argv[0] when it is empty.
-	Process func(command, executable string) bool
+	// the process's host-reported executable value when one was collected; a
+	// rule falls back to command's argv[0] when it is empty. exactArgv is at
+	// most one exact argv vector when the host collected one.
+	Process func(command, executable string, exactArgv ...[]string) bool
 	// Interactive is a process of the agent that is a session; nil when
 	// every process is.
-	Interactive  func(command, executable string) bool
+	Interactive  func(command, executable string, exactArgv ...[]string) bool
 	VerifiedWith string
 	UnknownArgs  UnknownPolicy
 	// CaseSensitiveNames is whether the program names Process recognizes are
@@ -173,11 +174,11 @@ type TaskRule struct {
 
 // IsInteractive reports whether command is a process of the agent that is a
 // session: Interactive's answer, or Process's when Interactive is nil.
-func (r TaskRule) IsInteractive(command, executable string) bool {
+func (r TaskRule) IsInteractive(command, executable string, exactArgv ...[]string) bool {
 	if r.Interactive == nil {
-		return r.Process(command, executable)
+		return r.Process(command, executable, exactArgv...)
 	}
-	return r.Interactive(command, executable)
+	return r.Interactive(command, executable, exactArgv...)
 }
 
 // SessionKey identifies one agent session: a session ID is unique only

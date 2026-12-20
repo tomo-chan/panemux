@@ -1,6 +1,8 @@
 package tasks
 
 import (
+	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -29,9 +31,10 @@ import (
 //	::now <unix seconds>         the host's own clock
 //	::section <agent>/<name>     an adapter's live section, in registration order
 //	::section ps                 "<pid> <ppid> <command>", this user's processes only
-//	::section exe                "<pid> <executable path>" for the same processes when reported
+//	::section exe                "<pid> <executable value>" for the same processes when reported
 //	::section tmux               "<pane pid> <window active>:<pane active> <tmux session name>"
 //	::section cwd                "<pid> <cwd>" for this user's processes that may be agents
+//	::section argv               "<pid> <hex bytes of NUL-separated argv>" for those processes on /proc hosts
 //	::section env                "<pid> <PANEMUX_PANE_ID>" for the same processes, when set
 //	::section <agent>/<name>     an adapter's stopped section (collectScript only)
 //	::file <name>                starts a file, in a section that declares files
@@ -88,7 +91,7 @@ var (
 
 // collectPreamble starts every run: the header, the host's clock, and the
 // shell helpers the sections share (uid, mtime printing a file's
-// modification time and size, and exe printing a process's executable path).
+// modification time and size, and exe printing a process's executable value).
 const collectPreamble = `LC_ALL=C
 export LC_ALL
 echo '::panemux-tasks v2'
@@ -104,15 +107,31 @@ if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc ]; then
 else
 	use_proc_exe=no
 fi
+exe_value_safe() {
+	case $1 in ''|*[[:cntrl:]]*) return 1 ;; esac
+	printf '%s\n' "$1"
+}
 exe() {
 	case $1 in ''|*[!0-9]*) return 1 ;; esac
 	if [ "$use_proc_exe" = yes ]; then
 		x=$(readlink "/proc/$1/exe" 2>/dev/null)
 		if [ -z "$x" ]; then return 1; fi
-		printf '%s\n' "${x% (deleted)}"
+		exe_value_safe "${x% (deleted)}"
 	else
-		ps -p "$1" -o comm= 2>/dev/null
+		x=$(ps -p "$1" -o comm= 2>/dev/null) && exe_value_safe "$x"
 	fi
+}
+argv_hex() {
+	case $1 in ''|*[!0-9]*) return 1 ;; esac
+	[ "$use_proc_exe" = yes ] || return 1
+	h=$(dd if="/proc/$1/cmdline" bs=65537 count=1 2>/dev/null |
+		od -An -v -tx1 2>/dev/null | tr -d '[:space:]' | tr 'A-F' 'a-f')
+	case $h in ''|*[!0-9a-f]*) return 1 ;; esac
+	[ $(( ${#h} % 2 )) -eq 0 ] || return 1
+	# At most 64 KiB of argv is carried; one more byte is read so an
+	# over-limit command line is left to the legacy command fallback.
+	[ ${#h} -le 131072 ] || return 1
+	printf '%s\n' "$h"
 }
 `
 
@@ -127,6 +146,7 @@ const (
 	sectionExe      = "exe"
 	sectionTmux     = "tmux"
 	sectionCWD      = "cwd"
+	sectionArgv     = "argv"
 	sectionEnv      = "env"
 )
 
@@ -142,7 +162,12 @@ const exeSectionScript = `if [ "$use_proc_exe" = yes ]; then
 			[ -n "$x" ] && printf '%s %s\n' "$pid" "$x"
 		done)
 else
-	process_exes=$(ps -U "$uid" -o pid=,comm= 2>/dev/null)
+	process_exes=$(ps -U "$uid" -o pid=,comm= 2>/dev/null |
+		while read -r pid x; do
+			[ "$pid" -gt 0 ] 2>/dev/null || continue
+			x=$(exe_value_safe "$x") || continue
+			[ -n "$x" ] && printf '%s %s\n' "$pid" "$x"
+		done)
 fi
 if [ -n "$process_exes" ]; then printf '%s\n' "$process_exes"; fi
 `
@@ -162,8 +187,16 @@ const cwdSectionScriptBeforeCS = `agents=$(
 const cwdSectionScriptBetweenHints = `' -v ci='`
 
 const cwdSectionScriptAfterCI = `' '
-	function hinted(text, commandText,   n, parts, i, part, words) {
+	function hinted(text, commandText,   n, parts, i, part, words, scriptSuffix, at, after) {
 		if (commandText) {
+			# A claude-code script path can itself contain spaces, so the
+			# whitespace fallback below would cut it before the claude-code
+			# component. The npm package suffix has no space and is still
+			# recognizable in the whole rendered command.
+			scriptSuffix = "/@anthropic-ai/claude-code/cli.js"
+			at = index(text, scriptSuffix)
+			after = substr(text, at + length(scriptSuffix), 1)
+			if (at > 0 && (after == "" || after == " " || after == "\t")) return 1
 			# The legacy command fallback is argv[0] and its first
 			# argument only: an agent name later in the command line
 			# does not make the process a candidate.
@@ -216,6 +249,18 @@ func cwdSectionScript(caseSensitive, caseInsensitive string) string {
 		caseInsensitive + cwdSectionScriptAfterCI
 }
 
+// argvSectionScript carries exact argv only for the processes the prefilter
+// already selected as possible agents. Hex framing keeps NULs, newlines and
+// other argument bytes out of the line protocol; Go accepts only complete
+// NUL-terminated argv and otherwise leaves the legacy command fallback.
+const argvSectionScript = `if [ "$use_proc_exe" = yes ] && [ -n "$agents" ]; then
+	for pid in $agents; do
+		h=$(argv_hex "$pid") || continue
+		printf '%s %s\n' "$pid" "$h"
+	done
+fi
+`
+
 const envSectionScript = `if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
 	for pid in $agents; do
 		args=$(ps -p "$pid" -o command= 2>/dev/null)
@@ -257,6 +302,7 @@ func commonSections(caseSensitive, caseInsensitive string) []ports.CollectSectio
 		{Name: sectionExe, Script: exeSectionScript},
 		{Name: sectionTmux, Script: tmuxSectionScript},
 		{Name: sectionCWD, Script: cwdSectionScript(caseSensitive, caseInsensitive)},
+		{Name: sectionArgv, Script: argvSectionScript},
 		{Name: sectionEnv, Script: envSectionScript},
 	}
 }
@@ -274,6 +320,7 @@ type rawSnapshot struct {
 	Answered    map[string]bool
 	Processes   []process
 	ProcessExes map[int]string
+	ProcessArgv map[int][]string
 	TmuxPanes   []tmuxPane
 	Now         int64
 }
@@ -313,6 +360,7 @@ func parseCollectOutput(out []byte, run collectRun) (rawSnapshot, error) {
 		PaneIDs:     map[int]string{},
 		Agents:      make(map[agent.ID]ports.AgentCollection, len(run.adapters)),
 		ProcessExes: map[int]string{},
+		ProcessArgv: map[int][]string{},
 	}}
 	for _, r := range run.adapters {
 		p.raw.Agents[r.id] = r.adapter.NewCollection()
@@ -340,6 +388,7 @@ func parseCollectOutput(out []byte, run collectRun) (rawSnapshot, error) {
 	}
 	for i := range p.raw.Processes {
 		p.raw.Processes[i].Executable = p.raw.ProcessExes[p.raw.Processes[i].PID]
+		p.raw.Processes[i].Args = p.raw.ProcessArgv[p.raw.Processes[i].PID]
 	}
 	return p.raw, nil
 }
@@ -453,6 +502,10 @@ func (raw *rawSnapshot) addRow(section, line string) {
 		if pid, rest, ok := leadingPID(line); ok && rest != "" {
 			raw.ProcessExes[pid] = rest
 		}
+	case sectionArgv:
+		if pid, argv, ok := parseArgvRow(line); ok {
+			raw.ProcessArgv[pid] = argv
+		}
 	case sectionCWD:
 		if pid, rest, ok := leadingPID(line); ok && rest != "" {
 			raw.ProcessCWDs[pid] = rest
@@ -462,6 +515,30 @@ func (raw *rawSnapshot) addRow(section, line string) {
 			raw.PaneIDs[pid] = rest
 		}
 	}
+}
+
+// parseArgvRow reads "<pid> <hex>". The hex bytes are the exact argv of a
+// Linux process in /proc/<pid>/cmdline form: NUL-separated and ending in NUL.
+// Requiring the terminator keeps an over-limit read from becoming truncated
+// arguments; malformed rows are skipped like the other common-section rows.
+func parseArgvRow(line string) (int, []string, bool) {
+	pid, rest, ok := leadingPID(line)
+	if !ok || rest == "" {
+		return 0, nil, false
+	}
+	data, err := hex.DecodeString(rest)
+	if err != nil || len(data) == 0 || data[len(data)-1] != 0 {
+		return 0, nil, false
+	}
+	parts := bytes.Split(data[:len(data)-1], []byte{0})
+	if len(parts) == 0 || len(parts[0]) == 0 {
+		return 0, nil, false
+	}
+	argv := make([]string, len(parts))
+	for i, part := range parts {
+		argv[i] = string(part)
+	}
+	return pid, argv, true
 }
 
 // leadingPID splits "<pid> <rest>" and reports whether the pid parsed.

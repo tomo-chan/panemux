@@ -149,12 +149,12 @@ func MatchInteractiveSession(command string) (Definition, bool) {
 	return defaultRegistry.matchInteractiveSession(command, "")
 }
 
-func (r *registry) matchInteractiveSession(command, executable string) (Definition, bool) {
+func (r *registry) matchInteractiveSession(command, executable string, exactArgv ...[]string) (Definition, bool) {
 	for _, d := range r.defs {
 		// As in match, the first agent whose program matches decides: a
 		// headless run of it is no agent's session.
-		if t := d.Detection.Task; t != nil && d.Has(Workdir) && t.Process(command, executable) {
-			if !t.IsInteractive(command, executable) {
+		if t := d.Detection.Task; t != nil && d.Has(Workdir) && t.Process(command, executable, exactArgv...) {
+			if !t.IsInteractive(command, executable, exactArgv...) {
 				return Definition{}, false
 			}
 			return d.clone(), true

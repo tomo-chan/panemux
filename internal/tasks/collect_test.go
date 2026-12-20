@@ -1,6 +1,9 @@
 package tasks
 
 import (
+	"bytes"
+	"encoding/hex"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -10,6 +13,89 @@ import (
 
 func joinLines(lines ...string) []byte {
 	return []byte(strings.Join(lines, "\n") + "\n")
+}
+
+func hexArgv(args ...string) string {
+	var encoded bytes.Buffer
+	for _, arg := range args {
+		encoded.WriteString(arg)
+		encoded.WriteByte(0)
+	}
+	return hex.EncodeToString(encoded.Bytes())
+}
+
+// An executable value is one row of the line protocol. A pathname may hold
+// control characters, so the shell helper refuses the value rather than
+// letting an embedded newline become a row or directive of its own.
+func TestExeValueSafeRejectsControlCharacters(t *testing.T) {
+	script := collectPreamble + `
+check() {
+	out=$(exe_value_safe "$1")
+	status=$?
+	printf '%s|%s\n' "$status" "$out"
+}
+value=$(printf '/x/a\n::end\nb/codex')
+check "$value"
+check "$(printf '/x/a\rb')"
+check "$(printf '/x/a\tb')"
+check /x/codex
+`
+	cmd := exec.Command("sh", "-s") //nolint:gosec // collectPreamble is this package's constant
+	cmd.Stdin = strings.NewReader(script)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	require.GreaterOrEqual(t, len(lines), 4, string(out))
+	assert.Equal(t, []string{"1|", "1|", "1|", "0|/x/codex"}, lines[len(lines)-4:])
+}
+
+func TestParseArgvRow(t *testing.T) {
+	t.Run("valid", func(t *testing.T) {
+		pid, argv, ok := parseArgvRow("42 " + hexArgv("codex", "exec", "fix it", ""))
+		require.True(t, ok)
+		assert.Equal(t, 42, pid)
+		assert.Equal(t, []string{"codex", "exec", "fix it", ""}, argv)
+	})
+	for name, line := range map[string]string{
+		"bad pid":          "x " + hexArgv("codex"),
+		"missing value":    "42 ",
+		"non-hex":          "42 not-hex",
+		"odd hex":          "42 0",
+		"missing final NUL": "42 " + hex.EncodeToString([]byte("codex")),
+		"empty argv0":      "42 " + hex.EncodeToString([]byte{0}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, ok := parseArgvRow(line)
+			assert.False(t, ok)
+		})
+	}
+}
+
+// Exact argv is hex-framed data: even an argument containing a newline or a
+// space reaches the process row whole rather than becoming protocol lines or
+// two whitespace-separated fields.
+func TestParseCollectOutput_ReadsExactArgv(t *testing.T) {
+	const (
+		command = "/home/demo/codex projects/bin/codex exec fix-it"
+		exe     = "/opt/codex/bin/codex"
+	)
+	argv := []string{"/home/demo/codex projects/bin/codex", "exec", "line one\nline two"}
+	raw, err := parseCollectOutput(fullOutput(
+		collectHeader,
+		"::now 10",
+		"::section ps",
+		"42 1 "+command,
+		"::section exe",
+		"42 "+exe,
+		"::section argv",
+		"42 "+hexArgv(argv...),
+		"::end",
+	), collectPlan.full)
+	require.NoError(t, err)
+	require.Len(t, raw.Processes, 1)
+	assert.Equal(t, command, raw.Processes[0].Command)
+	assert.Equal(t, exe, raw.Processes[0].Executable)
+	assert.Equal(t, argv, raw.Processes[0].Args)
 }
 
 func TestParseCollectOutput_ReadsEverySection(t *testing.T) {
