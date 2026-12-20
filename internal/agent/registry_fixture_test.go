@@ -48,8 +48,8 @@ func TestFixtureAgent_TaskRule(t *testing.T) {
 		{"", false, false},
 	}
 	for _, c := range cases {
-		assert.Equal(t, c.process, rule.Process(c.command), "process %q", c.command)
-		assert.Equal(t, c.interactive, rule.IsInteractive(c.command), "interactive %q", c.command)
+		assert.Equal(t, c.process, rule.Process(c.command, ""), "process %q", c.command)
+		assert.Equal(t, c.interactive, rule.IsInteractive(c.command, ""), "interactive %q", c.command)
 	}
 }
 

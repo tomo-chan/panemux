@@ -3,10 +3,10 @@ package tasks
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -87,46 +87,48 @@ func writeCodexHome(t *testing.T, home string) (live, livePath string, withSQLit
 	return live, livePath, true
 }
 
-// startStandInCodex starts a process named codex that holds path open, and
-// waits until the descriptor is actually open before returning its PID.
-func startStandInCodex(t *testing.T, path string) int {
+// The test binary is the stand-in codex process: its executable, not a
+// symlink that resolves to sh, is named codex. The environment variable is
+// set only for that stand-in copy, never for the test run itself.
+func init() {
+	if os.Getenv("PANEMUX_TASKS_TEST_CODEX_STANDIN") != "1" {
+		return
+	}
+	time.Sleep(30 * time.Second)
+	os.Exit(0)
+}
+
+// standInCodexExecutable links the test binary into a temporary directory as
+// codex, copying it only when the temporary directory is on another filesystem.
+func standInCodexExecutable(t *testing.T) string {
 	t.Helper()
-	shPath, err := exec.LookPath("sh")
+	source, err := os.Executable()
 	require.NoError(t, err)
 	fake := filepath.Join(t.TempDir(), "codex")
-	require.NoError(t, os.Symlink(shPath, fake))
-	readyR, readyW, err := os.Pipe()
+	if linkErr := os.Link(source, fake); linkErr == nil {
+		return fake
+	}
+	binary, err := os.ReadFile(source) //nolint:gosec // the running test binary itself
 	require.NoError(t, err)
-	defer func() { _ = readyR.Close() }()
-	defer func() { _ = readyW.Close() }()
-	// ExtraFiles[0] is inherited as fd 3; open the rollout on fd 4, signal
-	// readiness on fd 3, then close fd 3 before sleeping. The trailing ":"
-	// keeps sh from exec'ing sleep, which would take over the process name.
-	standIn := `exec 4>>"$0"; printf ok >&3; exec 3>&-; sleep 30; :`
-	cmd := exec.Command(fake, "-c", standIn, path) //nolint:gosec // test stand-in
-	cmd.ExtraFiles = []*os.File{readyW}
+	require.NoError(t, os.WriteFile(fake, binary, 0o700)) //nolint:gosec // G306: an executable fixture
+	return fake
+}
+
+// startStandInCodex starts a process whose executable is named codex, holding
+// path open on an inherited descriptor, and returns its PID.
+func startStandInCodex(t *testing.T, path string) int {
+	t.Helper()
+	rollout, err := os.OpenFile(path, os.O_RDWR, 0)
+	require.NoError(t, err)
+	defer func() { _ = rollout.Close() }()
+	cmd := exec.Command(standInCodexExecutable(t)) //nolint:gosec // test stand-in
+	cmd.Env = append(os.Environ(), "PANEMUX_TASKS_TEST_CODEX_STANDIN=1")
+	cmd.ExtraFiles = []*os.File{rollout}
 	require.NoError(t, cmd.Start())
-	_ = readyW.Close()
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	})
-	type readyResult struct {
-		err  error
-		data []byte
-	}
-	ready := make(chan readyResult, 1)
-	go func() {
-		data, readErr := io.ReadAll(readyR)
-		ready <- readyResult{data: data, err: readErr}
-	}()
-	select {
-	case res := <-ready:
-		require.NoError(t, res.err)
-		require.Equal(t, "ok", string(res.data), "stand-in codex failed before opening rollout")
-	case <-time.After(5 * time.Second):
-		t.Fatal("stand-in codex did not open rollout in time")
-	}
 	return cmd.Process.Pid
 }
 
@@ -183,6 +185,37 @@ func TestRunLocal_CollectScriptReadsCodexRollouts(t *testing.T) {
 	assert.InDelta(t, time.Now().Unix(), stopped.ModTime, 60)
 	assert.Positive(t, stopped.Size)
 	assert.Equal(t, "codex-tui", byID[codexSessionB].Originator)
+}
+
+// A process-controlled open-rollout path containing a newline is not a
+// candidate at all. Without the filter the embedded newline makes the shell's
+// line-oriented pipeline treat the valid-looking prefix as the rollout this
+// process holds open, so the wrong file is read and emitted.
+func TestRunLocal_CodexOpenRolloutControlPathIsDropped(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the raw /proc fd symlink target is Linux-specific")
+	}
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	name := rolloutName("2026-09-27T11-57-03", codexSessionB)
+	validPath := writeRollout(t, home, "2026/09/27", name,
+		sessionMeta(codexSessionB, "/workspace/user/web", codexOriginatorTUI),
+		`{"timestamp":"2026-09-27T11:59:50.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}`,
+	)
+	controlledPath := validPath + "\n::end\nforged.jsonl"
+	require.NoError(t, os.WriteFile(controlledPath, []byte("{}\n"), 0o600))
+	pid := startStandInCodex(t, controlledPath)
+	isolateHostProcessesToPIDs(t, pid)
+
+	out, err := runLocal(context.Background(), attentionScript)
+	require.NoError(t, err)
+	raw, err := parseCollectOutput(out, collectPlan.live)
+	require.NoError(t, err)
+
+	assert.NotContains(t, string(out), validPath, "the newline-bearing fd target must not be truncated into a rollout row")
+	for _, open := range codexOf(raw).Open {
+		assert.NotEqual(t, pid, open.PID)
+	}
 }
 
 // The 100 rollouts the script lists are the newest of the TUI's: newer
@@ -305,4 +338,28 @@ func TestRunLocal_CollectScriptBatchesLsofForCodexOpenOnMacOS(t *testing.T) {
 	assert.Equal(t, int64(130), bySession[codexSessionB].Elapsed)
 	assert.Equal(t, "/workspace/user/web", bySession[codexSessionB].Rollout.CWD)
 	assert.Equal(t, "task_complete", bySession[codexSessionB].Turn.Event)
+}
+
+// lsof never emits the raw newline of a file name: it emits the two
+// characters `\n`. That printable representation still names a logical path
+// with a control character, so the codex/open probe drops it rather than
+// treating the escaped form as a safe rollout path.
+func TestRunLocal_CodexOpenLsofEncodedControlPathIsDropped(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	rolloutA := writeRollout(t, home, "2026/09/27", rolloutName("2026-09-27T11-57-03", codexSessionA),
+		sessionMeta(codexSessionA, "/workspace/user/api", codexOriginatorTUI))
+	rolloutA2 := writeRollout(t, home, "2026/09/27", rolloutName("2026-09-27T12-05-00", codexSessionA),
+		sessionMeta(codexSessionA, "/workspace/user/api", codexOriginatorTUI))
+	encoded := writeRollout(t, home, "2026/09/27", `rollout-control\nforged.jsonl`,
+		sessionMeta(codexSessionB, "/workspace/user/web", codexOriginatorTUI))
+
+	openLog := filepath.Join(t.TempDir(), "lsof-open.log")
+	installFakeMacOSCodexOpenTools(t, openLog, rolloutA, rolloutA2, encoded)
+
+	out, err := runLocal(context.Background(), attentionScript)
+	require.NoError(t, err)
+	_, err = parseCollectOutput(out, collectPlan.live)
+	require.NoError(t, err)
+	assert.NotContains(t, string(out), encoded)
 }

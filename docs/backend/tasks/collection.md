@@ -156,6 +156,8 @@ files and own-user process tables:
 | `~/.claude/sessions/*.json` | Live Claude sessions: `pid`, `sessionId`, `cwd`, `status`, `waitingFor`, `statusUpdatedAt`, `updatedAt`, `startedAt`, `version` |
 | `~/.claude/projects/*/*.jsonl` changed in last `7 d` (newest `100`) | Stopped Claude sessions, first `"cwd"`, log mtime & size |
 | `ps -U <own uid> -o pid=,ppid=,command=` | Live process liveness, agent detection, parent chains |
+| Executable value of each such process (`readlink /proc/<pid>/exe` on Linux, `ps -o comm=` argv[0] on macOS) | Agent detection independent of whitespace in the command column |
+| Exact argv of candidate agent PIDs as hex-encoded `/proc/<pid>/cmdline` bytes (Linux only) | Argument parsing without guessing whitespace boundaries in the rendered command |
 | `tmux list-panes -a` with pane PID, session name, window-active and pane-active fields | Tmux session mapping and selected-pane Board detection |
 | Working directory of candidate agent PIDs | Fallback CWD when no state file or session row supplies one |
 | `PANEMUX_PANE_ID` in candidate process env (`/proc/<pid>/environ` Linux, `ps -E` macOS) | Pane lookup for agents outside tmux ([below](lifecycle.md#the-pane-of-an-agent-outside-tmux)) |
@@ -165,7 +167,7 @@ files and own-user process tables:
 | `~/.local/share/devin/cli/session_locks/*.lock`, joined with each valid session's row in `~/.local/share/devin/cli/sessions.db` via `sqlite3 -readonly` | Live Devin CLI sessions: lock PID, session ID, created/last-activity times, transcript version signals, working directory |
 | Visible (`hidden = 0`) rows of `~/.local/share/devin/cli/sessions.db` active in last `7 d` (newest `100`) via `sqlite3 -readonly`, with their `message_nodes` version signals | Stopped Devin CLI sessions |
 
-Line protocol: `::panemux-tasks v2`. Common sections: `ps`, `tmux`, `cwd`, `env`; agent sections
+Line protocol: `::panemux-tasks v2`. Common sections: `ps`, `exe`, `tmux`, `cwd`, `argv`, `env`; agent sections
 namespaced by [registry ID](../agent-registry.md): `claude/state`, `claude/transcripts`,
 `codex/open`, `codex/permission` (emitted even without a hook), `codex/rollouts`, `devin/locks`,
 `devin/sessions`. Live sections
@@ -175,6 +177,20 @@ dirs, `sqlite3`, compatible `stat`) emit zero rows—or, for Devin CLI locks wit
 without database metadata—rather than failing. Codex files are read under
 `$HOME/.codex`, ignoring custom `CODEX_HOME` (open rollouts still identify live sessions, but
 thread history and stopped sessions outside `$HOME/.codex` are not found).
+
+The `exe` value has OS-specific meaning: Linux reports the resolved executable path with the
+kernel's ` (deleted)` suffix removed, while macOS reports argv[0]. Both are process-controlled
+detection hints, never trusted proof of provenance; values containing control characters are
+omitted. The same rule applies to process cwd rows. Linux reads the raw `readlink` value and drops
+it when it contains a control character. macOS `lsof -F` does not print a raw newline in a file
+name: it uses printable C-style, caret, or hexadecimal escapes (a newline is the two characters
+`\n`), with literal backslashes doubled. The collector recognizes escape forms representing control
+characters and omits such a cwd row; caret notation is indistinguishable from the same printable
+characters and fails closed. Codex's open-rollout probe follows the same rule: a Linux
+`/proc/<pid>/fd` target containing a control character is dropped before the path is read or
+printed, and macOS `lsof` names pass through the same escaped-control filter. The Linux `argv`
+section is hex-encoded exact argv for candidate agent processes only and is limited to complete
+NUL-terminated vectors of at most 64 KiB.
 
 ## States
 
@@ -187,10 +203,19 @@ thread history and stopped sessions outside `$HOME/.codex` are not found).
 | `unknown` | Live process with unreadable/unknown state | Live Claude with missing/unreadable state or unknown `status`; live Codex with no turn info or unknown turn status/event |
 | `stop` | No live process handling session | Conversation log / `codex-tui` rollout / visible Devin CLI session row with no live process |
 
-- Claude matching requires a path component `claude` or `claude-code` (`argv[0]` or `node`/`bun`/
-  `deno` script) excluding `-p`/`--print`. State files count only while their `pid` matches such a
-  process (`procStart` unused); duplicate live files keep the newest update; `/resume` switches
-  `sessionId` in place (previous becomes stopped).
+- Claude matching requires an exact lower-case path component `claude` or `claude-code` in the
+  host-reported executable value, or in the first script argument a `node`/`bun`/`deno` executable
+  runs. On Linux the exact argv is used verbatim. Without it, arguments are read only when the
+  command begins with the whole host-reported value, while an empty value keeps the legacy
+  first-field fallback; only the first whitespace-rendered script argument is then examined. An
+  npm-installed Claude script below a directory containing spaces is therefore not detected on
+  macOS, where this collection cannot recover exact argv. That fail-closed limitation keeps a
+  `cli.js` path passed as a later argument to another program from being mistaken for Claude;
+  unambiguous exact-argv collection is left to the resident-agent design. A mismatched spelling
+  fails closed rather than guessing an argv[0] boundary inside a directory or argument.
+  `-p`/`--print` remains headless. State files count only while their `pid` matches such a process
+  (`procStart` unused); duplicate live files keep the newest update; `/resume` switches `sessionId`
+  in place (previous becomes stopped).
 - Unreadable state files are diagnostics, never tasks; a live process without readable state
   becomes `unknown` with process CWD, claiming that directory's newest log so it is not duplicated
   as stopped.

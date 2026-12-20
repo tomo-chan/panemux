@@ -275,7 +275,7 @@ func (c *Collected) LiveSessions(obs ports.HostObservation) []ports.Session {
 	matched := map[string]liveSession{}
 	var unexplained []ports.Session
 	for _, p := range obs.Processes {
-		if !agent.IsInteractiveDevin(p.Command) {
+		if !agent.IsInteractiveDevin(p.Command, p.Executable, p.Args) {
 			continue
 		}
 		lock, ok := c.lockForPIDs(devinDescendantPIDs(obs.Processes, p.PID))

@@ -301,9 +301,9 @@ func TestParseCodexTurn_ReadsTheStartedTurnsID(t *testing.T) {
 
 func TestIsCodexDaemon(t *testing.T) {
 	assert.True(t, isCodexDaemon("/remote/home/demo/.codex/packages/app-server-daemon/releases/0.157.1/bin/codex "+
-		"app-server --listen unix:// --managed-daemon"))
-	assert.True(t, isCodexDaemon("codex -c x=y app-server"))
-	assert.False(t, isCodexDaemon("codex exec app-server"))
-	assert.False(t, isCodexDaemon("codex"))
-	assert.False(t, isCodexDaemon("/usr/bin/app-server codex"))
+		"app-server --listen unix:// --managed-daemon", ""))
+	assert.True(t, isCodexDaemon("codex -c x=y app-server", ""))
+	assert.False(t, isCodexDaemon("codex exec app-server", ""))
+	assert.False(t, isCodexDaemon("codex", ""))
+	assert.False(t, isCodexDaemon("/usr/bin/app-server codex", ""))
 }

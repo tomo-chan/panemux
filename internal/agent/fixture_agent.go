@@ -2,10 +2,7 @@
 
 package agent
 
-import (
-	"path/filepath"
-	"strings"
-)
+import "path/filepath"
 
 // FixtureAgent is an agent that exists only in a build with the
 // panemux_fixture_agent tag: the third agent the tests and the E2E run add
@@ -27,23 +24,27 @@ func fixtureAgents() []Definition {
 		ID: FixtureAgent, DisplayName: "Fixture Agent",
 		Capabilities: []Capability{Detect, Collect, Launch, Summary},
 		Detection: Detection{Task: &TaskRule{
-			Process: isFixtureProcess, Interactive: isInteractiveFixture, UnknownArgs: Accept,
+			Process: isFixtureProcess, Interactive: isInteractiveFixture, CaseSensitiveNames: true, UnknownArgs: Accept,
 		}},
 	}}
 }
 
 // isFixtureProcess reports whether command's program is the fixture CLI.
-func isFixtureProcess(command string) bool {
-	fields := strings.Fields(command)
-	return len(fields) > 0 && filepath.Base(fields[0]) == string(FixtureAgent)
+func isFixtureProcess(command, executable string, exactArgv ...[]string) bool {
+	program, _, _ := splitInvocation(command, executable, exactArgv...)
+	return program != "" && filepath.Base(program) == string(FixtureAgent)
 }
 
 // isInteractiveFixture is a fixture process that is not a one-shot run.
-func isInteractiveFixture(command string) bool {
-	if !isFixtureProcess(command) {
+func isInteractiveFixture(command, executable string, exactArgv ...[]string) bool {
+	if !isFixtureProcess(command, executable, exactArgv...) {
 		return false
 	}
-	for _, arg := range strings.Fields(command)[1:] {
+	_, args, argsKnown := splitInvocation(command, executable, exactArgv...)
+	if !argsKnown {
+		return false
+	}
+	for _, arg := range args {
 		if arg == fixtureHeadless {
 			return false
 		}

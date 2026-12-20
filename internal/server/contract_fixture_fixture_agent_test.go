@@ -34,9 +34,11 @@ const fixtureAgentCollection = `::panemux-tasks v2
 ::section ps
 300 1 -zsh
 301 300 panemux-fixture-agent --session-id=` + fixtureAgentSessionID + `
+::section exe
 ::section tmux
 300 task-11111111
 ::section cwd
+::section argv
 ::section env
 ::section claude/transcripts
 ::section codex/rollouts

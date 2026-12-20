@@ -1,6 +1,8 @@
 package tasks
 
 import (
+	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -29,8 +31,10 @@ import (
 //	::now <unix seconds>         the host's own clock
 //	::section <agent>/<name>     an adapter's live section, in registration order
 //	::section ps                 "<pid> <ppid> <command>", this user's processes only
+//	::section exe                "<pid> <executable value>" for the same processes when reported
 //	::section tmux               "<pane pid> <window active>:<pane active> <tmux session name>"
 //	::section cwd                "<pid> <cwd>" for this user's processes that may be agents
+//	::section argv               "<pid> <hex bytes of NUL-separated argv>" for those processes on /proc hosts
 //	::section env                "<pid> <PANEMUX_PANE_ID>" for the same processes, when set
 //	::section <agent>/<name>     an adapter's stopped section (collectScript only)
 //	::file <name>                starts a file, in a section that declares files
@@ -49,11 +53,13 @@ import (
 // process that exits in between is then not listed, rather than listed
 // without its session.
 //
-// "Processes that may be agents" are those whose first two command fields
-// match the prefilter composed from the adapters' process hints
-// (collectPlan.prefilter). It only narrows the per-process probes; which
-// processes are agents is decided in Go by each agent's task rule, and
-// TestCollectPrefilter_CoversEveryTaskRule keeps the prefilter wide enough.
+// "Processes that may be agents" are those whose executable path components
+// match the prefilter composed from the adapters' process hints. The legacy
+// argv[0]/first-argument command match remains as a fallback for interpreters
+// and shells, whose own executable path is not the agent's. The prefilter only
+// narrows the per-process probes; which processes are agents is decided in Go
+// by each agent's task rule, and TestCollectPrefilter_CoversEveryTaskRule
+// keeps the prefilter wide enough.
 //
 // The env section names the pane an agent outside tmux was started from
 // (issue #254). It is read from the process's initial environment, which on
@@ -84,8 +90,10 @@ var (
 )
 
 // collectPreamble starts every run: the header, the host's clock, and the
-// shell helpers the sections share (uid, and mtime printing a file's
-// modification time and size).
+// shell helpers the sections share (uid, mtime printing a file's modification
+// time and size, exe printing a process's executable value, and exe_value_safe
+// keeping a control character in a process-controlled path out of the line
+// protocol).
 const collectPreamble = `LC_ALL=C
 export LC_ALL
 echo '::panemux-tasks v2'
@@ -96,6 +104,66 @@ if stat -c %Y / >/dev/null 2>&1; then
 else
 	mtime() { stat -f '%m %z' "$1"; }
 fi
+if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc ]; then
+	use_proc_exe=yes
+else
+	use_proc_exe=no
+fi
+exe_value_safe() {
+	case $1 in ''|*[[:cntrl:]]*) return 1 ;; esac
+	printf '%s\n' "$1"
+}
+
+# lsof prints control bytes in file names as printable escapes rather than
+# raw bytes. Drop those name rows before a consumer mistakes the escaped
+# representation for a safe path; caret notation is ambiguous and fails closed.
+lsof_names_without_controls() {
+	awk '
+		function encoded_control(s,   i, bs, c, hex) {
+			if (s ~ /[[:cntrl:]]/) return 1
+			if (s ~ /\^[@-_]/) return 1
+			i = 1
+			while (i <= length(s)) {
+				if (substr(s, i, 1) != "\\") { i++; continue }
+				bs = 0
+				while (substr(s, i + bs, 1) == "\\") bs++
+				i += bs
+				if (bs % 2 == 0) continue
+				c = substr(s, i, 1)
+				if (c ~ /^[bfrnt]$/) return 1
+				if (c == "x") {
+					hex = substr(s, i + 1, 2)
+					if (hex ~ /^(0[0-9a-fA-F]|1[0-9a-fA-F]|7[fF])$/) return 1
+				}
+			}
+			return 0
+		}
+		/^n/ { if (!encoded_control(substr($0, 2))) print; next }
+		{ print }
+	'
+}
+exe() {
+	case $1 in ''|*[!0-9]*) return 1 ;; esac
+	if [ "$use_proc_exe" = yes ]; then
+		x=$(readlink "/proc/$1/exe" 2>/dev/null)
+		if [ -z "$x" ]; then return 1; fi
+		exe_value_safe "${x% (deleted)}"
+	else
+		x=$(ps -p "$1" -o comm= 2>/dev/null) && exe_value_safe "$x"
+	fi
+}
+argv_hex() {
+	case $1 in ''|*[!0-9]*) return 1 ;; esac
+	[ "$use_proc_exe" = yes ] || return 1
+	h=$(dd if="/proc/$1/cmdline" bs=65537 count=1 2>/dev/null |
+		od -An -v -tx1 2>/dev/null | tr -d '[:space:]' | tr 'A-F' 'a-f')
+	case $h in ''|*[!0-9a-f]*) return 1 ;; esac
+	[ $(( ${#h} % 2 )) -eq 0 ] || return 1
+	# At most 64 KiB of argv is carried; one more byte is read so an
+	# over-limit command line is left to the legacy command fallback.
+	[ ${#h} -le 131072 ] || return 1
+	printf '%s\n' "$h"
+}
 `
 
 const collectEnd = `echo '::end'
@@ -106,40 +174,130 @@ const (
 	collectHeader   = "::panemux-tasks v2"
 	directivePrefix = "::"
 	sectionPS       = "ps"
+	sectionExe      = "exe"
 	sectionTmux     = "tmux"
 	sectionCWD      = "cwd"
+	sectionArgv     = "argv"
 	sectionEnv      = "env"
 )
 
-// commonSections are the sections every run has, whatever agents are
-// registered. prefilter is the alternation of the adapters' process hints.
-func commonSections(prefilter string) []ports.CollectSection {
-	return []ports.CollectSection{
-		{Name: sectionPS, Script: `ps -U "$uid" -o pid=,ppid=,command= 2>/dev/null
-`},
-		{Name: sectionTmux, Script: `
+const psSectionScript = `process_rows=$(ps -U "$uid" -o pid=,ppid=,command= 2>/dev/null)
+if [ -n "$process_rows" ]; then printf '%s\n' "$process_rows"; fi
+`
+
+const exeSectionScript = `if [ "$use_proc_exe" = yes ]; then
+	process_exes=$(ps -U "$uid" -o pid= 2>/dev/null |
+		awk '$1 ~ /^[0-9]+$/ { print $1 }' |
+		while read -r pid; do
+			x=$(exe "$pid") || continue
+			[ -n "$x" ] && printf '%s %s\n' "$pid" "$x"
+		done)
+else
+	process_exes=$(ps -U "$uid" -o pid=,comm= 2>/dev/null |
+		while read -r pid x; do
+			[ "$pid" -gt 0 ] 2>/dev/null || continue
+			x=$(exe_value_safe "$x") || continue
+			[ -n "$x" ] && printf '%s %s\n' "$pid" "$x"
+		done)
+fi
+if [ -n "$process_exes" ]; then printf '%s\n' "$process_exes"; fi
+`
+
+const tmuxSectionScript = `
 tmux list-panes -a -F '#{pane_pid} #{window_active}:#{pane_active} #{session_name}' 2>/dev/null
-`},
-		{Name: sectionCWD, Script: `agents=$(ps -U "$uid" -o pid=,command= 2>/dev/null |
-	awk 'tolower($2 " " $3) ~ /` + prefilter + `/ { print $1 }')
+`
+
+const cwdSectionScriptBeforeCS = `agents=$(
+	{
+		printf '%s\n' "$process_exes" |
+			awk '{ line = $0; pid = $1; sub(/^[ ]*[0-9]+[ ]+/, "", line); print "E\t" pid "\t" line }'
+		printf '%s\n' "$process_rows" |
+			awk '{ line = $0; pid = $1; sub(/^[ ]*[0-9]+[ ]+[0-9]+[ ]+/, "", line); print "C\t" pid "\t" line }'
+	} | awk -F '\t' -v cs='`
+
+const cwdSectionScriptBetweenHints = `' -v ci='`
+
+const cwdSectionScriptAfterCI = `' '
+	function hinted(text, commandText,   n, parts, i, part, words, scriptSuffix, at, after) {
+		if (commandText) {
+			# A claude-code script path can itself contain spaces, so the
+			# whitespace fallback below would cut it before the claude-code
+			# component. The npm package suffix has no space and is still
+			# recognizable in the whole rendered command. This only widens
+			# the probe set; the task rule examines argv[1] alone.
+			scriptSuffix = "/@anthropic-ai/claude-code/cli.js"
+			at = index(text, scriptSuffix)
+			after = substr(text, at + length(scriptSuffix), 1)
+			if (at > 0 && (after == "" || after == " " || after == "\t")) return 1
+			# The legacy command fallback is argv[0] and its first
+			# argument only: an agent name later in the command line
+			# does not make the process a candidate.
+			split(text, words, /[ \t]+/)
+			text = words[1] " " words[2]
+		}
+		n = split(text, parts, "/")
+		for (i = 1; i <= n; i++) {
+			part = parts[i]
+			if (commandText) sub(/[ \t].*$/, "", part)
+			if (cs != "" && part ~ "^(" cs ")(-.*)?$") return 1
+			part = tolower(part)
+			if (ci != "" && part ~ "^(" ci ")(-.*)?$") return 1
+		}
+		return 0
+	}
+	function candidate(exe, cmd) {
+		if (hinted(exe, 0)) return 1
+		# An interpreter or shell has an executable path of its own, so
+		# keep the legacy argv[0]/first-argument fallback beside the
+		# executable check. Probing too much is harmless here; the task
+		# rules still decide the agent from the full executable path.
+		return hinted(cmd, 1)
+	}
+	$1 == "E" { exe[$2] = $3; next }
+	$1 == "C" { cmd[$2] = $3; next }
+	END { for (pid in cmd) if (candidate(exe[pid], cmd[pid])) print pid }
+'
+)
 if [ -n "$agents" ]; then
 	if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc/$$/fd ]; then
 		for pid in $agents; do
 			c=$(readlink "/proc/$pid/cwd" 2>/dev/null)
-			if [ -n "$c" ]; then echo "$pid $c"; fi
+			if c=$(exe_value_safe "$c"); then printf '%s %s\n' "$pid" "$c"; fi
 		done
 	else
 		agent_pids=$(printf '%s\n' "$agents" |
 			awk '$1 ~ /^[0-9]+$/ { if (s != "") s = s ","; s = s $1 } END { print s }')
 		if [ -n "$agent_pids" ]; then
-			lsof -n -P -a -p "$agent_pids" -d cwd -Fpn 2>/dev/null | awk '
+			lsof -n -P -a -p "$agent_pids" -d cwd -Fpn 2>/dev/null | lsof_names_without_controls | awk '
 				/^p[0-9]+$/ { pid = substr($0, 2); seen = 0; next }
-				/^n/ && pid != "" && !seen { seen = 1; c = substr($0, 2); if (c != "") print pid " " c }'
+				/^n/ && pid != "" && !seen {
+					seen = 1
+					c = substr($0, 2)
+					if (c != "") print pid " " c
+				}'
 		fi
 	fi
 fi
-`},
-		{Name: sectionEnv, Script: `if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+`
+
+func cwdSectionScript(caseSensitive, caseInsensitive string) string {
+	return cwdSectionScriptBeforeCS + caseSensitive + cwdSectionScriptBetweenHints +
+		caseInsensitive + cwdSectionScriptAfterCI
+}
+
+// argvSectionScript carries exact argv only for the processes the prefilter
+// already selected as possible agents. Hex framing keeps NULs, newlines and
+// other argument bytes out of the line protocol; Go accepts only complete
+// NUL-terminated argv and otherwise leaves the legacy command fallback.
+const argvSectionScript = `if [ "$use_proc_exe" = yes ] && [ -n "$agents" ]; then
+	for pid in $agents; do
+		h=$(argv_hex "$pid") || continue
+		printf '%s %s\n' "$pid" "$h"
+	done
+fi
+`
+
+const envSectionScript = `if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
 	for pid in $agents; do
 		args=$(ps -p "$pid" -o command= 2>/dev/null)
 		[ -n "$args" ] || continue
@@ -169,7 +327,19 @@ else
 		if [ -n "$v" ]; then echo "$pid ${v#PANEMUX_PANE_ID=}"; fi
 	done
 fi
-`},
+`
+
+// commonSections are the sections every run has, whatever agents are
+// registered. The prefilters are alternations of normalized process-hint
+// path components, split by whether their agent's task rule is case-sensitive.
+func commonSections(caseSensitive, caseInsensitive string) []ports.CollectSection {
+	return []ports.CollectSection{
+		{Name: sectionPS, Script: psSectionScript},
+		{Name: sectionExe, Script: exeSectionScript},
+		{Name: sectionTmux, Script: tmuxSectionScript},
+		{Name: sectionCWD, Script: cwdSectionScript(caseSensitive, caseInsensitive)},
+		{Name: sectionArgv, Script: argvSectionScript},
+		{Name: sectionEnv, Script: envSectionScript},
 	}
 }
 
@@ -183,10 +353,12 @@ type rawSnapshot struct {
 	Agents map[agent.ID]ports.AgentCollection
 	// Answered are the waits marked answered ("Input given") when the
 	// output arrived, by wait ID; not part of the host's output.
-	Answered  map[string]bool
-	Processes []process
-	TmuxPanes []tmuxPane
-	Now       int64
+	Answered    map[string]bool
+	Processes   []process
+	ProcessExes map[int]string
+	ProcessArgv map[int][]string
+	TmuxPanes   []tmuxPane
+	Now         int64
 }
 
 // process is the collection's own name for the ports process row.
@@ -223,6 +395,8 @@ func parseCollectOutput(out []byte, run collectRun) (rawSnapshot, error) {
 		ProcessCWDs: map[int]string{},
 		PaneIDs:     map[int]string{},
 		Agents:      make(map[agent.ID]ports.AgentCollection, len(run.adapters)),
+		ProcessExes: map[int]string{},
+		ProcessArgv: map[int][]string{},
 	}}
 	for _, r := range run.adapters {
 		p.raw.Agents[r.id] = r.adapter.NewCollection()
@@ -247,6 +421,10 @@ func parseCollectOutput(out []byte, run collectRun) (rawSnapshot, error) {
 	}
 	if !p.haveNow {
 		return rawSnapshot{}, errors.New("task collection output has no clock")
+	}
+	for i := range p.raw.Processes {
+		p.raw.Processes[i].Executable = p.raw.ProcessExes[p.raw.Processes[i].PID]
+		p.raw.Processes[i].Args = p.raw.ProcessArgv[p.raw.Processes[i].PID]
 	}
 	return p.raw, nil
 }
@@ -356,6 +534,14 @@ func (raw *rawSnapshot) addRow(section, line string) {
 			}
 			raw.TmuxPanes = append(raw.TmuxPanes, tmuxPane{PanePID: pid, Session: rest, Selected: selected})
 		}
+	case sectionExe:
+		if pid, rest, ok := leadingPID(line); ok && rest != "" {
+			raw.ProcessExes[pid] = rest
+		}
+	case sectionArgv:
+		if pid, argv, ok := parseArgvRow(line); ok {
+			raw.ProcessArgv[pid] = argv
+		}
 	case sectionCWD:
 		if pid, rest, ok := leadingPID(line); ok && rest != "" {
 			raw.ProcessCWDs[pid] = rest
@@ -365,6 +551,30 @@ func (raw *rawSnapshot) addRow(section, line string) {
 			raw.PaneIDs[pid] = rest
 		}
 	}
+}
+
+// parseArgvRow reads "<pid> <hex>". The hex bytes are the exact argv of a
+// Linux process in /proc/<pid>/cmdline form: NUL-separated and ending in NUL.
+// Requiring the terminator keeps an over-limit read from becoming truncated
+// arguments; malformed rows are skipped like the other common-section rows.
+func parseArgvRow(line string) (int, []string, bool) {
+	pid, rest, ok := leadingPID(line)
+	if !ok || rest == "" {
+		return 0, nil, false
+	}
+	data, err := hex.DecodeString(rest)
+	if err != nil || len(data) == 0 || data[len(data)-1] != 0 {
+		return 0, nil, false
+	}
+	parts := bytes.Split(data[:len(data)-1], []byte{0})
+	if len(parts) == 0 || len(parts[0]) == 0 {
+		return 0, nil, false
+	}
+	argv := make([]string, len(parts))
+	for i, part := range parts {
+		argv[i] = string(part)
+	}
+	return pid, argv, true
 }
 
 // leadingPID splits "<pid> <rest>" and reports whether the pid parsed.
@@ -378,19 +588,36 @@ func leadingPID(line string) (int, string, bool) {
 }
 
 func parseProcessRow(line string) (process, bool) {
-	fields := strings.Fields(line)
-	if len(fields) < 3 {
+	pidText, rest := nextProcessField(line)
+	ppidText, command := nextProcessField(rest)
+	if command == "" {
 		return process{}, false
 	}
-	pid, err := strconv.Atoi(fields[0])
+	pid, err := strconv.Atoi(pidText)
 	// pid 0 (macOS lists kernel_task) is no process an agent can run under,
 	// and dropping it keeps the parent walk from ever stepping onto it.
 	if err != nil || pid <= 0 {
 		return process{}, false
 	}
-	ppid, err := strconv.Atoi(fields[1])
+	ppid, err := strconv.Atoi(ppidText)
 	if err != nil {
 		return process{}, false
 	}
-	return process{PID: pid, PPID: ppid, Command: strings.Join(fields[2:], " ")}, true
+	return process{PID: pid, PPID: ppid, Command: command}, true
+}
+
+// nextProcessField returns the first whitespace-separated field of s and the
+// rest with only the separating whitespace removed. Unlike strings.Fields, it
+// leaves the command's later spacing intact, so a command can be matched with
+// an executable path containing spaces.
+func nextProcessField(s string) (string, string) {
+	s = strings.TrimLeft(s, " \t")
+	end := len(s)
+	for i, r := range s {
+		if r == ' ' || r == '\t' {
+			end = i
+			break
+		}
+	}
+	return s[:end], strings.TrimLeft(s[end:], " \t")
 }

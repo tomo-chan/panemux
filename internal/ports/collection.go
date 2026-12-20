@@ -83,11 +83,19 @@ type CollectSection struct {
 	Files bool
 }
 
-// Process is one process of the host's own user.
+// Process is one process of the host's own user. Executable is the host's
+// report used to recognize the program, empty when the host did not report it:
+// on Linux the resolved /proc/<pid>/exe path with its " (deleted)" suffix
+// removed, on macOS argv[0] as `ps -o comm=` prints it. It is process-controlled
+// data, never a trusted source for choosing a file to read or a program to run.
+// Args is the exact argv when the host reports it (Linux /proc/<pid>/cmdline),
+// empty otherwise; Args[0] is argv[0].
 type Process struct {
-	Command string
-	PID     int
-	PPID    int
+	Command    string
+	Executable string
+	Args       []string
+	PID        int
+	PPID       int
 }
 
 // HostObservation is what one host collection observed before any agent

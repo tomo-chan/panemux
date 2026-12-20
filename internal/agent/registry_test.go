@@ -99,11 +99,11 @@ func aliased(id ID, aliases ...string) Definition {
 	return modDef(id, func(d *Definition) { d.Aliases = aliases })
 }
 
-func anyProcess(string) bool { return true }
+func anyProcess(string, string, ...[]string) bool { return true }
 
 // named matches a command whose program is exactly name.
-func named(name string) func(string) bool {
-	return func(command string) bool { return strings.Fields(command + " ")[0] == name }
+func named(name string) func(string, string, ...[]string) bool {
+	return func(command, _ string, _ ...[]string) bool { return strings.Fields(command + " ")[0] == name }
 }
 
 func assertAllRejected(t *testing.T, cases map[string][]Definition) {
@@ -235,10 +235,12 @@ func TestMatchStopsAtFirstMatchingProgram(t *testing.T) {
 // The same holds for the Task rule a pane's session is found by: a headless
 // run of the first agent whose program matches is no agent's session.
 func TestMatchInteractiveSessionStopsAtFirstMatchingProgram(t *testing.T) {
-	notC := func(command string) bool { return !named("c")(command) }
+	notC := func(command, executable string, _ ...[]string) bool { return !named("c")(command, executable) }
 	first := validDef("a")
 	first.Detection.Task.Process = notC
-	first.Detection.Task.Interactive = func(command string) bool { return !strings.Contains(command, "-p") }
+	first.Detection.Task.Interactive = func(command, _ string, _ ...[]string) bool {
+		return !strings.Contains(command, "-p")
+	}
 	second := validDef("b")
 	second.Detection.Task.Process = notC
 	taskOnly := validDef("c")
@@ -246,12 +248,12 @@ func TestMatchInteractiveSessionStopsAtFirstMatchingProgram(t *testing.T) {
 	taskOnly.Detection.Task.Process = named("c")
 	r := newRegistry([]Definition{taskOnly, first, second})
 
-	_, ok := r.matchInteractiveSession("x -p")
+	_, ok := r.matchInteractiveSession("x -p", "")
 	assert.False(t, ok, "headless by the first matching program's rule")
-	d, ok := r.matchInteractiveSession("x")
+	d, ok := r.matchInteractiveSession("x", "")
 	require.True(t, ok)
 	assert.Equal(t, ID("a"), d.ID)
-	_, ok = r.matchInteractiveSession("c")
+	_, ok = r.matchInteractiveSession("c", "")
 	assert.False(t, ok, "an agent that declares no workdir has no pane session")
 }
 
@@ -261,7 +263,7 @@ func TestDefinitionsAreDeepCopies(t *testing.T) {
 	for _, d := range []Definition{All()[0], must(Lookup(Claude))} {
 		d.Detection.Board.Patterns[0] = "mutated"
 		d.Detection.Board.ExcludeTokens[0] = "mutated"
-		d.Detection.Task.Process = func(string) bool { return false }
+		d.Detection.Task.Process = func(string, string, ...[]string) bool { return false }
 		d.Detection.Board = nil
 	}
 	d, ok := MatchBoardProcess("claude -p")
@@ -272,7 +274,7 @@ func TestDefinitionsAreDeepCopies(t *testing.T) {
 	_, ok = MatchInteractiveSession("claude")
 	assert.True(t, ok)
 	claude := must(Lookup(Claude))
-	assert.True(t, claude.Detection.Task.Process("claude"))
+	assert.True(t, claude.Detection.Task.Process("claude", ""))
 }
 
 func must(d Definition, ok bool) Definition {

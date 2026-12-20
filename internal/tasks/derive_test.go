@@ -443,8 +443,14 @@ func TestIsClaudeProcess(t *testing.T) {
 		"":                                   false,
 	}
 	for command, want := range cases {
-		assert.Equal(t, want, agent.IsClaudeProcess(command), command)
+		assert.Equal(t, want, agent.IsClaudeProcess(command, ""), command)
 	}
+
+	const desktopCLI = "/Users/demo/Library/Application Support/Claude/claude-code-fixed/a/" +
+		"claude.app/Contents/MacOS/claude"
+	const helper = "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper"
+	assert.True(t, agent.IsClaudeProcess(desktopCLI+" --args-from-env", desktopCLI), "desktop Claude Code")
+	assert.False(t, agent.IsClaudeProcess(helper+" --type=renderer", helper), "desktop application helper")
 }
 
 // Observed on macOS: `/resume` keeps the process and its <pid>.json, and
@@ -724,8 +730,16 @@ func TestIsInteractiveCodex(t *testing.T) {
 		"node /usr/lib/node_modules/@openai/codex/bin/codex.js": false,
 	}
 	for command, want := range cases {
-		assert.Equal(t, want, agent.IsInteractiveCodex(command), command)
+		assert.Equal(t, want, agent.IsInteractiveCodex(command, ""), command)
 	}
+
+	const spacedCLI = "/Users/demo/home dir with spaces/.local/bin/codex"
+	const helper = "/Applications/ChatGPT.app/Contents/Frameworks/" +
+		"Codex Framework.framework/Versions/A/Helpers/Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)"
+	assert.True(t, agent.IsInteractiveCodex(spacedCLI, spacedCLI), "codex below a path with spaces")
+	assert.False(t, agent.IsInteractiveCodex(spacedCLI+" exec fix it", spacedCLI),
+		"exec remains headless after the spaced path")
+	assert.False(t, agent.IsInteractiveCodex(helper+" --type=utility", helper), "desktop application helper")
 }
 
 func TestBuildTasks_CodexProcessesAreRunningTasks(t *testing.T) {

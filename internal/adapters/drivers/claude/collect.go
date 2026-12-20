@@ -255,7 +255,7 @@ func (c *Collected) unexplainedSessions(obs ports.HostObservation, known []ports
 
 	var sessions []ports.Session
 	for _, p := range obs.Processes {
-		if explained[p.PID] || !agent.IsInteractiveClaude(p.Command) {
+		if explained[p.PID] || !agent.IsInteractiveClaude(p.Command, p.Executable, p.Args) {
 			continue
 		}
 		sessions = append(sessions, ports.Session{
@@ -271,7 +271,7 @@ func (c *Collected) unexplainedSessions(obs ports.HostObservation, known []ports
 
 func liveClaude(obs ports.HostObservation, pid int) bool {
 	proc, alive := obs.ProcessByPID[pid]
-	return alive && agent.IsClaudeProcess(proc.Command)
+	return alive && agent.IsClaudeProcess(proc.Command, proc.Executable, proc.Args)
 }
 
 // stateFilePID reads the pid out of a state file named <pid>.json.

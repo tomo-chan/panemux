@@ -95,14 +95,32 @@ yields no agent even if a later rule could match.
 | Rule | Consumer | Matching semantics |
 |---|---|---|
 | Board | Agent Board pane detection (`BoardAgents` in the shared host observation) | Program basename against patterns (trailing `*` matches any suffix) with no exclude token in argv |
-| Task | Task collection and pane workdirs (`ActiveWorkdirGetter` via `MatchInteractiveSession` for `workdir` agents) | Claude Code: path component of program or `node`/`bun`/`deno` script is `claude` or `claude-code`, excluding `-p`/`--print`. Codex: basename `codex` whose first positional argument is not a non-interactive subcommand. Devin CLI: basename `devin` with no print/help/version flag (including clustered or attached short forms) or non-interactive subcommand (`list`, `cloud`, `ssh`, `acp`, `daemon`, `connect`, `worker`, and the rest verified in `devin 3000.17.20`) before `--`; Devin recognizes such a subcommand even after a path or where a separate option value would be, while everything after `--` is prompt text |
+| Task | Task collection and pane workdirs (`ActiveWorkdirGetter` via `MatchInteractiveSession` for `workdir` agents) | Claude Code: exact lower-case path component `claude` or `claude-code` in the host-reported executable value (or `argv[0]` fallback), or in the first script argument a `node`/`bun`/`deno` executable runs, excluding `-p`/`--print`. Codex: exact lower-case executable basename `codex` whose first positional argument is not a non-interactive subcommand. Devin CLI: case-insensitive basename `devin` with no print/help/version flag (including clustered or attached short forms) or non-interactive subcommand (`list`, `cloud`, `ssh`, `acp`, `daemon`, `connect`, `worker`, and the rest verified in `devin 3000.17.20`) before `--`; Devin recognizes such a subcommand even after a path or where a separate option value would be, while everything after `--` is prompt text |
 
 Board exclude tokens are `-p`/`--print` (Claude), `exec` (Codex), and, for Devin, `-p`, `--print`,
 `acp`, `daemon`, `connect`, or `worker`; none are verified for the other four agents. Codex's
 Task rule parses options matching Codex CLI: value-taking flags (`-m`, `-c`, `-p`/`--profile`, `-C`, …) skip their value (so `codex -m x exec`
 is headless while `codex -p exec` is interactive), and `-i`/`--image` consumes arguments until the
 next option (so `codex -i a.png review` is interactive). Because Claude matches path components,
-`/opt/claude/bin/codex` matches Claude Code. Only registered agents with Board rules are detected.
+`/opt/claude/bin/codex` matches Claude Code. Task collection supplies the host-reported executable
+value and, on Linux, exact argv. Exact argv is parsed verbatim; otherwise arguments are used only
+when the rendered command begins with the whole executable value, spaces included, with the legacy
+first-field fallback kept only when no value was reported. A symlinked or otherwise mismatched
+spelling leaves the arguments unknown rather than searching for the basename inside directories or
+arguments. For Claude run by an interpreter, only argv[1] (or the first whitespace-rendered script
+field without exact argv) is the script candidate; the whole command is never searched for a later
+`cli.js` argument. Consequently an npm-installed Claude script below a directory containing spaces
+is not detected on macOS, where task collection cannot recover exact argv. Pane workdir detection
+has no separate executable or exact-argv source and uses the command-only fallback. Only registered
+agents with Board rules are detected.
+
+The exact lower-case Claude and Codex names are deliberate: the macOS desktop applications have
+capitalized executable files such as `Claude.app/Contents/MacOS/Claude` and the standalone
+`Codex.app/Contents/MacOS/Codex`. A desktop application process normally has no CLI argument that
+would mark it non-interactive, so the legacy case-insensitive comparison would list it as an agent
+session. Linux executable names are case-sensitive, making an upper-case CLI invocation marginal;
+the accepted cost is that manually typing `CODEX` on a case-insensitive macOS installation is not
+recognized.
 
 ## Capability adapters
 

@@ -160,7 +160,7 @@ func (c *fixtureCollected) LiveSessions(obs ports.HostObservation) []ports.Sessi
 	seen := map[string]bool{}
 	for _, st := range c.states {
 		proc, alive := obs.ProcessByPID[st.PID]
-		if !alive || !rule.IsInteractive(proc.Command) || seen[st.SessionID] {
+		if !alive || !rule.IsInteractive(proc.Command, proc.Executable, proc.Args) || seen[st.SessionID] {
 			continue
 		}
 		seen[st.SessionID] = true
