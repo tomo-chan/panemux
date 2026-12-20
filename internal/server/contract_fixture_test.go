@@ -611,7 +611,7 @@ func fixtureLaunchService() *tasks.Service {
 			return []byte("::panemux-tasks v2\n::now 1790000000\n" +
 				"::section claude/state\n::section codex/open\n::section codex/permission\n" +
 				"::section devin/locks\n::section ps\n::section exe\n::section tmux\n" +
-				"::section cwd\n::section env\n::section codex/rollouts\n::section claude/transcripts\n" +
+				"::section cwd\n::section argv\n::section env\n::section codex/rollouts\n::section claude/transcripts\n" +
 				"1789999000\t" + fixtureStoppedSessionID + ".jsonl\t\"cwd\":\"/workspace/user/project\"\n" +
 				"::section devin/sessions\n::end\n"), nil
 		},
@@ -653,6 +653,7 @@ const fixtureLocalTaskCollection = `::panemux-tasks v2
 106 task-5ebcc524
 ::section cwd
 104 /workspace/user/sample-api
+::section argv
 ::section env
 102 pane-1790000000000-a1b2c
 103 pane-1790000000000-d3e4f
@@ -751,6 +752,7 @@ func (fixtureTaskConn) Run(_ context.Context, _ string, stdin io.Reader) ([]byte
 ::section tmux
 3100 my work
 ::section cwd
+::section argv
 ::section env
 ::section codex/open
 ::section codex/permission

@@ -57,12 +57,12 @@ func TestParseArgvRow(t *testing.T) {
 		assert.Equal(t, []string{"codex", "exec", "fix it", ""}, argv)
 	})
 	for name, line := range map[string]string{
-		"bad pid":          "x " + hexArgv("codex"),
-		"missing value":    "42 ",
-		"non-hex":          "42 not-hex",
-		"odd hex":          "42 0",
+		"bad pid":           "x " + hexArgv("codex"),
+		"missing value":     "42 ",
+		"non-hex":           "42 not-hex",
+		"odd hex":           "42 0",
 		"missing final NUL": "42 " + hex.EncodeToString([]byte("codex")),
-		"empty argv0":      "42 " + hex.EncodeToString([]byte{0}),
+		"empty argv0":       "42 " + hex.EncodeToString([]byte{0}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, ok := parseArgvRow(line)

@@ -13,70 +13,28 @@ import (
 	"panemux/internal/homedir"
 )
 
+const (
+	spacedExecClaudeHelper = "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper"
+	spacedExecClaudeApp    = "/Applications/Claude.app/Contents/MacOS/Claude"
+	spacedExecDesktopCLI   = "/Users/demo/home dir with spaces/Library/Application Support/Claude/claude-code-fixed/a/" +
+		"claude.app/Contents/MacOS/claude"
+	spacedExecCLI         = "/Users/demo home/.local/share/claude/versions/2.1.3"
+	spacedExecCodexHelper = "/Applications/ChatGPT.app/Contents/Frameworks/" +
+		"Codex Framework.framework/Versions/A/Helpers/Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)"
+	spacedExecCodexUse = "/Applications/ChatGPT.app/Contents/Frameworks/" +
+		"Codex Computer Use.app/Contents/MacOS/SkyComputerUseService"
+	spacedExecCodex   = "/Users/demo/home dir with spaces/.local/bin/codex"
+	spacedExecNodeCLI = "/home/demo/home dir with spaces/.npm/lib/node_modules/@anthropic-ai/claude-code/cli.js"
+	spacedExecLink    = "/home/demo/codex projects/bin/codex"
+	spacedExecTarget  = "/opt/codex/bin/codex"
+)
+
 // The executable path, not whitespace-separated pieces of ps's command
 // column, decides whether a process is an agent. The paths are placeholders;
 // their shapes are the desktop application helpers and desktop Claude Code
 // installation reported in issue #629.
 func TestBuildTasks_ExecutablePathsWithSpacesDecideTheAgent(t *testing.T) {
-	const (
-		claudeHelper = "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper"
-		claudeApp    = "/Applications/Claude.app/Contents/MacOS/Claude"
-		desktopCLI   = "/Users/demo/home dir with spaces/Library/Application Support/Claude/claude-code-fixed/a/" +
-			"claude.app/Contents/MacOS/claude"
-		spacedCLI   = "/Users/demo home/.local/share/claude/versions/2.1.3"
-		codexHelper = "/Applications/ChatGPT.app/Contents/Frameworks/" +
-			"Codex Framework.framework/Versions/A/Helpers/Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)"
-		codexUse = "/Applications/ChatGPT.app/Contents/Frameworks/" +
-			"Codex Computer Use.app/Contents/MacOS/SkyComputerUseService"
-		spacedCodex = "/Users/demo/home dir with spaces/.local/bin/codex"
-		nodeScript  = "/home/demo/home dir with spaces/.npm/lib/node_modules/@anthropic-ai/claude-code/cli.js"
-		codexLink   = "/home/demo/codex projects/bin/codex"
-		codexTarget = "/opt/codex/bin/codex"
-	)
-	out := fullOutput(
-		collectHeader,
-		"::now "+strconv.FormatInt(hostNow, 10),
-		"::section claude/state",
-		"::file 502.json",
-		`{"pid":502,"sessionId":"desktop-session","cwd":"/workspace/user/project","status":"idle"}`,
-		"::section ps",
-		"501 1 "+claudeHelper+" --type=renderer",
-		"502 1 "+desktopCLI+" --args-from-env",
-		"503 1 "+claudeApp,
-		"504 1 "+spacedCLI,
-		"511 1 "+codexHelper+" --type=utility",
-		"512 1 "+codexUse,
-		"513 1 "+spacedCodex,
-		"505 1 node "+nodeScript,
-		"506 1 node "+nodeScript,
-		"514 1 "+codexLink,
-		"515 1 "+codexLink,
-		"::section exe",
-		"501 "+claudeHelper,
-		"502 "+desktopCLI,
-		"503 "+claudeApp,
-		"504 "+spacedCLI,
-		"511 "+codexHelper,
-		"512 "+codexUse,
-		"513 "+spacedCodex,
-		"505 /usr/bin/node",
-		"506 /usr/bin/node",
-		"514 "+codexTarget,
-		"515 "+codexTarget,
-		"::section cwd",
-		"502 /workspace/user/project",
-		"504 /workspace/user/spaced claude",
-		"513 /workspace/user/spaced codex",
-		"505 /workspace/user/node script",
-		"514 /workspace/user/symlinked codex",
-		"515 /workspace/user/ambiguous codex",
-		"::section argv",
-		"505 "+hexArgv("node", nodeScript),
-		"514 "+hexArgv(codexLink),
-		"::end",
-	)
-
-	raw, err := parseCollectOutput(out, collectPlan.full)
+	raw, err := parseCollectOutput(spacedExecutableCollectionOutput(), collectPlan.full)
 	require.NoError(t, err)
 	tasks := buildTasks("", raw, collectedAt)
 
@@ -96,6 +54,51 @@ func TestBuildTasks_ExecutablePathsWithSpacesDecideTheAgent(t *testing.T) {
 	assert.Equal(t, "/workspace/user/node script", findTask(t, tasks, "local:claude:pid-505").CWD)
 	assert.Equal(t, "/workspace/user/spaced codex", findTask(t, tasks, "local:codex:pid-513").CWD)
 	assert.Equal(t, "/workspace/user/symlinked codex", findTask(t, tasks, "local:codex:pid-514").CWD)
+}
+
+func spacedExecutableCollectionOutput() []byte {
+	return fullOutput(
+		collectHeader,
+		"::now "+strconv.FormatInt(hostNow, 10),
+		"::section claude/state",
+		"::file 502.json",
+		`{"pid":502,"sessionId":"desktop-session","cwd":"/workspace/user/project","status":"idle"}`,
+		"::section ps",
+		"501 1 "+spacedExecClaudeHelper+" --type=renderer",
+		"502 1 "+spacedExecDesktopCLI+" --args-from-env",
+		"503 1 "+spacedExecClaudeApp,
+		"504 1 "+spacedExecCLI,
+		"511 1 "+spacedExecCodexHelper+" --type=utility",
+		"512 1 "+spacedExecCodexUse,
+		"513 1 "+spacedExecCodex,
+		"505 1 node "+spacedExecNodeCLI,
+		"506 1 node "+spacedExecNodeCLI,
+		"514 1 "+spacedExecLink,
+		"515 1 "+spacedExecLink,
+		"::section exe",
+		"501 "+spacedExecClaudeHelper,
+		"502 "+spacedExecDesktopCLI,
+		"503 "+spacedExecClaudeApp,
+		"504 "+spacedExecCLI,
+		"511 "+spacedExecCodexHelper,
+		"512 "+spacedExecCodexUse,
+		"513 "+spacedExecCodex,
+		"505 /usr/bin/node",
+		"506 /usr/bin/node",
+		"514 "+spacedExecTarget,
+		"515 "+spacedExecTarget,
+		"::section cwd",
+		"502 /workspace/user/project",
+		"504 /workspace/user/spaced claude",
+		"513 /workspace/user/spaced codex",
+		"505 /workspace/user/node script",
+		"514 /workspace/user/symlinked codex",
+		"515 /workspace/user/ambiguous codex",
+		"::section argv",
+		"505 "+hexArgv("node", spacedExecNodeCLI),
+		"514 "+hexArgv(spacedExecLink),
+		"::end",
+	)
 }
 
 // The cwd/env prefilter uses the same executable path: it neither probes the

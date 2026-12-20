@@ -21,7 +21,8 @@ func TestCollectScripts_NameEverySectionInItsNamespace(t *testing.T) {
 	assert.True(t, strings.Contains(collectScript, "echo '"+collectHeader+"'"))
 	assert.Equal(t, "::panemux-tasks v2", collectHeader)
 	for _, name := range []string{
-		"ps", "exe", "tmux", sectionCWD, "argv", "env", "claude/state", "codex/open", "codex/permission", "devin/locks",
+		"ps", "exe", "tmux", sectionCWD, "argv", "env",
+		"claude/state", "codex/open", "codex/permission", "devin/locks",
 	} {
 		assert.Contains(t, collectScript, "echo '::section "+name+"'", name)
 		assert.Contains(t, attentionScript, "echo '::section "+name+"'", name)
@@ -37,7 +38,10 @@ func TestCollectScripts_NameEverySectionInItsNamespace(t *testing.T) {
 		},
 		collectPlan.full.sections)
 	assert.Equal(t,
-		[]string{"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "exe", "tmux", sectionCWD, "argv", "env"},
+		[]string{
+			"claude/state", "codex/open", "codex/permission", "devin/locks",
+			"ps", "exe", "tmux", sectionCWD, "argv", "env",
+		},
 		collectPlan.live.sections)
 }
 
@@ -128,8 +132,12 @@ func TestComposeCollect_OrdersSectionsByStage(t *testing.T) {
 	plan, err := composeCollect(defs, []registeredCollect{{id: "third", adapter: adapter}})
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"third/state", "ps", "exe", "tmux", sectionCWD, "argv", "env", "third/logs"}, plan.full.sections)
-	assert.Equal(t, []string{"third/state", "ps", "exe", "tmux", sectionCWD, "argv", "env"}, plan.live.sections)
+	assert.Equal(t,
+		[]string{"third/state", "ps", "exe", "tmux", sectionCWD, "argv", "env", "third/logs"},
+		plan.full.sections)
+	assert.Equal(t,
+		[]string{"third/state", "ps", "exe", "tmux", sectionCWD, "argv", "env"},
+		plan.live.sections)
 	assert.Less(t, strings.Index(plan.full.script, "echo state"), strings.Index(plan.full.script, "::section ps"))
 	assert.Greater(t, strings.Index(plan.full.script, "echo logs"), strings.Index(plan.full.script, "::section env"))
 	assert.NotContains(t, plan.live.script, "echo logs")

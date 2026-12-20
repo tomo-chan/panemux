@@ -201,6 +201,25 @@ func TestIsInteractiveClaude(t *testing.T) {
 	}
 }
 
+type claudeExecutableCase struct {
+	name        string
+	command     string
+	executable  string
+	argv        []string
+	process     bool
+	interactive bool
+}
+
+func assertClaudeExecutableCases(t *testing.T, cases []claudeExecutableCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.process, IsClaudeProcess(tc.command, tc.executable, tc.argv), "process")
+			assert.Equal(t, tc.interactive, IsInteractiveClaude(tc.command, tc.executable, tc.argv), "interactive")
+		})
+	}
+}
+
 // The executable path, rather than a whitespace-separated fragment of the
 // command column, decides whether a process is Claude Code. These are the
 // desktop application paths and spaced CLI installations of issue #629, with
@@ -213,34 +232,61 @@ func TestClaudeProcessExecutablePathWithSpaces(t *testing.T) {
 		spacedCLI  = "/Users/demo/home dir with spaces/.local/bin/claude"
 		versioned  = "/Users/demo/home dir with spaces/.local/share/claude/versions/2.1.3"
 	)
-	cases := []struct {
-		name        string
-		command     string
-		executable  string
-		argv        []string
-		process     bool
-		interactive bool
-	}{
+	assertClaudeExecutableCases(t, []claudeExecutableCase{
 		{name: "desktop helper is not the CLI", command: helper + " --type=renderer", executable: helper},
 		{name: "desktop application is not the CLI", command: app, executable: app},
-		{name: "desktop Claude Code", command: desktopCLI + " --args-from-env", executable: desktopCLI, process: true, interactive: true},
-		{name: "desktop Claude Code print is headless", command: desktopCLI + " -p hello", executable: desktopCLI, process: true},
-		{name: "CLI below a home directory with spaces", command: spacedCLI + " --verbose", executable: spacedCLI, process: true, interactive: true},
-		{name: "versioned CLI below a path with spaces", command: versioned, executable: versioned, process: true, interactive: true},
-		{name: "upper-case executable is not the lower-case CLI", command: "/usr/local/bin/CLAUDE", executable: "/usr/local/bin/CLAUDE"},
+		{
+			name: "desktop Claude Code", command: desktopCLI + " --args-from-env", executable: desktopCLI,
+			process: true, interactive: true,
+		},
+		{
+			name: "desktop Claude Code print is headless", command: desktopCLI + " -p hello",
+			executable: desktopCLI, process: true,
+		},
+		{
+			name: "CLI below a home directory with spaces", command: spacedCLI + " --verbose",
+			executable: spacedCLI, process: true, interactive: true,
+		},
+		{
+			name: "versioned CLI below a path with spaces", command: versioned, executable: versioned,
+			process: true, interactive: true,
+		},
+		{
+			name:       "upper-case executable is not the lower-case CLI",
+			command:    "/usr/local/bin/CLAUDE",
+			executable: "/usr/local/bin/CLAUDE",
+		},
+	})
+}
+
+// Exact argv carries the boundary that the rendered command cannot represent
+// for a script or symlink below a directory with spaces.
+func TestClaudeProcessExactArgvWithSpaces(t *testing.T) {
+	const (
+		spacedCLI  = "/Users/demo/home dir with spaces/.local/bin/claude"
+		versioned  = "/Users/demo/home dir with spaces/.local/share/claude/versions/2.1.3"
+		nodeScript = "/home/demo/home dir with spaces/.npm/lib/node_modules/@anthropic-ai/claude-code/cli.js"
+	)
+	assertClaudeExecutableCases(t, []claudeExecutableCase{
 		{
 			name:       "node script below a directory with spaces",
-			command:    "node /home/demo/home dir with spaces/.npm/lib/node_modules/@anthropic-ai/claude-code/cli.js",
+			command:    nodeInterpreter + " " + nodeScript,
 			executable: "/usr/bin/node",
 			process:    true,
 		},
 		{
 			name:        "exact argv keeps the spaced node script interactive",
-			command:     "node /home/demo/home dir with spaces/.npm/lib/node_modules/@anthropic-ai/claude-code/cli.js",
+			command:     nodeInterpreter + " " + nodeScript,
 			executable:  "/usr/bin/node",
-			argv:        []string{"node", "/home/demo/home dir with spaces/.npm/lib/node_modules/@anthropic-ai/claude-code/cli.js"},
+			argv:        []string{nodeInterpreter, nodeScript},
 			process:     true,
 			interactive: true,
+		},
+		{
+			name:       "exact argv does not mistake a later script-shaped argument for argv1",
+			command:    nodeInterpreter + " /opt/other.js " + nodeScript,
+			executable: "/usr/bin/node",
+			argv:       []string{nodeInterpreter, "/opt/other.js", nodeScript},
 		},
 		{
 			name:        "native Claude below versions reached through a symlink",
@@ -257,13 +303,7 @@ func TestClaudeProcessExecutablePathWithSpaces(t *testing.T) {
 			process:     true,
 			interactive: true,
 		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.process, IsClaudeProcess(tc.command, tc.executable, tc.argv), "process")
-			assert.Equal(t, tc.interactive, IsInteractiveClaude(tc.command, tc.executable, tc.argv), "interactive")
-		})
-	}
+	})
 }
 
 func TestCodexCommands(t *testing.T) {
@@ -313,8 +353,8 @@ func TestCodexProcessExecutablePathWithSpaces(t *testing.T) {
 		name        string
 		command     string
 		executable  string
-		argv        []string
 		subcommand  string
+		argv        []string
 		process     bool
 		interactive bool
 	}{
@@ -362,6 +402,62 @@ func TestCodexProcessExecutablePathWithSpaces(t *testing.T) {
 	}
 }
 
+type invocationSpellingCase struct {
+	name       string
+	command    string
+	executable string
+	program    string
+	argv       []string
+	args       []string
+	known      bool
+}
+
+func executableSpellingCases(desktopCLI, symlinkedCodex string) []invocationSpellingCase {
+	return []invocationSpellingCase{
+		{
+			name: "exact executable with spaces", command: desktopCLI + " -p hello", executable: desktopCLI,
+			program: desktopCLI, args: []string{"-p", "hello"}, known: true,
+		},
+		{
+			name:       "bare argv0 of a resolved executable fails closed",
+			command:    "claude -p hello",
+			executable: "/usr/local/libexec/claude",
+			program:    "/usr/local/libexec/claude",
+		},
+		{
+			name:       "exact argv resolves a spaced symlink spelling",
+			command:    symlinkedCodex + " exec fix-it",
+			executable: "/opt/codex/bin/codex",
+			argv:       []string{symlinkedCodex, "exec", "fix-it"},
+			program:    "/opt/codex/bin/codex",
+			args:       []string{"exec", "fix-it"},
+			known:      true,
+		},
+		{
+			name:    "exact argv supplies the program when executable is unreadable",
+			command: desktopCLI + " --verbose",
+			argv:    []string{desktopCLI, "--verbose"},
+			program: desktopCLI,
+			args:    []string{"--verbose"},
+			known:   true,
+		},
+		{
+			name: "argv0 reported on macOS is stripped exactly", command: "claude -p hello", executable: "claude",
+			program: "claude", args: []string{"-p", "hello"}, known: true,
+		},
+		{
+			name:       "different argv0 leaves arguments unknown",
+			command:    "/Users/demo/home dir/bin/not-claude exec",
+			executable: "/usr/local/bin/claude",
+			program:    "/usr/local/bin/claude",
+		},
+		{
+			name: "legacy output keeps the field fallback", command: "claude -p hello",
+			program: "claude", args: []string{"-p", "hello"}, known: true,
+		},
+	}
+}
+
 // The executable path is authoritative even when argv[0] spells it through a
 // link. Linux collection supplies exact argv for that case; without it a
 // spelling that cannot be stripped exactly leaves the arguments unknown rather
@@ -370,45 +466,7 @@ func TestSplitInvocationExecutableSpellings(t *testing.T) {
 	const desktopCLI = "/Users/demo/Library/Application Support/Claude/claude-code-fixed/a/" +
 		"claude.app/Contents/MacOS/claude"
 	const symlinkedCodex = "/home/demo/codex projects/bin/codex"
-	cases := []struct {
-		name       string
-		command    string
-		executable string
-		argv       []string
-		program    string
-		args       []string
-		known      bool
-	}{
-		{
-			name: "exact executable with spaces", command: desktopCLI + " -p hello", executable: desktopCLI,
-			program: desktopCLI, args: []string{"-p", "hello"}, known: true,
-		},
-		{
-			name: "bare argv0 of a resolved executable fails closed", command: "claude -p hello", executable: "/usr/local/libexec/claude",
-			program: "/usr/local/libexec/claude",
-		},
-		{
-			name: "exact argv resolves a spaced symlink spelling", command: symlinkedCodex + " exec fix-it", executable: "/opt/codex/bin/codex",
-			argv: []string{symlinkedCodex, "exec", "fix-it"}, program: "/opt/codex/bin/codex", args: []string{"exec", "fix-it"}, known: true,
-		},
-		{
-			name: "exact argv supplies the program when executable is unreadable", command: desktopCLI + " --verbose",
-			argv: []string{desktopCLI, "--verbose"}, program: desktopCLI, args: []string{"--verbose"}, known: true,
-		},
-		{
-			name: "argv0 reported on macOS is stripped exactly", command: "claude -p hello", executable: "claude",
-			program: "claude", args: []string{"-p", "hello"}, known: true,
-		},
-		{
-			name: "different argv0 leaves arguments unknown", command: "/Users/demo/home dir/bin/not-claude exec", executable: "/usr/local/bin/claude",
-			program: "/usr/local/bin/claude",
-		},
-		{
-			name: "legacy output keeps the field fallback", command: "claude -p hello",
-			program: "claude", args: []string{"-p", "hello"}, known: true,
-		},
-	}
-	for _, tc := range cases {
+	for _, tc := range executableSpellingCases(desktopCLI, symlinkedCodex) {
 		t.Run(tc.name, func(t *testing.T) {
 			program, args, known := splitInvocation(tc.command, tc.executable, tc.argv)
 			assert.Equal(t, tc.program, program)
@@ -459,9 +517,15 @@ func TestInteractiveRulesFailClosedWhenTheExecutableSpellingDoesNotMatch(t *test
 	)
 	assert.True(t, IsDevinProgram(devinLink+" list", devinTarget), "the resolved executable still identifies the program")
 	assert.False(t, IsInteractiveDevin(devinLink+" list", devinTarget), "the rendered boundary is ambiguous")
-	assert.False(t, IsInteractiveDevin(devinLink+" list", devinTarget, []string{devinLink, "list"}), "exact argv keeps list non-interactive")
-	assert.True(t, IsInteractiveDevin(devinLink, devinTarget, []string{devinLink}), "exact argv keeps a promptless session interactive")
-	assert.False(t, IsInteractiveClaude("claude -p hello", "/usr/local/libexec/claude"), "a bare argv0 is not stripped from a resolved Claude")
+	assert.False(t,
+		IsInteractiveDevin(devinLink+" list", devinTarget, []string{devinLink, "list"}),
+		"exact argv keeps list non-interactive")
+	assert.True(t,
+		IsInteractiveDevin(devinLink, devinTarget, []string{devinLink}),
+		"exact argv keeps a promptless session interactive")
+	assert.False(t,
+		IsInteractiveClaude("claude -p hello", "/usr/local/libexec/claude"),
+		"a bare argv0 is not stripped from a resolved Claude")
 }
 
 func TestIsInteractiveDevinInteractiveForms(t *testing.T) {

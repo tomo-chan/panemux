@@ -38,6 +38,7 @@ const fixtureAgentCollection = `::panemux-tasks v2
 ::section tmux
 300 task-11111111
 ::section cwd
+::section argv
 ::section env
 ::section claude/transcripts
 ::section codex/rollouts

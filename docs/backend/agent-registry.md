@@ -110,6 +110,14 @@ spelling leaves the arguments unknown rather than searching for the basename ins
 arguments. Pane workdir detection has no separate executable or exact-argv source and uses the
 command-only fallback. Only registered agents with Board rules are detected.
 
+The exact lower-case Claude and Codex names are deliberate: the macOS desktop applications have
+capitalized executable files such as `Claude.app/Contents/MacOS/Claude` and the standalone
+`Codex.app/Contents/MacOS/Codex`. A desktop application process normally has no CLI argument that
+would mark it non-interactive, so the legacy case-insensitive comparison would list it as an agent
+session. Linux executable names are case-sensitive, making an upper-case CLI invocation marginal;
+the accepted cost is that manually typing `CODEX` on a case-insensitive macOS installation is not
+recognized.
+
 ## Capability adapters
 
 Consumers implement declared capabilities and validate their registration maps at startup and in

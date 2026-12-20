@@ -13,6 +13,7 @@ var claudeAliases = []string{claudeCodeName}
 const (
 	claudeCodeName         = "claude-code"
 	claudeCodeScriptSuffix = "/@anthropic-ai/claude-code/cli.js"
+	nodeInterpreter        = "node"
 	printFlag              = "--print"
 	codexExec              = "exec"
 )
@@ -54,7 +55,13 @@ func IsClaudeProcess(command, executable string, exactArgv ...[]string) bool {
 	if !scriptInterpreters[strings.ToLower(filepath.Base(program))] {
 		return false
 	}
-	return len(args) > 0 && namesClaude(args[0]) || commandHasClaudeScript(command)
+	if len(args) > 0 && namesClaude(args[0]) {
+		return true
+	}
+	if len(exactArgv) > 0 && len(exactArgv[0]) > 0 && exactArgv[0][0] != "" {
+		return false
+	}
+	return commandHasClaudeScript(command)
 }
 
 // commandHasClaudeScript recognizes the npm package's cli.js even when a
@@ -112,7 +119,7 @@ func stripExactProgram(command, program string) (string, bool) {
 	return rest, rest == "" || strings.HasPrefix(rest, " ") || strings.HasPrefix(rest, "\t")
 }
 
-var scriptInterpreters = map[string]bool{"node": true, "bun": true, "deno": true}
+var scriptInterpreters = map[string]bool{nodeInterpreter: true, "bun": true, "deno": true}
 
 func namesClaude(program string) bool {
 	for _, part := range strings.Split(program, "/") {

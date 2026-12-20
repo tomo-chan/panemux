@@ -662,7 +662,8 @@ func (c *Collected) LiveSessions(obs ports.HostObservation) []ports.Session {
 func (c *Collected) daemonSessions(obs ports.HostObservation) []ports.Session {
 	listed := map[string]bool{}
 	for _, o := range c.Open {
-		if proc, alive := obs.ProcessByPID[o.PID]; alive && agent.IsInteractiveCodex(proc.Command, proc.Executable, proc.Args) {
+		proc, alive := obs.ProcessByPID[o.PID]
+		if alive && agent.IsInteractiveCodex(proc.Command, proc.Executable, proc.Args) {
 			listed[o.Rollout.SessionID] = true
 		}
 	}

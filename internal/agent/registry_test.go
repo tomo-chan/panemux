@@ -238,7 +238,9 @@ func TestMatchInteractiveSessionStopsAtFirstMatchingProgram(t *testing.T) {
 	notC := func(command, executable string, _ ...[]string) bool { return !named("c")(command, executable) }
 	first := validDef("a")
 	first.Detection.Task.Process = notC
-	first.Detection.Task.Interactive = func(command, _ string, _ ...[]string) bool { return !strings.Contains(command, "-p") }
+	first.Detection.Task.Interactive = func(command, _ string, _ ...[]string) bool {
+		return !strings.Contains(command, "-p")
+	}
 	second := validDef("b")
 	second.Detection.Task.Process = notC
 	taskOnly := validDef("c")
