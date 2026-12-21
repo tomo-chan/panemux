@@ -14,22 +14,19 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
+
+	"panemux/internal/ports"
 )
 
 // ID is an agent's stable identifier: what records, task IDs and the API
 // carry. It never changes once stored data names it.
 type ID string
 
-// validName is the shape shared by IDs and aliases: lower case, starting
-// with a letter, with words joined by single hyphens.
-var validName = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
-
 // Valid reports whether id has the shape of an ID. It does not say whether
 // the ID is registered: a stored record may name an agent this build does not
 // know.
-func (id ID) Valid() bool { return validName.MatchString(string(id)) }
+func (id ID) Valid() bool { return ports.ValidAgentID(string(id)) }
 
 // Capability is one thing panemux can do with an agent. Capabilities are
 // independent: an agent declares any subset.
@@ -205,7 +202,7 @@ func Validate(defs []Definition) error {
 	}
 	names := map[string]ID{}
 	claim := func(name string, owner ID) error {
-		if !validName.MatchString(name) {
+		if !ports.ValidAgentID(name) {
 			return fmt.Errorf("agent %q: invalid name %q", owner, name)
 		}
 		if other, taken := names[name]; taken {
@@ -288,7 +285,7 @@ func validateProcessRule(r ProcessRule) error {
 			// A prefix may end where the next word starts: "claude-*".
 			name = strings.TrimSuffix(name, "-")
 		}
-		if !validName.MatchString(name) {
+		if !ports.ValidAgentID(name) {
 			return fmt.Errorf("invalid pattern %q", p)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/ports"
 )
 
 // PendingLabels holds the labels a new task was started with until its
@@ -70,7 +71,7 @@ func (p *PendingLabels) Len() int {
 // session of in its tmux session, and drops the labels that can no longer be
 // recorded (see PendingLabels). A host that was not collected keeps its
 // labels as they are. A failed put keeps the labels for the next collection.
-func (p *PendingLabels) Apply(snap Snapshot, put func(Record) error) {
+func (p *PendingLabels) Apply(snap Snapshot, put func(ports.TaskRecord) error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.entries) == 0 {
@@ -109,7 +110,7 @@ func (p *PendingLabels) Apply(snap Snapshot, put func(Record) error) {
 				key.tmuxSession, hostName(key.host), len(ids), key.agent)
 			delete(p.entries, key)
 		case domainagent.ClaimRecord:
-			if put(Record{Host: key.host, Agent: key.agent, SessionID: ids[0], Labels: entry.labels}) == nil {
+			if put(ports.TaskRecord{Host: key.host, Agent: key.agent, SessionID: ids[0], Labels: entry.labels}) == nil {
 				delete(p.entries, key)
 			}
 		case domainagent.ClaimExpired:

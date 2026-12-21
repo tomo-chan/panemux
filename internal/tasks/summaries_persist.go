@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"panemux/internal/ports"
 )
 
 // How the Service keeps its summaries in opts.SummaryStore (issue #352). The
@@ -29,7 +31,7 @@ func (s *Service) loadSummariesLocked() bool {
 	if store == nil || s.summaryLoaded {
 		return false
 	}
-	entries, moved, err := store.load(s.opts.Now(), s.summaryPlan)
+	entries, moved, err := store.Load(s.opts.Now(), s.summaryPlan.validateStoredSession)
 	if err != nil {
 		if err.Error() != s.summaryLoadErr {
 			s.opts.Logf("task summaries: not saved: %v", err)
@@ -46,7 +48,7 @@ func (s *Service) loadSummariesLocked() bool {
 		dirty = dirty || entry.result != nil
 	}
 	for _, stored := range entries {
-		key := stored.key()
+		key := summaryKey{host: stored.Host, agent: stored.Agent, sessionID: stored.SessionID}
 		if s.summaryHosts != nil && !s.summaryHosts[key.host] {
 			dirty = true
 			continue
@@ -115,13 +117,13 @@ func (s *Service) summarySaveLocked(dirty bool) func() {
 	}
 	s.summaryGen++
 	gen := s.summaryGen
-	var entries []storedSummary
+	var entries []ports.TaskSummaryEntry
 	for key, entry := range s.summaries {
 		if entry.result == nil {
 			continue
 		}
 		entry.savedSeen = entry.lastSeen
-		entries = append(entries, storedSummary{
+		entries = append(entries, ports.TaskSummaryEntry{
 			Host:            key.host,
 			Agent:           key.agent,
 			SessionID:       key.sessionID,
@@ -132,11 +134,11 @@ func (s *Service) summarySaveLocked(dirty bool) func() {
 			LastSeen:        entry.lastSeen,
 			InputHash:       entry.inputHash,
 			Summarizer:      entry.summarizer,
-			Log:             storedLog{File: entry.resultLog.File, ModTime: entry.resultLog.ModTime, Size: entry.resultLog.Size},
+			Log:             ports.TaskSummaryLog{File: entry.resultLog.File, ModTime: entry.resultLog.ModTime, Size: entry.resultLog.Size},
 		})
 	}
 	return func() {
-		if err := store.save(gen, entries); err != nil {
+		if err := store.Save(gen, entries); err != nil {
 			s.opts.Logf("task summaries: not saved: %v", err)
 		}
 	}

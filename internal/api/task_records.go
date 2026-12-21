@@ -7,8 +7,24 @@ import (
 	"slices"
 	"strings"
 
+	"panemux/internal/adapters/store"
+	"panemux/internal/agent"
+	"panemux/internal/ports"
 	"panemux/internal/tasks"
 )
+
+// newTaskRecordStore composes the record store with the registry's record
+// policy. The store owns the file format; this is the entry-side composition
+// that decides which registered agents collect tasks.
+func newTaskRecordStore(path string) ports.TaskRecordStore {
+	return store.NewRecordStore(path, func(agentName string) store.AgentRecordStatus {
+		definition, registered := agent.Lookup(agent.ID(agentName))
+		return store.AgentRecordStatus{
+			Registered:    registered,
+			CollectsTasks: registered && definition.Has(agent.Collect),
+		}
+	})
+}
 
 // taskRecordBodyLimit bounds a PUT /api/tasks/records body. The largest valid
 // record — twenty labels of 32 characters — is well under 4 KiB.
@@ -50,12 +66,12 @@ func (h *Handler) PutTaskRecord(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	saved, err := h.taskRecords.Put(tasks.Record{
+	saved, err := h.taskRecords.Put(ports.TaskRecord{
 		Host: req.Host, Agent: req.Agent, SessionID: req.SessionID, Done: req.Done, Labels: req.Labels,
 	})
 	if err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, tasks.ErrInvalidRecord) {
+		if errors.Is(err, ports.ErrInvalidTaskRecord) {
 			status = http.StatusBadRequest
 		}
 		http.Error(w, err.Error(), status)
@@ -73,13 +89,13 @@ func (h *Handler) PutTaskRecord(w http.ResponseWriter, r *http.Request) {
 // applyTaskRecords sets each task's record on its response entry. Only a task
 // with a session ID can have one. A record whose task is not listed is left
 // in the store: the session may be listed again.
-func applyTaskRecords(list []taskResponse, records map[tasks.RecordKey]tasks.Record) {
+func applyTaskRecords(list []taskResponse, records map[ports.TaskRecordKey]ports.TaskRecord) {
 	for i := range list {
 		task := &list[i]
 		if task.SessionID == "" {
 			continue
 		}
-		rec, ok := records[tasks.RecordKey{Host: task.Host, Agent: task.Agent, SessionID: task.SessionID}]
+		rec, ok := records[ports.TaskRecordKey{Host: task.Host, Agent: task.Agent, SessionID: task.SessionID}]
 		if !ok {
 			continue
 		}
@@ -92,7 +108,7 @@ func applyTaskRecords(list []taskResponse, records map[tasks.RecordKey]tasks.Rec
 // alphabetical order. Labels that differ only in case are different labels;
 // between those the byte order decides, so the order does not depend on the
 // map's.
-func knownTaskLabels(records map[tasks.RecordKey]tasks.Record) []string {
+func knownTaskLabels(records map[ports.TaskRecordKey]ports.TaskRecord) []string {
 	seen := make(map[string]bool)
 	var labels []string
 	for _, rec := range records {

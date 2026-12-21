@@ -32,6 +32,7 @@ import (
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
 	"panemux/internal/portforward"
+	"panemux/internal/ports"
 	"panemux/internal/preview"
 	"panemux/internal/session"
 	"panemux/internal/sshconfig"
@@ -57,7 +58,7 @@ type Handler struct {
 	execution         *hostexec.Pool
 	hostTools         *hosttools.Service
 	hostAgent         *hostagent.Client
-	taskRecords       *tasks.RecordStore
+	taskRecords       ports.TaskRecordStore
 	// pendingTaskLabels holds the labels of tasks whose agents choose their
 	// session IDs after launch (issue #264).
 	pendingTaskLabels       *tasks.PendingLabels
@@ -228,7 +229,7 @@ func NewHandler(
 		GlobalAuto:    map[hosttools.ID]func() bool{hosttools.AgmsgTool: h.agmsgAutoEnabled},
 	})
 	h.tasks = newTaskService(h)
-	h.taskRecords = tasks.NewRecordStore("")
+	h.taskRecords = newTaskRecordStore("")
 	h.login = newLoginCodes(func() time.Time { return h.nowFn() })
 	h.pendingTaskLabels = tasks.NewPendingLabels(func() time.Time { return h.nowFn() }, log.Printf)
 	h.createSession = session.CreateFromConfig

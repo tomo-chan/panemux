@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"panemux/internal/ports"
 	"panemux/internal/tasks"
 )
 
@@ -62,7 +63,7 @@ func (h *Handler) PostTask(w http.ResponseWriter, r *http.Request) {
 	// Labels are checked before anything starts, so a label that would be
 	// refused cannot leave a running task without the labels it was meant
 	// to have.
-	labels, err := tasks.NormalizeLabels(req.Labels)
+	labels, err := ports.NormalizeTaskLabels(req.Labels)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -82,7 +83,7 @@ func (h *Handler) PostTask(w http.ResponseWriter, r *http.Request) {
 		h.pendingTaskLabels.Add(req.Host, req.Agent, launched.TmuxSession, labels)
 		resp.PendingLabels = labels
 	default:
-		saved, err := h.taskRecords.Put(tasks.Record{
+		saved, err := h.taskRecords.Put(ports.TaskRecord{
 			Host: req.Host, Agent: req.Agent, SessionID: launched.SessionID, Labels: labels,
 		})
 		if err != nil {

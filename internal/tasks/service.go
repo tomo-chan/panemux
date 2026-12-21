@@ -25,6 +25,7 @@ import (
 	"panemux/internal/agent"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
+	"panemux/internal/ports"
 	"panemux/internal/session"
 )
 
@@ -96,7 +97,7 @@ type Options struct {
 	Logf func(format string, args ...any)
 	// SummaryStore keeps the summaries across restarts. Without one they
 	// are kept in memory only.
-	SummaryStore *SummaryStore
+	SummaryStore ports.TaskSummaryStore
 	// ListChanged runs, outside any lock, after background work changes what
 	// the task list shows: a summary run ending, or a host's availability
 	// probe finishing.

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"panemux/internal/adapters/store"
 	"panemux/internal/agent"
 	"panemux/internal/session"
 	"panemux/internal/tasks"
@@ -324,7 +325,7 @@ func TestGetTasks_ReportsWhySummariesAreNotSaved(t *testing.T) {
 				Dial:         func(string) (tasks.Conn, error) { return nil, errors.New("unreachable") },
 				RunLocal:     func(context.Context, string) ([]byte, error) { return summaryCollection(), nil },
 				Summarizers:  map[agent.ID]tasks.SummarizeFunc{agent.Claude: summarizer.summarize},
-				SummaryStore: tasks.NewSummaryStore(path),
+				SummaryStore: store.NewSummaryStore(path),
 				Logf:         func(string, ...any) {},
 			}))
 			resp := getTasks(t, h)
