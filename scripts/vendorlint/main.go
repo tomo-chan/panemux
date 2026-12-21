@@ -100,7 +100,8 @@ func (f finding) message() string {
 		return fmt.Sprintf("vendor driver import %q outside internal/adapters/drivers", f.name)
 	case findCount:
 		return fmt.Sprintf(
-			"allowlist entry for identifier %q expects %d occurrences but found %d; regenerate the allowlist after reviewing the change",
+			"allowlist entry for identifier %q expects %d occurrences but found %d; "+
+				"regenerate the allowlist after reviewing the change",
 			f.name, f.expected, f.actual,
 		)
 	case findCrossVendorImport:
