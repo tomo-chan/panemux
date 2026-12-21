@@ -8,7 +8,7 @@ import (
 	"panemux/internal/ports"
 )
 
-func TestDriverImplementsTheFixtureCapabilityPorts(t *testing.T) {
+func TestFixtureAgent_DriverImplementsTheCapabilityPorts(t *testing.T) {
 	var driver any = Driver{}
 	if _, ok := driver.(ports.CollectionDriver); !ok {
 		t.Error("Driver does not implement the collection port")

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestFixtureProcessRules(t *testing.T) {
+func TestFixtureAgent_ProcessRules(t *testing.T) {
 	for _, tt := range []struct {
 		command     string
 		process     bool
@@ -26,7 +26,7 @@ func TestFixtureProcessRules(t *testing.T) {
 	}
 }
 
-func TestFixtureProcessExactArguments(t *testing.T) {
+func TestFixtureAgent_ProcessExactArguments(t *testing.T) {
 	argv := []string{"/workspace/user/bin/panemux-fixture-agent", "--print"}
 	assert.True(t, isFixtureProcess("mangled", "", argv))
 	assert.False(t, isInteractiveFixture("mangled", "", argv))

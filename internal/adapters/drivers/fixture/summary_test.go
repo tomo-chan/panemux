@@ -25,7 +25,7 @@ func writeFixtureStub(t *testing.T, answer string) string {
 	return bin
 }
 
-func TestSummarySessionIDAndLogScript(t *testing.T) {
+func TestFixtureAgent_SummarySessionIDAndLogScript(t *testing.T) {
 	assert.True(t, Driver{}.ValidSummarySessionID(fixtureBusy))
 	for _, bad := range []string{"", "a'b", "a b", "../x", "a/b", "a;b", "$(x)", "a\nb", "-x"} {
 		assert.False(t, Driver{}.ValidSummarySessionID(bad), "%q", bad)
@@ -37,7 +37,7 @@ func TestSummarySessionIDAndLogScript(t *testing.T) {
 	require.ErrorIs(t, err, ports.ErrInvalidSummary)
 }
 
-func TestSummaryExcerpt(t *testing.T) {
+func TestFixtureAgent_SummaryExcerpt(t *testing.T) {
 	excerpt, ok, err := Driver{}.Excerpt([]byte(`{"text":"one"}`+"\n"+`{"text":"two"}`+"\n"), fixtureBusy)
 	require.NoError(t, err)
 	assert.True(t, ok)
@@ -53,13 +53,13 @@ func TestSummaryExcerpt(t *testing.T) {
 	assert.Empty(t, excerpt)
 }
 
-func TestSummaryVersions(t *testing.T) {
+func TestFixtureAgent_SummaryVersions(t *testing.T) {
 	assert.Empty(t, Driver{}.SourceVersion())
 	assert.Equal(t, "fixture-summary-1", Driver{}.RunnerVersion())
 	assert.Empty(t, Driver{}.UnexpectedModelWarning("any-model"))
 }
 
-func TestSummaryRunner(t *testing.T) {
+func TestFixtureAgent_SummaryRunner(t *testing.T) {
 	ctx := context.Background()
 	answer := `{"summary":" Fixing the test ","remaining":["run it", " ", "push it"]}`
 	got, err := newSummarizer(writeFixtureStub(t, answer))(ctx, "excerpt")
@@ -81,11 +81,13 @@ func TestSummaryRunner(t *testing.T) {
 	assert.EqualError(t, err, AgentID+" CLI was not found on the panemux host")
 }
 
-func TestParseFixtureSummaryBounds(t *testing.T) {
+func TestFixtureAgent_ParseSummaryBounds(t *testing.T) {
 	long := strings.Repeat("x", ports.MaxSummaryItemBytes+10)
 	answer := `{"summary":"s","remaining":["` + long + `"]}`
 	got, err := parseFixtureSummary([]byte(answer))
 	require.NoError(t, err)
 	require.Len(t, got.Remaining, 1)
-	assert.LessOrEqual(t, len(got.Remaining[0]), ports.MaxSummaryItemBytes)
+	// TruncateUTF8 adds the truncation mark past the limit.
+	assert.LessOrEqual(t, len(got.Remaining[0]), ports.MaxSummaryItemBytes+len(ports.TruncationMark))
+	assert.True(t, strings.HasSuffix(got.Remaining[0], ports.TruncationMark))
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNewSession(t *testing.T) {
+func TestFixtureAgent_NewSession(t *testing.T) {
 	id, tmuxSession, err := Driver{}.NewSession(bytes.NewReader(bytes.Repeat([]byte{1}, 16)))
 	require.NoError(t, err)
 	assert.Equal(t, "01010101-0101-4101-8101-010101010101", id)
@@ -20,7 +20,7 @@ func TestNewSession(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestLaunchIdentityAndCommand(t *testing.T) {
+func TestFixtureAgent_LaunchIdentityAndCommand(t *testing.T) {
 	assert.True(t, Driver{}.ValidNewSessionID("11111111-2222-4333-8444-555555555501"))
 	for _, bad := range []string{"", "my-named-session", "a'b", "../x"} {
 		assert.False(t, Driver{}.ValidNewSessionID(bad), "%q", bad)

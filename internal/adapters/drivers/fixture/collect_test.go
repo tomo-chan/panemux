@@ -26,7 +26,7 @@ func fixtureStateJSON(pid int, sessionID, status string) string {
 		`"waitingFor":"approve the plan","statusUpdatedAt":1790346600000}`, pid, sessionID, status)
 }
 
-func TestSectionsAndHints(t *testing.T) {
+func TestFixtureAgent_SectionsAndHints(t *testing.T) {
 	sections := Driver{}.Sections()
 	require.Len(t, sections, 2)
 	assert.Equal(t, fixtureSectionState, sections[0].Name)
@@ -74,7 +74,7 @@ func fixtureObservation() ports.HostObservation {
 	}}
 }
 
-func TestCollectionReadsOnlyInteractiveFixtureSessions(t *testing.T) {
+func TestFixtureAgent_CollectionReadsOnlyInteractiveSessions(t *testing.T) {
 	sessions := collectedFixture(t).LiveSessions(fixtureObservation())
 	require.Len(t, sessions, 3, "a gone or one-shot process, and a file the fake CLI never writes, are no session")
 
@@ -92,7 +92,7 @@ func TestCollectionReadsOnlyInteractiveFixtureSessions(t *testing.T) {
 	assert.Equal(t, "approve the plan", byID[fixtureWaiting].Evidence[1].WaitingFor)
 }
 
-func TestCollectionLogVersionsAndStoppedSessions(t *testing.T) {
+func TestFixtureAgent_CollectionLogVersionsAndStoppedSessions(t *testing.T) {
 	prepared := collectedFixture(t)
 	assert.Equal(t, &ports.LogVersion{ModTime: 1790346500, Size: 4096}, prepared.LogVersionFor(fixtureBusy, nil))
 	current := &ports.LogVersion{ModTime: 1790346600, Size: 4096}
@@ -101,7 +101,7 @@ func TestCollectionLogVersionsAndStoppedSessions(t *testing.T) {
 	assert.Nil(t, prepared.StoppedSessions(fixtureObservation(), nil))
 }
 
-func TestStateNote(t *testing.T) {
+func TestFixtureAgent_StateNote(t *testing.T) {
 	assert.Equal(t, "The fixture agent reported a status the dashboard does not recognize.",
 		Driver{}.StateNote(ports.StateNoteInput{State: domainagent.StateUnknown}))
 	assert.Empty(t, Driver{}.StateNote(ports.StateNoteInput{State: domainagent.StateBusy}))
