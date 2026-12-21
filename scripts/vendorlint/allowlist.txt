@@ -1,0 +1,20 @@
+# Existing vendor-name identifiers outside the drivers, one production Go file per line:
+# <file><TAB>why that file is allowed. A new file or a missing reason fails the lint.
+internal/agent/registry.go	Public stable agent ID constants carried by records, task IDs and the API; the registrations behind them live in the driver composition.
+internal/agmsg/agent_adapters.go	The agmsg board adapter maps its own wire types to the public registry IDs; this is the agmsg feature, not vendor parsing or launching.
+internal/api/agmsg_tool.go	The agmsg host-tool endpoints reuse the codex-hook host-tool request and response shapes while sharing that API surface.
+internal/api/handler.go	Wires the separate Codex hook tool and its automatic-update store into the host-tool service.
+internal/api/routes.go	Mounts the separate Codex hook API routes.
+internal/api/task_codex_hook.go	Implements the Codex hook HTTP feature itself.
+internal/api/task_launch.go	Preserves the public API's legacy empty-agent default by using the compatibility alias.
+internal/api/task_summary.go	Preserves the public summary API's legacy empty-agent default by using the compatibility alias.
+internal/codexhook/codex_hook.go	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/hosttools/codex_hook_auto.go	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/service.go	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
+internal/session/devin_workdir.go	Pane working-directory resolution still owns vendor-specific local state lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/tasks/derive.go	Exported legacy agent-name aliases remain for API and task-core compatibility while consumers migrate.
+internal/tasks/launch.go	Owns the public no-<agent> launch refusal codes and the legacy empty-agent default; launch fragments themselves live in the drivers.
+internal/tasks/summaries.go	Preserves the legacy Claude-only RequestSummary compatibility entry point; summary execution lives in the drivers.
