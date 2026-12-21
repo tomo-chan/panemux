@@ -53,7 +53,7 @@ func ParseClaudeSessionState(data []byte) (state ClaudeSessionState, problem Cla
 	return state, problem, detail
 }
 
-// parseClaudeState is ParseClaudeSessionState that also reports whether the
+// ParseClaudeState is ParseClaudeSessionState that also reports whether the
 // file's cwd or sessionId is of another type, which the pane header passes
 // over (claudeWorkdir.locate).
 func ParseClaudeState(data []byte) (

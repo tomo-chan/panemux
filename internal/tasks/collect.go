@@ -281,7 +281,9 @@ if [ -n "$agents" ]; then
 fi
 `
 
-func cwdSectionScript(caseSensitive, caseInsensitive, substringsCaseSensitive, substringsCaseInsensitive string) string {
+func cwdSectionScript(
+	caseSensitive, caseInsensitive, substringsCaseSensitive, substringsCaseInsensitive string,
+) string {
 	return cwdSectionScriptBeforeCS + caseSensitive + cwdSectionScriptBetweenCS +
 		caseInsensitive + cwdSectionScriptBetweenCI + substringsCaseSensitive +
 		cwdSectionScriptBetweenCSS + substringsCaseInsensitive + cwdSectionScriptAfterCIS
@@ -335,12 +337,16 @@ fi
 // registered. The prefilters are alternations of normalized process-hint
 // path components and slash-led command path fragments, split by whether
 // their agent's task rule is case-sensitive.
-func commonSections(caseSensitive, caseInsensitive, substringsCaseSensitive, substringsCaseInsensitive string) []ports.CollectSection {
+func commonSections(
+	caseSensitive, caseInsensitive, substringsCaseSensitive, substringsCaseInsensitive string,
+) []ports.CollectSection {
 	return []ports.CollectSection{
 		{Name: sectionPS, Script: psSectionScript},
 		{Name: sectionExe, Script: exeSectionScript},
 		{Name: sectionTmux, Script: tmuxSectionScript},
-		{Name: sectionCWD, Script: cwdSectionScript(caseSensitive, caseInsensitive, substringsCaseSensitive, substringsCaseInsensitive)},
+		{Name: sectionCWD, Script: cwdSectionScript(
+			caseSensitive, caseInsensitive, substringsCaseSensitive, substringsCaseInsensitive,
+		)},
 		{Name: sectionArgv, Script: argvSectionScript},
 		{Name: sectionEnv, Script: envSectionScript},
 	}

@@ -23,8 +23,8 @@ const (
 // registeredEntry is one registry row: the definition derived from a
 // registration, plus the registration itself when it carries driver ports.
 type registeredEntry struct {
-	definition Definition
 	driver     *ports.AgentRegistration
+	definition Definition
 }
 
 // registered is the whole registry, composed under internal/adapters/drivers
@@ -96,10 +96,12 @@ func registrationEntry(registration ports.AgentRegistration) registeredEntry {
 // carries a driver port. A Board-only registration has no driver operation
 // for the task core to consume.
 func operationalRegistration(registration ports.AgentRegistration) *ports.AgentRegistration {
-	if registration.Collection == nil && registration.Launch == nil && registration.Resume == nil &&
-		registration.SummarySource == nil && registration.SummaryRunner == nil {
+	noDriverPort := registration.Collection == nil && registration.Launch == nil && registration.Resume == nil &&
+		registration.SummarySource == nil && registration.SummaryRunner == nil
+	if noDriverPort {
 		return nil
 	}
+
 	clone := cloneAgentRegistration(registration)
 	return &clone
 }

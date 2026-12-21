@@ -1,10 +1,6 @@
 package tasks
 
-import (
-	"time"
-
-	"panemux/internal/ports"
-)
+import "panemux/internal/ports"
 
 // The shared summary shape and the bounds every agent's summary runner
 // honors (issue #258). The values live in internal/ports so a driver can
@@ -19,10 +15,6 @@ type Summary = ports.Summary
 type SummarizeFunc = ports.SummarizeFunc
 
 const (
-	// summaryWaitDelay bounds the wait for a runner's output to close after
-	// its process group was killed.
-	summaryWaitDelay = time.Second
-
 	// maxSummaryTextBytes, maxSummaryRemaining and maxSummaryItemBytes bound
 	// what a summary may put on a card, whatever the runner answered.
 	maxSummaryTextBytes = ports.MaxSummaryTextBytes

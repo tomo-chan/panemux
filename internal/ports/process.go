@@ -12,7 +12,9 @@ import "strings"
 // field boundary of output that predates executable rows. A different or
 // symlinked spelling leaves the arguments unknown rather than searching for a
 // basename that may occur in a directory component or positional argument.
-func SplitInvocation(command, executable string, exactArgv ...[]string) (program string, args []string, argsKnown bool) {
+func SplitInvocation(command, executable string, exactArgv ...[]string) (
+	program string, args []string, argsKnown bool,
+) {
 	if len(exactArgv) > 0 && len(exactArgv[0]) > 0 && exactArgv[0][0] != "" {
 		program = executable
 		if program == "" {

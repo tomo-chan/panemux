@@ -96,7 +96,8 @@ func (claudeWorkdir) locate(h workdirHost, pid int) (WorkdirSession, bool, error
 		// The first file whose pid is the process's decides, usable or not,
 		// unless its cwd or sessionId is of another type: Go's struct
 		// decoding passed over such a file before the parsers were merged.
-		if problem == claudedriver.ClaudeStateNotJSON || problem == claudedriver.ClaudeStateInvalidPID || mistyped || state.PID != pid {
+		invalid := problem == claudedriver.ClaudeStateNotJSON || problem == claudedriver.ClaudeStateInvalidPID
+		if invalid || mistyped || state.PID != pid {
 			continue
 		}
 		if problem != "" || state.CWD == "" {

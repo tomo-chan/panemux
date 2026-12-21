@@ -879,7 +879,7 @@ func isCodexDaemon(command, executable string, exactArgv ...[]string) bool {
 	if !IsCodexProgram(command, executable, exactArgv...) {
 		return false
 	}
-	return CodexSubcommand(command, executable, exactArgv...) == "app-server"
+	return CodexSubcommand(command, executable, exactArgv...) == appServerSubcommand
 }
 
 func codexLogVersion(r Rollout) *ports.LogVersion {

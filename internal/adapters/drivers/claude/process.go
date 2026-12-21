@@ -41,7 +41,12 @@ func IsClaudeProcess(command, executable string, exactArgv ...[]string) bool {
 	return len(args) > 0 && namesClaude(args[0])
 }
 
-var scriptInterpreters = map[string]bool{"node": true, "bun": true, "deno": true}
+// nodeInterpreter is the interpreter Claude Code's npm script is usually run
+// with. It is a constant because goconst counts the package's occurrences of
+// the literal, tests included, against the one use here.
+const nodeInterpreter = "node"
+
+var scriptInterpreters = map[string]bool{nodeInterpreter: true, "bun": true, "deno": true}
 
 func namesClaude(program string) bool {
 	for _, part := range strings.Split(program, "/") {

@@ -17,7 +17,7 @@ func TestIsClaudeProcess(t *testing.T) {
 		"python claude":                                               false,
 		"vim /home/u/.claude/settings.json":                           false,
 		"tail -f /x/claude":                                           false,
-		"node":                                                        false,
+		nodeInterpreter:                                               false,
 		"":                                                            false,
 		"/opt/Claude-Code/bin/x":                                      false,
 	}
@@ -110,22 +110,22 @@ func TestClaudeProcessExactArgvWithSpaces(t *testing.T) {
 	assertClaudeExecutableCases(t, []claudeExecutableCase{
 		{
 			name:       "node script below a directory with spaces is not detected without exact argv",
-			command:    "node" + " " + nodeScript,
+			command:    nodeInterpreter + " " + nodeScript,
 			executable: "/usr/bin/node",
 		},
 		{
 			name:        "exact argv keeps the spaced node script interactive",
-			command:     "node" + " " + nodeScript,
+			command:     nodeInterpreter + " " + nodeScript,
 			executable:  "/usr/bin/node",
-			argv:        []string{"node", nodeScript},
+			argv:        []string{nodeInterpreter, nodeScript},
 			process:     true,
 			interactive: true,
 		},
 		{
 			name:       "exact argv does not mistake a later script-shaped argument for argv1",
-			command:    "node" + " /opt/other.js " + nodeScript,
+			command:    nodeInterpreter + " /opt/other.js " + nodeScript,
 			executable: "/usr/bin/node",
-			argv:       []string{"node", "/opt/other.js", nodeScript},
+			argv:       []string{nodeInterpreter, "/opt/other.js", nodeScript},
 		},
 		{
 			name:        "native Claude below versions reached through a symlink",
@@ -154,15 +154,15 @@ func TestClaudeProcessDoesNotSearchTheWholeCommand(t *testing.T) {
 	assertClaudeExecutableCases(t, []claudeExecutableCase{
 		{
 			name:        "npm script without spaces remains the argv1 fallback",
-			command:     "node" + " /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js",
-			executable:  "node",
+			command:     nodeInterpreter + " /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js",
+			executable:  nodeInterpreter,
 			process:     true,
 			interactive: true,
 		},
 		{
 			name:       "a later script-shaped argument is not argv1",
-			command:    "node" + " /opt/other.js " + spacedScript,
-			executable: "node",
+			command:    nodeInterpreter + " /opt/other.js " + spacedScript,
+			executable: nodeInterpreter,
 		},
 	})
 }

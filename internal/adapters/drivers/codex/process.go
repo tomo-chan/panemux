@@ -15,7 +15,16 @@ const AgentID = "codex"
 const codexVerified = "codex-cli 0.157.0"
 
 // The argument that makes a process a headless run rather than a session.
-var codexHeadless = []string{"exec"}
+// execSubcommand and appServerSubcommand are codex's non-interactive
+// subcommands the collection and the tests also name; they are constants
+// because goconst counts the package's occurrences of each literal, tests
+// included, against the uses here.
+const (
+	execSubcommand      = "exec"
+	appServerSubcommand = "app-server"
+)
+
+var codexHeadless = []string{execSubcommand}
 
 // codexNonInteractiveCommands are codex-cli's subcommands that do not open
 // an interactive session, from `codex --help` of codex-cli 0.157.0, plus
@@ -23,8 +32,8 @@ var codexHeadless = []string{"exec"}
 // (the first positional argument is then a prompt), and `resume` and `fork`
 // reopen an interactive session, so neither appears here.
 var codexNonInteractiveCommands = map[string]bool{
-	"agents": true, "exec": true, "e": true, "review": true, "login": true, "logout": true,
-	"mcp": true, "mcp-server": true, "plugin": true, "app-server": true, "remote-control": true,
+	"agents": true, execSubcommand: true, "e": true, "review": true, "login": true, "logout": true,
+	"mcp": true, "mcp-server": true, "plugin": true, appServerSubcommand: true, "remote-control": true,
 	"completion": true, "update": true, "doctor": true, "sandbox": true, "debug": true,
 	"apply": true, "a": true, "queue": true, "archive": true, "delete": true,
 	"migrate-rollouts": true, "unarchive": true, "cloud": true, "exec-server": true,

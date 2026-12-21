@@ -84,7 +84,7 @@ func newCodexSummarizerWithDirs(dirs codexSummaryDirs) ports.SummarizeFunc {
 		if err = fileops.AtomicWrite(schema, []byte(ports.SummarySchema), 0o600, "summary schema"); err != nil {
 			return ports.Summary{}, errors.New("codex summary files could not be prepared")
 		}
-		cmd := exec.CommandContext(ctx, codexSummaryBin, "exec", "--ephemeral", "--skip-git-repo-check",
+		cmd := exec.CommandContext(ctx, codexSummaryBin, execSubcommand, "--ephemeral", "--skip-git-repo-check",
 			"--color", "never", "--output-schema", schema, "--output-last-message", answer, "-")
 		cmd.Dir = cwd
 		cmd.Stdin = strings.NewReader(codexSummaryInstruction + "\n\nConversation excerpt:\n" + excerpt)

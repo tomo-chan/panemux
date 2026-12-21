@@ -192,9 +192,3 @@ func (p summaryPlanned) summaryInputHash(agentName, excerpt string) string {
 func summarizerVersion(agentName string) string {
 	return summaryPlan.summarizerVersion(agentName)
 }
-
-// errSummaryCLIMissing is a runner's error when its agent's CLI is not on
-// the panemux host's PATH. It names no path.
-func errSummaryCLIMissing(id agent.ID) error {
-	return fmt.Errorf("%s CLI was not found on the panemux host", id)
-}

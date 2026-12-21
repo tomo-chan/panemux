@@ -10,9 +10,9 @@ type ProcessMatch func(command, executable string, exactArgv ...[]string) bool
 // Unknown arguments are accepted: a newer release's argument must not hide an
 // interactive mode the rule already knows.
 type BoardProcessRule struct {
+	VerifiedWith  string
 	Patterns      []string
 	ExcludeTokens []string
-	VerifiedWith  string
 }
 
 // TaskProcessRule is the process rule task collection and pane session
@@ -20,8 +20,8 @@ type BoardProcessRule struct {
 type TaskProcessRule struct {
 	Process            ProcessMatch
 	Interactive        ProcessMatch
-	CaseSensitiveNames bool
 	VerifiedWith       string
+	CaseSensitiveNames bool
 }
 
 // AgentRegistration is everything a driver declares about its agent: the
@@ -30,15 +30,15 @@ type TaskProcessRule struct {
 // Workdir is a declaration only because pane working-directory resolution is
 // still owned outside the stage-4 driver composition.
 type AgentRegistration struct {
-	ID            string
-	DisplayName   string
-	Aliases       []string
 	Board         *BoardProcessRule
 	Task          *TaskProcessRule
-	Workdir       bool
 	Collection    CollectionDriver
 	Launch        LaunchDriver
 	Resume        ResumeDriver
 	SummarySource SummarySource
 	SummaryRunner SummaryRunner
+	ID            string
+	DisplayName   string
+	Aliases       []string
+	Workdir       bool
 }
