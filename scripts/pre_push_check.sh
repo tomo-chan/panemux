@@ -12,12 +12,13 @@
 #
 # What the changed files select:
 #
-#   .go files           gofmt -s on each; go vet, golangci-lint and go test
-#                       -short (no -race) on the packages that hold them, never
-#                       on their importers
+#   .go files           gofmt -s on each; go vet, golangci-lint, the vendor
+#                       identifier lint and go test -short (no -race) on the
+#                       packages that hold them, never on their importers
 #   <pkg>/testdata/...  that package's go vet, golangci-lint and go test -short
 #   coverage_packages.txt  cmd/panemux's go vet, golangci-lint and go test
 #                       -short (runs TestCoverageScopeCoversEveryPackage)
+#   scripts/vendorlint/allowlist.txt  the vendor identifier lint
 #   panemux_fixture_agent files  their package's go vet with that tag, and
 #                       make test-go-fixture-agent (internal packages only)
 #   frontend/src TS     tsc --noEmit, vitest related on the changed modules
@@ -179,7 +180,11 @@ else
 			;;
 		*.go)
 			[ -f "$f" ] && add "gofmt $f"
+			add vendorlint
 			add_go_pkg "$(dirname "$f")"
+			;;
+		scripts/vendorlint/allowlist.txt)
+			add vendorlint
 			;;
 		testdata/autolink-url-validation.json)
 			add_go_pkg internal/config
@@ -299,6 +304,9 @@ if [ -n "$go_pkgs" ]; then
 	run "golangci-lint run $lint_pkgs" golangci_lint $lint_pkgs
 	# shellcheck disable=SC2086 # one argument per package
 	run "go test -short $go_pkgs" go test -short $go_pkgs
+fi
+if grep -qx vendorlint "$plan.sorted"; then
+	run "vendor identifier lint" go run ./scripts/vendorlint
 fi
 fixture_vet_pkgs=$(args go-vet-fixture-agent | tr '\n' ' ')
 if [ -n "$fixture_vet_pkgs" ]; then
