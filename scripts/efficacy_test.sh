@@ -435,9 +435,11 @@ renametiny_out=$(run_efficacy "$renametiny")
 renametiny_status=$?
 if [ "$renametiny_status" -eq 1 ] &&
 	printf '%s' "$renametiny_out" | grep -q 'cannot determine a renamed implementation' &&
-	printf '%s' "$renametiny_out" | grep -qF -- '//efficacy:exempt <reason>' &&
 	printf '%s' "$renametiny_out" | grep -qF -- 'efficacy-exempt' &&
+	printf '%s' "$renametiny_out" | grep -qF -- 'EFFICACY_EXEMPT=1' &&
+	printf '%s' "$renametiny_out" | grep -qF -- 'separate pull request' &&
 	printf '%s' "$renametiny_out" | grep -qF -- 'docs/engineering/quality-gates.md' &&
+	! printf '%s' "$renametiny_out" | grep -qF -- '//efficacy:exempt <reason>' &&
 	! printf '%s' "$renametiny_out" | grep -q 'Split the move'; then
 	pass "an add/delete pair shaped like a move fails closed with a working exemption path"
 else

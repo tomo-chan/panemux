@@ -126,6 +126,9 @@ fixture descendants and verify a detached simulated developer session is never l
 - Legitimate non-red tests (pure refactors, renames, tests pinning unchanged behavior) use
   `//efficacy:exempt <reason>` directly above the test (**reason required**; prefer per-test
   markers over the `efficacy-exempt` PR label).
+- The fail-closed check for an implementation move git does not pair runs before per-test
+  exemption selection. That stop can be waived only with the PR-level `efficacy-exempt` label
+  (`EFFICACY_EXEMPT=1` locally), or avoided by splitting the move into a separate pull request.
 
 ## Mutation testing (`make mutation`)
 

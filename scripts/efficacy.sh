@@ -455,10 +455,9 @@ if [ -s "$tmp/ambiguous_move_basenames" ]; then
 	echo "  rename detection did not pair those add/delete entries as a move."
 	echo "  Reverting them as unrelated add/delete entries can turn the resulting"
 	echo "  build failure into vacuous red evidence, so the gate fails closed."
-	echo "  If this move is intentional and the affected tests cannot go red, use"
-	echo "  the repository's exemption mechanisms: put '//efficacy:exempt <reason>'"
-	echo "  directly above each affected test, or apply the pull request's"
-	echo "  efficacy-exempt label. See the Red-check section of"
+	echo "  If this move is intentional, split it into a separate pull request or"
+	echo "  waive this gate with the pull request's efficacy-exempt label"
+	echo "  (EFFICACY_EXEMPT=1 for a local run). See the Red-check section of"
 	echo "  docs/engineering/quality-gates.md."
 	exit 1
 fi
