@@ -27,3 +27,9 @@ func TestDriverImplementsTheClaudeCapabilityPorts(t *testing.T) {
 		t.Error("Driver does not implement the summary runner port")
 	}
 }
+
+func TestRegistrationIncludesTheWorkdirStateParser(t *testing.T) {
+	if Registration().WorkdirStateParser == nil {
+		t.Error("Registration does not carry the workdir state parser")
+	}
+}

@@ -127,16 +127,9 @@ internal/session/ssh.go	remoteClaudeTranscriptShellPath	3	Pane working-directory
 internal/session/ssh.go	runRemoteClaudeProjectProbe	2	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
 internal/session/ssh.go	sshDevinSessionCmdTemplate	2	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
 internal/session/ssh.go	validDevinSessionID	1	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
-internal/session/workdir.go	@import:panemux/internal/adapters/drivers/claude	1	Reuses the Claude driver's state parser while pane working-directory resolution remains later boundary work outside stage 4.
-internal/session/workdir.go	@use:claudedriver.ClaudeStateInvalidPID	1	Reuses the Claude driver's state parser while pane working-directory resolution remains later boundary work outside stage 4.
-internal/session/workdir.go	@use:claudedriver.ClaudeStateNotJSON	1	Reuses the Claude driver's state parser while pane working-directory resolution remains later boundary work outside stage 4.
-internal/session/workdir.go	@use:claudedriver.ParseClaudeState	1	Reuses the Claude driver's state parser while pane working-directory resolution remains later boundary work outside stage 4.
-internal/session/workdir.go	Claude	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
-internal/session/workdir.go	ClaudeStateInvalidPID	1	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
-internal/session/workdir.go	ClaudeStateNotJSON	1	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	Claude	3	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
 internal/session/workdir.go	Codex	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
 internal/session/workdir.go	Devin	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
-internal/session/workdir.go	ParseClaudeState	1	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
 internal/session/workdir.go	claudeLogCWD	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
 internal/session/workdir.go	claudeProjectDirs	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
 internal/session/workdir.go	claudeStateFile	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.

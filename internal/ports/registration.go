@@ -24,21 +24,42 @@ type TaskProcessRule struct {
 	CaseSensitiveNames bool
 }
 
+// WorkdirState is the part of one agent state file that pane working-directory
+// resolution needs. Problem is empty when the file is readable, and otherwise
+// one of the StateFileNotJSON, StateFileInvalidPID, or
+// StateFileInvalidSessionID values. Mistyped reports whether cwd or sessionId
+// was present with a type the parser cannot use.
+type WorkdirState struct {
+	SessionID string
+	CWD       string
+	Problem   string
+	PID       int
+	Mistyped  bool
+}
+
+// WorkdirStateParserFunc reads one agent state file for pane working-directory
+// resolution. The driver owns the file format; the session package consumes
+// only this vendor-neutral result.
+type WorkdirStateParserFunc func(data []byte) WorkdirState
+
 // AgentRegistration is everything a driver declares about its agent: the
 // registry identity and process rules, and the ports its Driver implements.
 // A nil capability port means the agent does not declare that capability.
 // Workdir is a declaration only because pane working-directory resolution is
-// still owned outside the stage-4 driver composition.
+// still owned outside the stage-4 driver composition; WorkdirStateParser is
+// an optional part of that resolution for an agent whose resolution reads a
+// state file.
 type AgentRegistration struct {
-	Board         *BoardProcessRule
-	Task          *TaskProcessRule
-	Collection    CollectionDriver
-	Launch        LaunchDriver
-	Resume        ResumeDriver
-	SummarySource SummarySource
-	SummaryRunner SummaryRunner
-	ID            string
-	DisplayName   string
-	Aliases       []string
-	Workdir       bool
+	Board              *BoardProcessRule
+	Task               *TaskProcessRule
+	Collection         CollectionDriver
+	Launch             LaunchDriver
+	Resume             ResumeDriver
+	SummarySource      SummarySource
+	SummaryRunner      SummaryRunner
+	WorkdirStateParser WorkdirStateParserFunc
+	ID                 string
+	DisplayName        string
+	Aliases            []string
+	Workdir            bool
 }
