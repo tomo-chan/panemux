@@ -9,9 +9,10 @@ import (
 	"testing"
 )
 
-// The store adapter implements ports but must not depend on the task core:
-// the core's use of persistence has to remain replaceable through the port.
-func TestProductionFilesDoNotImportTheTaskCore(t *testing.T) {
+// The store adapter implements ports but must not depend on the task core
+// or registry: persistence has to remain replaceable through the port, with
+// agent policy injected at composition.
+func TestProductionFilesDoNotImportTheTaskCoreOrRegistry(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
@@ -30,8 +31,10 @@ func TestProductionFilesDoNotImportTheTaskCore(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
-			if path == "panemux/internal/tasks" || strings.HasPrefix(path, "panemux/internal/tasks/") {
-				t.Errorf("%s imports %q; the store adapter must not import the task core", name, path)
+			for _, forbidden := range []string{"panemux/internal/tasks", "panemux/internal/agent"} {
+				if path == forbidden || strings.HasPrefix(path, forbidden+"/") {
+					t.Errorf("%s imports %q; the store adapter must not import the task core or registry", name, path)
+				}
 			}
 		}
 	}
