@@ -19,7 +19,7 @@ func (s *Service) SummaryStoreError() error {
 	if s.opts.SummaryStore == nil {
 		return nil
 	}
-	return s.opts.SummaryStore.Err()
+	return s.opts.SummaryStore.Err() //nolint:wrapcheck // preserve the store error as served
 }
 
 // loadSummariesLocked reads the store into memory unless it was read already,
@@ -134,7 +134,9 @@ func (s *Service) summarySaveLocked(dirty bool) func() {
 			LastSeen:        entry.lastSeen,
 			InputHash:       entry.inputHash,
 			Summarizer:      entry.summarizer,
-			Log:             ports.TaskSummaryLog{File: entry.resultLog.File, ModTime: entry.resultLog.ModTime, Size: entry.resultLog.Size},
+			Log: ports.TaskSummaryLog{
+				File: entry.resultLog.File, ModTime: entry.resultLog.ModTime, Size: entry.resultLog.Size,
+			},
 		})
 	}
 	return func() {

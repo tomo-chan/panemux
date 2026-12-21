@@ -77,12 +77,12 @@ func summaryKeyOf(entry ports.TaskSummaryEntry) storedSummaryKey {
 // it holds in memory; an edit made while panemux runs is overwritten by the
 // next save.
 type SummaryStore struct {
-	err error
+	err  error
+	path string
 	// attempted is the generation of the last set a save was tried for,
 	// whether or not it was written; an older one that arrives later is
 	// dropped, so it cannot replace a newer set or clear the newer one's error.
 	attempted uint64
-	path      string
 	loaded    bool
 	mu        sync.Mutex
 }
@@ -250,7 +250,8 @@ func (s *SummaryStore) Save(gen uint64, entries []ports.TaskSummaryEntry) error 
 		s.err = fmt.Errorf("creating task summary directory: %w", err)
 		return s.err
 	}
-	if err := fileops.AtomicWrite(resolveWriteTarget(s.path), data, summaryStoreFileMode, "task summary file"); err != nil {
+	target := resolveWriteTarget(s.path)
+	if err := fileops.AtomicWrite(target, data, summaryStoreFileMode, "task summary file"); err != nil {
 		s.err = err
 		return err
 	}

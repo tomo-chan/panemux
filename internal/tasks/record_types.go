@@ -18,5 +18,5 @@ const (
 
 // NormalizeLabels is the compatibility spelling of ports.NormalizeTaskLabels.
 func NormalizeLabels(labels []string) ([]string, error) {
-	return ports.NormalizeTaskLabels(labels)
+	return ports.NormalizeTaskLabels(labels) //nolint:wrapcheck // transparent compatibility alias
 }

@@ -144,7 +144,7 @@ func (s *RecordStore) Put(rec ports.TaskRecord) (ports.TaskRecord, error) {
 	}
 	labels, err := ports.NormalizeTaskLabels(rec.Labels)
 	if err != nil {
-		return ports.TaskRecord{}, err
+		return ports.TaskRecord{}, err //nolint:wrapcheck // preserve record validation errors
 	}
 	rec.Labels = labels
 
