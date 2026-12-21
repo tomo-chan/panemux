@@ -285,10 +285,7 @@ func importQualifier(spec *ast.ImportSpec, importPath string) string {
 	if spec.Name != nil {
 		return spec.Name.Name
 	}
-	if slash := strings.LastIndexByte(importPath, '/'); slash >= 0 {
-		return importPath[slash+1:]
-	}
-	return importPath
+	return importPath[strings.LastIndexByte(importPath, '/')+1:]
 }
 
 func driverCompositionFile(path string) bool {
@@ -368,14 +365,7 @@ func camelBoundary(runes []rune, i int) bool {
 }
 
 func vendorDriverImport(importPath string) bool {
-	marker := driversPrefix
-	index := strings.Index(importPath, marker)
-	if index < 0 {
-		return false
-	}
-	rest := importPath[index+len(marker):]
-	first, _, _ := strings.Cut(rest, "/")
-	return vendorWords[first]
+	return vendorWords[vendorDriverName(importPath)]
 }
 
 func compareInventory(observed inventory, allowed allowances) []finding {
