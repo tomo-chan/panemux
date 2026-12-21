@@ -213,6 +213,41 @@ func TestAllowlistedDriverImportCountsQualifiedUses(t *testing.T) {
 	}
 }
 
+func TestShadowedDriverQualifierUsesAreNotDriverAPI(t *testing.T) {
+	allowlist := "sample.go\t@import:panemux/internal/adapters/drivers/claude\t1\tKnown parser reuse.\n" +
+		"sample.go\t@use:driver.Registration\t1\tKnown parser reuse.\n"
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"sample.go": "package sample\n\nimport driver \"panemux/internal/adapters/drivers/claude\"\n\n" +
+			"var actualDriverUse = driver.Registration\n\n" +
+			"func localShadow() {\n" +
+			"\tdriver := struct{ Registration int }{Registration: 1}\n" +
+			"\t_ = driver.Registration\n" +
+			"}\n",
+		"scripts/vendorlint/allowlist.txt": allowlist,
+	})
+	runOnce := func() (int, string, string) {
+		var stdout, stderr bytes.Buffer
+		status := run([]string{root}, &stdout, &stderr)
+		return status, stdout.String(), stderr.String()
+	}
+	status, stdout, stderr := runOnce()
+	if status != 0 {
+		t.Fatalf("shadowed use: status %d, stdout %s, stderr %s", status, stdout, stderr)
+	}
+
+	writeFiles(t, root, map[string]string{
+		"sample.go": "package sample\n\nimport driver \"panemux/internal/adapters/drivers/claude\"\n\n" +
+			"var actualDriverUse = driver.Registration\n" +
+			"var secondActualDriverUse = driver.Registration\n",
+	})
+	status, _, stderr = runOnce()
+	want := "@use:driver.Registration\" expects 1 occurrences but found 2"
+	if status != 1 || !strings.Contains(stderr, want) {
+		t.Fatalf("second real use: status %d, want %q in stderr:\n%s", status, want, stderr)
+	}
+}
+
 func TestAddedQualifiedDriverUseFailsTheInventory(t *testing.T) {
 	allowlist := "sample.go\t@import:panemux/internal/adapters/drivers/claude\t1\tKnown parser reuse.\n" +
 		"sample.go\t@use:claudedriver.Registration\t1\tKnown parser reuse.\n"

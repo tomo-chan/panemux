@@ -267,7 +267,8 @@ func (s *scanner) scanQualifiedUses(path string, file *ast.File, qualifiers map[
 			return true
 		}
 		qualifier, ok := selector.X.(*ast.Ident)
-		if ok && qualifiers[qualifier.Name] {
+		// shortcut: relies on the deprecated ast.Ident.Obj; move to go/types Uses if the parser stops populating it.
+		if ok && qualifiers[qualifier.Name] && qualifier.Obj == nil {
 			s.add(path, useSymbolPrefix+qualifier.Name+"."+selector.Sel.Name, selector.Sel.Pos())
 		}
 		return true

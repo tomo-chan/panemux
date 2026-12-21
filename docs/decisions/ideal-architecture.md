@@ -585,6 +585,28 @@ PR.
   an audited parser use fails. A dot import cannot be an exception because unqualified references
   cannot be attributed to the driver; it always fails. No other production file may gain such an
   import without an architecture review and new inventoried reasons.
+- **`@use:` qualifiers are counted only while they denote the import**: the checker treats a
+  selector as driver API only when its left identifier has no parser-resolved object
+  (`ast.Ident.Obj == nil`); a same-named local declaration receives an object and is not counted.
+  This completes the checker corrections for this class: accidental shadowing is counted correctly,
+  while deliberate shadowing or another shape arranged to evade the check remains intentional
+  bypass outside the checker's scope, as with the `testdata` and symlink exclusions.
+- **Using the deprecated `Obj` is a bounded shortcut**: Go deprecates parser object resolution
+  because identifiers cannot always be resolved correctly without type information — `K` in
+  `T{K: 0}` is a field or a value depending on `T` — and recommends `parser.SkipObjectResolution`
+  with `types.Info.Defs`/`Uses`. The selector left side needed here does not have that
+  type-dependent shape: it is decided by block scope, and Go rejects declaring the same identifier
+  in both the file block (which holds the import qualifier) and the package block, so compiling
+  code has no cross-file escape. If `go/parser` stops populating `Obj`, qualifier accounting
+  returns to the false-positive side and the shadowing fixture fails; revisit then, or if this
+  check moves into a type-aware mechanism such as a custom golangci-lint check.
+- **The alternatives traded correctness against cost**: leaving the mismatch known would keep
+  false positives and let regenerated counts mix real and shadowed uses; forbidding same-named
+  locals would be exact but force correct code to rename variables; and `go/types` would require
+  package-level type checking, imported-package type data or source type-checking through the
+  standard library, build-constraint handling, much more code and execution time, and possibly a
+  new `golang.org/x/tools/go/packages` dependency. Object resolution keeps the scan syntax-only
+  and small while accepting the deprecation risk above.
 - **Comments, strings, tests, `testdata`, and symlinked directories are outside the rule**: prose,
   wire values, transcript fixtures, and test-only vocabulary do not themselves create production
   coupling. Test files often quote vendor CLI output, wire tokens, or fixture paths, and production
