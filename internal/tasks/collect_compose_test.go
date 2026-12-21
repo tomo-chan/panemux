@@ -89,6 +89,8 @@ func TestComposeCollect_RejectsAMismatchedRegistration(t *testing.T) {
 		adapters []registeredCollect
 	}{
 		{"valid", "", defs, only(ok)},
+		{"a slash-led process path hint", "", defs,
+			only(fakeAdapter{secs: ok.secs, hints: []string{"/x-y/z.js"}})},
 		{"a collecting agent without an adapter", `"third" declares collect`, defs, nil},
 		{"an adapter for an unregistered agent", `"fifth" is not registered`, defs,
 			[]registeredCollect{{id: "third", adapter: ok}, {id: "fifth", adapter: ok}}},
@@ -106,6 +108,10 @@ func TestComposeCollect_RejectsAMismatchedRegistration(t *testing.T) {
 		{"an empty section name", `invalid section name ""`, defs, only(ok.withSections(ports.CollectSection{Name: ""}))},
 		{"a process hint the prefilter cannot carry", `invalid process hint "a|b"`, defs,
 			only(fakeAdapter{secs: ok.secs, hints: []string{"a|b"}})},
+		{"a process path hint with a space", `invalid process hint "/x y"`, defs,
+			only(fakeAdapter{secs: ok.secs, hints: []string{"/x y"}})},
+		{"a process path hint with a quote", `invalid process hint "/x'y"`, defs,
+			only(fakeAdapter{secs: ok.secs, hints: []string{"/x'y"}})},
 		{"no process hint", `"third" has no process hint`, defs, only(fakeAdapter{secs: ok.secs})},
 	}
 	for _, tc := range tests {
@@ -183,6 +189,24 @@ var taskRuleSampleCommands = []string{
 	"/usr/local/bin/CODEX", "Codex resume", "/usr/local/bin/DEVIN", "Devin --cloud",
 }
 
+func TestComposePrefilterHints_SeparatesComponentsAndCommandPaths(t *testing.T) {
+	defs := []agent.Definition{
+		{ID: "sensitive", Detection: agent.Detection{Task: &agent.TaskRule{CaseSensitiveNames: true}}},
+		{ID: "insensitive", Detection: agent.Detection{Task: &agent.TaskRule{}}},
+	}
+	adapters := []registeredCollect{
+		{id: "sensitive", adapter: fakeAdapter{hints: []string{"exact", "/Pkg/Cli.js"}}},
+		{id: "insensitive", adapter: fakeAdapter{hints: []string{"legacy", "/Mixed/Cli.js"}}},
+	}
+
+	hints := composePrefilterHints(defs, adapters)
+	assert.Equal(t, []string{"exact"}, hints.caseSensitive)
+	assert.Equal(t, []string{"legacy"}, hints.caseInsensitive)
+	assert.Equal(t, []string{`/Pkg/Cli\\.js`}, hints.substringsCaseSensitive)
+	assert.Equal(t, []string{`/mixed/cli\\.js`}, hints.substringsCaseInsensitive)
+	assert.Equal(t, []string{"exact", "/Pkg/Cli.js", "legacy", "/Mixed/Cli.js"}, hints.all)
+}
+
 func TestCollectPrefilter_CoversEveryTaskRule(t *testing.T) {
 	var hints []string
 	for _, r := range collectAdapters() {
@@ -191,7 +215,7 @@ func TestCollectPrefilter_CoversEveryTaskRule(t *testing.T) {
 	for _, hint := range hints {
 		assert.Contains(t, collectPlan.prefilter, hint)
 	}
-	matcher := regexp.MustCompile(`(?s)\t\} \| awk -F '\\t' -v cs='[^']*' -v ci='[^']*' '\n(.*?)\n'\n\)\nif`)
+	matcher := regexp.MustCompile(`(?s)\t\} \| awk -F '\\t'(?: -v [a-z]+='[^']*')+ '\n(.*?)\n'\n\)\nif`)
 	m := matcher.FindStringSubmatch(collectScript)
 	require.NotNil(t, m, "the cwd section's executable prefilter")
 	samples := slices.Concat(taskRuleSampleCommands, fixtureSampleCommands)
@@ -204,6 +228,8 @@ func TestCollectPrefilter_CoversEveryTaskRule(t *testing.T) {
 	cmd := exec.Command("awk", "-F", "\t",
 		"-v", "cs="+collectPlan.prefilterCaseSensitive,
 		"-v", "ci="+collectPlan.prefilterCaseInsensitive,
+		"-v", "css="+collectPlan.prefilterSubstringCaseSensitive,
+		"-v", "cis="+collectPlan.prefilterSubstringCaseInsensitive,
 		m[1],
 	)
 	cmd.Stdin = strings.NewReader(strings.Join(rows, "\n") + "\n")
@@ -233,6 +259,7 @@ func TestCollectPrefilter_CoversEveryTaskRule(t *testing.T) {
 	assert.True(t, passed["2002"], "desktop Claude Code below a path with spaces is probed")
 	assert.True(t, passed["2003"], "codex below a path with spaces is probed")
 	assert.True(t, passed["2004"], "a Claude node script below a path with spaces is probed")
+	assert.False(t, passed["2005"], "a longer script name does not end at the declared path fragment")
 }
 
 // prefilterExecutableRows are command/exe rows for the desktop application
@@ -252,6 +279,7 @@ func prefilterExecutableRows() []string {
 		{desktopCLI + " --args-from-env", desktopCLI},
 		{spacedCodex, spacedCodex},
 		{"node /home/demo/home dir with spaces/.npm/lib/node_modules/@anthropic-ai/claude-code/cli.js", "/usr/bin/node"},
+		{"node /home/demo/home dir with spaces/.npm/lib/node_modules/@anthropic-ai/claude-code/cli.jsx", "/usr/bin/node"},
 	} {
 		pid := strconv.Itoa(2000 + i)
 		rows = append(rows, "E\t"+pid+"\t"+tc.executable, "C\t"+pid+"\t"+tc.command)

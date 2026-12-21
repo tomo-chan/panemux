@@ -26,7 +26,12 @@ func (Driver) Sections() []ports.CollectSection {
 	}
 }
 
-func (Driver) ProcessHints() []string { return []string{AgentID} }
+// claudeNpmScriptSuffix is the npm package script's fixed suffix. It has no
+// spaces even when the installation path before it does, so collection can
+// recognize the script in a rendered command whose exact argv is unavailable.
+const claudeNpmScriptSuffix = "/@anthropic-ai/claude-code/cli.js"
+
+func (Driver) ProcessHints() []string { return []string{AgentID, claudeNpmScriptSuffix} }
 
 func (Driver) NewCollection() ports.AgentCollection { return &Collected{} }
 
