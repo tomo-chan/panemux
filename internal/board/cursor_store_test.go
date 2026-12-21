@@ -77,7 +77,7 @@ func TestDefaultCursorFilePath_ContainsExpectedSuffix(t *testing.T) {
 // The cursor path is resolved at startup and again on every relay save, so
 // a home directory that cannot be resolved — a stripped environment such as a
 // systemd unit or a container with no passwd entry — has to name the step that
-// failed rather than return a path relative to the working directory. board.go
+// failed rather than return a path relative to the working directory. cmd/panemux/board.go
 // turns each into its own log line, and those lines are all an operator gets.
 //
 //efficacy:exempt preserves unchanged relay cursor behavior after removing retired bootstrap-store assertions

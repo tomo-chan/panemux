@@ -11,7 +11,7 @@ import (
 //
 // It lives in the production package rather than a _test.go file because the
 // tests that need it are in other packages — internal/board's callers are
-// driven from the root package's tests — and it imports nothing beyond os and
+// driven from cmd/panemux's tests — and it imports nothing beyond os and
 // sync, so nothing linking fileops pays for it.
 //
 // Each real file is genuinely created on disk before the injected failure

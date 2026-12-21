@@ -153,10 +153,11 @@ transitions and the protocol, timeout, size and idle boundaries reported by muta
 
 Keep the binary entry point in `cmd/panemux-agent` limited to forwarding its release version and
 exit status. CLI dispatch and lifecycle budgets belong to `internal/hostagent`, beside the daemon.
-Gremlins v0.6.0 resolves mutation test packages using directory/package-name suffixes; nested
-`package main` falls back to the module root and can report survivors without running CLI tests.
-The shared package makes those mutations exercise the same tests as the daemon, without changing
-the mutation runner or adding exemptions.
+Gremlins v0.6.0 resolves mutation test packages using directory/package-name suffixes; when this
+layout was chosen, a nested `package main` fell back to the module root and could report survivors
+without running CLI tests. The shared package still keeps those mutations exercising the same tests
+as the daemon, independently of where either command's entry point lives, without changing the
+mutation runner or adding exemptions.
 
 Freshness tests cover absent and older timestamps, and development-root failures preserve their
 original cause. Collector tests cancel their parent context during cleanup independently of

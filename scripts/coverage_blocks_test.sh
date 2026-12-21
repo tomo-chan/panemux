@@ -406,6 +406,127 @@ expect_status 0 "a changed file outside the profile does not fail the gate" "$re
 expect_output "unmeasured/a.go" "the gate names the changed file it could not measure"
 expect_no_output "was executed" "the gate does not claim an unmeasured file was covered"
 
+# A pure cross-directory rename is not a content change. Git only reports the
+# rename when BOTH paths are in the diff's pathspec; diffing the new path alone
+# shows the file as newly added, which would make every pre-existing uncovered
+# block in it "changed" and fail a move whose content did not change at all.
+repo=$(new_repo) || exit 1
+write_pkg "$repo"
+commit_on_main "$repo" add-source
+mkdir -p "$repo/cmd/panemux"
+cat > "$repo/coverage.out" << 'EOF'
+mode: set
+example/cmd/panemux/a.go:5.28,6.11 1 1
+example/cmd/panemux/a.go:6.11,8.3 1 0
+EOF
+(
+	cd "$repo" || exit 1
+	git mv pkg/a.go cmd/panemux/a.go
+	git commit -qm rename
+) > /dev/null 2>&1
+expect_status 0 "a pure rename does not make the file's old gaps changed" "$repo" --base main
+expect_output "nothing to report" "the pure rename leaves the gate with nothing to report"
+
+# The same protection must hold when the rename carries a real edit elsewhere
+# in the file: only that edit is in scope, not the whole destination file.
+repo=$(new_repo) || exit 1
+write_pkg "$repo"
+commit_on_main "$repo" add-source
+mkdir -p "$repo/cmd/panemux"
+cat > "$repo/coverage.out" << 'EOF'
+mode: set
+example/cmd/panemux/a.go:5.28,6.11 1 1
+example/cmd/panemux/a.go:6.11,8.3 1 0
+EOF
+(
+	cd "$repo" || exit 1
+	git mv pkg/a.go cmd/panemux/a.go
+	git add cmd/panemux/a.go
+	git commit -qm rename-stage
+) > /dev/null 2>&1
+rewrite "$repo/cmd/panemux/a.go" 'func Other' 'func RenamedOther'
+(cd "$repo" && git add cmd/panemux/a.go && git commit -qm rename-and-edit)
+expect_status 0 "an edit elsewhere in a renamed file does not widen to the whole file" "$repo" --base main
+
+# But an edit inside an uncovered block of that renamed file is still a finding:
+# rename awareness must narrow the line set, never erase it.
+repo=$(new_repo) || exit 1
+write_pkg "$repo"
+commit_on_main "$repo" add-source
+mkdir -p "$repo/cmd/panemux"
+cat > "$repo/coverage.out" << 'EOF'
+mode: set
+example/cmd/panemux/a.go:5.28,6.11 1 1
+example/cmd/panemux/a.go:6.11,8.3 1 0
+EOF
+(
+	cd "$repo" || exit 1
+	git mv pkg/a.go cmd/panemux/a.go
+	git add cmd/panemux/a.go
+	git commit -qm rename-stage
+) > /dev/null 2>&1
+rewrite "$repo/cmd/panemux/a.go" 'errors.New("boom")' 'errors.New("bang")'
+(cd "$repo" && git add cmd/panemux/a.go && git commit -qm rename-and-edit-inside)
+expect_status 1 "an edit inside an uncovered block of a renamed file still fails" "$repo" --base main
+
+# The same rename, with a tab and a non-ASCII byte in the filename. Without
+# `-z` git C-quotes both of those in --name-status output; the quoted spelling
+# is not a path that exists, so the real edit never reaches the line filter.
+tab=$(printf '\t')
+repo=$(new_repo) || exit 1
+odd_src="pkg/a${tab}éb.go"
+odd_dst="cmd/panemux/a${tab}éb.go"
+mkdir -p "$repo/pkg"
+cat > "$repo/$odd_src" << 'EOF'
+package pkg
+
+func Old(n int) bool {
+	if n > 3 {
+		return true
+	}
+	return false
+}
+EOF
+commit_on_main "$repo" add-odd-path-source
+mkdir -p "$repo/cmd/panemux"
+{
+	echo 'mode: set'
+	printf 'example/%s:3.20,4.15 1 1\n' "$odd_dst"
+	printf 'example/%s:4.15,6.3 1 0\n' "$odd_dst"
+} > "$repo/coverage.out"
+(
+	cd "$repo" || exit 1
+	git mv "$odd_src" "$odd_dst"
+	git add -A
+	git commit -qm rename-odd-path
+) > /dev/null 2>&1
+rewrite "$repo/$odd_dst" 'if n > 3 {' 'if n > 4 {'
+(cd "$repo" && git add -A && git commit -qm edit-odd-renamed-path)
+expect_status 1 "a tab and non-ASCII rename keeps its real edit in scope" "$repo" --base main
+expect_output "$odd_dst:4-6" "the finding names the real quoted character path"
+
+# A newline is a valid filename byte too, but this gate's internal tables are
+# line-oriented. The only safe answer there is fail-closed, not a half-decoded
+# path that might name another file.
+newline=$(printf '\nx')
+newline=${newline%x}
+repo=$(new_repo) || exit 1
+newline_file="pkg/a${newline}b.go"
+cat > "$repo/$newline_file" << 'EOF'
+package pkg
+
+func Old() int { return 1 }
+EOF
+commit_on_main "$repo" add-newline-path-source
+cat > "$repo/coverage.out" << 'EOF'
+mode: set
+example/pkg/x.go:1.1,1.2 1 1
+EOF
+rewrite "$repo/$newline_file" 'return 1' 'return 2'
+(cd "$repo" && git add -A && git commit -qm edit-newline-path)
+expect_status 1 "a newline in a changed path fails closed" "$repo" --base main
+expect_output "a changed path contains a newline" "the newline failure says why"
+
 # ── The escape hatch ──────────────────────────────────────────────────────────
 
 # marked_pkg <repo> <marker-line-6> <marker-line-7> — same shape as write_pkg,

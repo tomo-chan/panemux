@@ -82,7 +82,7 @@ jobs:
         run: make install-deps-ci
 
       # `make coverage-blocks` depends on `coverage-go`, which builds the
-      # frontend first: the root package is gated and main.go embeds
+      # frontend first: cmd/panemux is gated and imports the package embedding
       # frontend/dist.
       #
       # The escape hatch is the `coverage-blocks-exempt` label, visible on the

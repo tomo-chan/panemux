@@ -7,7 +7,7 @@ backend:
   - changed-files:
     - any-glob-to-any-file:
       - 'internal/**'
-      - 'main.go'
+      - 'cmd/panemux/**'
       - 'go.mod'
       - 'go.sum'
 

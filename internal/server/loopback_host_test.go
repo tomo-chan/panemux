@@ -44,7 +44,7 @@ func TestServer_LoopbackHost(t *testing.T) {
 			cfg := testConfig()
 			cfg.Server.Host = bind.host
 			srv := New(cfg, session.NewManager(), fstest.MapFS{
-				"frontend/dist/index.html": &fstest.MapFile{Data: []byte("dashboard")},
+				"dist/index.html": &fstest.MapFile{Data: []byte("dashboard")},
 			})
 			for _, host := range hosts {
 				t.Run(host.host, func(t *testing.T) {

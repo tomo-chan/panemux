@@ -16,6 +16,6 @@ panemux_runtime "$panemux_toolchain_root" || exit 1
 
 dir=${1:?usage: build-e2e-binaries.sh <dir>}
 cd "$panemux_toolchain_root"
-go build -o "$dir/panemux" .
+go build -o "$dir/panemux" ./cmd/panemux
 # The name ends in the tag: run-panemux-e2e.sh starts panemux-<build-tags>.
-go build -tags panemux_fixture_agent -o "$dir/panemux-panemux_fixture_agent" .
+go build -tags panemux_fixture_agent -o "$dir/panemux-panemux_fixture_agent" ./cmd/panemux

@@ -257,9 +257,9 @@ Codex turn and its permission hook lived in one `switch`). Now the vendor code r
   `go list -export` data with the standard library's `go/types`, so a string literal assigned to a
   state, a conversion to `State` and a constant renaming a state are all seen; a grep or a
   syntax-only check misses each of them. The empty string, the zero value, is not a state. The
-  root package is left out: it is `main`, which wires the packages and names no state, and it
-  embeds `frontend/dist`, which a change to another package does not build before the pre-push
-  hook runs this test. Checking
+  command package is left out: it is `main`, which wires the packages and names no state, and the
+  embed-only frontend package is left out with it, because compiling either needs `frontend/dist`,
+  which a change to another package does not build before the pre-push hook runs this test. Checking
   that the package imports only the standard library with `depguard` is added with the next
   stage-2 change, together with the other shared lint settings, because a `.golangci.yml` change
   makes the pre-push hook run the whole suite.

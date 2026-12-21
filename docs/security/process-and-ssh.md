@@ -141,8 +141,8 @@ text) passing trusted script text, positional operands, and arbitrary stdin sepa
 
 ## Launching the operator's browser (`--open`)
 
-`openChrome` (`main.go`) opens panemux's local base URL (`localBaseURL`) with no login code or other
-secret in it, since a command line is visible to every local user, solely through
+`openChrome` (`cmd/panemux/main.go`) opens panemux's local base URL (`localBaseURL`) with no login
+code or other secret in it, since a command line is visible to every local user, solely through
 `browserOpenArgv(goos, url)`,
 which returns compile-time literals `open`, `google-chrome`, or `cmd` (or fails on unsupported OS)
 with discrete argv elements and no shell. Its inline `//nolint:gosec` must cite this literal-only

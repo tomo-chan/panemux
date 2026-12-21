@@ -34,7 +34,8 @@ layout rendering, terminal emulation, interaction state, and presentation.
 
 | Component | Current responsibility |
 |---|---|
-| `main.go` and root helpers | Parse options, load config, construct dependencies, start sessions and optional subsystems, serve, and shut down. |
+| `cmd/panemux` | Parse options, load config, construct dependencies, start sessions and optional subsystems, serve, and shut down. |
+| `frontend` (Go embed package) | Embed the built SPA and preview assets for the command package; it owns no runtime decisions. |
 | `internal/config` | Load, normalize, validate, and persist YAML. `Data` is the serializable domain model; `Config` adds file and lookup context. |
 | `internal/agent` | Register every coding agent panemux knows: its stable ID, display name, aliases, the process rules that detect it, and the capabilities it declares. Imports nothing else from panemux. It declares; the packages that use a capability implement it. See [Agent registry](backend/agent-registry.md). |
 | `internal/session` | Provide one lifecycle interface for local PTY, SSH, local tmux, and tmux-over-SSH sessions. Optional capability interfaces expose CWD, Git context, port forwarding, and agent detection only where supported. Holds the per-session Workdir capability (`workdirAdapters`, one adapter per agent that declares `workdir`) and the one parser of Claude Code's `~/.claude/sessions` files; `internal/tasks` uses the Workdir capability, and Claude's driver shares the parser. `CommandConn` is an SSH connection for short non-interactive commands, dialed with the same dialer panes use. |
