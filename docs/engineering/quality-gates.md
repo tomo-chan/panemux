@@ -67,6 +67,23 @@ fail when `CI` is set ([D13](../decisions/quality-gateway.md#d13-capability-prob
   `make check` and CI; live App publishing stays an operational check
   ([agmsg maintenance](agmsg-maintenance.md#the-agmsg-compatibility-contract-job)).
 
+### The vendor identifier boundary
+
+`make lint-go` runs `go run ./scripts/vendorlint`, and CI reaches it through `make lint`. The
+checker parses production Go files and rejects identifiers containing `claude`, `codex`, or
+`devin`, case-insensitively, outside `internal/adapters/drivers`. It checks declarations and uses;
+comments, string literals, test files, package clauses, and import qualifiers are outside this
+identifier boundary.
+
+`scripts/vendorlint/allowlist.txt` is the audited set of exception files. Each non-comment line
+names one existing production Go file, a tab, and the reason that file is allowed: a stable public
+ID or compatibility alias, wire vocabulary, the separate Codex hook or agmsg feature, or the
+session working-directory boundary that remains later work. Do not list driver files (they are
+always allowed), test files, directories, or files with no vendor-named identifiers. When code
+moves into a driver or an exception disappears, remove its line; when a genuinely separate feature
+adds one, add the file with its reason. Treat a new entry as an architecture review point, not as
+a routine way to silence the check.
+
 ### The fixture agent's tagged build
 
 A third agent (`panemux-fixture-agent`) is registered only with `-tags panemux_fixture_agent`,
@@ -168,8 +185,9 @@ fixture descendants and verify a detached simulated developer session is never l
 
 | Change | Checks |
 |---|---|
-| Go (including package `testdata`) | `gofmt -s`, `vet`, pinned `golangci-lint` (checkout cache), package tests (`-short`, no `-race`; real-tmux tests skip in `-short` and run in `make check` and CI) |
+| Go (including package `testdata`) | `gofmt -s`, `vet`, pinned `golangci-lint` (checkout cache), the vendor identifier lint, package tests (`-short`, no `-race`; real-tmux tests skip in `-short` and run in `make check` and CI) |
 | `coverage_packages.txt` | `cmd/panemux` (`vet`, `golangci-lint`, tests including `TestCoverageScopeCoversEveryPackage`, without falling back to `make check`) |
+| `scripts/vendorlint/allowlist.txt` | Vendor identifier lint |
 | Package with fixture-agent files | Also tagged `vet` and `make test-go-fixture-agent` over `FIXTURE_AGENT_PKGS` |
 | `frontend/src` TypeScript | `tsc --noEmit` and `vitest related` |
 | `testdata/api-contract` | Frontend contract test |

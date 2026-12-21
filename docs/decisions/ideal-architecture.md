@@ -542,3 +542,47 @@ the public ID constants and wire vocabulary the lint change (the next stage-4 PR
 - **The lint boundary is the next PR**: forbidigo/depguard rules and the allowlist for the
   remaining vendor vocabulary (public ID constants, `no-<agent>` wire tokens, the
   capability-derivation comments) are deliberately not part of this change.
+
+## Stage 4, sixth PR: the vendor-name boundary is linted (2026-12-21)
+
+The sixth stage-4 change adds the enforcement that completes the driver extraction: production Go
+identifiers containing `claude`, `codex`, or `devin`, case-insensitively, are rejected outside
+`internal/adapters/drivers` and the explicit file allowlist in `scripts/vendorlint/allowlist.txt`.
+No production code moves or changes behavior in this PR.
+
+- **A repository-local AST checker was chosen over forbidigo**: `scripts/vendorlint` parses Go
+  syntax with the standard library, so comments and string literals cannot participate. It also
+  validates the allowlist itself: each entry names one existing production file, carries a reason,
+  is not duplicated, and fails when it becomes stale. forbidigo can match identifier-shaped text,
+  but golangci-lint exclusions are linter- or path-wide configuration rather than a small audited
+  list with one reason per file, so the checker records this boundary more directly without adding
+  a dependency or changing the pinned golangci-lint version.
+- **The scan is a conservative identifier scan**: package clauses and import qualifiers are
+  package identity rather than the type, function, variable, constant, and field names this rule
+  owns. Every remaining AST identifier is checked, which means both declarations and uses are in
+  scope. Uses are included deliberately: even when a declaration stays in a compatibility file or
+  a driver, copying that vendor-specific name into unrelated production code spreads the coupling
+  this stage is meant to contain. Import control remains a separate concern and is deliberately
+  not duplicated by depguard in this PR.
+- **Comments, strings, and tests are outside the rule**: prose, wire values, transcript fixtures,
+  and test-only vocabulary do not themselves create production coupling. Test files often quote
+  vendor CLI output, wire tokens, or fixture paths, and production behavior cannot depend on a test
+  identifier. The AST check still sees real syntax rather than matching those strings by accident.
+- **The allowlist is file-granular, not package-granular**: a package such as `internal/session`
+  or `internal/api` contains both boundary exceptions and unrelated production code. Listing one
+  file per line freezes the audited exception files present at the end of stage 4: public registry
+  ID constants, legacy aliases and refusal wire vocabulary, the separate Codex hook and agmsg
+  features, and the per-pane working-directory resolution explicitly left as later boundary work.
+  The file is the unit of the exception: a vendor identifier in any other file fails, an
+  allowlisted file whose vendor vocabulary has disappeared fails as stale, and edits inside an
+  audited exception remain review responsibility rather than being re-litigated by the lint.
+- **Enforcement uses the existing gates**: `make lint-go` runs `go run ./scripts/vendorlint`, so
+  the repository-wide check runs locally and in CI's lint job. The selective pre-push hook runs
+  the same fast checker for production Go changes and for edits to the allowlist. Its efficacy is
+  tested by a temporary fixture in `scripts/vendorlint/main_test.go`: adding a vendor-named
+  identifier outside the allowlist makes the checker fail, replacing it with a neutral identifier
+  makes the same fixture pass, and malformed or stale allowlist entries fail closed.
+- **No hidden leak was found**: the inventory behind the allowlist consists only of the exceptions
+  already recorded by the fifth PR. Vendor-specific working-directory and session resolution in
+  `internal/session` remains the known later boundary move; this lint freezes it in place rather
+  than expanding or silently accepting more of it.
