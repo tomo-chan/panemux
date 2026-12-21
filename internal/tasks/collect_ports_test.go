@@ -19,7 +19,7 @@ import (
 // driver packages.
 func TestVendorCollectionSignaturesDoNotUseTaskInternals(t *testing.T) {
 	forbidden := regexp.MustCompile(`\b(?:taskBuilder|Task|rawSnapshot)\b`)
-	for _, name := range []string{"fixture_agent.go", "fixture_agent_off.go"} {
+	for _, name := range []string{"../adapters/drivers/fixture/collect.go", "fixture_agent_adapters.go", "fixture_agent_off.go"} {
 		fset := token.NewFileSet()
 		file, err := parser.ParseFile(fset, name, nil, 0)
 		require.NoError(t, err, name)
