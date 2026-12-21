@@ -546,9 +546,10 @@ the public ID constants and wire vocabulary the lint change (the next stage-4 PR
 ## Stage 4, sixth PR: the vendor-name boundary is linted (2026-12-21)
 
 The sixth stage-4 change adds the enforcement that completes the driver extraction: production Go
-identifiers whose camelCase or underscore-separated words are `claude`, `codex`, or `devin`,
-case-insensitively, are rejected outside `internal/adapters/drivers` and the generated exception
-inventory in `scripts/vendorlint/allowlist.txt`. Direct imports of those vendors' driver packages
+identifiers whose camelCase, underscore, or letter/digit transition-separated words are
+`claude`, `codex`, or `devin`, case-insensitively, are rejected outside
+`internal/adapters/drivers` and the generated exception inventory in
+`scripts/vendorlint/allowlist.txt`. Direct imports of those vendors' driver packages
 are rejected outside the driver tree as well. No production code moves or changes behavior in this
 PR.
 
@@ -560,23 +561,30 @@ PR.
   configuration rather than a small audited inventory with one reason per symbol, so the checker
   records this boundary more directly without adding a dependency or changing the pinned
   golangci-lint version.
-- **Matching is word-aware rather than a substring match**: identifiers are split at camelCase and
-  underscore boundaries, and a split word must equal a vendor name. `Claude`, `CODEX`,
-  `devinSession`, and `agent_claude` are therefore in scope, while unrelated names such as
-  `decodex` and `devInfo` are not. Package clauses remain package identity rather than the type,
+- **Matching is word-aware rather than a substring match**: identifiers are split at camelCase,
+  underscore, and letter/digit transition boundaries, and a split word must equal a vendor name.
+  `Claude`, `CODEX`, `devinSession`, `agent_claude`, `claude2Session`, and `codex3Runner` are
+  therefore in scope, while unrelated names such as `decodex` and `devInfo` are not. Package
+  clauses remain package identity rather than the type,
   function, variable, constant, field, and import-alias names this rule owns. Declarations and uses
   are both in scope: even when a declaration stays in a compatibility file or a driver, copying
   that vendor-specific name into unrelated production code spreads the coupling this stage is meant
   to contain.
-- **Driver imports are part of the boundary**: a production file outside `internal/adapters/drivers`
-  may not import `internal/adapters/drivers/claude`, `codex`, or `devin`, whether the import is
-  unaliased, given a neutral alias, or dot-imported. `internal/adapters/drivers/catalog.go` and the
-  tagged fixture composition file are inside the driver tree and remain the minimal composition
-  point. The scan of the current tree found one other pre-existing direct import,
-  `internal/session/workdir.go`'s reuse of the Claude state parser; it is recorded as one audited
-  `@import` exception because that parser reuse belongs to the working-directory boundary already
-  left as later work. No other production file may gain such an import without an architecture
-  review and a new inventoried reason.
+- **Driver imports are part of the boundary in both directions**: a production file outside
+  `internal/adapters/drivers` may not import `internal/adapters/drivers/claude`, `codex`, or
+  `devin`, whether the import is unaliased or given a neutral alias, without an audited exception.
+  Inside the driver tree a vendor driver may import its own vendor's driver packages and common
+  non-driver packages, but importing another vendor's driver is a hard failure rather than an
+  inventoryable exception. The catalog composition files in `internal/adapters/drivers` are the one place allowed to
+  import every vendor's driver. The scan of the current tree found one pre-existing outside direct
+  import, `internal/session/workdir.go`'s reuse of the Claude state parser; it is recorded as one
+  audited `@import` exception because that parser reuse belongs to the working-directory boundary
+  already left as later work. Such an exception is
+  not open-ended: every reference through its import qualifier is separately inventoried as
+  `@use:<qualifier>.<name>` with an exact count, so adding `claudedriver.Registration` or removing
+  an audited parser use fails. A dot import cannot be an exception because unqualified references
+  cannot be attributed to the driver; it always fails. No other production file may gain such an
+  import without an architecture review and new inventoried reasons.
 - **Comments, strings, tests, `testdata`, and symlinked directories are outside the rule**: prose,
   wire values, transcript fixtures, and test-only vocabulary do not themselves create production
   coupling. Test files often quote vendor CLI output, wire tokens, or fixture paths, and production
@@ -587,9 +595,10 @@ PR.
 - **The inventory is symbol- and count-granular, not file-granular**: a package such as
   `internal/session` or `internal/api` contains both boundary exceptions and unrelated production
   code, while a file-level exception would let an audited file accumulate new vendor coupling
-  unnoticed. Each line therefore records one file, one exact identifier spelling (or one
-  `@import:` driver path), its exact number of AST occurrences, and its reason. A new identifier,
-  an added or removed occurrence, or a row whose symbol has disappeared all fail. The inventory
+  unnoticed. Each line therefore records one file, one exact identifier spelling, one `@import:`
+  driver path, or one `@use:` qualifier-and-referenced-name pair, its exact number of AST
+  occurrences, and its reason. A new identifier, use, or import; an added or removed occurrence; or
+  a row whose symbol has disappeared all fail. The inventory
   freezes the exceptions present at the end of stage 4: public registry ID constants, legacy
   aliases and refusal wire vocabulary, the separate Codex hook and agmsg features, and the
   per-pane working-directory resolution explicitly left as later boundary work.
@@ -604,8 +613,11 @@ PR.
   the same fast checker for production Go changes and for edits to the inventory. Its efficacy is
   tested by temporary fixtures in `scripts/vendorlint/main_test.go`: adding a vendor-named
   identifier outside the inventory makes the checker fail, replacing it with a neutral identifier
-  makes the same fixture pass, import aliases and neutral or dot imports of drivers are rejected,
-  count and stale inventory mismatches fail, and malformed entries fail closed.
+  makes the same fixture pass, digit-terminated vendor words are caught while `decodex` and
+  `devInfo` remain neutral, explicit, unaliased, neutral-alias, and dot imports of drivers are
+  rejected, qualified driver API uses and their count or staleness are inventoried, a cross-vendor
+  import inside a driver fails while the catalog composition files may combine vendors, and
+  malformed entries fail closed.
 - **No hidden leak was found**: the inventory consists only of the exceptions already recorded by
   the fifth PR plus the known Claude parser import in working-directory resolution. Vendor-specific
   working-directory and session resolution in `internal/session` remains the known later boundary

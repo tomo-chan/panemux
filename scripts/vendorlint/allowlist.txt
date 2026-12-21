@@ -2,7 +2,7 @@
 # outside the drivers.
 # Regenerate counts with: go run ./scripts/vendorlint -write-allowlist
 # Replace every generated TODO reason with the architectural reason for that exception.
-# <file><TAB><identifier or @import:path><TAB><occurrences><TAB><reason>
+# <file><TAB><identifier, @import:path, or @use:qualifier.name><TAB><occurrences><TAB><reason>
 internal/agent/registry.go	Claude	1	Public stable agent ID constants carried by records, task IDs and the API; the registrations behind them live in the driver composition.
 internal/agent/registry.go	Codex	1	Public stable agent ID constants carried by records, task IDs and the API; the registrations behind them live in the driver composition.
 internal/agent/registry.go	Devin	1	Public stable agent ID constants carried by records, task IDs and the API; the registrations behind them live in the driver composition.
@@ -128,6 +128,9 @@ internal/session/ssh.go	runRemoteClaudeProjectProbe	2	Pane working-directory res
 internal/session/ssh.go	sshDevinSessionCmdTemplate	2	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
 internal/session/ssh.go	validDevinSessionID	1	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
 internal/session/workdir.go	@import:panemux/internal/adapters/drivers/claude	1	Reuses the Claude driver's state parser while pane working-directory resolution remains later boundary work outside stage 4.
+internal/session/workdir.go	@use:claudedriver.ClaudeStateInvalidPID	1	Reuses the Claude driver's state parser while pane working-directory resolution remains later boundary work outside stage 4.
+internal/session/workdir.go	@use:claudedriver.ClaudeStateNotJSON	1	Reuses the Claude driver's state parser while pane working-directory resolution remains later boundary work outside stage 4.
+internal/session/workdir.go	@use:claudedriver.ParseClaudeState	1	Reuses the Claude driver's state parser while pane working-directory resolution remains later boundary work outside stage 4.
 internal/session/workdir.go	Claude	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
 internal/session/workdir.go	ClaudeStateInvalidPID	1	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
 internal/session/workdir.go	ClaudeStateNotJSON	1	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.

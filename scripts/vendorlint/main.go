@@ -23,6 +23,7 @@ const (
 	driversPrefix      = "internal/adapters/drivers/"
 	allowlistName      = "scripts/vendorlint/allowlist.txt"
 	importSymbolPrefix = "@import:"
+	useSymbolPrefix    = "@use:"
 	generatedReason    = "TODO: replace with the architectural reason this boundary exception is allowed"
 )
 
@@ -83,6 +84,9 @@ const (
 	findIdentifier findingKind = iota
 	findImport
 	findCount
+	findUse
+	findCrossVendorImport
+	findDotImport
 )
 
 type finding struct {
@@ -104,9 +108,25 @@ func (f finding) message() string {
 			noun = "vendor driver import"
 			f.name = strings.TrimPrefix(f.name, importSymbolPrefix)
 		}
+		if strings.HasPrefix(f.name, useSymbolPrefix) {
+			noun = "driver API use"
+		}
 		return fmt.Sprintf(
 			"allowlist entry for %s %q expects %d occurrences but found %d; regenerate the allowlist after reviewing the change",
 			noun, f.name, f.expected, f.actual,
+		)
+	case findUse:
+		return fmt.Sprintf("driver API use %q outside internal/adapters/drivers and %s", f.name, allowlistName)
+	case findCrossVendorImport:
+		return fmt.Sprintf(
+			"vendor driver import %q crosses the vendor driver boundary; "+
+				"only the catalog composition files may combine vendors",
+			f.name,
+		)
+	case findDotImport:
+		return fmt.Sprintf(
+			"vendor driver import %q uses a dot import, whose unqualified references cannot be inventoried",
+			f.name,
 		)
 	default:
 		return fmt.Sprintf("identifier %q outside internal/adapters/drivers and %s", f.name, allowlistName)
@@ -123,26 +143,26 @@ func checkRoot(rootName string) ([]finding, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	observed, checked, err := scanRoot(root)
+	observed, hardFindings, checked, err := scanRoot(root)
 	if err != nil {
 		return nil, 0, err
 	}
-	findings := compareInventory(observed, allowed)
+	findings := append(hardFindings, compareInventory(observed, allowed)...)
 	sort.Slice(findings, func(i, j int) bool {
 		return lessFinding(findings[i], findings[j])
 	})
 	return findings, checked, nil
 }
 
-func scanRoot(root *os.Root) (inventory, int, error) {
+func scanRoot(root *os.Root) (inventory, []finding, int, error) {
 	scanner := scanner{root: root, fset: token.NewFileSet(), inventory: inventory{}}
 	if err := fs.WalkDir(root.FS(), ".", scanner.walk); err != nil {
-		return nil, 0, fmt.Errorf("walk repository: %w", err)
+		return nil, nil, 0, fmt.Errorf("walk repository: %w", err)
 	}
 	if scanner.checked == 0 {
-		return nil, 0, errors.New("no production Go files found")
+		return nil, nil, 0, errors.New("no production Go files found")
 	}
-	return scanner.inventory, scanner.checked, nil
+	return scanner.inventory, scanner.hardFindings, scanner.checked, nil
 }
 
 type inventoryKey struct {
@@ -162,10 +182,11 @@ type observedSymbol struct {
 type inventory map[inventoryKey]*observedSymbol
 
 type scanner struct {
-	root      *os.Root
-	fset      *token.FileSet
-	inventory inventory
-	checked   int
+	root         *os.Root
+	fset         *token.FileSet
+	inventory    inventory
+	hardFindings []finding
+	checked      int
 }
 
 func (s *scanner) walk(path string, entry fs.DirEntry, walkErr error) error {
@@ -190,20 +211,44 @@ func (s *scanner) walk(path string, entry fs.DirEntry, walkErr error) error {
 		return fmt.Errorf("parse %s: %w", path, err)
 	}
 	s.checked++
-	if strings.HasPrefix(path, driversPrefix) {
-		return nil
-	}
 	s.scanFile(path, file)
 	return nil
 }
 
 func (s *scanner) scanFile(path string, file *ast.File) {
+	inDrivers := strings.HasPrefix(path, driversPrefix)
+	qualifiers := map[string]bool{}
 	for _, spec := range file.Imports {
 		importPath, err := strconv.Unquote(spec.Path.Value)
-		if err == nil && vendorDriverImport(importPath) {
-			s.add(path, importSymbolPrefix+importPath, spec.Path.Pos())
+		if err != nil || !vendorDriverImport(importPath) {
+			continue
 		}
+		if inDrivers {
+			s.scanDriverTreeImport(path, spec, importPath)
+			continue
+		}
+		if spec.Name != nil && spec.Name.Name == "." {
+			s.hardFinding(path, importPath, spec.Path.Pos(), findDotImport)
+			continue
+		}
+		s.add(path, importSymbolPrefix+importPath, spec.Path.Pos())
+		qualifiers[importQualifier(spec, importPath)] = true
 	}
+	if inDrivers {
+		return
+	}
+	s.scanIdentifiers(path, file)
+	s.scanQualifiedUses(path, file, qualifiers)
+}
+
+func (s *scanner) scanDriverTreeImport(path string, spec *ast.ImportSpec, importPath string) {
+	if driverCompositionFile(path) || driverVendorForPath(path) == vendorDriverName(importPath) {
+		return
+	}
+	s.hardFinding(path, importPath, spec.Path.Pos(), findCrossVendorImport)
+}
+
+func (s *scanner) scanIdentifiers(path string, file *ast.File) {
 	packageName := file.Name.Pos()
 	ast.Inspect(file, func(node ast.Node) bool {
 		ident, ok := node.(*ast.Ident)
@@ -213,6 +258,63 @@ func (s *scanner) scanFile(path string, file *ast.File) {
 		s.add(path, ident.Name, ident.Pos())
 		return true
 	})
+}
+
+func (s *scanner) scanQualifiedUses(path string, file *ast.File, qualifiers map[string]bool) {
+	ast.Inspect(file, func(node ast.Node) bool {
+		selector, ok := node.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		qualifier, ok := selector.X.(*ast.Ident)
+		if ok && qualifiers[qualifier.Name] {
+			s.add(path, useSymbolPrefix+qualifier.Name+"."+selector.Sel.Name, selector.Sel.Pos())
+		}
+		return true
+	})
+}
+
+func (s *scanner) hardFinding(path, name string, pos token.Pos, kind findingKind) {
+	position := s.fset.Position(pos)
+	s.hardFindings = append(s.hardFindings, finding{
+		path: path, name: name, line: position.Line, column: position.Column, kind: kind,
+	})
+}
+
+func importQualifier(spec *ast.ImportSpec, importPath string) string {
+	if spec.Name != nil {
+		return spec.Name.Name
+	}
+	if slash := strings.LastIndexByte(importPath, '/'); slash >= 0 {
+		return importPath[slash+1:]
+	}
+	return importPath
+}
+
+func driverCompositionFile(path string) bool {
+	switch path {
+	case driversPrefix + "catalog.go",
+		driversPrefix + "catalog_fixture.go",
+		driversPrefix + "catalog_fixture_off.go":
+		return true
+	}
+	return false
+}
+
+func driverVendorForPath(path string) string {
+	rest := strings.TrimPrefix(path, driversPrefix)
+	first, _, _ := strings.Cut(rest, "/")
+	return first
+}
+
+func vendorDriverName(importPath string) string {
+	index := strings.Index(importPath, driversPrefix)
+	if index < 0 {
+		return ""
+	}
+	rest := importPath[index+len(driversPrefix):]
+	first, _, _ := strings.Cut(rest, "/")
+	return first
 }
 
 func (s *scanner) add(path, symbol string, pos token.Pos) {
@@ -256,6 +358,9 @@ func identifierWords(identifier string) []string {
 
 func camelBoundary(runes []rune, i int) bool {
 	previous, current := runes[i-1], runes[i]
+	if unicode.IsLetter(previous) && unicode.IsDigit(current) || unicode.IsDigit(previous) && unicode.IsLetter(current) {
+		return true
+	}
 	if (unicode.IsLower(previous) || unicode.IsDigit(previous)) && unicode.IsUpper(current) {
 		return true
 	}
@@ -302,6 +407,10 @@ func unallowedFinding(key inventoryKey, position sourcePosition) finding {
 	if strings.HasPrefix(name, importSymbolPrefix) {
 		kind = findImport
 		name = strings.TrimPrefix(name, importSymbolPrefix)
+	}
+	if strings.HasPrefix(name, useSymbolPrefix) {
+		kind = findUse
+		name = strings.TrimPrefix(name, useSymbolPrefix)
 	}
 	return finding{
 		path: key.path, name: name, line: position.line, column: position.column, kind: kind,
@@ -401,7 +510,7 @@ func validAllowlistName(name string) error {
 		return fmt.Errorf("invalid allowlist path %q", name)
 	}
 	if strings.HasPrefix(name, driversPrefix) {
-		return fmt.Errorf("%s is always allowed; do not list files under internal/adapters/drivers", name)
+		return fmt.Errorf("%s is inside the driver tree; driver files are not inventory exceptions", name)
 	}
 	if strings.HasSuffix(name, "_test.go") {
 		return fmt.Errorf("%s is a test file; tests are outside this check", name)
@@ -420,11 +529,22 @@ func validAllowlistSymbol(symbol string) error {
 		}
 		return nil
 	}
+	if strings.HasPrefix(symbol, useSymbolPrefix) {
+		return validUseSymbol(strings.TrimPrefix(symbol, useSymbolPrefix))
+	}
 	if !token.IsIdentifier(symbol) {
 		return fmt.Errorf("%q is not a Go identifier", symbol)
 	}
 	if !hasVendorWord(symbol) {
 		return fmt.Errorf("%q does not contain a vendor-name identifier word", symbol)
+	}
+	return nil
+}
+
+func validUseSymbol(reference string) error {
+	qualifier, name, found := strings.Cut(reference, ".")
+	if !found || !token.IsIdentifier(qualifier) || !token.IsIdentifier(name) {
+		return fmt.Errorf("@use:%q is not a qualifier and referenced name", reference)
 	}
 	return nil
 }
@@ -435,7 +555,7 @@ func writeAllowlist(rootName string) (int, error) {
 		return 0, fmt.Errorf("open repository root: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	observed, _, err := scanRoot(root)
+	observed, _, _, err := scanRoot(root)
 	if err != nil {
 		return 0, err
 	}
@@ -446,7 +566,7 @@ func writeAllowlist(rootName string) (int, error) {
 	content.WriteString("# outside the drivers.\n")
 	content.WriteString("# Regenerate counts with: go run ./scripts/vendorlint -write-allowlist\n")
 	content.WriteString("# Replace every generated TODO reason with the architectural reason for that exception.\n")
-	content.WriteString("# <file><TAB><identifier or @import:path><TAB><occurrences><TAB><reason>\n")
+	content.WriteString("# <file><TAB><identifier, @import:path, or @use:qualifier.name><TAB><occurrences><TAB><reason>\n")
 	for _, key := range keys {
 		reason := reasons[key]
 		if reason == "" {

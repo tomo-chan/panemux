@@ -70,23 +70,35 @@ fail when `CI` is set ([D13](../decisions/quality-gateway.md#d13-capability-prob
 ### The vendor identifier boundary
 
 `make lint-go` runs `go run ./scripts/vendorlint`, and CI reaches it through `make lint`. The
-checker parses production Go files, splits identifiers at camelCase and underscore boundaries, and
-rejects words equal to `claude`, `codex`, or `devin`, case-insensitively, outside
-`internal/adapters/drivers`. It checks declarations, uses, and explicit import aliases and
-qualifiers; comments, string literals, test files, and package clauses are outside this identifier
-boundary. Direct imports of the Claude, Codex, or Devin driver packages are also rejected outside
-`internal/adapters/drivers`, including through a neutral or dot import. The driver composition in
-`internal/adapters/drivers` is the allowed composition point. The scan intentionally does not scan
-`testdata` trees or follow symlinked directories.
+checker parses production Go files, splits identifiers at camelCase, underscore, and letter/digit
+transition boundaries, and rejects words equal to `claude`, `codex`, or `devin`,
+case-insensitively, outside `internal/adapters/drivers`. It checks declarations, uses, and explicit
+import aliases and qualifiers; comments, string literals, test files, and package clauses are
+outside this identifier boundary. Direct imports of the Claude, Codex, or Devin driver packages are
+also rejected outside `internal/adapters/drivers`, whether unaliased or neutral-aliased. A non-dot
+import may exist only as an `@import` inventory exception, and every reference through its import
+qualifier is separately inventoried as `@use:<qualifier>.<name>` with an exact count. A dot import
+cannot be an exception because its unqualified references cannot be attributed to the driver; it
+always fails. The scan intentionally does not scan `testdata` trees or follow symlinked
+directories.
+
+Imports are also checked inside the driver tree, while vendor identifiers remain outside the rule
+there. A vendor driver may import its own vendor's driver packages and common non-driver packages,
+but importing another vendor's driver fails without an inventory exception. The catalog
+composition files in `internal/adapters/drivers` are the exception and may import every vendor's
+driver to build the registry list.
 
 `scripts/vendorlint/allowlist.txt` is the generated, audited inventory of exceptions. Each
-non-comment line names one existing production Go file, one identifier (or `@import:` plus the
-driver import path), its exact occurrence count, and the reason that exception is allowed: a stable
-public ID or compatibility alias, wire vocabulary, the separate Codex hook or agmsg feature, or the
-session working-directory boundary that remains later work. Do not list driver files (they are
-always allowed), test files, directories, or symbols with no vendor-name word. An identifier or
-import outside the inventory fails; a changed occurrence count or an inventory row whose symbol has
-disappeared also fails, so stale rows must be removed rather than kept as dead exceptions.
+non-comment line names one existing production Go file, one identifier, `@import:` plus the driver
+import path, or `@use:` plus the qualifier and referenced name, together with its exact occurrence
+count and the reason that exception is allowed: a stable public ID or compatibility alias, wire
+vocabulary, the separate Codex hook or agmsg feature, or the session working-directory boundary
+that remains later work. Do not list driver files: their vendor identifiers are outside the
+identifier rule, and cross-vendor driver imports are hard failures rather than inventory exceptions.
+Do not list test files, directories, or ordinary identifier symbols with no vendor-name word. An
+identifier, import, or qualified use outside the inventory fails; a changed occurrence count or an
+inventory row whose symbol has disappeared also fails, so stale rows must be removed rather than
+kept as dead exceptions.
 
 Regenerate the inventory with `go run ./scripts/vendorlint -write-allowlist` rather than writing
 entries by hand. The command rebuilds the file and occurrence counts and preserves the reason for
