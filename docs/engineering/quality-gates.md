@@ -70,19 +70,29 @@ fail when `CI` is set ([D13](../decisions/quality-gateway.md#d13-capability-prob
 ### The vendor identifier boundary
 
 `make lint-go` runs `go run ./scripts/vendorlint`, and CI reaches it through `make lint`. The
-checker parses production Go files and rejects identifiers containing `claude`, `codex`, or
-`devin`, case-insensitively, outside `internal/adapters/drivers`. It checks declarations and uses;
-comments, string literals, test files, package clauses, and import qualifiers are outside this
-identifier boundary.
+checker parses production Go files, splits identifiers at camelCase and underscore boundaries, and
+rejects words equal to `claude`, `codex`, or `devin`, case-insensitively, outside
+`internal/adapters/drivers`. It checks declarations, uses, and explicit import aliases and
+qualifiers; comments, string literals, test files, and package clauses are outside this identifier
+boundary. Direct imports of the Claude, Codex, or Devin driver packages are also rejected outside
+`internal/adapters/drivers`, including through a neutral or dot import. The driver composition in
+`internal/adapters/drivers` is the allowed composition point. The scan intentionally does not scan
+`testdata` trees or follow symlinked directories.
 
-`scripts/vendorlint/allowlist.txt` is the audited set of exception files. Each non-comment line
-names one existing production Go file, a tab, and the reason that file is allowed: a stable public
-ID or compatibility alias, wire vocabulary, the separate Codex hook or agmsg feature, or the
+`scripts/vendorlint/allowlist.txt` is the generated, audited inventory of exceptions. Each
+non-comment line names one existing production Go file, one identifier (or `@import:` plus the
+driver import path), its exact occurrence count, and the reason that exception is allowed: a stable
+public ID or compatibility alias, wire vocabulary, the separate Codex hook or agmsg feature, or the
 session working-directory boundary that remains later work. Do not list driver files (they are
-always allowed), test files, directories, or files with no vendor-named identifiers. When code
-moves into a driver or an exception disappears, remove its line; when a genuinely separate feature
-adds one, add the file with its reason. Treat a new entry as an architecture review point, not as
-a routine way to silence the check.
+always allowed), test files, directories, or symbols with no vendor-name word. An identifier or
+import outside the inventory fails; a changed occurrence count or an inventory row whose symbol has
+disappeared also fails, so stale rows must be removed rather than kept as dead exceptions.
+
+Regenerate the inventory with `go run ./scripts/vendorlint -write-allowlist` rather than writing
+entries by hand. The command rebuilds the file and occurrence counts and preserves the reason for
+each unchanged file-and-symbol pair. A genuinely new exception receives a `TODO` reason that fails
+the lint until a reviewer supplies the architectural reason. Treat every new entry as an
+architecture review point, not as a routine way to silence the check.
 
 ### The fixture agent's tagged build
 

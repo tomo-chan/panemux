@@ -546,43 +546,67 @@ the public ID constants and wire vocabulary the lint change (the next stage-4 PR
 ## Stage 4, sixth PR: the vendor-name boundary is linted (2026-12-21)
 
 The sixth stage-4 change adds the enforcement that completes the driver extraction: production Go
-identifiers containing `claude`, `codex`, or `devin`, case-insensitively, are rejected outside
-`internal/adapters/drivers` and the explicit file allowlist in `scripts/vendorlint/allowlist.txt`.
-No production code moves or changes behavior in this PR.
+identifiers whose camelCase or underscore-separated words are `claude`, `codex`, or `devin`,
+case-insensitively, are rejected outside `internal/adapters/drivers` and the generated exception
+inventory in `scripts/vendorlint/allowlist.txt`. Direct imports of those vendors' driver packages
+are rejected outside the driver tree as well. No production code moves or changes behavior in this
+PR.
 
 - **A repository-local AST checker was chosen over forbidigo**: `scripts/vendorlint` parses Go
   syntax with the standard library, so comments and string literals cannot participate. It also
-  validates the allowlist itself: each entry names one existing production file, carries a reason,
-  is not duplicated, and fails when it becomes stale. forbidigo can match identifier-shaped text,
-  but golangci-lint exclusions are linter- or path-wide configuration rather than a small audited
-  list with one reason per file, so the checker records this boundary more directly without adding
-  a dependency or changing the pinned golangci-lint version.
-- **The scan is a conservative identifier scan**: package clauses and import qualifiers are
-  package identity rather than the type, function, variable, constant, and field names this rule
-  owns. Every remaining AST identifier is checked, which means both declarations and uses are in
-  scope. Uses are included deliberately: even when a declaration stays in a compatibility file or
-  a driver, copying that vendor-specific name into unrelated production code spreads the coupling
-  this stage is meant to contain. Import control remains a separate concern and is deliberately
-  not duplicated by depguard in this PR.
-- **Comments, strings, and tests are outside the rule**: prose, wire values, transcript fixtures,
-  and test-only vocabulary do not themselves create production coupling. Test files often quote
-  vendor CLI output, wire tokens, or fixture paths, and production behavior cannot depend on a test
-  identifier. The AST check still sees real syntax rather than matching those strings by accident.
-- **The allowlist is file-granular, not package-granular**: a package such as `internal/session`
-  or `internal/api` contains both boundary exceptions and unrelated production code. Listing one
-  file per line freezes the audited exception files present at the end of stage 4: public registry
-  ID constants, legacy aliases and refusal wire vocabulary, the separate Codex hook and agmsg
-  features, and the per-pane working-directory resolution explicitly left as later boundary work.
-  The file is the unit of the exception: a vendor identifier in any other file fails, an
-  allowlisted file whose vendor vocabulary has disappeared fails as stale, and edits inside an
-  audited exception remain review responsibility rather than being re-litigated by the lint.
+  validates the inventory itself: each entry names one existing production file and symbol, carries
+  an exact occurrence count and a reason, is not duplicated, and fails when it becomes stale.
+  forbidigo can match identifier-shaped text, but golangci-lint exclusions are linter- or path-wide
+  configuration rather than a small audited inventory with one reason per symbol, so the checker
+  records this boundary more directly without adding a dependency or changing the pinned
+  golangci-lint version.
+- **Matching is word-aware rather than a substring match**: identifiers are split at camelCase and
+  underscore boundaries, and a split word must equal a vendor name. `Claude`, `CODEX`,
+  `devinSession`, and `agent_claude` are therefore in scope, while unrelated names such as
+  `decodex` and `devInfo` are not. Package clauses remain package identity rather than the type,
+  function, variable, constant, field, and import-alias names this rule owns. Declarations and uses
+  are both in scope: even when a declaration stays in a compatibility file or a driver, copying
+  that vendor-specific name into unrelated production code spreads the coupling this stage is meant
+  to contain.
+- **Driver imports are part of the boundary**: a production file outside `internal/adapters/drivers`
+  may not import `internal/adapters/drivers/claude`, `codex`, or `devin`, whether the import is
+  unaliased, given a neutral alias, or dot-imported. `internal/adapters/drivers/catalog.go` and the
+  tagged fixture composition file are inside the driver tree and remain the minimal composition
+  point. The scan of the current tree found one other pre-existing direct import,
+  `internal/session/workdir.go`'s reuse of the Claude state parser; it is recorded as one audited
+  `@import` exception because that parser reuse belongs to the working-directory boundary already
+  left as later work. No other production file may gain such an import without an architecture
+  review and a new inventoried reason.
+- **Comments, strings, tests, `testdata`, and symlinked directories are outside the rule**: prose,
+  wire values, transcript fixtures, and test-only vocabulary do not themselves create production
+  coupling. Test files often quote vendor CLI output, wire tokens, or fixture paths, and production
+  behavior cannot depend on a test identifier. `testdata` trees and symlinked directories remain
+  deliberately unscanned: using them to hide production coupling would be an intentional evasion of
+  the check rather than the accidental regression this lint exists to stop. The AST check still
+  sees real syntax rather than matching those strings by accident.
+- **The inventory is symbol- and count-granular, not file-granular**: a package such as
+  `internal/session` or `internal/api` contains both boundary exceptions and unrelated production
+  code, while a file-level exception would let an audited file accumulate new vendor coupling
+  unnoticed. Each line therefore records one file, one exact identifier spelling (or one
+  `@import:` driver path), its exact number of AST occurrences, and its reason. A new identifier,
+  an added or removed occurrence, or a row whose symbol has disappeared all fail. The inventory
+  freezes the exceptions present at the end of stage 4: public registry ID constants, legacy
+  aliases and refusal wire vocabulary, the separate Codex hook and agmsg features, and the
+  per-pane working-directory resolution explicitly left as later boundary work.
+- **The inventory is regenerated, not handwritten**: `go run ./scripts/vendorlint
+  -write-allowlist` rebuilds it from the current tree, preserving the reason already attached to
+  each unchanged file-and-symbol pair. Newly observed exceptions receive a generated `TODO` reason,
+  which the checker rejects until the reviewer replaces it with the architectural reason. This
+  keeps mechanical counts and sorting out of hand-editing while leaving the decision to admit a new
+  exception visible in review.
 - **Enforcement uses the existing gates**: `make lint-go` runs `go run ./scripts/vendorlint`, so
   the repository-wide check runs locally and in CI's lint job. The selective pre-push hook runs
-  the same fast checker for production Go changes and for edits to the allowlist. Its efficacy is
-  tested by a temporary fixture in `scripts/vendorlint/main_test.go`: adding a vendor-named
-  identifier outside the allowlist makes the checker fail, replacing it with a neutral identifier
-  makes the same fixture pass, and malformed or stale allowlist entries fail closed.
-- **No hidden leak was found**: the inventory behind the allowlist consists only of the exceptions
-  already recorded by the fifth PR. Vendor-specific working-directory and session resolution in
-  `internal/session` remains the known later boundary move; this lint freezes it in place rather
-  than expanding or silently accepting more of it.
+  the same fast checker for production Go changes and for edits to the inventory. Its efficacy is
+  tested by temporary fixtures in `scripts/vendorlint/main_test.go`: adding a vendor-named
+  identifier outside the inventory makes the checker fail, replacing it with a neutral identifier
+  makes the same fixture pass, import aliases and neutral or dot imports of drivers are rejected,
+  count and stale inventory mismatches fail, and malformed entries fail closed.
+- **No hidden leak was found**: the inventory consists only of the exceptions already recorded by
+  the fifth PR plus the known Claude parser import in working-directory resolution. Vendor-specific
+  working-directory and session resolution in `internal/session` remains the known later boundary
+  move; this lint freezes it in place rather than expanding or silently accepting more of it.

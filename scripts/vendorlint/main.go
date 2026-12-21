@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -11,20 +12,25 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	pathpkg "path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const (
-	driversPrefix = "internal/adapters/drivers/"
-	allowlistName = "scripts/vendorlint/allowlist.txt"
+	driversPrefix      = "internal/adapters/drivers/"
+	allowlistName      = "scripts/vendorlint/allowlist.txt"
+	importSymbolPrefix = "@import:"
+	generatedReason    = "TODO: replace with the architectural reason this boundary exception is allowed"
 )
 
-var restrictedName = regexp.MustCompile(`(?i)(claude|codex|devin)`)
+var vendorWords = map[string]bool{
+	"claude": true,
+	"codex":  true,
+	"devin":  true,
+}
 
 //coverage:exempt CLI process boundary; run is tested directly without terminating the test process
 func main() {
@@ -32,13 +38,28 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 1 {
-		fmt.Fprintln(stderr, "usage: vendorlint [repository-root]")
+	flags := flag.NewFlagSet("vendorlint", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	writeList := flags.Bool("write-allowlist", false, "regenerate the allowlist inventory")
+	if err := flags.Parse(args); err != nil {
+		return 1
+	}
+	if flags.NArg() > 1 {
+		fmt.Fprintln(stderr, "usage: vendorlint [-write-allowlist] [repository-root]")
 		return 1
 	}
 	root := "."
-	if len(args) == 1 {
-		root = args[0]
+	if flags.NArg() == 1 {
+		root = flags.Arg(0)
+	}
+	if *writeList {
+		entries, err := writeAllowlist(root)
+		if err != nil {
+			fmt.Fprintln(stderr, "vendorlint:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "vendorlint: wrote %s — %d entries\n", allowlistName, entries)
+		return 0
 	}
 	findings, checked, err := checkRoot(root)
 	if err != nil {
@@ -46,8 +67,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	for _, finding := range findings {
-		fmt.Fprintf(stderr, "vendorlint: %s:%d:%d: identifier %q outside internal/adapters/drivers and %s\n",
-			finding.path, finding.line, finding.column, finding.name, allowlistName)
+		fmt.Fprintf(stderr, "vendorlint: %s:%d:%d: %s\n",
+			finding.path, finding.line, finding.column, finding.message())
 	}
 	if len(findings) != 0 {
 		return 1
@@ -56,10 +77,40 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+type findingKind int
+
+const (
+	findIdentifier findingKind = iota
+	findImport
+	findCount
+)
+
 type finding struct {
 	path         string
 	name         string
 	line, column int
+	kind         findingKind
+	expected     int
+	actual       int
+}
+
+func (f finding) message() string {
+	switch f.kind {
+	case findImport:
+		return fmt.Sprintf("vendor driver import %q outside internal/adapters/drivers and %s", f.name, allowlistName)
+	case findCount:
+		noun := "identifier"
+		if strings.HasPrefix(f.name, importSymbolPrefix) {
+			noun = "vendor driver import"
+			f.name = strings.TrimPrefix(f.name, importSymbolPrefix)
+		}
+		return fmt.Sprintf(
+			"allowlist entry for %s %q expects %d occurrences but found %d; regenerate the allowlist after reviewing the change",
+			noun, f.name, f.expected, f.actual,
+		)
+	default:
+		return fmt.Sprintf("identifier %q outside internal/adapters/drivers and %s", f.name, allowlistName)
+	}
 }
 
 func checkRoot(rootName string) ([]finding, int, error) {
@@ -72,26 +123,49 @@ func checkRoot(rootName string) ([]finding, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	observed, checked, err := scanRoot(root)
+	if err != nil {
+		return nil, 0, err
+	}
+	findings := compareInventory(observed, allowed)
+	sort.Slice(findings, func(i, j int) bool {
+		return lessFinding(findings[i], findings[j])
+	})
+	return findings, checked, nil
+}
 
-	scanner := scanner{root: root, fset: token.NewFileSet(), allowed: allowed}
+func scanRoot(root *os.Root) (inventory, int, error) {
+	scanner := scanner{root: root, fset: token.NewFileSet(), inventory: inventory{}}
 	if err := fs.WalkDir(root.FS(), ".", scanner.walk); err != nil {
 		return nil, 0, fmt.Errorf("walk repository: %w", err)
 	}
 	if scanner.checked == 0 {
 		return nil, 0, errors.New("no production Go files found")
 	}
-	sort.Slice(scanner.findings, func(i, j int) bool {
-		return lessFinding(scanner.findings[i], scanner.findings[j])
-	})
-	return scanner.findings, scanner.checked, nil
+	return scanner.inventory, scanner.checked, nil
 }
 
+type inventoryKey struct {
+	path   string
+	symbol string
+}
+
+type sourcePosition struct {
+	line   int
+	column int
+}
+
+type observedSymbol struct {
+	positions []sourcePosition
+}
+
+type inventory map[inventoryKey]*observedSymbol
+
 type scanner struct {
-	root     *os.Root
-	fset     *token.FileSet
-	allowed  map[string]string
-	findings []finding
-	checked  int
+	root      *os.Root
+	fset      *token.FileSet
+	inventory inventory
+	checked   int
 }
 
 func (s *scanner) walk(path string, entry fs.DirEntry, walkErr error) error {
@@ -119,53 +193,126 @@ func (s *scanner) walk(path string, entry fs.DirEntry, walkErr error) error {
 	if strings.HasPrefix(path, driversPrefix) {
 		return nil
 	}
-	ignored := packageIdentifierPositions(file)
-	var uses []finding
-	ast.Inspect(file, func(node ast.Node) bool {
-		ident, ok := node.(*ast.Ident)
-		if !ok || ignored[ident.Pos()] || !restrictedName.MatchString(ident.Name) {
-			return true
-		}
-		position := s.fset.Position(ident.Pos())
-		uses = append(uses, finding{
-			path: path, name: ident.Name, line: position.Line, column: position.Column,
-		})
-		return true
-	})
-	if s.allowed[path] != "" {
-		if len(uses) == 0 {
-			return fmt.Errorf("allowlisted file %s no longer contains a vendor identifier", path)
-		}
-		return nil
-	}
-	s.findings = append(s.findings, uses...)
+	s.scanFile(path, file)
 	return nil
 }
 
-func packageIdentifierPositions(file *ast.File) map[token.Pos]bool {
-	positions := map[token.Pos]bool{file.Name.Pos(): true}
-	imports := map[string]bool{}
+func (s *scanner) scanFile(path string, file *ast.File) {
 	for _, spec := range file.Imports {
-		if spec.Name != nil {
-			positions[spec.Name.Pos()] = true
-			imports[spec.Name.Name] = true
-			continue
+		importPath, err := strconv.Unquote(spec.Path.Value)
+		if err == nil && vendorDriverImport(importPath) {
+			s.add(path, importSymbolPrefix+importPath, spec.Path.Pos())
 		}
-		importPath, _ := strconv.Unquote(spec.Path.Value)
-		imports[pathpkg.Base(importPath)] = true
 	}
+	packageName := file.Name.Pos()
 	ast.Inspect(file, func(node ast.Node) bool {
-		selector, ok := node.(*ast.SelectorExpr)
-		if !ok {
+		ident, ok := node.(*ast.Ident)
+		if !ok || ident.Pos() == packageName || !hasVendorWord(ident.Name) {
 			return true
 		}
-		qualifier, ok := selector.X.(*ast.Ident)
-		if ok && imports[qualifier.Name] {
-			positions[qualifier.Pos()] = true
-		}
+		s.add(path, ident.Name, ident.Pos())
 		return true
 	})
-	return positions
+}
+
+func (s *scanner) add(path, symbol string, pos token.Pos) {
+	position := s.fset.Position(pos)
+	key := inventoryKey{path: path, symbol: symbol}
+	observed := s.inventory[key]
+	if observed == nil {
+		observed = &observedSymbol{}
+		s.inventory[key] = observed
+	}
+	observed.positions = append(observed.positions, sourcePosition{line: position.Line, column: position.Column})
+}
+
+func hasVendorWord(identifier string) bool {
+	for _, word := range identifierWords(identifier) {
+		if vendorWords[strings.ToLower(word)] {
+			return true
+		}
+	}
+	return false
+}
+
+func identifierWords(identifier string) []string {
+	var words []string
+	for _, piece := range strings.Split(identifier, "_") {
+		if piece == "" {
+			continue
+		}
+		runes := []rune(piece)
+		start := 0
+		for i := 1; i < len(runes); i++ {
+			if camelBoundary(runes, i) {
+				words = append(words, string(runes[start:i]))
+				start = i
+			}
+		}
+		words = append(words, string(runes[start:]))
+	}
+	return words
+}
+
+func camelBoundary(runes []rune, i int) bool {
+	previous, current := runes[i-1], runes[i]
+	if (unicode.IsLower(previous) || unicode.IsDigit(previous)) && unicode.IsUpper(current) {
+		return true
+	}
+	return unicode.IsUpper(previous) && unicode.IsUpper(current) && i+1 < len(runes) && unicode.IsLower(runes[i+1])
+}
+
+func vendorDriverImport(importPath string) bool {
+	marker := driversPrefix
+	index := strings.Index(importPath, marker)
+	if index < 0 {
+		return false
+	}
+	rest := importPath[index+len(marker):]
+	first, _, _ := strings.Cut(rest, "/")
+	return vendorWords[first]
+}
+
+func compareInventory(observed inventory, allowed allowances) []finding {
+	var findings []finding
+	for key, use := range observed {
+		allowance, ok := allowed[key]
+		if !ok {
+			for _, position := range use.positions {
+				findings = append(findings, unallowedFinding(key, position))
+			}
+			continue
+		}
+		if allowance.count != len(use.positions) {
+			position := use.positions[0]
+			findings = append(findings, countFinding(key, position, allowance.count, len(use.positions)))
+		}
+	}
+	for key, allowance := range allowed {
+		if _, ok := observed[key]; !ok {
+			findings = append(findings, countFinding(key, sourcePosition{line: 1, column: 1}, allowance.count, 0))
+		}
+	}
+	return findings
+}
+
+func unallowedFinding(key inventoryKey, position sourcePosition) finding {
+	kind := findIdentifier
+	name := key.symbol
+	if strings.HasPrefix(name, importSymbolPrefix) {
+		kind = findImport
+		name = strings.TrimPrefix(name, importSymbolPrefix)
+	}
+	return finding{
+		path: key.path, name: name, line: position.line, column: position.column, kind: kind,
+	}
+}
+
+func countFinding(key inventoryKey, position sourcePosition, expected, actual int) finding {
+	return finding{
+		path: key.path, name: key.symbol, line: position.line, column: position.column,
+		kind: findCount, expected: expected, actual: actual,
+	}
 }
 
 func lessFinding(a, b finding) bool {
@@ -175,7 +322,10 @@ func lessFinding(a, b finding) bool {
 	if a.line != b.line {
 		return a.line < b.line
 	}
-	return a.column < b.column
+	if a.column != b.column {
+		return a.column < b.column
+	}
+	return a.name < b.name
 }
 
 func skippedDir(name string) bool {
@@ -186,28 +336,50 @@ func skippedDir(name string) bool {
 	return false
 }
 
-func readAllowlist(root *os.Root) (map[string]string, error) {
+type allowance struct {
+	reason string
+	count  int
+}
+
+type allowances map[inventoryKey]allowance
+
+func readAllowlist(root *os.Root) (allowances, error) {
 	data, err := root.ReadFile(allowlistName)
 	if err != nil {
 		return nil, fmt.Errorf("read allowlist: %w", err)
 	}
-	allowed := map[string]string{}
+	allowed := allowances{}
 	for number, line := range strings.Split(string(data), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		parts := strings.SplitN(line, "\t", 2)
-		if len(parts) != 2 || strings.TrimSpace(parts[1]) == "" {
-			return nil, fmt.Errorf("%s:%d: allowlist entries need a reason after a tab", allowlistName, number+1)
+		parts := strings.SplitN(line, "\t", 4)
+		if len(parts) != 4 || strings.TrimSpace(parts[3]) == "" {
+			return nil, fmt.Errorf(
+				"%s:%d: allowlist entries need file, identifier, count, and reason separated by tabs",
+				allowlistName, number+1,
+			)
 		}
 		name := strings.TrimSpace(parts[0])
-		reason := strings.TrimSpace(parts[1])
-		if err := validAllowlistName(name); err != nil {
-			return nil, fmt.Errorf("%s:%d: %v", allowlistName, number+1, err)
+		symbol := parts[1]
+		count, err := strconv.Atoi(strings.TrimSpace(parts[2]))
+		if err != nil || count < 1 {
+			return nil, fmt.Errorf("%s:%d: allowlist count for %q must be a positive integer", allowlistName, number+1, symbol)
 		}
-		if _, duplicate := allowed[name]; duplicate {
-			return nil, fmt.Errorf("%s:%d: duplicate allowlist entry %q", allowlistName, number+1, name)
+		reason := strings.TrimSpace(parts[3])
+		if strings.HasPrefix(strings.ToUpper(reason), "TODO") {
+			return nil, fmt.Errorf("%s:%d: replace the generated TODO reason for %q", allowlistName, number+1, symbol)
+		}
+		if nameErr := validAllowlistName(name); nameErr != nil {
+			return nil, fmt.Errorf("%s:%d: %v", allowlistName, number+1, nameErr)
+		}
+		if symbolErr := validAllowlistSymbol(symbol); symbolErr != nil {
+			return nil, fmt.Errorf("%s:%d: %v", allowlistName, number+1, symbolErr)
+		}
+		key := inventoryKey{path: name, symbol: symbol}
+		if _, duplicate := allowed[key]; duplicate {
+			return nil, fmt.Errorf("%s:%d: duplicate allowlist entry %q in %s", allowlistName, number+1, symbol, name)
 		}
 		info, err := root.Stat(name)
 		if err != nil {
@@ -219,7 +391,7 @@ func readAllowlist(root *os.Root) (map[string]string, error) {
 				allowlistName, number+1, name,
 			)
 		}
-		allowed[name] = reason
+		allowed[key] = allowance{count: count, reason: reason}
 	}
 	return allowed, nil
 }
@@ -238,4 +410,87 @@ func validAllowlistName(name string) error {
 		return fmt.Errorf("%s is not a Go file", name)
 	}
 	return nil
+}
+
+func validAllowlistSymbol(symbol string) error {
+	if strings.HasPrefix(symbol, importSymbolPrefix) {
+		importPath := strings.TrimPrefix(symbol, importSymbolPrefix)
+		if !vendorDriverImport(importPath) {
+			return fmt.Errorf("%q is not a direct claude, codex, or devin driver import", importPath)
+		}
+		return nil
+	}
+	if !token.IsIdentifier(symbol) {
+		return fmt.Errorf("%q is not a Go identifier", symbol)
+	}
+	if !hasVendorWord(symbol) {
+		return fmt.Errorf("%q does not contain a vendor-name identifier word", symbol)
+	}
+	return nil
+}
+
+func writeAllowlist(rootName string) (int, error) {
+	root, err := os.OpenRoot(filepath.Clean(rootName))
+	if err != nil {
+		return 0, fmt.Errorf("open repository root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	observed, _, err := scanRoot(root)
+	if err != nil {
+		return 0, err
+	}
+	reasons := readAllowlistReasons(root)
+	keys := sortedInventoryKeys(observed)
+	var content strings.Builder
+	content.WriteString("# Generated inventory of vendor-name identifiers and direct vendor-driver imports\n")
+	content.WriteString("# outside the drivers.\n")
+	content.WriteString("# Regenerate counts with: go run ./scripts/vendorlint -write-allowlist\n")
+	content.WriteString("# Replace every generated TODO reason with the architectural reason for that exception.\n")
+	content.WriteString("# <file><TAB><identifier or @import:path><TAB><occurrences><TAB><reason>\n")
+	for _, key := range keys {
+		reason := reasons[key]
+		if reason == "" {
+			reason = generatedReason
+		}
+		fmt.Fprintf(&content, "%s\t%s\t%d\t%s\n", key.path, key.symbol, len(observed[key].positions), reason)
+	}
+	if err := root.WriteFile(allowlistName, []byte(content.String()), 0600); err != nil {
+		return 0, fmt.Errorf("write allowlist: %w", err)
+	}
+	return len(keys), nil
+}
+
+func readAllowlistReasons(root *os.Root) map[inventoryKey]string {
+	reasons := map[inventoryKey]string{}
+	data, err := root.ReadFile(allowlistName)
+	if err != nil {
+		return reasons
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		parts := strings.SplitN(line, "\t", 4)
+		if len(parts) != 4 {
+			continue
+		}
+		key := inventoryKey{path: strings.TrimSpace(parts[0]), symbol: parts[1]}
+		reasons[key] = strings.TrimSpace(parts[3])
+	}
+	return reasons
+}
+
+func sortedInventoryKeys(observed inventory) []inventoryKey {
+	keys := make([]inventoryKey, 0, len(observed))
+	for key := range observed {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].path != keys[j].path {
+			return keys[i].path < keys[j].path
+		}
+		return keys[i].symbol < keys[j].symbol
+	})
+	return keys
 }

@@ -84,18 +84,212 @@ func TestRejectsUsesAsWellAsDeclarations(t *testing.T) {
 	}
 }
 
-func TestPackageNamesAndImportQualifiersAreOutsideTheIdentifierScope(t *testing.T) {
+func TestRejectsVendorDriverImportsOutsideDrivers(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source string
+		want   string
+	}{
+		{
+			"explicit vendor-named alias",
+			"package sample\n\nimport claudeDriver \"example.invalid/neutral\"\n\nvar neutral = claudeDriver.Driver{}\n",
+			"claudeDriver",
+		},
+		{
+			"review reproduction alias",
+			"package sample\n\nimport claudedriver \"panemux/internal/adapters/drivers/claude\"\n\n" +
+				"var neutral = claudedriver.Registration\n",
+			"vendor driver import \"panemux/internal/adapters/drivers/claude\"",
+		},
+		{
+			"unaliased qualifier",
+			"package sample\n\nimport \"panemux/internal/adapters/drivers/claude\"\n\nvar neutral = claude.Registration\n",
+			"vendor driver import \"panemux/internal/adapters/drivers/claude\"",
+		},
+		{
+			"dot import",
+			"package sample\n\nimport . \"panemux/internal/adapters/drivers/codex\"\n\nvar neutral = Registration\n",
+			"vendor driver import \"panemux/internal/adapters/drivers/codex\"",
+		},
+		{
+			"neutral alias",
+			"package sample\n\nimport driver \"panemux/internal/adapters/drivers/devin\"\n\nvar neutral = driver.Registration\n",
+			"vendor driver import \"panemux/internal/adapters/drivers/devin\"",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, _, stderr := runFixture(t, map[string]string{"sample.go": tc.source}, ptr(""))
+			if status != 1 || !strings.Contains(stderr, tc.want) {
+				t.Fatalf("status %d, want %q in stderr:\n%s", status, tc.want, stderr)
+			}
+		})
+	}
+}
+
+func TestDriverCompositionInsideDriversMayImportVendorDrivers(t *testing.T) {
 	status, stdout, stderr := runFixture(t, map[string]string{
-		"sample.go": `package codexhook
+		"internal/adapters/drivers/catalog.go": `package drivers
 
 import (
-	claudedriver "example.invalid/drivers/claude"
-	"example.invalid/drivers/devin"
+	"panemux/internal/adapters/drivers/claude"
+	"panemux/internal/adapters/drivers/codex"
+	"panemux/internal/adapters/drivers/devin"
 )
 
-var neutral = claudedriver.Driver{}
-var other = devin.Driver{}
+var neutral = []any{claude.Registration, codex.Registration, devin.Registration}
 `,
+	}, ptr(""))
+	if status != 0 {
+		t.Fatalf("status %d, stdout %s, stderr %s", status, stdout, stderr)
+	}
+}
+
+func TestAuditedVendorDriverImportMayBeAllowlisted(t *testing.T) {
+	allowlist := "sample.go\t@import:panemux/internal/adapters/drivers/claude\t1\t" +
+		"Known parser reuse while the working-directory boundary is later work.\n"
+	status, stdout, stderr := runFixture(t, map[string]string{
+		"sample.go": "package sample\n\nimport driver \"panemux/internal/adapters/drivers/claude\"\n\n" +
+			"var neutral = driver.ParseState\n",
+	}, &allowlist)
+	if status != 0 {
+		t.Fatalf("status %d, stdout %s, stderr %s", status, stdout, stderr)
+	}
+}
+
+func TestAllowlistRejectsIdentifiersMissingFromTheInventory(t *testing.T) {
+	allowlist := "sample.go\texistingCodexAlias\t1\tExisting compatibility alias.\n"
+	status, _, stderr := runFixture(t, map[string]string{
+		"sample.go": `package sample
+
+const existingCodexAlias = "old coupling"
+const newlyAddedClaudeLaunchDetails = "new coupling"
+`,
+	}, &allowlist)
+	if status != 1 || !strings.Contains(stderr, "newlyAddedClaudeLaunchDetails") {
+		t.Fatalf("status %d, stderr %s", status, stderr)
+	}
+	if strings.Contains(stderr, "existingCodexAlias") {
+		t.Fatalf("recorded identifier reported:\n%s", stderr)
+	}
+}
+
+func TestAllowlistCountsMustMatchTheInventory(t *testing.T) {
+	allowlist := "sample.go\texistingCodexAlias\t1\tExisting compatibility alias.\n"
+	status, _, stderr := runFixture(t, map[string]string{
+		"sample.go": "package sample\n\nconst existingCodexAlias = \"old coupling\"\nvar again = existingCodexAlias\n",
+	}, &allowlist)
+	if status != 1 || !strings.Contains(stderr, "expects 1 occurrences but found 2") {
+		t.Fatalf("status %d, stderr %s", status, stderr)
+	}
+}
+
+func TestVendorDriverImportCountsMustMatchTheInventory(t *testing.T) {
+	allowlist := "sample.go\t@import:panemux/internal/adapters/drivers/claude\t2\tKnown parser reuse.\n"
+	status, _, stderr := runFixture(t, map[string]string{
+		"sample.go": "package sample\n\nimport driver \"panemux/internal/adapters/drivers/claude\"\n\n" +
+			"var neutral = driver.ParseState\n",
+	}, &allowlist)
+	want := "vendor driver import \"panemux/internal/adapters/drivers/claude\" " +
+		"expects 2 occurrences but found 1"
+	if status != 1 || !strings.Contains(stderr, want) {
+		t.Fatalf("status %d, stderr %s", status, stderr)
+	}
+}
+
+func TestVendorNamesMatchWholeIdentifierWords(t *testing.T) {
+	status, stdout, stderr := runFixture(t, map[string]string{
+		"sample.go": "package sample\n\nfunc decodex() {}\nfunc devInfo() {}\n",
+	}, ptr(""))
+	if status != 0 {
+		t.Fatalf("neutral lookalikes: status %d, stdout %s, stderr %s", status, stdout, stderr)
+	}
+
+	for _, name := range []string{"Claude", "CODEX", "devinSession", "agent_claude", "myCodexJob"} {
+		t.Run(name, func(t *testing.T) {
+			status, _, stderr := runFixture(t, map[string]string{
+				"sample.go": "package sample\n\nfunc " + name + "() {}\n",
+			}, ptr(""))
+			if status != 1 || !strings.Contains(stderr, name) {
+				t.Fatalf("status %d, want %q in stderr:\n%s", status, name, stderr)
+			}
+		})
+	}
+}
+
+func TestWriteAllowlistRegeneratesCountsAndPreservesReasons(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"sample.go": "package sample\n\nconst existingCodexAlias = \"old coupling\"\n" +
+			"var again = existingCodexAlias\n" +
+			"const newlyAddedClaudeLaunchDetails = \"new coupling\"\n",
+		"other.go": "package sample\n\nconst devinOther = \"other\"\n",
+		"internal/adapters/drivers/codex/driver.go": "package codex\n\nconst codexDriver = \"driver\"\n",
+		"scripts/vendorlint/allowlist.txt": "sample.go\texistingCodexAlias\t99\tExisting compatibility alias.\n" +
+			"sample.go\tlegacy file-granular reason no longer read\n",
+	})
+	var stdout, stderr bytes.Buffer
+	status := run([]string{"-write-allowlist", root}, &stdout, &stderr)
+	if status != 0 {
+		t.Fatalf("status %d, stdout %s, stderr %s", status, stdout.String(), stderr.String())
+	}
+	data, err := os.ReadFile(filepath.Join(root, "scripts/vendorlint/allowlist.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	for _, want := range []string{
+		"sample.go\texistingCodexAlias\t2\tExisting compatibility alias.",
+		"sample.go\tnewlyAddedClaudeLaunchDetails\t1\tTODO:",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("generated allowlist lacks %q:\n%s", want, content)
+		}
+	}
+	if strings.Contains(content, "codexDriver") {
+		t.Fatalf("driver identifiers do not belong in the allowlist:\n%s", content)
+	}
+	if !strings.Contains(content, "other.go\tdevinOther\t1\tTODO:") {
+		t.Errorf("generated allowlist lacks the second file's inventory:\n%s", content)
+	}
+}
+
+func TestWriteAllowlistFailsClosed(t *testing.T) {
+	t.Run("missing root", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		status := run([]string{"-write-allowlist", filepath.Join(t.TempDir(), "missing")}, &stdout, &stderr)
+		if status != 1 || !strings.Contains(stderr.String(), "open repository root") {
+			t.Fatalf("status %d, stderr %s", status, stderr.String())
+		}
+	})
+	t.Run("no Go files", func(t *testing.T) {
+		root := t.TempDir()
+		var stdout, stderr bytes.Buffer
+		status := run([]string{"-write-allowlist", root}, &stdout, &stderr)
+		if status != 1 || !strings.Contains(stderr.String(), "no production Go files") {
+			t.Fatalf("status %d, stderr %s", status, stderr.String())
+		}
+	})
+	t.Run("missing allowlist directory", func(t *testing.T) {
+		root := t.TempDir()
+		writeFiles(t, root, map[string]string{"sample.go": "package sample\n\nconst codexName = \"x\"\n"})
+		var stdout, stderr bytes.Buffer
+		status := run([]string{"-write-allowlist", root}, &stdout, &stderr)
+		if status != 1 || !strings.Contains(stderr.String(), "write allowlist") {
+			t.Fatalf("status %d, stderr %s", status, stderr.String())
+		}
+	})
+	t.Run("unknown flag", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		status := run([]string{"-unknown"}, &stdout, &stderr)
+		if status != 1 || !strings.Contains(stderr.String(), "flag provided but not defined") {
+			t.Fatalf("status %d, stderr %s", status, stderr.String())
+		}
+	})
+}
+
+func TestPackageClausesAreOutsideTheIdentifierScope(t *testing.T) {
+	status, stdout, stderr := runFixture(t, map[string]string{
+		"sample.go": "package codex\n\nfunc neutral() {}\n",
 	}, ptr(""))
 	if status != 0 {
 		t.Fatalf("status %d, stdout %s, stderr %s", status, stdout, stderr)
@@ -147,8 +341,8 @@ const text = "claude codex devin"
 	}
 }
 
-func TestAllowlistPermitsOnlyNamedFiles(t *testing.T) {
-	allowlist := "internal/agent/registry.go\tPublic stable agent ID constants.\n"
+func TestAllowlistPermitsOnlyInventoriedSymbols(t *testing.T) {
+	allowlist := "internal/agent/registry.go\tClaude\t1\tPublic stable agent ID constants.\n"
 	status, _, stderr := runFixture(t, map[string]string{
 		"internal/agent/registry.go": "package agent\n\nconst Claude = \"claude\"\n",
 		"internal/tasks/other.go":    "package tasks\n\nconst Codex = \"codex\"\n",
@@ -172,13 +366,22 @@ func TestAllowlistValidation(t *testing.T) {
 		want      string
 	}{
 		{"missing", nil, "allowlist"},
-		{"reason required", ptr("sample.go\n"), "reason"},
-		{"stale entry", ptr("absent.go\tKnown old file.\n"), "does not exist"},
-		{"test file entry", ptr("sample_test.go\tTests are outside the check.\n"), "test"},
-		{"driver entry", ptr("internal/adapters/drivers/claude/driver.go\tAlready allowed.\n"), "drivers"},
-		{"duplicate", ptr("sample.go\tOne.\nsample.go\tTwo.\n"), "duplicate"},
-		{"invalid path", ptr("../sample.go\tOutside the root.\n"), "invalid allowlist path"},
-		{"not Go", ptr("sample.txt\tNot scanned.\n"), "not a Go file"},
+		{"reason required", ptr("sample.go\tClaude\t1\n"), "reason"},
+		{"invalid count", ptr("sample.go\tClaude\tone\tKnown compatibility alias.\n"), "positive integer"},
+		{"stale entry", ptr("absent.go\tClaude\t1\tKnown old file.\n"), "does not exist"},
+		{"test file entry", ptr("sample_test.go\tCodex\t1\tTests are outside the check.\n"), "test"},
+		{"driver entry", ptr("internal/adapters/drivers/claude/driver.go\tClaude\t1\tAlready allowed.\n"), "drivers"},
+		{"duplicate", ptr("sample.go\tClaude\t1\tOne.\nsample.go\tClaude\t1\tTwo.\n"), "duplicate"},
+		{"invalid path", ptr("../sample.go\tClaude\t1\tOutside the root.\n"), "invalid allowlist path"},
+		{"not Go", ptr("sample.txt\tClaude\t1\tNot scanned.\n"), "not a Go file"},
+		{"not an identifier", ptr("sample.go\tnot-an-identifier\t1\tNot Go syntax.\n"), "not a Go identifier"},
+		{"not a vendor word", ptr("sample.go\tneutral\t1\tNo exception is needed.\n"), "vendor-name"},
+		{
+			"not a vendor driver import",
+			ptr("sample.go\t@import:example.invalid/claude\t1\tNot the repository driver.\n"),
+			"driver import",
+		},
+		{"generated TODO reason", ptr("sample.go\tClaude\t1\tTODO: explain later.\n"), "TODO"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, _, stderr := runFixture(t, neutral, tc.allowlist)
@@ -190,15 +393,15 @@ func TestAllowlistValidation(t *testing.T) {
 }
 
 func TestAllowlistEntryForANowNeutralFileFails(t *testing.T) {
-	allowlist := "sample.go\tUsed to own a compatibility alias.\n"
+	allowlist := "sample.go\tClaude\t1\tUsed to own a compatibility alias.\n"
 	status, _, stderr := runFixture(t, map[string]string{"sample.go": "package sample\n"}, &allowlist)
-	if status != 1 || !strings.Contains(stderr, "no longer contains") {
+	if status != 1 || !strings.Contains(stderr, "expects 1 occurrences but found 0") {
 		t.Fatalf("status %d, stderr %s", status, stderr)
 	}
 }
 
 func TestAllowlistRejectsADirectory(t *testing.T) {
-	allowlist := "sample.go\tA directory is not one production file.\n"
+	allowlist := "sample.go\tClaude\t1\tA directory is not one production file.\n"
 	status, _, stderr := runFixture(t, map[string]string{
 		"sample.go/placeholder": "not Go source",
 	}, &allowlist)
@@ -213,7 +416,7 @@ func TestWalkErrorsFailClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = root.Close() })
-	scan := scanner{root: root, fset: token.NewFileSet(), allowed: map[string]string{}}
+	scan := scanner{root: root, fset: token.NewFileSet(), inventory: inventory{}}
 	walkErr := scan.walk("blocked", nil, errors.New("injected walk failure"))
 	if walkErr == nil {
 		t.Fatal("walk error did not fail")
@@ -260,6 +463,11 @@ func TestFindingsSortByPathLineAndColumn(t *testing.T) {
 	}
 	if lessFinding(finding{path: "a.go", line: 1, column: 2}, finding{path: "a.go", line: 1, column: 1}) {
 		t.Fatal("reverse column ordering")
+	}
+	claude := finding{path: "a.go", line: 1, column: 1, name: "Claude"}
+	codex := finding{path: "a.go", line: 1, column: 1, name: "Codex"}
+	if !lessFinding(claude, codex) {
+		t.Fatal("name ordering")
 	}
 }
 
