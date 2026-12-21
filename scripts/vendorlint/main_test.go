@@ -116,6 +116,11 @@ func TestRejectsVendorDriverImportsOutsideDrivers(t *testing.T) {
 			"package sample\n\nimport driver \"panemux/internal/adapters/drivers/devin\"\n\nvar neutral = driver.Registration\n",
 			"vendor driver import \"panemux/internal/adapters/drivers/devin\"",
 		},
+		{
+			"blank import",
+			"package sample\n\nimport _ \"panemux/internal/adapters/drivers/claude\"\n",
+			"vendor driver import \"panemux/internal/adapters/drivers/claude\"",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, _, stderr := runFixture(t, map[string]string{"sample.go": tc.source}, ptr(""))
@@ -186,128 +191,28 @@ var ownVendorUse = claude.Registration
 	}
 }
 
-func TestAuditedVendorDriverImportMayBeAllowlisted(t *testing.T) {
-	allowlist := "sample.go\t@import:panemux/internal/adapters/drivers/claude\t1\t" +
-		"Known parser reuse while the working-directory boundary is later work.\n" +
-		"sample.go\t@use:driver.ParseState\t1\t" +
-		"Known parser reuse while the working-directory boundary is later work.\n"
-	status, stdout, stderr := runFixture(t, map[string]string{
-		"sample.go": "package sample\n\nimport driver \"panemux/internal/adapters/drivers/claude\"\n\n" +
-			"var neutral = driver.ParseState\n",
+func TestVendorDriverImportsCannotBeAllowlisted(t *testing.T) {
+	legacyImportSymbol := "@" + "import:" + "panemux/internal/adapters/drivers/claude"
+	allowlist := "sample.go\t" + legacyImportSymbol + "\t1\tLegacy parser reuse.\n"
+	status, _, _ := runFixture(t, map[string]string{
+		"sample.go": "package sample\n\nimport _ \"panemux/internal/adapters/drivers/claude\"\n",
 	}, &allowlist)
-	if status != 0 {
-		t.Fatalf("status %d, stdout %s, stderr %s", status, stdout, stderr)
+	if status != 1 {
+		t.Fatal("a driver import outside the driver tree was allowlisted")
 	}
 }
 
-func TestAllowlistedDriverImportCountsQualifiedUses(t *testing.T) {
-	allowlist := "sample.go\t@import:panemux/internal/adapters/drivers/claude\t1\tKnown parser reuse.\n" +
-		"sample.go\t@use:claudedriver.Registration\t2\tKnown parser reuse.\n"
-	status, stdout, stderr := runFixture(t, map[string]string{
-		"sample.go": "package sample\n\nimport claudedriver \"panemux/internal/adapters/drivers/claude\"\n\n" +
-			"var probeOne = claudedriver.Registration\n" +
-			"var probeTwo = claudedriver.Registration\n",
-	}, &allowlist)
-	if status != 0 {
-		t.Fatalf("status %d, stdout %s, stderr %s", status, stdout, stderr)
-	}
-}
-
-func TestShadowedDriverQualifierUsesAreNotDriverAPI(t *testing.T) {
-	allowlist := "sample.go\t@import:panemux/internal/adapters/drivers/claude\t1\tKnown parser reuse.\n" +
-		"sample.go\t@use:driver.Registration\t1\tKnown parser reuse.\n"
-	root := t.TempDir()
-	writeFiles(t, root, map[string]string{
+func TestVendorDriverImportRuleDoesNotResolveQualifiers(t *testing.T) {
+	status, _, stderr := runFixture(t, map[string]string{
 		"sample.go": "package sample\n\nimport driver \"panemux/internal/adapters/drivers/claude\"\n\n" +
-			"var actualDriverUse = driver.Registration\n\n" +
-			"func localShadow() {\n" +
-			"\tdriver := struct{ Registration int }{Registration: 1}\n" +
-			"\t_ = driver.Registration\n" +
+			"func f(x any) {\n" +
+			"\tswitch driver := x.(type) {\n" +
+			"\tcase driver.Driver:\n" +
+			"\t\t_ = driver\n" +
+			"\t}\n" +
 			"}\n",
-		"scripts/vendorlint/allowlist.txt": allowlist,
-	})
-	runOnce := func() (int, string, string) {
-		var stdout, stderr bytes.Buffer
-		status := run([]string{root}, &stdout, &stderr)
-		return status, stdout.String(), stderr.String()
-	}
-	status, stdout, stderr := runOnce()
-	if status != 0 {
-		t.Fatalf("shadowed use: status %d, stdout %s, stderr %s", status, stdout, stderr)
-	}
-
-	writeFiles(t, root, map[string]string{
-		"sample.go": "package sample\n\nimport driver \"panemux/internal/adapters/drivers/claude\"\n\n" +
-			"var actualDriverUse = driver.Registration\n" +
-			"var secondActualDriverUse = driver.Registration\n",
-	})
-	status, _, stderr = runOnce()
-	want := "@use:driver.Registration\" expects 1 occurrences but found 2"
-	if status != 1 || !strings.Contains(stderr, want) {
-		t.Fatalf("second real use: status %d, want %q in stderr:\n%s", status, want, stderr)
-	}
-}
-
-func TestAddedQualifiedDriverUseFailsTheInventory(t *testing.T) {
-	allowlist := "sample.go\t@import:panemux/internal/adapters/drivers/claude\t1\tKnown parser reuse.\n" +
-		"sample.go\t@use:claudedriver.Registration\t1\tKnown parser reuse.\n"
-	status, _, stderr := runFixture(t, map[string]string{
-		"sample.go": "package sample\n\nimport claudedriver \"panemux/internal/adapters/drivers/claude\"\n\n" +
-			"var probeOne = claudedriver.Registration\n" +
-			"var probeTwo = claudedriver.Registration\n",
-	}, &allowlist)
-	want := "@use:claudedriver.Registration\" expects 1 occurrences but found 2"
-	if status != 1 || !strings.Contains(stderr, want) {
-		t.Fatalf("status %d, want %q in stderr:\n%s", status, want, stderr)
-	}
-}
-
-func TestNewQualifiedDriverUseFailsWithoutAnInventoryRow(t *testing.T) {
-	allowlist := "sample.go\t@import:panemux/internal/adapters/drivers/claude\t1\tKnown parser reuse.\n" +
-		"sample.go\t@use:claudedriver.Registration\t1\tKnown parser reuse.\n"
-	status, _, stderr := runFixture(t, map[string]string{
-		"sample.go": "package sample\n\nimport claudedriver \"panemux/internal/adapters/drivers/claude\"\n\n" +
-			"var probeOne = claudedriver.Registration\n" +
-			"var probeTwo = claudedriver.ParseState\n",
-	}, &allowlist)
-	if status != 1 || !strings.Contains(stderr, "driver API use \"claudedriver.ParseState\"") {
-		t.Fatalf("status %d, stderr %s", status, stderr)
-	}
-}
-
-func TestStaleQualifiedDriverUseFailsTheInventory(t *testing.T) {
-	allowlist := "sample.go\t@import:panemux/internal/adapters/drivers/claude\t1\tKnown parser reuse.\n" +
-		"sample.go\t@use:claudedriver.Registration\t1\tKnown parser reuse.\n"
-	status, _, stderr := runFixture(t, map[string]string{
-		"sample.go": "package sample\n\nimport claudedriver \"panemux/internal/adapters/drivers/claude\"\n\n" +
-			"var neutral = 1\n",
-	}, &allowlist)
-	want := "@use:claudedriver.Registration\" expects 1 occurrences but found 0"
-	if status != 1 || !strings.Contains(stderr, want) {
-		t.Fatalf("status %d, want %q in stderr:\n%s", status, want, stderr)
-	}
-}
-
-func TestUnaliasedDriverQualifierUseIsInventoried(t *testing.T) {
-	allowlist := "sample.go\t@import:panemux/internal/adapters/drivers/claude\t1\tKnown parser reuse.\n" +
-		"sample.go\t@use:claude.Registration\t1\tKnown parser reuse.\n" +
-		"sample.go\tclaude\t1\tKnown parser reuse.\n"
-	status, stdout, stderr := runFixture(t, map[string]string{
-		"sample.go": "package sample\n\nimport \"panemux/internal/adapters/drivers/claude\"\n\n" +
-			"var neutral = claude.Registration\n",
-	}, &allowlist)
-	if status != 0 {
-		t.Fatalf("status %d, stdout %s, stderr %s", status, stdout, stderr)
-	}
-}
-
-func TestDotImportedVendorDriverCannotBeInventoried(t *testing.T) {
-	allowlist := "sample.go\t@import:panemux/internal/adapters/drivers/codex\t1\tKnown parser reuse.\n"
-	status, _, stderr := runFixture(t, map[string]string{
-		"sample.go": "package sample\n\nimport . \"panemux/internal/adapters/drivers/codex\"\n\n" +
-			"var neutral = Registration\n",
-	}, &allowlist)
-	if status != 1 || !strings.Contains(stderr, "cannot be inventoried") {
+	}, ptr(""))
+	if status != 1 || !strings.Contains(stderr, "vendor driver import \"panemux/internal/adapters/drivers/claude\"") {
 		t.Fatalf("status %d, stderr %s", status, stderr)
 	}
 }
@@ -339,19 +244,6 @@ func TestAllowlistCountsMustMatchTheInventory(t *testing.T) {
 	}
 }
 
-func TestVendorDriverImportCountsMustMatchTheInventory(t *testing.T) {
-	allowlist := "sample.go\t@import:panemux/internal/adapters/drivers/claude\t2\tKnown parser reuse.\n"
-	status, _, stderr := runFixture(t, map[string]string{
-		"sample.go": "package sample\n\nimport driver \"panemux/internal/adapters/drivers/claude\"\n\n" +
-			"var neutral = driver.ParseState\n",
-	}, &allowlist)
-	want := "vendor driver import \"panemux/internal/adapters/drivers/claude\" " +
-		"expects 2 occurrences but found 1"
-	if status != 1 || !strings.Contains(stderr, want) {
-		t.Fatalf("status %d, stderr %s", status, stderr)
-	}
-}
-
 func TestVendorNamesMatchWholeIdentifierWords(t *testing.T) {
 	status, stdout, stderr := runFixture(t, map[string]string{
 		"sample.go": "package sample\n\nfunc decodex() {}\nfunc devInfo() {}\n",
@@ -378,15 +270,13 @@ func TestVendorNamesMatchWholeIdentifierWords(t *testing.T) {
 func TestWriteAllowlistRegeneratesCountsAndPreservesReasons(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{
-		"sample.go": "package sample\n\nimport claudedriver \"panemux/internal/adapters/drivers/claude\"\n\n" +
-			"var registration = claudedriver.Registration\n" +
+		"sample.go": "package sample\n\n" +
 			"const existingCodexAlias = \"old coupling\"\n" +
 			"var again = existingCodexAlias\n" +
 			"const newlyAddedClaudeLaunchDetails = \"new coupling\"\n",
 		"other.go": "package sample\n\nconst devinOther = \"other\"\n",
 		"internal/adapters/drivers/codex/driver.go": "package codex\n\nconst codexDriver = \"driver\"\n",
 		"scripts/vendorlint/allowlist.txt": "sample.go\texistingCodexAlias\t99\tExisting compatibility alias.\n" +
-			"sample.go\t@use:claudedriver.Registration\t99\tKnown driver API reuse.\n" +
 			"sample.go\tlegacy file-granular reason no longer read\n",
 	})
 	var stdout, stderr bytes.Buffer
@@ -400,8 +290,6 @@ func TestWriteAllowlistRegeneratesCountsAndPreservesReasons(t *testing.T) {
 	}
 	content := string(data)
 	for _, want := range []string{
-		"sample.go\t@import:panemux/internal/adapters/drivers/claude\t1\tTODO:",
-		"sample.go\t@use:claudedriver.Registration\t1\tKnown driver API reuse.",
 		"sample.go\texistingCodexAlias\t2\tExisting compatibility alias.",
 		"sample.go\tnewlyAddedClaudeLaunchDetails\t1\tTODO:",
 	} {
@@ -540,21 +428,6 @@ func TestAllowlistValidation(t *testing.T) {
 		{"not Go", ptr("sample.txt\tClaude\t1\tNot scanned.\n"), "not a Go file"},
 		{"not an identifier", ptr("sample.go\tnot-an-identifier\t1\tNot Go syntax.\n"), "not a Go identifier"},
 		{"not a vendor word", ptr("sample.go\tneutral\t1\tNo exception is needed.\n"), "vendor-name"},
-		{
-			"not a vendor driver import",
-			ptr("sample.go\t@import:example.invalid/claude\t1\tNot the repository driver.\n"),
-			"driver import",
-		},
-		{
-			"use without a referenced name",
-			ptr("sample.go\t@use:driver\t1\tNot a qualified reference.\n"),
-			"qualifier and referenced name",
-		},
-		{
-			"use with an invalid referenced name",
-			ptr("sample.go\t@use:driver.not-an-identifier\t1\tNot a qualified reference.\n"),
-			"qualifier and referenced name",
-		},
 		{"generated TODO reason", ptr("sample.go\tClaude\t1\tTODO: explain later.\n"), "TODO"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

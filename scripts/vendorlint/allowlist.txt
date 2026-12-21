@@ -1,8 +1,7 @@
-# Generated inventory of vendor-name identifiers and direct vendor-driver imports
-# outside the drivers.
+# Generated inventory of vendor-name identifiers outside the drivers.
 # Regenerate counts with: go run ./scripts/vendorlint -write-allowlist
 # Replace every generated TODO reason with the architectural reason for that exception.
-# <file><TAB><identifier, @import:path, or @use:qualifier.name><TAB><occurrences><TAB><reason>
+# <file><TAB><identifier><TAB><occurrences><TAB><reason>
 internal/agent/registry.go	Claude	1	Public stable agent ID constants carried by records, task IDs and the API; the registrations behind them live in the driver composition.
 internal/agent/registry.go	Codex	1	Public stable agent ID constants carried by records, task IDs and the API; the registrations behind them live in the driver composition.
 internal/agent/registry.go	Devin	1	Public stable agent ID constants carried by records, task IDs and the API; the registrations behind them live in the driver composition.
