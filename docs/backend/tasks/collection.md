@@ -248,9 +248,11 @@ The collection code of each agent reads its files into evidence and decides no s
 
 ## Unreadable state files
 
-Dashboard and pane headers share `session.ParseClaudeSessionState`: under `~/.claude/sessions`, a
-valid JSON object requires positive integer `pid` and `sessionId` matching `^[a-zA-Z0-9_-]+$`
-(other fields optional; wrong types ignored). Classification order:
+Claude's driver owns the one `~/.claude/sessions` parser. Task collection uses it inside the
+driver, and pane working-directory resolution receives the part it needs through the driver
+registration's workdir state-parser port. Under `~/.claude/sessions`, a valid JSON object requires
+positive integer `pid` and `sessionId` matching `^[a-zA-Z0-9_-]+$` (other fields optional; wrong
+types ignored). Classification order:
 
 | `reason` | Label | Detail |
 |---|---|---|

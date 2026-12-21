@@ -67,6 +67,42 @@ fail when `CI` is set ([D13](../decisions/quality-gateway.md#d13-capability-prob
   `make check` and CI; live App publishing stays an operational check
   ([agmsg maintenance](agmsg-maintenance.md#the-agmsg-compatibility-contract-job)).
 
+### The vendor identifier boundary
+
+`make lint-go` runs `go run ./scripts/vendorlint`, and CI reaches it through `make lint`. The
+checker parses production Go files, splits identifiers at camelCase, underscore, and letter/digit
+transition boundaries, and rejects words equal to `claude`, `codex`, or `devin`,
+case-insensitively, outside `internal/adapters/drivers`. It checks declarations, uses, and explicit
+import aliases; comments, string literals, test files, and package clauses are outside this
+identifier boundary. Direct imports of the Claude, Codex, or Devin driver packages are also
+rejected outside `internal/adapters/drivers`, whether unaliased, renamed, dot-imported, or
+blank-imported. That import rule has no inventory exception and is decided from the import path
+alone; the checker does not resolve whether an identifier denotes an imported package. The scan
+intentionally does not scan `testdata` trees or follow symlinked directories.
+
+Imports are also checked inside the driver tree, while vendor identifiers remain outside the rule
+there. A vendor driver may import its own vendor's driver packages and common non-driver packages,
+but importing another vendor's driver fails. The catalog composition files in
+`internal/adapters/drivers` are the exception and may import every vendor's driver to build the
+registry list.
+
+`scripts/vendorlint/allowlist.txt` is the generated, audited inventory of identifier exceptions.
+Each non-comment line names one existing production Go file, one exact identifier spelling, its
+exact occurrence count, and the reason that exception is allowed: a stable public ID or
+compatibility alias, wire vocabulary, the separate Codex hook or agmsg feature, or the session
+working-directory boundary that remains later work. Do not list driver files: their vendor
+identifiers are outside the identifier rule, and cross-vendor driver imports are hard failures
+rather than inventory exceptions. Do not list test files, directories, or ordinary identifier
+symbols with no vendor-name word. Driver imports are never inventory entries. An identifier outside
+the inventory fails; a changed occurrence count or an inventory row whose symbol has disappeared
+also fails, so stale rows must be removed rather than kept as dead exceptions.
+
+Regenerate the inventory with `go run ./scripts/vendorlint -write-allowlist` rather than writing
+entries by hand. The command rebuilds the file and occurrence counts and preserves the reason for
+each unchanged file-and-symbol pair. A genuinely new exception receives a `TODO` reason that fails
+the lint until a reviewer supplies the architectural reason. Treat every new entry as an
+architecture review point, not as a routine way to silence the check.
+
 ### The fixture agent's tagged build
 
 A third agent (`panemux-fixture-agent`) is registered only with `-tags panemux_fixture_agent`,
@@ -168,8 +204,9 @@ fixture descendants and verify a detached simulated developer session is never l
 
 | Change | Checks |
 |---|---|
-| Go (including package `testdata`) | `gofmt -s`, `vet`, pinned `golangci-lint` (checkout cache), package tests (`-short`, no `-race`; real-tmux tests skip in `-short` and run in `make check` and CI) |
+| Go (including package `testdata`) | `gofmt -s`, `vet`, pinned `golangci-lint` (checkout cache), the vendor identifier lint, package tests (`-short`, no `-race`; real-tmux tests skip in `-short` and run in `make check` and CI) |
 | `coverage_packages.txt` | `cmd/panemux` (`vet`, `golangci-lint`, tests including `TestCoverageScopeCoversEveryPackage`, without falling back to `make check`) |
+| `scripts/vendorlint/allowlist.txt` | Vendor identifier lint |
 | Package with fixture-agent files | Also tagged `vet` and `make test-go-fixture-agent` over `FIXTURE_AGENT_PKGS` |
 | `frontend/src` TypeScript | `tsc --noEmit` and `vitest related` |
 | `testdata/api-contract` | Frontend contract test |

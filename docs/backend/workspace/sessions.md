@@ -170,8 +170,9 @@ Frontend persistence rules live in
   `sqlite3 -readonly` (locally without a shell; over SSH through the fixed remote script). A missing
   database, missing `sqlite3`, or missing row yields no session-derived worktree. Devin has no
   separate subagent transcript expansion.
-- **Claude session & transcript resolution**: reads `~/.claude/sessions/<pid>.json` with the shared
-  exact-case parser ([Unreadable state files](../tasks/collection.md#unreadable-state-files)); the
+- **Claude session & transcript resolution**: reads `~/.claude/sessions/<pid>.json` through the
+  driver-owned exact-case parser exposed to workdir resolution by the registration
+  ([Unreadable state files](../tasks/collection.md#unreadable-state-files)); the
   first matching `pid` decides (wrong-typed `cwd`/`sessionId` is skipped; invalid `sessionId` or
   missing `cwd` falls back). Project directory keys replace path separators and dots with `-`
   (`/workspace/user/my.project` → `-workspace-user-my-project`, pinned by

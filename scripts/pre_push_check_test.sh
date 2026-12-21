@@ -71,6 +71,19 @@ GO
 		printf '#!/bin/sh\n' > scripts/tool.sh
 		printf '#!/bin/sh\n' > scripts/tool_test.sh
 		printf '#!/bin/sh\n' > scripts/lonely.sh
+		mkdir -p scripts/vendorlint
+		cat > scripts/vendorlint/main.go <<'GO'
+package main
+
+import "os"
+
+func main() {
+	if _, err := os.Stat("bad/bad.go"); err == nil {
+		os.Exit(1)
+	}
+}
+GO
+		printf '\n' > scripts/vendorlint/allowlist.txt
 		printf '# Doc\n' > docs/guide.md
 		printf '# Scenarios\n' > docs/scenarios.md
 		printf 'export const x = 1\n' > frontend/src/x.ts
@@ -283,6 +296,12 @@ package a')" "go-vet-fixture-agent ./a" "fixture-agent-tests" "go-vet ./a" "gola
 expect "a package without them is not" \
 	"$(planfor a/a.go 'package a')" "go-vet ./a" "!go-vet-fixture-agent ./a" "!fixture-agent-tests" "!build-frontend"
 
+expect "a Go change selects the vendor identifier lint" \
+	"$(planfor a/a.go 'package a')" "vendorlint"
+
+expect "the vendor identifier lint allowlist selects its check" \
+	"$(planfor scripts/vendorlint/allowlist.txt 'internal/agent/registry.go	A reason.')" "vendorlint" "!full"
+
 # The tagged suite tests only internal packages, with no frontend embed.
 expect "the tagged internal-package run needs no frontend build" \
 	"$(planfor a/fixture.go '//go:build panemux_fixture_agent
@@ -445,6 +464,20 @@ func E() { os.Remove("x") }'
 		pass "a golangci-lint finding blocks the push"
 	else
 		fail "a golangci-lint finding blocks the push: blocked for another reason" "$(cat "$work/run.out")"
+	fi
+
+	# The fixture's stand-in vendor identifier lint fails only when bad/bad.go
+	# exists, so this exercises the hook's wiring rather than the real checker.
+	r=$(fixture) || exit 1
+	git -C "$r" switch -q -c feature
+	commit "$r" bad bad/bad.go 'package bad'
+	checks=$((checks + 1))
+	if run_push "$r" "refs/heads/feature $(sha "$r" HEAD) refs/heads/feature $zero"; then
+		fail "a vendor identifier lint finding blocks the push" "$(cat "$work/run.out")"
+	elif grep -q 'vendor identifier lint' "$work/run.out"; then
+		pass "a vendor identifier lint finding blocks the push"
+	else
+		fail "a vendor identifier lint finding blocks the push: blocked for another reason" "$(cat "$work/run.out")"
 	fi
 else
 	echo "skip go not installed — the checks that run the plan are skipped"

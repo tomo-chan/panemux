@@ -1,0 +1,156 @@
+# Generated inventory of vendor-name identifiers outside the drivers.
+# Regenerate counts with: go run ./scripts/vendorlint -write-allowlist
+# Replace every generated TODO reason with the architectural reason for that exception.
+# <file><TAB><identifier><TAB><occurrences><TAB><reason>
+internal/agent/registry.go	Claude	1	Public stable agent ID constants carried by records, task IDs and the API; the registrations behind them live in the driver composition.
+internal/agent/registry.go	Codex	1	Public stable agent ID constants carried by records, task IDs and the API; the registrations behind them live in the driver composition.
+internal/agent/registry.go	Devin	1	Public stable agent ID constants carried by records, task IDs and the API; the registrations behind them live in the driver composition.
+internal/agmsg/agent_adapters.go	Claude	1	The agmsg board adapter maps its own wire types to the public registry IDs; this is the agmsg feature, not vendor parsing or launching.
+internal/agmsg/agent_adapters.go	Codex	2	The agmsg board adapter maps its own wire types to the public registry IDs; this is the agmsg feature, not vendor parsing or launching.
+internal/agmsg/agent_adapters.go	Devin	2	The agmsg board adapter maps its own wire types to the public registry IDs; this is the agmsg feature, not vendor parsing or launching.
+internal/api/agmsg_tool.go	taskCodexHookAutoResponse	1	The agmsg host-tool endpoints reuse the codex-hook host-tool request and response shapes while sharing that API surface.
+internal/api/agmsg_tool.go	taskCodexHookRequest	1	The agmsg host-tool endpoints reuse the codex-hook host-tool request and response shapes while sharing that API surface.
+internal/api/handler.go	CodexHookAuto	1	Wires the separate Codex hook tool and its automatic-update store into the host-tool service.
+internal/api/handler.go	CodexHookTool	1	Wires the separate Codex hook tool and its automatic-update store into the host-tool service.
+internal/api/handler.go	NewCodexHookAutoStore	1	Wires the separate Codex hook tool and its automatic-update store into the host-tool service.
+internal/api/routes.go	GetTaskCodexHook	1	Mounts the separate Codex hook API routes.
+internal/api/routes.go	PostTaskCodexHook	1	Mounts the separate Codex hook API routes.
+internal/api/routes.go	PostTaskCodexHookAutoUpdate	1	Mounts the separate Codex hook API routes.
+internal/api/task_codex_hook.go	CodexHookTool	2	Implements the Codex hook HTTP feature itself.
+internal/api/task_codex_hook.go	GetTaskCodexHook	1	Implements the Codex hook HTTP feature itself.
+internal/api/task_codex_hook.go	PostTaskCodexHook	1	Implements the Codex hook HTTP feature itself.
+internal/api/task_codex_hook.go	PostTaskCodexHookAutoUpdate	1	Implements the Codex hook HTTP feature itself.
+internal/api/task_codex_hook.go	SetCodexHookAuto	1	Implements the Codex hook HTTP feature itself.
+internal/api/task_codex_hook.go	taskCodexHookAutoRequest	2	Implements the Codex hook HTTP feature itself.
+internal/api/task_codex_hook.go	taskCodexHookAutoResponse	2	Implements the Codex hook HTTP feature itself.
+internal/api/task_codex_hook.go	taskCodexHookRequest	2	Implements the Codex hook HTTP feature itself.
+internal/api/task_launch.go	AgentClaude	1	Preserves the public API's legacy empty-agent default by using the compatibility alias.
+internal/api/task_summary.go	AgentClaude	1	Preserves the public summary API's legacy empty-agent default by using the compatibility alias.
+internal/codexhook/codex_hook.go	checkCodexHook	3	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/codexhook/codex_hook.go	codexHookEnd	3	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/codexhook/codex_hook.go	codexHookFile	5	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/codexhook/codex_hook.go	codexHookFileContent	6	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/codexhook/codex_hook.go	codexHookMaxRead	1	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/codexhook/codex_hook.go	codexHookReadScript	2	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/codexhook/codex_hook.go	codexHookRegistered	2	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/codexhook/codex_hook.go	codexHookState	8	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/codexhook/codex_hook.go	codexHookStatusLine	4	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/codexhook/codex_hook.go	codexHookWriteError	2	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/codexhook/codex_hook.go	codexHookWriteScript	2	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/codexhook/codex_hook.go	codexPermissionHook	3	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/codexhook/codex_hook.go	errCodexHookOutput	6	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/codexhook/codex_hook.go	parseCodexHookOutput	2	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/codexhook/codex_hook.go	readCodexHook	3	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/codexhook/codex_hook.go	registerCodexHook	2	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
+internal/hosttools/codex_hook_auto.go	CodexHookAuto	6	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	CodexHookAutoStore	6	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	NewCodexHookAutoStore	1	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	SetCodexHookAuto	1	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	autoUpdateCodexHook	2	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	checkCodexHook	1	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	checkCodexHookAfterStart	1	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	codexHookAuto	10	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	codexHookAutoFile	3	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	codexHookAutoFileMode	2	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	codexHookAutoFileName	2	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	codexHookAutoFileVersion	3	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	forgetCodexHookAuto	1	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	installCodexHook	1	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	withCodexHookAuto	3	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/service.go	CodexHookAuto	1	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
+internal/hosttools/service.go	CodexHookAutoStore	1	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
+internal/hosttools/service.go	CodexHookTool	8	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
+internal/hosttools/service.go	autoUpdateCodexHook	1	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
+internal/hosttools/service.go	checkCodexHook	1	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
+internal/hosttools/service.go	checkCodexHookAfterStart	1	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
+internal/hosttools/service.go	codexHookAuto	4	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
+internal/hosttools/service.go	forgetCodexHookAuto	1	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
+internal/hosttools/service.go	installCodexHook	1	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
+internal/hosttools/service.go	withCodexHookAuto	1	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
+internal/session/devin_workdir.go	devinSessionCWD	2	Pane working-directory resolution still owns vendor-specific local state lookup; moving that boundary is later work outside stage 4.
+internal/session/devin_workdir.go	devinSessionForPID	1	Pane working-directory resolution still owns vendor-specific local state lookup; moving that boundary is later work outside stage 4.
+internal/session/devin_workdir.go	queryDevinSessionCWD	2	Pane working-directory resolution still owns vendor-specific local state lookup; moving that boundary is later work outside stage 4.
+internal/session/devin_workdir.go	queryDevinSessionCWDFn	2	Pane working-directory resolution still owns vendor-specific local state lookup; moving that boundary is later work outside stage 4.
+internal/session/devin_workdir.go	validDevinSessionID	3	Pane working-directory resolution still owns vendor-specific local state lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	claudeBashCDPattern	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	claudeBashCommandDir	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	claudeLogCWD	1	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	claudePathCandidate	17	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	claudeProjectDirMismatches	7	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	claudeProjectDirName	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	claudeProjectDirs	1	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	claudeProjectRecord	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	claudeRecordPath	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	claudeStateFile	3	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	claudeStateFiles	1	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	claudeSubagentLogs	1	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	claudeToolPath	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	codexLogCWD	1	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	codexSessionPath	1	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	codexSessionRecord	3	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	codexSessionRecordCWD	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	isClaudeAuxiliaryPath	3	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	latestClaudeToolPath	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	latestClaudeTrackedPath	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	logClaudeProjectDirMismatchOnce	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	parseClaudeProjectCWD	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	parseCodexSessionCWD	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	readClaudeProjectCWD	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	readCodexSessionCWD	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	resolveClaudeTranscriptPath	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	scanClaudeProjectsForSession	2	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/local.go	validClaudeSessionID	1	Pane working-directory resolution still owns vendor-specific local log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	claudeLogCWD	1	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	claudeProjectDirName	1	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	claudeProjectDirs	1	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	claudeStateFile	2	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	claudeStateFiles	1	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	claudeSubagentLogs	1	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	codexLogCWD	1	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	devinSessionForPID	1	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	parseClaudeProjectCWD	1	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	parseCodexSessionCWD	1	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	parseDevinSessionAnswer	2	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	probeRemoteClaudeProjectDir	2	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	rememberRemoteClaudeProjectDir	3	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	remoteClaudeProbeTTL	2	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	remoteClaudeProjectDir	2	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	remoteClaudeProjectDirAnswer	4	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	remoteClaudeProjectDirAnsweredRecently	2	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	remoteClaudeProjectDirKey	3	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	remoteClaudeProjectDirs	12	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	remoteClaudeProjectProbeCmd	2	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	remoteClaudeSession	6	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	remoteClaudeSubagentTranscriptNames	2	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	remoteClaudeTranscriptShellPath	3	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	runRemoteClaudeProjectProbe	2	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	sshDevinSessionCmdTemplate	2	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/ssh.go	validDevinSessionID	1	Pane working-directory resolution still owns vendor-specific remote log lookup; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	Claude	3	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	Codex	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	Devin	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	claudeLogCWD	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	claudeProjectDirs	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	claudeStateFile	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	claudeStateFiles	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	claudeSubagentLogs	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	claudeTranscriptCWDsUnder	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	claudeWorkdir	4	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	codexLogCWD	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	codexRolloutSessionID	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	codexSessionPath	1	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	codexWorkdir	4	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	devinSessionForPID	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	devinWorkdir	4	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/session/workdir.go	validClaudeSessionID	1	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
+internal/tasks/derive.go	AgentClaude	1	Exported legacy agent-name aliases remain for API and task-core compatibility while consumers migrate.
+internal/tasks/derive.go	AgentCodex	1	Exported legacy agent-name aliases remain for API and task-core compatibility while consumers migrate.
+internal/tasks/derive.go	AgentDevin	1	Exported legacy agent-name aliases remain for API and task-core compatibility while consumers migrate.
+internal/tasks/derive.go	Claude	1	Exported legacy agent-name aliases remain for API and task-core compatibility while consumers migrate.
+internal/tasks/derive.go	Codex	1	Exported legacy agent-name aliases remain for API and task-core compatibility while consumers migrate.
+internal/tasks/derive.go	Devin	1	Exported legacy agent-name aliases remain for API and task-core compatibility while consumers migrate.
+internal/tasks/launch.go	AgentClaude	1	Owns the public no-<agent> launch refusal codes and the legacy empty-agent default; launch fragments themselves live in the drivers.
+internal/tasks/launch.go	RefusedNoClaude	1	Owns the public no-<agent> launch refusal codes and the legacy empty-agent default; launch fragments themselves live in the drivers.
+internal/tasks/launch.go	RefusedNoCodex	1	Owns the public no-<agent> launch refusal codes and the legacy empty-agent default; launch fragments themselves live in the drivers.
+internal/tasks/launch.go	RefusedNoDevin	1	Owns the public no-<agent> launch refusal codes and the legacy empty-agent default; launch fragments themselves live in the drivers.
+internal/tasks/summaries.go	AgentClaude	1	Preserves the legacy Claude-only RequestSummary compatibility entry point; summary execution lives in the drivers.

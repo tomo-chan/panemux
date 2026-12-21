@@ -24,6 +24,12 @@ func TestWorkdirAdaptersMatchDeclarations(t *testing.T) {
 	}
 }
 
+func TestWorkdirStateParserComesFromTheRegistration(t *testing.T) {
+	assert.NotNil(t, workdirStateParser(agent.Claude))
+	assert.Nil(t, workdirStateParser(agent.Codex), "Codex workdir resolution reads no state file")
+	assert.Nil(t, workdirStateParser(agent.Gemini), "a board-only agent has no driver registration")
+}
+
 // A pane finds its agent by the Task rule (issue #375): the rows here are
 // the ones the Workdir rule it replaced answered differently.
 func TestNewestInteractiveAgentFollowsTheTaskRule(t *testing.T) {

@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"regexp"
 
-	claudedriver "panemux/internal/adapters/drivers/claude"
 	"panemux/internal/agent"
+	"panemux/internal/ports"
 )
 
 // WorkdirSession is one agent session whose working directories are wanted:
@@ -83,6 +83,17 @@ func resolveSessionWorkdirs(h workdirHost, id agent.ID, pid int) ([]string, erro
 	return adapter.workdirs(h, s)
 }
 
+// workdirStateParser is the state-file parser the agent's driver registered,
+// nil when that driver's workdir resolution reads no state file.
+func workdirStateParser(id agent.ID) ports.WorkdirStateParserFunc {
+	for _, registration := range agent.DriverRegistrations() {
+		if registration.ID == string(id) {
+			return registration.WorkdirStateParser
+		}
+	}
+	return nil
+}
+
 type claudeWorkdir struct{}
 
 // locate reads the state file Claude Code keeps for the process.
@@ -91,16 +102,17 @@ func (claudeWorkdir) locate(h workdirHost, pid int) (WorkdirSession, bool, error
 	if err != nil {
 		return WorkdirSession{}, false, err
 	}
+	parseState := workdirStateParser(agent.Claude)
 	for _, file := range files {
-		state, problem, _, mistyped := claudedriver.ParseClaudeState(file.data)
+		state := parseState(file.data)
 		// The first file whose pid is the process's decides, usable or not,
 		// unless its cwd or sessionId is of another type: Go's struct
 		// decoding passed over such a file before the parsers were merged.
-		invalid := problem == claudedriver.ClaudeStateNotJSON || problem == claudedriver.ClaudeStateInvalidPID
-		if invalid || mistyped || state.PID != pid {
+		invalid := state.Problem == ports.StateFileNotJSON || state.Problem == ports.StateFileInvalidPID
+		if invalid || state.Mistyped || state.PID != pid {
 			continue
 		}
-		if problem != "" || state.CWD == "" {
+		if state.Problem != "" || state.CWD == "" {
 			return WorkdirSession{}, false, nil
 		}
 		return WorkdirSession{
