@@ -1,4 +1,4 @@
-package session
+package claude
 
 import (
 	"encoding/json"
@@ -43,26 +43,20 @@ const (
 // statusField is the state file's field for what the session is doing.
 const statusField = "status"
 
-// claudeStateFile is one file under ~/.claude/sessions, as a host read it.
-type claudeStateFile struct {
-	name string
-	data []byte
-}
-
 // ParseClaudeSessionState reads one ~/.claude/sessions file, for the pane
 // header and the task board alike. Only pid and sessionId decide whether it
 // can be read (issue #252), so an optional field of an unexpected type is
 // read as absent (issue #313). detail is what was found when it could not be
 // read: the JSON error, or the offending field as written, unbounded.
 func ParseClaudeSessionState(data []byte) (state ClaudeSessionState, problem ClaudeStateProblem, detail string) {
-	state, problem, detail, _ = parseClaudeState(data)
+	state, problem, detail, _ = ParseClaudeState(data)
 	return state, problem, detail
 }
 
 // parseClaudeState is ParseClaudeSessionState that also reports whether the
 // file's cwd or sessionId is of another type, which the pane header passes
 // over (claudeWorkdir.locate).
-func parseClaudeState(data []byte) (
+func ParseClaudeState(data []byte) (
 	state ClaudeSessionState, problem ClaudeStateProblem, detail string, mistyped bool,
 ) {
 	var fields map[string]json.RawMessage

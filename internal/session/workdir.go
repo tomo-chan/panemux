@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 
+	claudedriver "panemux/internal/adapters/drivers/claude"
 	"panemux/internal/agent"
 )
 
@@ -19,6 +20,12 @@ type WorkdirSession struct {
 	Log string
 	// PID is the agent's process.
 	PID int
+}
+
+// claudeStateFile is one file under ~/.claude/sessions, as a host read it.
+type claudeStateFile struct {
+	name string
+	data []byte
 }
 
 // workdirHost is where a session runs, the panemux host or an SSH host. It
@@ -85,11 +92,11 @@ func (claudeWorkdir) locate(h workdirHost, pid int) (WorkdirSession, bool, error
 		return WorkdirSession{}, false, err
 	}
 	for _, file := range files {
-		state, problem, _, mistyped := parseClaudeState(file.data)
+		state, problem, _, mistyped := claudedriver.ParseClaudeState(file.data)
 		// The first file whose pid is the process's decides, usable or not,
 		// unless its cwd or sessionId is of another type: Go's struct
 		// decoding passed over such a file before the parsers were merged.
-		if problem == ClaudeStateNotJSON || problem == ClaudeStateInvalidPID || mistyped || state.PID != pid {
+		if problem == claudedriver.ClaudeStateNotJSON || problem == claudedriver.ClaudeStateInvalidPID || mistyped || state.PID != pid {
 			continue
 		}
 		if problem != "" || state.CWD == "" {
