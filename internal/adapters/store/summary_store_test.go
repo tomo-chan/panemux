@@ -92,9 +92,11 @@ func TestSummaryStore_SavesAndLoadsSummaries(t *testing.T) {
 	assert.Empty(t, entries, "a missing file is an empty store")
 	assert.Empty(t, moved)
 
+	claude := sampleStoredSummary("", AgentClaude, "s10")
+	claude.UnexpectedModel = "Claude-Opus_5.5@example/2026-10-10"
 	codex := sampleStoredSummary("gpu-box", AgentCodex, "019a0000-0000-7000-8000-000000000001")
 	codex.Log.File = "rollout-2026-10-10T00-00-00-019a0000-0000-7000-8000-000000000001.jsonl"
-	saved := []storedSummary{sampleStoredSummary("", AgentClaude, "s10"), codex}
+	saved := []storedSummary{claude, codex}
 	require.NoError(t, store.Save(1, saved))
 
 	info, err := os.Stat(path)

@@ -15,8 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"panemux/internal/agent"
 	"panemux/internal/config"
 	"panemux/internal/fileops"
+	"panemux/internal/ports"
 	"panemux/internal/session"
 	"panemux/internal/tasks"
 )
@@ -268,6 +270,25 @@ func TestPutTaskRecord_ARemovedHostsRecordCanStillBeCleared(t *testing.T) {
 	stored, err := newTaskRecordStore(path).Records()
 	require.NoError(t, err)
 	assert.Empty(t, stored)
+}
+
+// The record-store composition derives which agents may receive records from
+// the registry's collect capability, not from a list of agent IDs.
+func TestNewTaskRecordStore_RecordPolicyFollowsCollect(t *testing.T) {
+	for _, definition := range agent.All() {
+		t.Run(string(definition.ID), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "tasks.json")
+			_, err := newTaskRecordStore(path).Put(ports.TaskRecord{
+				Agent: string(definition.ID), SessionID: "s", Done: true,
+			})
+			if definition.Has(agent.Collect) {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "lists no tasks")
+			}
+		})
+	}
 }
 
 // GET /api/tasks offers every label the record file holds as a suggestion

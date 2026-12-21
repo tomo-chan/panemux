@@ -8,6 +8,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestTaskRecordKey(t *testing.T) {
+	rec := TaskRecord{Host: "gpu", Agent: "claude", SessionID: "s1", Done: true}
+	assert.Equal(t, TaskRecordKey{Host: "gpu", Agent: "claude", SessionID: "s1"}, rec.Key())
+}
+
 func TestNormalizeTaskLabels(t *testing.T) {
 	longest := strings.Repeat("あ", MaxTaskLabelLength)
 	tooMany := make([]string, MaxTaskLabels+1)
