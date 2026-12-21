@@ -115,6 +115,20 @@ func TestSummaryStore_SavesAndLoadsSummaries(t *testing.T) {
 	assert.NoError(t, store.Err())
 }
 
+func TestSummaryStore_LoadWithoutASessionValidatorUsesOnlyGenericValidation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "task-summaries.json")
+	entry := sampleStoredSummary("", AgentCodex, "s10")
+	store := NewSummaryStore(path)
+	_, _, err := store.Load(storeNow, testSummaryValidator)
+	require.NoError(t, err)
+	require.NoError(t, store.Save(1, []storedSummary{entry}))
+
+	loaded, moved, err := NewSummaryStore(path).Load(storeNow, nil)
+	require.NoError(t, err)
+	assert.Empty(t, moved)
+	assert.Equal(t, []storedSummary{entry}, loaded)
+}
+
 // A save that arrives after a newer one was written is dropped, so two
 // summaries finishing together cannot leave the older set on disk.
 func TestSummaryStore_AnOlderSaveDoesNotReplaceANewerOne(t *testing.T) {
