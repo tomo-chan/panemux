@@ -169,9 +169,9 @@ excerpt on stdin, compile-time instruction after `--`) with:
   **Prompt-injection boundary**: Untrusted conversation text can still steer the summary text,
   remaining-work list, or done-candidate label, so the UI renders every field as plain text and
   marking a task done always requires an explicit human click (never automatic).
-- `SummaryStore` writes metadata + answer (never logs/excerpts) to
-  `~/.config/panemux/task-summaries.json` mode `0600` via `fileops.AtomicWrite`, renaming
-  unparseable or invalid files aside unread.
+- The summary store adapter (`internal/adapters/store`) writes metadata + answer (never
+  logs/excerpts) to `~/.config/panemux/task-summaries.json` mode `0600` via `fileops.AtomicWrite`,
+  renaming unparseable or invalid files aside unread.
 
 ### Codex summary runner and rollout reader
 
