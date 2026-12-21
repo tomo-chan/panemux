@@ -169,7 +169,7 @@ type taskResponse struct {
 	// (tasks.StateNote), absent when it says nothing.
 	StateNote string `json:"state_note,omitempty"`
 	// Labels and Done are what a person recorded about the task on the
-	// dashboard (tasks.RecordStore). Done does not change State: a task
+	// dashboard's record store. Done does not change State: a task
 	// marked done that is running again reports the state it is in.
 	Labels []string `json:"labels,omitempty"`
 	tasks.Task

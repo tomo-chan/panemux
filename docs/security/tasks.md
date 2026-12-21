@@ -138,7 +138,7 @@ and double-quoted variables; session IDs and tmux names are single-quoted.
   the host, allow only stopped tasks using their own log's guarded CWD, serialize per `(host,
   session)` (`Service.lockResume`), and use `tmux new-window -t "=<name>:" --` only when no running
   task exists there. Only `::panemux-launch` with fixed refusal codes declared by the template or
-  adapters is read; `NormalizeLabels` runs before launch.
+  adapters is read; label validation and normalization run before launch.
 
 ## Task summaries
 
