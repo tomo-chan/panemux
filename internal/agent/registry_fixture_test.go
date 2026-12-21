@@ -14,7 +14,7 @@ import (
 // run see a third agent with partial support (issue #377).
 func TestFixtureAgent_IsRegisteredAfterTheShippedAgents(t *testing.T) {
 	all := All()
-	require.Len(t, all, len(shipped())+1)
+	require.Len(t, all, len(shippedAgentIDs)+1)
 	d := all[len(all)-1]
 	assert.Equal(t, FixtureAgent, d.ID)
 	assert.Equal(t, "Fixture Agent", d.DisplayName)

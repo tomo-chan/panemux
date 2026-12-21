@@ -6,32 +6,37 @@ import (
 	"regexp"
 	"strings"
 
-	claudedriver "panemux/internal/adapters/drivers/claude"
-	codexdriver "panemux/internal/adapters/drivers/codex"
-	devindriver "panemux/internal/adapters/drivers/devin"
 	"panemux/internal/agent"
 	"panemux/internal/ports"
 )
 
-// launchAdapters is every agent panemux can start a new session of, each
-// registered under the registry ID whose Launch capability it implements;
-// resumeAdapters is the same for Resume. Nothing registers itself.
-// TestLaunchAdapters_MatchTheRegistry keeps both lists and the registry's
-// declarations in step.
+// launchAdapters is every launch port the integrated drivers register, in
+// registry order; resumeAdapters is the same for Resume. The task core
+// receives the ports from the registry and does not enumerate vendor packages
+// itself. TestLaunchAdapters_MatchTheRegistry keeps both lists and the
+// registry's declarations in step.
 func launchAdapters() []registeredLaunch {
-	return append([]registeredLaunch{
-		{id: agent.Claude, adapter: launchPortAdapter{driver: claudedriver.Driver{}}},
-		{id: agent.Codex, adapter: launchPortAdapter{driver: codexdriver.Driver{}}},
-		{id: agent.Devin, adapter: launchPortAdapter{driver: devindriver.Driver{}}},
-	}, fixtureLaunchAdapters()...)
+	var out []registeredLaunch
+	for _, registration := range agent.DriverRegistrations() {
+		if registration.Launch != nil {
+			out = append(out, registeredLaunch{
+				id: agent.ID(registration.ID), adapter: launchPortAdapter{driver: registration.Launch},
+			})
+		}
+	}
+	return out
 }
 
 func resumeAdapters() []registeredResume {
-	return []registeredResume{
-		{id: agent.Claude, adapter: resumePortAdapter{driver: claudedriver.Driver{}}},
-		{id: agent.Codex, adapter: resumePortAdapter{driver: codexdriver.Driver{}}},
-		{id: agent.Devin, adapter: resumePortAdapter{driver: devindriver.Driver{}}},
+	var out []registeredResume
+	for _, registration := range agent.DriverRegistrations() {
+		if registration.Resume != nil {
+			out = append(out, registeredResume{
+				id: agent.ID(registration.ID), adapter: resumePortAdapter{driver: registration.Resume},
+			})
+		}
 	}
+	return out
 }
 
 type registeredLaunch struct {

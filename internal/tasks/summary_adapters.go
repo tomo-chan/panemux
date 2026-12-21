@@ -5,38 +5,28 @@ import (
 	"encoding/hex"
 	"fmt"
 
-	claudedriver "panemux/internal/adapters/drivers/claude"
-	codexdriver "panemux/internal/adapters/drivers/codex"
-	devindriver "panemux/internal/adapters/drivers/devin"
 	"panemux/internal/agent"
 	"panemux/internal/ports"
 )
 
-// summaryAdapters is every agent panemux can summarize the sessions of,
-// each registered under the registry ID whose Summary capability it
-// implements, with the source that reads its conversation and the runner
-// that summarizes it. A task is summarized by its own agent's runner; no
-// other agent's CLI stands in for it. Nothing registers itself.
+// summaryAdapters is every summary source and runner the integrated drivers
+// register, in registry order. A task is summarized by its own agent's
+// runner; no other agent's CLI stands in for it. The task core receives the
+// ports from the registry and does not enumerate vendor packages itself.
 // TestSummaryAdapters_MatchTheRegistry keeps this list and the registry's
 // declarations in step.
 func summaryAdapters() []registeredSummary {
-	return append([]registeredSummary{
-		{
-			id:     agent.Claude,
-			source: summarySourcePortAdapter{driver: claudedriver.Driver{}},
-			runner: summaryRunnerPortAdapter{driver: claudedriver.Driver{}},
-		},
-		{
-			id:     agent.Codex,
-			source: summarySourcePortAdapter{driver: codexdriver.Driver{}},
-			runner: summaryRunnerPortAdapter{driver: codexdriver.Driver{}},
-		},
-		{
-			id:     agent.Devin,
-			source: summarySourcePortAdapter{driver: devindriver.Driver{}},
-			runner: summaryRunnerPortAdapter{driver: devindriver.Driver{}},
-		},
-	}, fixtureSummaryAdapters()...)
+	var out []registeredSummary
+	for _, registration := range agent.DriverRegistrations() {
+		if registration.SummarySource != nil && registration.SummaryRunner != nil {
+			out = append(out, registeredSummary{
+				id:     agent.ID(registration.ID),
+				source: summarySourcePortAdapter{driver: registration.SummarySource},
+				runner: summaryRunnerPortAdapter{driver: registration.SummaryRunner},
+			})
+		}
+	}
+	return out
 }
 
 type registeredSummary struct {

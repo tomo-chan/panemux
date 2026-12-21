@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"panemux/internal/agent"
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/ports"
 )
@@ -27,7 +26,7 @@ func (Driver) Sections() []ports.CollectSection {
 	}
 }
 
-func (Driver) ProcessHints() []string { return []string{string(agent.Claude)} }
+func (Driver) ProcessHints() []string { return []string{AgentID} }
 
 func (Driver) NewCollection() ports.AgentCollection { return &Collected{} }
 
@@ -255,7 +254,7 @@ func (c *Collected) unexplainedSessions(obs ports.HostObservation, known []ports
 
 	var sessions []ports.Session
 	for _, p := range obs.Processes {
-		if explained[p.PID] || !agent.IsInteractiveClaude(p.Command, p.Executable, p.Args) {
+		if explained[p.PID] || !IsInteractiveClaude(p.Command, p.Executable, p.Args) {
 			continue
 		}
 		sessions = append(sessions, ports.Session{
@@ -271,7 +270,7 @@ func (c *Collected) unexplainedSessions(obs ports.HostObservation, known []ports
 
 func liveClaude(obs ports.HostObservation, pid int) bool {
 	proc, alive := obs.ProcessByPID[pid]
-	return alive && agent.IsClaudeProcess(proc.Command, proc.Executable, proc.Args)
+	return alive && IsClaudeProcess(proc.Command, proc.Executable, proc.Args)
 }
 
 // stateFilePID reads the pid out of a state file named <pid>.json.

@@ -11,13 +11,12 @@ import (
 // The registered set is a compatibility contract: Agent Board's detected
 // types, the task board's two agents, and their order (the first matching
 // Board rule wins) must not move without a deliberate change here.
+var shippedAgentIDs = []ID{Claude, Codex, Cursor, Devin, Gemini, GrokBuild, OpenCode}
+
 func TestRegisteredAgents(t *testing.T) {
-	var ids []ID
-	for _, d := range shipped() {
-		ids = append(ids, d.ID)
-	}
-	assert.Equal(t, []ID{Claude, Codex, Cursor, Devin, Gemini, GrokBuild, OpenCode}, ids)
-	assert.Equal(t, definitionIDs(append(shipped(), fixtureAgents()...)), definitionIDs(registered()))
+	ids := definitionIDs(registered())
+	require.GreaterOrEqual(t, len(ids), len(shippedAgentIDs))
+	assert.Equal(t, shippedAgentIDs, ids[:len(shippedAgentIDs)])
 
 	want := map[ID]struct {
 		caps []Capability
@@ -30,7 +29,7 @@ func TestRegisteredAgents(t *testing.T) {
 		GrokBuild: {[]Capability{Detect, Board}},
 		OpenCode:  {[]Capability{Detect, Board}},
 	}
-	for _, d := range shipped() {
+	for _, d := range registered()[:len(shippedAgentIDs)] {
 		w := want[d.ID]
 		assert.Equal(t, w.caps, d.Capabilities, d.ID)
 		for _, c := range w.caps {
