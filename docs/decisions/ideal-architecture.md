@@ -482,3 +482,63 @@ and database formats, command fragments, transcript reader and summary CLI.
 - **Working-directory resolution is outside this move**: the per-pane workdir capability still
   lives in `internal/session`, for Devin as for the other agents. It is not part of the stage-4
   `AgentDriver` composition moved here and remains later boundary work.
+
+## Stage 4, fifth PR: the fixture driver and the registry rewiring (2026-12-21)
+
+The fifth stage-4 change finishes the driver extraction's wiring: the fixture agent moves to
+`internal/adapters/drivers/fixture`, and the registry stops enumerating vendor driver packages.
+`internal/agent` and `internal/tasks` now receive everything through `internal/ports` values, so
+no vendor name or vendor-specific processing remains in either package's production code beyond
+the public ID constants and wire vocabulary the lint change (the next stage-4 PR) will allowlist.
+
+- **Explicit composition, not init-time self-registration**: each driver package exposes
+  `Registration()` returning a `ports.AgentRegistration`, and the new composition package
+  `internal/adapters/drivers` lists the registrations in matching order (`shippedRegistrations`,
+  with `fixtureRegistrations` added by the build tag). Init-time self-registration was rejected
+  because registration order — which decides agent matching — and the fixture build tag's effect
+  would both hide in the program's import link order rather than sit visibly at one composition
+  point.
+- **`ports.AgentRegistration` is the one declaration**: it carries the registry identity (ID,
+  display name, aliases), the process rules (`Board`, `Task`) and the capability ports
+  (`Collection`, `Launch`, `Resume`, `SummarySource`, `SummaryRunner`). A nil port is no
+  capability: the registry derives `Definition.Capabilities` from the ports present, so a
+  capability can neither be declared without its port nor implemented but undeclared. The summary
+  source and runner must appear together. `Workdir` stays a bare declaration because pane
+  working-directory resolution is still owned outside the stage-4 driver composition.
+- **Process recognition moves into the drivers**: `IsClaudeProcess`, `IsCodexProgram`,
+  `IsDevinProgram` and the interactive predicates moved from `internal/agent` to their drivers,
+  with the shared invocation parsing (`ports.SplitInvocation`) in `internal/ports`. A detection
+  rule is vendor knowledge — the same kind as the session file formats the earlier moves
+  transferred — so the registry now carries the rule as driver-supplied data instead of owning
+  the predicates itself. The earlier per-driver sections' note that "process recognition remains
+  registry data" is superseded by this move.
+- **Claude's session-state parser moves with it**: `ParseClaudeState` and its diagnostics moved
+  from `internal/session` to Claude's driver, because the driver collecting `~/.claude/sessions`
+  is the format's owner. The workdir adapter in `internal/session` now imports the parser from
+  the driver; this direction also breaks the import cycle the wiring would otherwise create
+  (`internal/session` → `internal/agent` → drivers → `internal/session`). Moving workdir
+  resolution itself remains later boundary work, as the fourth change already noted.
+- **The task core receives ports, it does not enumerate packages**: `collectAdapters`,
+  `launchAdapters`, `resumeAdapters` and `summaryAdapters` iterate `agent.DriverRegistrations()`
+  and translate the ports into the core's method contracts, replacing the per-vendor import
+  lists. Startup validation and the registry-matching contract tests are unchanged, and the
+  fixture agent's adapters now arrive through the same path as every shipped agent's instead of
+  build-tagged append hooks in the core.
+- **Driver-declared prefilter path fragments replace the hardcoded script special case**: the
+  collection prefilter's awk carried one literal vendor string, the npm suffix
+  `/@anthropic-ai/claude-code/cli.js`, so a Claude script below a directory with spaces still
+  reached the per-process probes. Each collection driver now declares its process hints, and a
+  hint leading with `/` is a slash-led command path fragment matched literally up to a
+  whitespace-or-end boundary, beside the existing path-component hints. The fragment shape
+  (`/[A-Za-z0-9@/._-]+`) is validated like the component shape and regex-escaped before it
+  enters the awk alternation, so the security invariant of fixed, injection-free scripts is
+  unchanged; [task dashboard security](../security/tasks.md) records the two shapes. The
+  prefilter only widens probing — detection still fails closed in Go without exact argv — so
+  observable behavior is unchanged.
+- **Tests move with ownership**: the process-rule unit tests moved from `internal/agent` to the
+  driver packages, leaving the registry tests to registry behavior. Collection fixtures in
+  `internal/tasks` and the API/server contract tests keep covering composition end to end,
+  including the tagged fixture sections.
+- **The lint boundary is the next PR**: forbidigo/depguard rules and the allowlist for the
+  remaining vendor vocabulary (public ID constants, `no-<agent>` wire tokens, the
+  capability-derivation comments) are deliberately not part of this change.

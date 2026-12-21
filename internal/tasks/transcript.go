@@ -4,8 +4,8 @@ import "panemux/internal/ports"
 
 // The shared summary error, transcript byte budget and truncation helpers
 // still used in the task core. They are panemux's cross-agent contract and
-// live in internal/ports; these aliases keep the core's existing names while
-// the fixture agent moves in a later stage-4 change.
+// live in internal/ports, where a driver can use them without importing the
+// task core; these aliases keep the core's existing names.
 
 // ErrInvalidSummary is a summary request refused before anything ran.
 var ErrInvalidSummary = ports.ErrInvalidSummary
