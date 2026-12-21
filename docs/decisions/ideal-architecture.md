@@ -383,6 +383,8 @@ owns only Claude's formats and command fragments.
   driver imports that existing parser, just as the old task adapter did, and maps its problems onto
   the collection port's diagnostic vocabulary. Moving the parser itself belongs with the later
   working-directory/session boundary work; it was not Claude-specific code left in `internal/tasks`.
+  The fifth PR superseded this placement by moving the parser into Claude's driver, and the sixth
+  superseded the direct workdir import with the registration's parser port.
 - **Process recognition remains registry data**: the driver uses the registered Claude process rules
   in `internal/agent` instead of copying command-line matching into the driver. The registry already
   owns vendor detection rules for tasks and panes; duplicating them would create two rules that could
@@ -514,10 +516,11 @@ the public ID constants and wire vocabulary the lint change (the next stage-4 PR
   registry data" is superseded by this move.
 - **Claude's session-state parser moves with it**: `ParseClaudeState` and its diagnostics moved
   from `internal/session` to Claude's driver, because the driver collecting `~/.claude/sessions`
-  is the format's owner. The workdir adapter in `internal/session` now imports the parser from
-  the driver; this direction also breaks the import cycle the wiring would otherwise create
-  (`internal/session` → `internal/agent` → drivers → `internal/session`). Moving workdir
-  resolution itself remains later boundary work, as the fourth change already noted.
+  is the format's owner. At this point the workdir adapter in `internal/session` still imports the
+  parser from the driver; this direction also breaks the import cycle the wiring would otherwise
+  create (`internal/session` → `internal/agent` → drivers → `internal/session`). The sixth PR
+  supersedes that direct import by carrying the parser as a `ports` value in the registration.
+  Moving workdir resolution itself remains later boundary work, as the fourth change already noted.
 - **The task core receives ports, it does not enumerate packages**: `collectAdapters`,
   `launchAdapters`, `resumeAdapters` and `summaryAdapters` iterate `agent.DriverRegistrations()`
   and translate the ports into the core's method contracts, replacing the per-vendor import
@@ -543,15 +546,18 @@ the public ID constants and wire vocabulary the lint change (the next stage-4 PR
   remaining vendor vocabulary (public ID constants, `no-<agent>` wire tokens, the
   capability-derivation comments) are deliberately not part of this change.
 
-## Stage 4, sixth PR: the vendor-name boundary is linted (2026-12-21)
+## Stage 4, sixth PR: the vendor-name boundary is linted (2026-12-22)
 
 The sixth stage-4 change adds the enforcement that completes the driver extraction: production Go
 identifiers whose camelCase, underscore, or letter/digit transition-separated words are
 `claude`, `codex`, or `devin`, case-insensitively, are rejected outside
 `internal/adapters/drivers` and the generated exception inventory in
-`scripts/vendorlint/allowlist.txt`. Direct imports of those vendors' driver packages
-are rejected outside the driver tree as well. No production code moves or changes behavior in this
-PR.
+`scripts/vendorlint/allowlist.txt`. It also removes the one direct driver import that had remained
+outside the driver tree. Pane working-directory resolution now receives Claude's state-file parser
+as a vendor-neutral `ports` value carried by the driver registration, rather than importing
+Claude's driver. The driver still owns the `~/.claude/sessions` format; `internal/session` still
+owns host fetching, process matching, transcript lookup, and the rest of working-directory
+resolution. Observable behavior is unchanged.
 
 - **A repository-local AST checker was chosen over forbidigo**: `scripts/vendorlint` parses Go
   syntax with the standard library, so comments and string literals cannot participate. It also
@@ -570,43 +576,46 @@ PR.
   are both in scope: even when a declaration stays in a compatibility file or a driver, copying
   that vendor-specific name into unrelated production code spreads the coupling this stage is meant
   to contain.
-- **Driver imports are part of the boundary in both directions**: a production file outside
+- **Driver imports are an exceptionless path rule**: a production file outside
   `internal/adapters/drivers` may not import `internal/adapters/drivers/claude`, `codex`, or
-  `devin`, whether the import is unaliased or given a neutral alias, without an audited exception.
-  Inside the driver tree a vendor driver may import its own vendor's driver packages and common
-  non-driver packages, but importing another vendor's driver is a hard failure rather than an
-  inventoryable exception. The catalog composition files in `internal/adapters/drivers` are the one place allowed to
-  import every vendor's driver. The scan of the current tree found one pre-existing outside direct
-  import, `internal/session/workdir.go`'s reuse of the Claude state parser; it is recorded as one
-  audited `@import` exception because that parser reuse belongs to the working-directory boundary
-  already left as later work. Such an exception is
-  not open-ended: every reference through its import qualifier is separately inventoried as
-  `@use:<qualifier>.<name>` with an exact count, so adding `claudedriver.Registration` or removing
-  an audited parser use fails. A dot import cannot be an exception because unqualified references
-  cannot be attributed to the driver; it always fails. No other production file may gain such an
-  import without an architecture review and new inventoried reasons.
-- **`@use:` qualifiers are counted only while they denote the import**: the checker treats a
-  selector as driver API only when its left identifier has no parser-resolved object
-  (`ast.Ident.Obj == nil`); a same-named local declaration receives an object and is not counted.
-  This completes the checker corrections for this class: accidental shadowing is counted correctly,
-  while deliberate shadowing or another shape arranged to evade the check remains intentional
-  bypass outside the checker's scope, as with the `testdata` and symlink exclusions.
-- **Using the deprecated `Obj` is a bounded shortcut**: Go deprecates parser object resolution
-  because identifiers cannot always be resolved correctly without type information — `K` in
-  `T{K: 0}` is a field or a value depending on `T` — and recommends `parser.SkipObjectResolution`
-  with `types.Info.Defs`/`Uses`. The selector left side needed here does not have that
-  type-dependent shape: it is decided by block scope, and Go rejects declaring the same identifier
-  in both the file block (which holds the import qualifier) and the package block, so compiling
-  code has no cross-file escape. If `go/parser` stops populating `Obj`, qualifier accounting
-  returns to the false-positive side and the shadowing fixture fails; revisit then, or if this
-  check moves into a type-aware mechanism such as a custom golangci-lint check.
-- **The alternatives traded correctness against cost**: leaving the mismatch known would keep
-  false positives and let regenerated counts mix real and shadowed uses; forbidding same-named
-  locals would be exact but force correct code to rename variables; and `go/types` would require
-  package-level type checking, imported-package type data or source type-checking through the
-  standard library, build-constraint handling, much more code and execution time, and possibly a
-  new `golang.org/x/tools/go/packages` dependency. Object resolution keeps the scan syntax-only
-  and small while accepting the deprecation risk above.
+  `devin` (including their subpackages), whether the import is unaliased, renamed, a dot import, or
+  a blank import. Inside the driver tree a vendor driver may import its own vendor's driver
+  packages and common non-driver packages, but importing another vendor's driver is a hard failure.
+  The catalog composition files in `internal/adapters/drivers` are the one place allowed to import
+  every vendor's driver. The checker decides every one of these cases from the import path alone;
+  because no outside import is legal, it has no reason to decide whether a qualifier still denotes
+  the imported package.
+- **The workdir exception was removed instead of made more precise**: Claude's registration now
+  carries an optional workdir state parser port. Its result carries only the session ID, working
+  directory, PID, generic unreadable-file reason, and wrong-type marker that pane resolution needs.
+  This is intentionally smaller than moving all vendor-specific working-directory resolution behind
+  drivers: host access and transcript expansion remain in `internal/session`, while the state file
+  format stays with the driver that already parses it for collection. Codex's and Devin CLI's
+  workdir resolution does not use that optional port. The dependency chain (`internal/session` →
+  `internal/agent` → the driver catalog → `internal/ports`) is acyclic because `internal/ports`
+  never imports session or driver packages.
+- **Name resolution had already failed one syntax-only correction after another**: matching only the
+  package's canonical spelling missed aliases; resolving the import's local spelling still treated
+  every same-spelled selector as driver API; using parser object resolution for local shadowing
+  then missed the type-switch shape `switch driver := x.(type) { case driver.Driver: ... }`. In that shape the
+  guard variable does not shadow the package qualifier in the case type, yet `go/parser` can attach
+  the guard variable's object to that identifier. Each correction handled the example already seen
+  while leaving another parser-resolution special case for the next one.
+- **The deprecated `ast.Ident.Obj` shortcut was not reliable enough to keep**: Go deprecates parser
+  object resolution because type information is sometimes required to associate an identifier with
+  the right declaration — `K` in `T{K: 0}` is a field or a value depending on `T` — and recommends
+  `parser.SkipObjectResolution` with `types.Info.Defs`/`Uses`. The type-switch guard variable showed
+  the same problem in the exact position this checker needed, not only in a theoretical composite
+  literal. A shortcut that misclassifies compiling code in both directions is worse than having no
+  qualifier rule at all.
+- **Three alternatives traded correctness against cost**: keeping `Obj` was only a few lines but
+  would continue to fail for parser-resolution special cases. Resolving references with `go/types`
+  would be accurate, but would require package-level type checking, imported-package type data or
+  source type-checking, build-constraint handling, more execution time and code, and either careful
+  standard-library orchestration or a new `golang.org/x/tools/go/packages` dependency. Removing the
+  one outside driver import required a small production refactor, but made the check smaller and
+  exact and advanced the stage's purpose of keeping vendor-specific processing out of non-driver
+  packages. The third alternative was chosen.
 - **Comments, strings, tests, `testdata`, and symlinked directories are outside the rule**: prose,
   wire values, transcript fixtures, and test-only vocabulary do not themselves create production
   coupling. Test files often quote vendor CLI output, wire tokens, or fixture paths, and production
@@ -617,13 +626,12 @@ PR.
 - **The inventory is symbol- and count-granular, not file-granular**: a package such as
   `internal/session` or `internal/api` contains both boundary exceptions and unrelated production
   code, while a file-level exception would let an audited file accumulate new vendor coupling
-  unnoticed. Each line therefore records one file, one exact identifier spelling, one `@import:`
-  driver path, or one `@use:` qualifier-and-referenced-name pair, its exact number of AST
-  occurrences, and its reason. A new identifier, use, or import; an added or removed occurrence; or
-  a row whose symbol has disappeared all fail. The inventory
-  freezes the exceptions present at the end of stage 4: public registry ID constants, legacy
-  aliases and refusal wire vocabulary, the separate Codex hook and agmsg features, and the
-  per-pane working-directory resolution explicitly left as later boundary work.
+  unnoticed. Each line therefore records one file, one exact identifier spelling, its exact number
+  of AST occurrences, and its reason. A new identifier, an added or removed occurrence, or a row
+  whose symbol has disappeared all fail. The inventory freezes the exceptions present at the end of
+  stage 4: public registry ID constants, legacy aliases and refusal wire vocabulary, the separate
+  Codex hook and agmsg features, and the vendor-specific working-directory resolution still owned
+  by `internal/session`.
 - **The inventory is regenerated, not handwritten**: `go run ./scripts/vendorlint
   -write-allowlist` rebuilds it from the current tree, preserving the reason already attached to
   each unchanged file-and-symbol pair. Newly observed exceptions receive a generated `TODO` reason,
@@ -636,11 +644,11 @@ PR.
   tested by temporary fixtures in `scripts/vendorlint/main_test.go`: adding a vendor-named
   identifier outside the inventory makes the checker fail, replacing it with a neutral identifier
   makes the same fixture pass, digit-terminated vendor words are caught while `decodex` and
-  `devInfo` remain neutral, explicit, unaliased, neutral-alias, and dot imports of drivers are
-  rejected, qualified driver API uses and their count or staleness are inventoried, a cross-vendor
-  import inside a driver fails while the catalog composition files may combine vendors, and
-  malformed entries fail closed.
-- **No hidden leak was found**: the inventory consists only of the exceptions already recorded by
-  the fifth PR plus the known Claude parser import in working-directory resolution. Vendor-specific
-  working-directory and session resolution in `internal/session` remains the known later boundary
-  move; this lint freezes it in place rather than expanding or silently accepting more of it.
+  `devInfo` remain neutral, unaliased, renamed, dot, and blank imports of drivers outside the
+  driver tree are rejected, a cross-vendor import inside a driver fails while the
+  catalog composition files may combine vendors, and malformed entries fail closed.
+- **No hidden leak was found**: the inventory consists only of the compatibility and feature
+  exceptions present at the end of stage 4 plus the vendor-specific working-directory resolution
+  still owned by `internal/session`; it contains no direct driver import. Moving the rest of that
+  resolution behind driver ports remains later boundary work, frozen by the identifier inventory
+  rather than silently expanded.

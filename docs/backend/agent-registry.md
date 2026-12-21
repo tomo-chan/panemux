@@ -133,7 +133,9 @@ Every integrated driver's collection, launch, resume and summary implementations
 package under `internal/adapters/drivers/` behind the `internal/ports` capability interfaces, and
 its process-detection predicates live beside them. The task core receives the ports through
 `agent.DriverRegistrations()`—registry order, fixtures included—and translates them into its
-method contracts; it neither imports nor enumerates the vendor packages.
+method contracts; it neither imports nor enumerates the vendor packages. Pane workdir resolution
+reads the optional workdir state parser through the same registrations and consumes only its
+`ports` result.
 
 - **Collection (`collectAdapters` in `internal/tasks/collect_adapters.go`)**: implements
   `ports.CollectionDriver`, declares `<agent ID>/<name>` collection script sections, converts rows
@@ -149,11 +151,13 @@ method contracts; it neither imports nor enumerates the vendor packages.
 - **Working directories (`workdirAdapters` in `internal/session/workdir.go`)**: operates per session
   (`locate` → `WorkdirSession{SessionKey, PID, cwd, log}`, `workdirs` → all session and subagent
   directories) over a host fetch abstraction. Panes match agents via `agent.MatchInteractiveSession`;
-  tasks carry `Task.WorkdirSession` (#420). `ParseClaudeState` in Claude's driver is the single parser
-  for `~/.claude/sessions` files; the workdir adapter uses it, and Claude's collection driver
-  reports unreadable-file diagnostics through the collection port. For Devin CLI, the adapter finds the session lock
-  recording the interactive process's PID or its `devin acp` descendant's and reads the session's
-  recorded working directory from `sessions.db` with `sqlite3 -readonly`.
+  tasks carry `Task.WorkdirSession` (#420). Claude's driver owns the single `~/.claude/sessions`
+  parser and supplies the part pane resolution needs through the registration's optional
+  `WorkdirStateParser` port; the workdir adapter consumes only the resulting `ports` value, while
+  Claude's collection driver reports unreadable-file diagnostics through the collection port. For
+  Devin CLI, the adapter finds the session lock recording the interactive process's PID or its
+  `devin acp` descendant's and reads the session's recorded working directory from `sessions.db`
+  with `sqlite3 -readonly`.
 - **Summaries (`summaryAdapters` in `internal/tasks/summary_adapters.go`)**: each adapter provides a
   `summarySource` (session ID rule, fixed log-reading script, excerpt builder) and `summaryRunner`
   (runs the agent's own CLI on the panemux host). Common code owns scheduling, excerpt-hash reuse,
@@ -199,7 +203,7 @@ branch on agent name:
 | `launch` | `launchAdapter` (`internal/tasks/launch_adapters.go`); drivers implement `ports.LaunchDriver` | the registration's `Launch` port, received by `launchAdapters` | `TestLaunchAdapters_MatchTheRegistry` | `hosts[].availability` (`launch`); New task dialog; `POST /api/tasks` |
 | `resume` | `resumeAdapter` (`internal/tasks/launch_adapters.go`); drivers implement `ports.ResumeDriver` | the registration's `Resume` port, received by `resumeAdapters` | `TestLaunchAdapters_MatchTheRegistry` | `tasks[].actions.resume`; Resume button; `POST /api/tasks/resume` |
 | `summary` | `summarySource` & `summaryRunner` (`internal/tasks/summary_adapters.go`); drivers implement `ports.SummarySource` & `ports.SummaryRunner` | the registration's `SummarySource` and `SummaryRunner` ports, received by `summaryAdapters` | `TestSummaryAdapters_MatchTheRegistry`, `TestSummaryAdapters_Contract` | `tasks[].actions.summary`, `tasks[].summary`; Work & Summarize |
-| `workdir` | `workdirAdapter` (`internal/session/workdir.go`) | `workdirAdapters` | `TestWorkdirAdaptersMatchDeclarations` | Pane header working directory and log follow agent session |
+| `workdir` | `workdirAdapter` (`internal/session/workdir.go`) | `workdirAdapters`; an agent state-file parser may arrive through the registration's `WorkdirStateParser` port | `TestWorkdirAdaptersMatchDeclarations` | Pane header working directory and log follow agent session |
 | `board` | `MessageClient` / `Participation` (`internal/board`), implemented by `internal/agmsg` | `internal/agmsg/agent_adapters.go` | `TestBoardAdapters_MatchTheRegistry` | Detected for Agent Board display (detection never joins) |
 | `usage` | — (declared by no agent yet, [#345](https://github.com/tomo-chan/panemux/issues/345)) | — | — | — |
 

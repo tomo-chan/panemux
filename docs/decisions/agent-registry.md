@@ -44,8 +44,10 @@ still let the script verify directly.
   original JSON so downgrades do not block writes for known agents; malformed IDs still fail, and
   aliases are not normalized to avoid key collisions.
 - **Shared workdir rules**: Pane headers and the task dashboard share the Task process rule and
-  state parser via `internal/session` workdir adapters (keeping Board detection separate because it
-  mirrors agmsg, and rejecting shared per-host observations for failure isolation).
+  Claude state-file semantics through `internal/session` workdir adapters (keeping Board detection
+  separate because it mirrors agmsg, and rejecting shared per-host observations for failure
+  isolation). The parser itself is now owned by Claude's driver and reaches those adapters through
+  the registration's workdir state-parser port, as decided in [the vendor-name boundary](ideal-architecture.md#stage-4-sixth-pr-the-vendor-name-boundary-is-linted-2026-12-22).
 - *(Historical)* #375 also introduced per-agent board participation adapters, later retired when
   [PTY onboarding was removed](agent-board.md#global-board-participation-pty-onboarding-retirement-and-live-pane-eligibility-2026-10-292026-11-07-issues-435-495-503-pr-447).
 
