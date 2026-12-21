@@ -6,18 +6,19 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"panemux/internal/ports"
 )
 
 // The registered set is a compatibility contract: Agent Board's detected
 // types, the task board's two agents, and their order (the first matching
 // Board rule wins) must not move without a deliberate change here.
+var shippedAgentIDs = []ID{Claude, Codex, Cursor, Devin, Gemini, GrokBuild, OpenCode}
+
 func TestRegisteredAgents(t *testing.T) {
-	var ids []ID
-	for _, d := range shipped() {
-		ids = append(ids, d.ID)
-	}
-	assert.Equal(t, []ID{Claude, Codex, Cursor, Devin, Gemini, GrokBuild, OpenCode}, ids)
-	assert.Equal(t, definitionIDs(append(shipped(), fixtureAgents()...)), definitionIDs(registered()))
+	ids := definitionIDs(registered())
+	require.GreaterOrEqual(t, len(ids), len(shippedAgentIDs))
+	assert.Equal(t, shippedAgentIDs, ids[:len(shippedAgentIDs)])
 
 	want := map[ID]struct {
 		caps []Capability
@@ -30,7 +31,7 @@ func TestRegisteredAgents(t *testing.T) {
 		GrokBuild: {[]Capability{Detect, Board}},
 		OpenCode:  {[]Capability{Detect, Board}},
 	}
-	for _, d := range shipped() {
+	for _, d := range registered()[:len(shippedAgentIDs)] {
 		w := want[d.ID]
 		assert.Equal(t, w.caps, d.Capabilities, d.ID)
 		for _, c := range w.caps {
@@ -282,6 +283,33 @@ func must(d Definition, ok bool) Definition {
 		panic("not registered")
 	}
 	return d
+}
+
+type stubSummarySource struct{}
+
+func (stubSummarySource) ValidSummarySessionID(string) bool { return false }
+func (stubSummarySource) LogScript(string, ports.LogVersion) (string, error) {
+	return "", nil
+}
+func (stubSummarySource) Excerpt([]byte, string) (string, bool, error) { return "", false, nil }
+func (stubSummarySource) SourceVersion() string                        { return "" }
+
+// The summary capability is a pair: a registration carrying one half without
+// the other is a wiring mistake, stopped at startup rather than mishandled.
+func TestRegistrationEntryPanicsOnHalfSummaryCapability(t *testing.T) {
+	registration := ports.AgentRegistration{ID: "half", SummarySource: stubSummarySource{}}
+	assert.Panics(t, func() { registrationEntry(registration) })
+}
+
+// A registration may declare neither process rule nor driver port — a
+// name-only entry. Its detection rules stay nil, it gains no capability, and
+// the task core receives no driver for it.
+func TestRegistrationEntryWithoutRulesOrPorts(t *testing.T) {
+	entry := registrationEntry(ports.AgentRegistration{ID: "bare", DisplayName: "Bare"})
+	assert.Empty(t, entry.definition.Capabilities)
+	assert.Nil(t, entry.definition.Detection.Board)
+	assert.Nil(t, entry.definition.Detection.Task)
+	assert.Nil(t, entry.driver)
 }
 
 // definitionIDs are the IDs of defs, in order: a Definition holds functions,

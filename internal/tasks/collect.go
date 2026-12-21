@@ -215,20 +215,21 @@ const cwdSectionScriptBeforeCS = `agents=$(
 			awk '{ line = $0; pid = $1; sub(/^[ ]*[0-9]+[ ]+[0-9]+[ ]+/, "", line); print "C\t" pid "\t" line }'
 	} | awk -F '\t' -v cs='`
 
-const cwdSectionScriptBetweenHints = `' -v ci='`
+const cwdSectionScriptBetweenCS = `' -v ci='`
+const cwdSectionScriptBetweenCI = `' -v css='`
+const cwdSectionScriptBetweenCSS = `' -v cis='`
 
-const cwdSectionScriptAfterCI = `' '
-	function hinted(text, commandText,   n, parts, i, part, words, scriptSuffix, at, after) {
+const cwdSectionScriptAfterCIS = `' '
+	function hinted(text, commandText,   n, parts, i, part, words, lower) {
+		# A script path can itself contain spaces, so the whitespace
+		# fallback below can cut it before the agent component. Slash-led
+		# hints are literal path fragments the driver declares for that case;
+		# they only widen the probe set, while the task rule examines the
+		# exact argv or the fallback itself.
+		if (css != "" && text ~ "(" css ")([ \t]|$)") return 1
+		lower = tolower(text)
+		if (cis != "" && lower ~ "(" cis ")([ \t]|$)") return 1
 		if (commandText) {
-			# A claude-code script path can itself contain spaces, so the
-			# whitespace fallback below would cut it before the claude-code
-			# component. The npm package suffix has no space and is still
-			# recognizable in the whole rendered command. This only widens
-			# the probe set; the task rule examines argv[1] alone.
-			scriptSuffix = "/@anthropic-ai/claude-code/cli.js"
-			at = index(text, scriptSuffix)
-			after = substr(text, at + length(scriptSuffix), 1)
-			if (at > 0 && (after == "" || after == " " || after == "\t")) return 1
 			# The legacy command fallback is argv[0] and its first
 			# argument only: an agent name later in the command line
 			# does not make the process a candidate.
@@ -280,9 +281,12 @@ if [ -n "$agents" ]; then
 fi
 `
 
-func cwdSectionScript(caseSensitive, caseInsensitive string) string {
-	return cwdSectionScriptBeforeCS + caseSensitive + cwdSectionScriptBetweenHints +
-		caseInsensitive + cwdSectionScriptAfterCI
+func cwdSectionScript(
+	caseSensitive, caseInsensitive, substringsCaseSensitive, substringsCaseInsensitive string,
+) string {
+	return cwdSectionScriptBeforeCS + caseSensitive + cwdSectionScriptBetweenCS +
+		caseInsensitive + cwdSectionScriptBetweenCI + substringsCaseSensitive +
+		cwdSectionScriptBetweenCSS + substringsCaseInsensitive + cwdSectionScriptAfterCIS
 }
 
 // argvSectionScript carries exact argv only for the processes the prefilter
@@ -331,13 +335,18 @@ fi
 
 // commonSections are the sections every run has, whatever agents are
 // registered. The prefilters are alternations of normalized process-hint
-// path components, split by whether their agent's task rule is case-sensitive.
-func commonSections(caseSensitive, caseInsensitive string) []ports.CollectSection {
+// path components and slash-led command path fragments, split by whether
+// their agent's task rule is case-sensitive.
+func commonSections(
+	caseSensitive, caseInsensitive, substringsCaseSensitive, substringsCaseInsensitive string,
+) []ports.CollectSection {
 	return []ports.CollectSection{
 		{Name: sectionPS, Script: psSectionScript},
 		{Name: sectionExe, Script: exeSectionScript},
 		{Name: sectionTmux, Script: tmuxSectionScript},
-		{Name: sectionCWD, Script: cwdSectionScript(caseSensitive, caseInsensitive)},
+		{Name: sectionCWD, Script: cwdSectionScript(
+			caseSensitive, caseInsensitive, substringsCaseSensitive, substringsCaseInsensitive,
+		)},
 		{Name: sectionArgv, Script: argvSectionScript},
 		{Name: sectionEnv, Script: envSectionScript},
 	}

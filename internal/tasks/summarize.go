@@ -1,16 +1,11 @@
 package tasks
 
-import (
-	"time"
-
-	"panemux/internal/ports"
-)
+import "panemux/internal/ports"
 
 // The shared summary shape and the bounds every agent's summary runner
 // honors (issue #258). The values live in internal/ports so a driver can
 // implement its runner without importing the task core; these aliases keep
-// the core's existing names while the fixture agent moves in a later
-// stage-4 change.
+// the core's existing names.
 
 // Summary is what the summarizing agent made of a conversation: what the task
 // is and where it stands, and the work left, most immediate first.
@@ -20,10 +15,6 @@ type Summary = ports.Summary
 type SummarizeFunc = ports.SummarizeFunc
 
 const (
-	// summaryWaitDelay bounds the wait for a runner's output to close after
-	// its process group was killed.
-	summaryWaitDelay = time.Second
-
 	// maxSummaryTextBytes, maxSummaryRemaining and maxSummaryItemBytes bound
 	// what a summary may put on a card, whatever the runner answered.
 	maxSummaryTextBytes = ports.MaxSummaryTextBytes

@@ -1,10 +1,15 @@
 package agent
 
-import "fmt"
+import (
+	"fmt"
 
-const boardDetectionVerified = "interactive process rules checked 2026-08"
+	"panemux/internal/adapters/drivers"
+	"panemux/internal/ports"
+)
 
-// The registered agent IDs.
+// The registered agent IDs. These constants remain the public IDs records,
+// task IDs and the API carry; the registrations behind them live with the
+// driver composition under internal/adapters/drivers.
 const (
 	Claude    ID = "claude"
 	Codex     ID = "codex"
@@ -15,76 +20,138 @@ const (
 	OpenCode  ID = "opencode"
 )
 
-// registered is the whole registry, in matching order: the first Board rule
-// that matches a process names its type. Adding an agent means adding its
-// Definition to shipped; nothing registers itself. fixtureAgents is empty in
-// every shipped build: only a build with the panemux_fixture_agent tag, which
-// the tests and the E2E run use, registers the fixture agent (issue #377).
+// registeredEntry is one registry row: the definition derived from a
+// registration, plus the registration itself when it carries driver ports.
+type registeredEntry struct {
+	driver     *ports.AgentRegistration
+	definition Definition
+}
+
+// registered is the whole registry, composed under internal/adapters/drivers
+// in matching order: the first Board rule that matches a process names its
+// type. The registry consumes the registrations through ports and does not
+// enumerate the vendor packages itself.
 func registered() []Definition {
-	return append(shipped(), fixtureAgents()...)
+	return definitionsOf(registeredEntries())
 }
 
-// shipped are the agents every build registers.
-func shipped() []Definition {
-	return []Definition{
-		{
-			ID: Claude, DisplayName: "Claude Code", Aliases: claudeAliases,
-			Capabilities: []Capability{Detect, Collect, Launch, Resume, Workdir, Summary, Board},
-			Detection: Detection{
-				Board: &ProcessRule{
-					Patterns: []string{string(Claude), claudeCodeName, string(Claude) + "-*"}, ExcludeTokens: claudeHeadless,
-					VerifiedWith: boardDetectionVerified, UnknownArgs: Accept,
-				},
-				Task: &TaskRule{
-					Process: IsClaudeProcess, Interactive: IsInteractiveClaude,
-					CaseSensitiveNames: true, UnknownArgs: Accept,
-				},
-			},
+func registeredEntries() []registeredEntry {
+	registrations := drivers.Registrations()
+	entries := make([]registeredEntry, 0, len(registrations))
+	for _, registration := range registrations {
+		entries = append(entries, registrationEntry(registration))
+	}
+	return entries
+}
+
+func definitionsOf(entries []registeredEntry) []Definition {
+	defs := make([]Definition, 0, len(entries))
+	for _, entry := range entries {
+		defs = append(defs, entry.definition)
+	}
+	return defs
+}
+
+// registrationEntry derives a registry definition from the capabilities a
+// registration carries. A capability cannot be declared without its port, or
+// left implemented but undeclared, because the declaration is derived here.
+func registrationEntry(registration ports.AgentRegistration) registeredEntry {
+	if (registration.SummarySource == nil) != (registration.SummaryRunner == nil) {
+		panic(fmt.Sprintf("agent registry: driver %q has only half of its summary capability", registration.ID))
+	}
+	d := Definition{
+		ID: ID(registration.ID), DisplayName: registration.DisplayName,
+		Aliases: append([]string(nil), registration.Aliases...),
+		Detection: Detection{
+			Board: boardRule(registration.Board),
+			Task:  taskRule(registration.Task),
 		},
-		{
-			ID: Codex, DisplayName: "Codex",
-			Capabilities: []Capability{Detect, Collect, Launch, Resume, Workdir, Summary, Board},
-			Detection: Detection{
-				Board: &ProcessRule{
-					Patterns: []string{string(Codex), string(Codex) + "-*"}, ExcludeTokens: codexHeadless,
-					VerifiedWith: boardDetectionVerified, UnknownArgs: Accept,
-				},
-				Task: &TaskRule{
-					Process: IsCodexProgram, Interactive: IsInteractiveCodex,
-					CaseSensitiveNames: true, VerifiedWith: codexVerified, UnknownArgs: Accept,
-				},
-			},
-		},
-		boardOnly(Cursor, "Cursor", "cursor-agent", "cursor-agent-*"),
-		{
-			ID: Devin, DisplayName: "Devin CLI",
-			Capabilities: []Capability{Detect, Collect, Launch, Resume, Workdir, Summary, Board},
-			Detection: Detection{
-				Board: &ProcessRule{
-					Patterns: []string{string(Devin), string(Devin) + "-*"}, ExcludeTokens: devinHeadless,
-					VerifiedWith: boardDetectionVerified, UnknownArgs: Accept,
-				},
-				Task: &TaskRule{
-					Process: IsDevinProgram, Interactive: IsInteractiveDevin,
-					VerifiedWith: devinVerified, UnknownArgs: Accept,
-				},
-			},
-		},
-		boardOnly(Gemini, "Gemini CLI", "gemini", "gemini-*"),
-		boardOnly(GrokBuild, "Grok Build", "grok", "grok-*"),
-		boardOnly(OpenCode, "opencode", "opencode", "opencode-*"),
+	}
+	add := func(c Capability) { d.Capabilities = append(d.Capabilities, c) }
+	if registration.Board != nil || registration.Task != nil {
+		add(Detect)
+	}
+	if registration.Collection != nil {
+		add(Collect)
+	}
+	if registration.Launch != nil {
+		add(Launch)
+	}
+	if registration.Resume != nil {
+		add(Resume)
+	}
+	if registration.Workdir {
+		add(Workdir)
+	}
+	if registration.SummarySource != nil {
+		add(Summary)
+	}
+	if registration.Board != nil {
+		add(Board)
+	}
+	return registeredEntry{definition: d, driver: operationalRegistration(registration)}
+}
+
+// operationalRegistration keeps the registration for the task core when it
+// carries a driver port. A Board-only registration has no driver operation
+// for the task core to consume.
+func operationalRegistration(registration ports.AgentRegistration) *ports.AgentRegistration {
+	noDriverPort := registration.Collection == nil && registration.Launch == nil && registration.Resume == nil &&
+		registration.SummarySource == nil && registration.SummaryRunner == nil
+	if noDriverPort {
+		return nil
+	}
+
+	clone := cloneAgentRegistration(registration)
+	return &clone
+}
+
+func boardRule(rule *ports.BoardProcessRule) *ProcessRule {
+	if rule == nil {
+		return nil
+	}
+	return &ProcessRule{
+		Patterns:      append([]string(nil), rule.Patterns...),
+		ExcludeTokens: append([]string(nil), rule.ExcludeTokens...),
+		VerifiedWith:  rule.VerifiedWith, UnknownArgs: Accept,
 	}
 }
 
-// boardOnly is an agent Agent Board detects and nothing else lists.
-func boardOnly(id ID, displayName string, patterns ...string) Definition {
-	return Definition{
-		ID: id, DisplayName: displayName,
-		Capabilities: []Capability{Detect, Board},
-		Detection: Detection{Board: &ProcessRule{
-			Patterns: patterns, VerifiedWith: boardDetectionVerified, UnknownArgs: Accept,
-		}},
+func taskRule(rule *ports.TaskProcessRule) *TaskRule {
+	if rule == nil {
+		return nil
 	}
+	return &TaskRule{
+		Process: rule.Process, Interactive: rule.Interactive,
+		CaseSensitiveNames: rule.CaseSensitiveNames, VerifiedWith: rule.VerifiedWith, UnknownArgs: Accept,
+	}
+}
+
+// DriverRegistrations are the integrated drivers in registry order. The task
+// core receives these ports rather than enumerating vendor packages itself.
+func DriverRegistrations() []ports.AgentRegistration {
+	var out []ports.AgentRegistration
+	for _, entry := range defaultEntries {
+		if entry.driver != nil {
+			out = append(out, cloneAgentRegistration(*entry.driver))
+		}
+	}
+	return out
+}
+
+func cloneAgentRegistration(r ports.AgentRegistration) ports.AgentRegistration {
+	r.Aliases = append([]string(nil), r.Aliases...)
+	if r.Board != nil {
+		board := *r.Board
+		board.Patterns = append([]string(nil), board.Patterns...)
+		board.ExcludeTokens = append([]string(nil), board.ExcludeTokens...)
+		r.Board = &board
+	}
+	if r.Task != nil {
+		task := *r.Task
+		r.Task = &task
+	}
+	return r
 }
 
 type registry struct {
@@ -93,9 +160,14 @@ type registry struct {
 	defs  []Definition
 }
 
-// defaultRegistry is built when the package loads, so an invalid registration
-// stops panemux at startup and fails every test that imports this package.
-var defaultRegistry = newRegistry(registered())
+// defaultEntries and defaultRegistry are built when the package loads, so an
+// invalid registration stops panemux at startup and fails every test that
+// imports this package. Keeping the entries also keeps one driver instance
+// behind both the registry declarations and the ports the task core receives.
+var (
+	defaultEntries  = registeredEntries()
+	defaultRegistry = newRegistry(definitionsOf(defaultEntries))
+)
 
 func newRegistry(defs []Definition) *registry {
 	if err := Validate(defs); err != nil {

@@ -14,8 +14,11 @@ The task dashboard ([behavior](../backend/tasks/collection.md)) collects on the 
 every `ssh_connections` host without letting request, config, or host text become command text:
 
 - `collectScript` and `attentionScript` compose once at startup from Go constants and collect
-  adapter fragments (`[a-z0-9-]` process hints only; registry wildcard patterns are normalized to
-  those literals before entering the awk alternation). Executable paths are data read by fixed
+  adapter fragments. Process hints enter the awk alternations only as regex-escaped literals, in
+  two validated shapes: a path-component hint (`[a-z0-9-]+`) — the shape registry wildcard
+  patterns are normalized to — or a slash-led command path fragment (`/[A-Za-z0-9@/._-]+`, matched
+  only up to a whitespace or end boundary). Neither shape can carry shell quoting or regex
+  controls into the script. Executable paths are data read by fixed
   `readlink`/`ps` invocations and are never executed or spliced into a command. Periodic attention
   collection runs with active
   subscribers or Board pane demand, at most once concurrently and 5 seconds after completion per

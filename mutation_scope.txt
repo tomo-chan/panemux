@@ -31,6 +31,7 @@ internal/tasks/launch.go
 internal/adapters/drivers/claude/launch.go
 internal/adapters/drivers/codex/launch.go
 internal/adapters/drivers/devin/launch.go
+internal/adapters/drivers/fixture/launch.go
 internal/codexhook
 
 # Split preview: local and SSH file serving, relays, Mermaid isolation

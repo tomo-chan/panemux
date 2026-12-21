@@ -10,8 +10,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"panemux/internal/agent"
 )
 
 // Command lines the agents' Task rules are checked against. Codex's exact
@@ -42,7 +40,7 @@ func TestCodexOpenFilter_PassesEveryProcessTheTaskRuleTakes(t *testing.T) {
 		pid := strconv.Itoa(1000 + i)
 		executable := strings.Fields(command)[0]
 		rows = append(rows, pid+"\t05:00\t"+executable)
-		want[pid] = agent.IsCodexProgram(command, "")
+		want[pid] = IsCodexProgram(command, "")
 	}
 	for i, tc := range []struct{ command, executable string }{
 		{
@@ -58,7 +56,7 @@ func TestCodexOpenFilter_PassesEveryProcessTheTaskRuleTakes(t *testing.T) {
 	} {
 		pid := strconv.Itoa(2000 + i)
 		rows = append(rows, pid+"\t05:00\t"+tc.executable)
-		want[pid] = agent.IsCodexProgram(tc.command, tc.executable)
+		want[pid] = IsCodexProgram(tc.command, tc.executable)
 	}
 	cmd := exec.Command("awk", "-F", "\t", m[1]) //nolint:gosec // the program is codexOpenScript's own constant
 	cmd.Stdin = strings.NewReader(strings.Join(rows, "\n") + "\n")
@@ -76,6 +74,6 @@ func TestCodexOpenFilter_PassesEveryProcessTheTaskRuleTakes(t *testing.T) {
 		assert.Equal(t, pass, got[pid], "pid %s", pid)
 	}
 	assert.True(t, slices.ContainsFunc(taskRuleSampleCommands, func(command string) bool {
-		return agent.IsCodexProgram(command, "")
+		return IsCodexProgram(command, "")
 	}))
 }

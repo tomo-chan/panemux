@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"panemux/internal/agent"
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/ports"
 )
@@ -36,7 +35,7 @@ const (
 
 // codexProgram is the base name of codex's executable, which the open
 // section looks for among the processes.
-const codexProgram = string(agent.Codex)
+const codexProgram = AgentID
 
 func (Driver) Sections() []ports.CollectSection {
 	return []ports.CollectSection{
@@ -250,7 +249,7 @@ func (c *Collected) addMalformed(section, line string) {
 	}
 	c.malformedRows[key] = true
 	c.malformed = append(c.malformed, ports.FormatObservation{
-		Kind: ports.FormatMalformedRow, Example: string(agent.Codex) + "/" + section + ": " + line,
+		Kind: ports.FormatMalformedRow, Example: AgentID + "/" + section + ": " + line,
 	})
 }
 
@@ -664,7 +663,7 @@ func (c *Collected) daemonSessions(obs ports.HostObservation) []ports.Session {
 	listed := map[string]bool{}
 	for _, o := range c.Open {
 		proc, alive := obs.ProcessByPID[o.PID]
-		if alive && agent.IsInteractiveCodex(proc.Command, proc.Executable, proc.Args) {
+		if alive && IsInteractiveCodex(proc.Command, proc.Executable, proc.Args) {
 			listed[o.Rollout.SessionID] = true
 		}
 	}
@@ -709,7 +708,7 @@ func (c *Collected) tuiSessions(obs ports.HostObservation) []ports.Session {
 	var sessions []ports.Session
 	seenSessions := map[string]bool{}
 	for _, p := range obs.Processes {
-		if !agent.IsInteractiveCodex(p.Command, p.Executable, p.Args) {
+		if !IsInteractiveCodex(p.Command, p.Executable, p.Args) {
 			continue
 		}
 		o, ok := current[p.PID]
@@ -804,7 +803,7 @@ func (c *Collected) InspectFormats(obs ports.HostObservation) ports.FormatFacts 
 	sessions := map[string]bool{}
 	for _, o := range c.Open {
 		if proc, alive := obs.ProcessByPID[o.PID]; !alive ||
-			!agent.IsCodexProgram(proc.Command, proc.Executable, proc.Args) || sessions[o.Rollout.SessionID] {
+			!IsCodexProgram(proc.Command, proc.Executable, proc.Args) || sessions[o.Rollout.SessionID] {
 
 			continue
 		}
@@ -865,7 +864,7 @@ func codexTurnStatus(turn Turn) (inProgress, finished bool, startedMillis int64)
 func (c *Collected) heldSessions(obs ports.HostObservation) map[string]bool {
 	held := map[string]bool{}
 	for _, o := range c.Open {
-		if proc, alive := obs.ProcessByPID[o.PID]; alive && agent.IsCodexProgram(proc.Command, proc.Executable, proc.Args) {
+		if proc, alive := obs.ProcessByPID[o.PID]; alive && IsCodexProgram(proc.Command, proc.Executable, proc.Args) {
 			held[o.Rollout.SessionID] = true
 		}
 	}
@@ -877,10 +876,10 @@ func (c *Collected) heldSessions(obs ports.HostObservation) map[string]bool {
 // app-server, as for the shared daemon (`codex app-server --listen unix://
 // --managed-daemon`).
 func isCodexDaemon(command, executable string, exactArgv ...[]string) bool {
-	if !agent.IsCodexProgram(command, executable, exactArgv...) {
+	if !IsCodexProgram(command, executable, exactArgv...) {
 		return false
 	}
-	return agent.CodexSubcommand(command, executable, exactArgv...) == "app-server"
+	return CodexSubcommand(command, executable, exactArgv...) == appServerSubcommand
 }
 
 func codexLogVersion(r Rollout) *ports.LogVersion {

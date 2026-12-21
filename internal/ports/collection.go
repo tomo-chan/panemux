@@ -14,8 +14,11 @@ import domainagent "panemux/internal/domain/agent"
 type CollectionDriver interface {
 	// Sections are the driver's sections, named without its namespace.
 	Sections() []CollectSection
-	// ProcessHints are words, at least one of which is in the first two
-	// fields of every process the agent's task rule lists.
+	// ProcessHints are lower-case path-component words, or slash-led literal
+	// command path fragments for script paths that may themselves contain
+	// spaces. At least one must select every process the agent's task rule
+	// lists. A hint only widens the host's probe set; the task rule decides
+	// the process.
 	ProcessHints() []string
 	// NewCollection is an empty part for one host's output.
 	NewCollection() AgentCollection

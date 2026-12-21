@@ -8,9 +8,12 @@ description: "Registered coding agents, identities, session keys, capabilities, 
 
 `internal/agent` is the single place panemux names coding agents. Every recognized agent is a
 `Definition` carrying its stable ID, display name, aliases, process detection rules, and declared
-capabilities. The package imports nothing else from panemux so `internal/session`, `internal/tasks`,
-and later consumers can import it without cycles. Design rationale lives in
-[Agent Registry decisions](../decisions/agent-registry.md).
+capabilities. The definitions are derived from `ports.AgentRegistration` values: each driver
+package declares its own registration, the composition package `internal/adapters/drivers` lists
+them explicitly in matching order, and the registry consumes the list without importing or
+enumerating the vendor packages itself. Design rationale lives in
+[Agent Registry decisions](../decisions/agent-registry.md) and the stage-4 sections of
+[ideal architecture decisions](../decisions/ideal-architecture.md).
 
 ## Registered agents
 
@@ -126,12 +129,11 @@ recognized.
 
 Consumers implement declared capabilities and validate their registration maps at startup and in
 contract tests—any declaration without an adapter, or adapter without a declaration, fails startup.
-Claude Code's, Codex's and Devin CLI's collection, launch, resume and summary implementations
-live in `internal/adapters/drivers/claude`, `internal/adapters/drivers/codex` and
-`internal/adapters/drivers/devin` behind the `internal/ports` capability interfaces; the
-registration functions below are still the composition roots and translate them into the task
-core's method contracts. The fixture agent keeps its implementations in `internal/tasks` until its
-own driver moves.
+Every integrated driver's collection, launch, resume and summary implementations live in its own
+package under `internal/adapters/drivers/` behind the `internal/ports` capability interfaces, and
+its process-detection predicates live beside them. The task core receives the ports through
+`agent.DriverRegistrations()`—registry order, fixtures included—and translates them into its
+method contracts; it neither imports nor enumerates the vendor packages.
 
 - **Collection (`collectAdapters` in `internal/tasks/collect_adapters.go`)**: implements
   `ports.CollectionDriver`, declares `<agent ID>/<name>` collection script sections, converts rows
@@ -147,9 +149,9 @@ own driver moves.
 - **Working directories (`workdirAdapters` in `internal/session/workdir.go`)**: operates per session
   (`locate` → `WorkdirSession{SessionKey, PID, cwd, log}`, `workdirs` → all session and subagent
   directories) over a host fetch abstraction. Panes match agents via `agent.MatchInteractiveSession`;
-  tasks carry `Task.WorkdirSession` (#420). `session.ParseClaudeSessionState` is the single parser
-  for `~/.claude/sessions` files; Claude's collection driver uses it and reports unreadable-file
-  diagnostics through the collection port. For Devin CLI, the adapter finds the session lock
+  tasks carry `Task.WorkdirSession` (#420). `ParseClaudeState` in Claude's driver is the single parser
+  for `~/.claude/sessions` files; the workdir adapter uses it, and Claude's collection driver
+  reports unreadable-file diagnostics through the collection port. For Devin CLI, the adapter finds the session lock
   recording the interactive process's PID or its `devin acp` descendant's and reads the session's
   recorded working directory from `sessions.db` with `sqlite3 -readonly`.
 - **Summaries (`summaryAdapters` in `internal/tasks/summary_adapters.go`)**: each adapter provides a
@@ -168,31 +170,35 @@ own driver moves.
 An agent is added through registration alone—common pipelines, API schemas, and the dashboard never
 branch on agent name:
 
-1. Add the `ID` constant and `Definition` to `registered()` in `internal/agent/registry.go` (no
-   `init()` registration; shipped definitions followed by `fixtureAgents()` form the entire
-   registry).
-2. Declare only supported capabilities with required detection rules.
-3. Run `internal/agent` tests (`Validate` rejects malformed/duplicate IDs or aliases, collisions,
+1. Create the driver's package under `internal/adapters/drivers/<agent>` with its
+   `Registration()` returning a `ports.AgentRegistration`: the registry identity, the process
+   rules the driver owns, and the capability ports it implements (no `init()` registration; the
+   composition is explicit so registration order and build tags stay visible).
+2. Add the registration to `shippedRegistrations()` in `internal/adapters/drivers/catalog.go` in
+   matching order, and the `ID` constant to `internal/agent/registry.go` for the public API and
+   records to carry.
+3. Declare only supported capabilities with required detection rules; a nil port is no capability.
+4. Run `internal/agent` tests (`Validate` rejects malformed/duplicate IDs or aliases, collisions,
    unknown/repeated capabilities, and mismatched rules; invalid registrations stop startup).
-4. Update `TestRegisteredAgents` in the same change.
-5. Register an adapter in every table below for declared capabilities and add contract test inputs
-   (summary adapters require a contract sample). For `board`, add the transport mapping in
+5. Update `TestRegisteredAgents` in the same change.
+6. Add contract test inputs for every declared capability (summary adapters require a contract
+   sample). For `board`, add the transport mapping in
    `internal/agmsg/agent_adapters.go` keeping transport names out of `internal/agent` and
    `internal/session`.
-6. Match CLI name to agent ID (launch scripts and availability probes currently look up the CLI by
+7. Match CLI name to agent ID (launch scripts and availability probes currently look up the CLI by
    ID, [#428](https://github.com/tomo-chan/panemux/issues/428)).
-7. Add acceptance rows to [docs/scenarios.md](../scenarios.md) and collection details to
+8. Add acceptance rows to [docs/scenarios.md](../scenarios.md) and collection details to
    [Task collection](tasks/collection.md).
 
 ### Capabilities and where they are checked
 
 | Capability | Consumer interface | Registered in | Contract test | API and dashboard surface |
 |---|---|---|---|---|
-| `detect` | `Detection` (Task rule, Board `ProcessRule`) in `internal/agent/agent.go` | `registered()` (`internal/agent/registry.go`) | `TestRegisteredDefinitionsAreValid` | `agents[].capabilities`; processes recognized |
-| `collect` | `ports.CollectionDriver` (`internal/ports`) | `collectAdapters` | `TestCollectAdapters_MatchTheRegistry`, `TestCollectPrefilter_CoversEveryTaskRule` | Tasks listed; `hosts[].availability` (`collect`); Mark done & labels |
-| `launch` | `launchAdapter` (`internal/tasks/launch_adapters.go`); moved drivers implement `ports.LaunchDriver` | `launchAdapters` | `TestLaunchAdapters_MatchTheRegistry` | `hosts[].availability` (`launch`); New task dialog; `POST /api/tasks` |
-| `resume` | `resumeAdapter` (`internal/tasks/launch_adapters.go`); moved drivers implement `ports.ResumeDriver` | `resumeAdapters` | `TestLaunchAdapters_MatchTheRegistry` | `tasks[].actions.resume`; Resume button; `POST /api/tasks/resume` |
-| `summary` | `summarySource` & `summaryRunner` (`internal/tasks/summary_adapters.go`); moved drivers implement `ports.SummarySource` & `ports.SummaryRunner` | `summaryAdapters` | `TestSummaryAdapters_MatchTheRegistry`, `TestSummaryAdapters_Contract` | `tasks[].actions.summary`, `tasks[].summary`; Work & Summarize |
+| `detect` | `Detection` (Task rule, Board `ProcessRule`) in `internal/agent/agent.go` | `Registration()` in the driver's package | `TestRegisteredDefinitionsAreValid` | `agents[].capabilities`; processes recognized |
+| `collect` | `ports.CollectionDriver` (`internal/ports`) | the registration's `Collection` port, received by `collectAdapters` | `TestCollectAdapters_MatchTheRegistry`, `TestCollectPrefilter_CoversEveryTaskRule` | Tasks listed; `hosts[].availability` (`collect`); Mark done & labels |
+| `launch` | `launchAdapter` (`internal/tasks/launch_adapters.go`); drivers implement `ports.LaunchDriver` | the registration's `Launch` port, received by `launchAdapters` | `TestLaunchAdapters_MatchTheRegistry` | `hosts[].availability` (`launch`); New task dialog; `POST /api/tasks` |
+| `resume` | `resumeAdapter` (`internal/tasks/launch_adapters.go`); drivers implement `ports.ResumeDriver` | the registration's `Resume` port, received by `resumeAdapters` | `TestLaunchAdapters_MatchTheRegistry` | `tasks[].actions.resume`; Resume button; `POST /api/tasks/resume` |
+| `summary` | `summarySource` & `summaryRunner` (`internal/tasks/summary_adapters.go`); drivers implement `ports.SummarySource` & `ports.SummaryRunner` | the registration's `SummarySource` and `SummaryRunner` ports, received by `summaryAdapters` | `TestSummaryAdapters_MatchTheRegistry`, `TestSummaryAdapters_Contract` | `tasks[].actions.summary`, `tasks[].summary`; Work & Summarize |
 | `workdir` | `workdirAdapter` (`internal/session/workdir.go`) | `workdirAdapters` | `TestWorkdirAdaptersMatchDeclarations` | Pane header working directory and log follow agent session |
 | `board` | `MessageClient` / `Participation` (`internal/board`), implemented by `internal/agmsg` | `internal/agmsg/agent_adapters.go` | `TestBoardAdapters_MatchTheRegistry` | Detected for Agent Board display (detection never joins) |
 | `usage` | — (declared by no agent yet, [#345](https://github.com/tomo-chan/panemux/issues/345)) | — | — | — |
@@ -202,10 +208,11 @@ server routes refuse it).
 
 ### The fixture agent: a minimal adapter set
 
-Built only under the `panemux_fixture_agent` build tag (never shipped; `*_off.go` returns empty
-lists), `panemux-fixture-agent` (`internal/agent/fixture_agent.go`, `internal/tasks/fixture_agent.go`)
-declares `detect`, `collect`, `launch`, and `summary` (omitting `resume`, `workdir`, `board`, and
-`usage`). Collection reads `~/.panemux-fixture-agent/sessions` and `~/.panemux-fixture-agent/logs`;
+Built only under the `panemux_fixture_agent` build tag (never shipped; the untagged
+`catalog_fixture_off.go` adds no registration), `panemux-fixture-agent`
+(`internal/adapters/drivers/fixture`) declares `detect`, `collect`, `launch`, and `summary`
+(omitting `resume`, `workdir`, `board`, and `usage`). Collection reads
+`~/.panemux-fixture-agent/sessions` and `~/.panemux-fixture-agent/logs`;
 launch mints a session ID; summary reads the log and runs `--print` (excluded by its Task rule).
 [The fixture agent's tagged build](../engineering/quality-gates.md#the-fixture-agents-tagged-build)
 owns its end-to-end verification contract, fixture JSON, and untagged gate scope.

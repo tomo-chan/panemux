@@ -6,24 +6,23 @@ import (
 	"slices"
 	"strings"
 
-	claudedriver "panemux/internal/adapters/drivers/claude"
-	codexdriver "panemux/internal/adapters/drivers/codex"
-	devindriver "panemux/internal/adapters/drivers/devin"
 	"panemux/internal/agent"
 	"panemux/internal/ports"
 )
 
-// collectAdapters is every agent the task board collects, in the order its
-// sections run and its stopped sessions are merged. Each is registered under
-// the registry ID whose Collect capability it implements; nothing registers
-// itself. TestCollectAdapters_MatchTheRegistry keeps this list and the
-// registry's declarations in step.
+// collectAdapters is every collection port the integrated drivers register,
+// in registry order. The task core receives the ports from the registry and
+// does not enumerate vendor packages itself.
+// TestCollectAdapters_MatchTheRegistry keeps the ports and the registry's
+// declarations in step.
 func collectAdapters() []registeredCollect {
-	return append([]registeredCollect{
-		{id: agent.Claude, adapter: claudedriver.Driver{}},
-		{id: agent.Codex, adapter: codexdriver.Driver{}},
-		{id: agent.Devin, adapter: devindriver.Driver{}},
-	}, fixtureCollectAdapters()...)
+	var out []registeredCollect
+	for _, registration := range agent.DriverRegistrations() {
+		if registration.Collection != nil {
+			out = append(out, registeredCollect{id: agent.ID(registration.ID), adapter: registration.Collection})
+		}
+	}
+	return out
 }
 
 // registeredCollect is one entry of collectAdapters.
@@ -54,21 +53,26 @@ type plannedSection struct {
 // collectPlans are the full and the attention collection, composed from
 // the same adapters.
 type collectPlans struct {
-	// prefilter is every normalized process-hint alternation, kept for the
-	// composition tests. The script matches the case-sensitive and
-	// case-insensitive parts separately against executable path components.
-	prefilter                string
-	prefilterCaseSensitive   string
-	prefilterCaseInsensitive string
-	full                     collectRun
-	live                     collectRun
+	// prefilter is every normalized process hint, kept for the composition
+	// tests. The script matches the case-sensitive and case-insensitive parts
+	// separately against executable path components or rendered command paths.
+	prefilter                         string
+	prefilterCaseSensitive            string
+	prefilterCaseInsensitive          string
+	prefilterSubstringCaseSensitive   string
+	prefilterSubstringCaseInsensitive string
+	full                              collectRun
+	live                              collectRun
 }
 
 var (
 	validSectionName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
-	// validProcessHint keeps a hint literal inside the awk regular
-	// expression it is joined into.
-	validProcessHint = regexp.MustCompile(`^[a-z0-9-]+$`)
+	// validProcessHint is a path-component hint. validProcessPathHint is a
+	// slash-led command path fragment. Their character sets keep the awk
+	// regular expressions they join free of shell quoting and regex controls;
+	// a dot is escaped by awkRegexLiteral.
+	validProcessHint     = regexp.MustCompile(`^[a-z0-9-]+$`)
+	validProcessPathHint = regexp.MustCompile(`^/[A-Za-z0-9@/._-]+$`)
 )
 
 func mustComposeCollect(defs []agent.Definition, adapters []registeredCollect) collectPlans {
@@ -81,9 +85,17 @@ func mustComposeCollect(defs []agent.Definition, adapters []registeredCollect) c
 }
 
 type prefilterHintSets struct {
-	all             []string
-	caseSensitive   []string
-	caseInsensitive []string
+	all                       []string
+	caseSensitive             []string
+	caseInsensitive           []string
+	substringsCaseSensitive   []string
+	substringsCaseInsensitive []string
+}
+
+// awkRegexLiteral quotes s for an awk regular expression passed through a
+// -v assignment. The assignment itself consumes one layer of backslashes.
+func awkRegexLiteral(s string) string {
+	return strings.ReplaceAll(regexp.QuoteMeta(s), `\`, `\\`)
 }
 
 // composePrefilterHints joins adapter process hints and Board-rule patterns,
@@ -99,27 +111,39 @@ func composePrefilterHints(defs []agent.Definition, adapters []registeredCollect
 		return ok && def.Detection.Task != nil && def.Detection.Task.CaseSensitiveNames
 	}
 	var hints prefilterHintSets
-	addHint := func(id agent.ID, pattern string) {
-		hint := strings.TrimSuffix(strings.TrimSuffix(pattern, "*"), "-")
+	add := func(id agent.ID, hint string) {
 		if hint == "" || slices.Contains(hints.all, hint) {
 			return
 		}
 		hints.all = append(hints.all, hint)
-		if caseSensitive(id) {
-			hints.caseSensitive = append(hints.caseSensitive, hint)
-		} else {
-			hints.caseInsensitive = append(hints.caseInsensitive, hint)
+		quoted := awkRegexLiteral(hint)
+		if strings.HasPrefix(hint, "/") {
+			if caseSensitive(id) {
+				hints.substringsCaseSensitive = append(hints.substringsCaseSensitive, quoted)
+			} else {
+				hints.substringsCaseInsensitive = append(hints.substringsCaseInsensitive,
+					awkRegexLiteral(strings.ToLower(hint)))
+			}
+			return
 		}
+		if caseSensitive(id) {
+			hints.caseSensitive = append(hints.caseSensitive, quoted)
+		} else {
+			hints.caseInsensitive = append(hints.caseInsensitive, quoted)
+		}
+	}
+	addComponent := func(id agent.ID, pattern string) {
+		add(id, strings.TrimSuffix(strings.TrimSuffix(pattern, "*"), "-"))
 	}
 	for _, r := range adapters {
 		for _, hint := range r.adapter.ProcessHints() {
-			addHint(r.id, hint)
+			add(r.id, hint)
 		}
 	}
 	for _, def := range defs {
 		if rule := def.Detection.Board; rule != nil {
 			for _, pattern := range rule.Patterns {
-				addHint(def.ID, pattern)
+				addComponent(def.ID, pattern)
 			}
 		}
 	}
@@ -135,9 +159,11 @@ func composeCollect(defs []agent.Definition, adapters []registeredCollect) (coll
 	}
 	hints := composePrefilterHints(defs, adapters)
 	plans := collectPlans{
-		prefilter:                strings.Join(hints.all, "|"),
-		prefilterCaseSensitive:   strings.Join(hints.caseSensitive, "|"),
-		prefilterCaseInsensitive: strings.Join(hints.caseInsensitive, "|"),
+		prefilter:                         strings.Join(hints.all, "|"),
+		prefilterCaseSensitive:            strings.Join(hints.caseSensitive, "|"),
+		prefilterCaseInsensitive:          strings.Join(hints.caseInsensitive, "|"),
+		prefilterSubstringCaseSensitive:   strings.Join(hints.substringsCaseSensitive, "|"),
+		prefilterSubstringCaseInsensitive: strings.Join(hints.substringsCaseInsensitive, "|"),
 	}
 
 	type part struct {
@@ -154,7 +180,10 @@ func composeCollect(defs []agent.Definition, adapters []registeredCollect) (coll
 			}
 		}
 	}
-	for _, s := range commonSections(plans.prefilterCaseSensitive, plans.prefilterCaseInsensitive) {
+	for _, s := range commonSections(
+		plans.prefilterCaseSensitive, plans.prefilterCaseInsensitive,
+		plans.prefilterSubstringCaseSensitive, plans.prefilterSubstringCaseInsensitive,
+	) {
 		live = append(live, part{section: s})
 	}
 
@@ -245,7 +274,7 @@ func validateCollectAdapters(defs []agent.Definition, adapters []registeredColle
 			return fmt.Errorf("collect adapter %q has no process hint", r.id)
 		}
 		for _, h := range hints {
-			if !validProcessHint.MatchString(h) {
+			if !validProcessHint.MatchString(h) && !validProcessPathHint.MatchString(h) {
 				return fmt.Errorf("collect adapter %q: invalid process hint %q", r.id, h)
 			}
 		}
