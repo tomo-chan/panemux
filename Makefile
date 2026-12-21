@@ -304,12 +304,12 @@ test-coverage-blocks:
 #
 # Depends on build-frontend for the same reason coverage-go does, and the
 # reason is not obvious from here: gremlins gathers coverage over the WHOLE
-# module before it mutates anything, so the root package has to compile, and
-# main.go embeds frontend/dist. Without this, gremlins exits non-zero with
-# `pattern frontend/dist: no matching files found` and the script correctly
-# reports that it could not run. This went unnoticed until #190 because every
-# earlier branch exited at "no Go implementation changed" before gremlins was
-# ever invoked.
+# module before it mutates anything, so cmd/panemux and the frontend embed
+# package have to compile, and that package embeds frontend/dist. Without this,
+# gremlins exits non-zero with `pattern dist: no matching files found` and the
+# script correctly reports that it could not run. This went unnoticed until #190
+# because every earlier branch exited at "no Go implementation changed" before
+# gremlins was ever invoked.
 mutation: build-frontend
 	sh scripts/mutation.sh
 
@@ -427,8 +427,8 @@ test-model-check:
 # the same time. What gets strengthened is the SCOPE below, never the number.
 #
 # Go: measures every package that holds a decision — config, api, ws, server,
-#     board, portforward, tasks, and the root package
-#     (main.go's startup path plus board.go / bootstrap.go).
+#     board, portforward, tasks, and cmd/panemux
+#     (startup, board wiring, and bootstrap supervision).
 #
 #     Deliberately excluded, with reasons rather than by omission:
 #
@@ -447,6 +447,9 @@ test-model-check:
 #       internal/sshconfig  a parser over the user's own ~/.ssh/config; it has
 #                          its own tests and no gate-worthy branching that the
 #                          packages above do not already drive.
+#       frontend         the embed-only owner of the built assets; it carries
+#                          no branching, and internal/server measures what is
+#                          done with those assets.
 #
 #     Within the measured set, main()/runServer()/bootstrapWatcher.Run() stay
 #     uncovered for the same reason: they install signal handlers, start the
@@ -471,10 +474,10 @@ COVERAGE_PKGS_SH = pkgs=$$(awk '!/^[ \t]*(\#|$$)/ { print $$1 }' '$(COVERAGE_PKG
 	coverpkg=$$(printf '%s\n' "$$pkgs" | paste -sd, -); \
 	[ -n "$$pkgs" ] || { echo "FAIL: $(COVERAGE_PKGS_FILE) has no packages" >&2; exit 1; }
 
-# build-frontend is a real prerequisite, not tidiness: the root package joined
-# the gate above, and main.go carries `//go:embed frontend/dist`, so compiling
-# it needs that directory to exist. Without this, `make coverage-go` on a clean
-# tree fails with "pattern frontend/dist: no matching files found" — an error
+# build-frontend is a real prerequisite, not tidiness: cmd/panemux is in the
+# gate above and imports the frontend package, which carries `//go:embed dist`,
+# so compiling it needs that directory to exist. Without this, `make coverage-go`
+# on a clean tree fails with "pattern dist: no matching files found" — an error
 # that gives no hint the fix is to build the frontend first. `make check` and
 # CI already build it, so this costs them nothing and only makes the
 # standalone command DEVELOPMENT.md documents work on its own.
@@ -498,8 +501,8 @@ coverage-go-report:
 # CI's one Go test run: every package with -race and -v, the gated packages
 # with the same -coverprofile and -coverpkg as coverage-go, so CI need not run
 # them a second time for coverage. Its output goes to go-junit-report, so it
-# has no prerequisites that print: build the frontend first (main.go embeds
-# frontend/dist). -race makes the coverage mode atomic, and slows each package,
+# has no prerequisites that print: build the frontend first (the frontend
+# package embeds dist). -race makes the coverage mode atomic, and slows each package,
 # so the timeout is 5 minutes rather than coverage-go's 120 s.
 test-go-ci:
 	@$(COVERAGE_PKGS_SH); \
@@ -571,7 +574,7 @@ build-frontend:
 LDFLAGS := -X main.version=$(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
 build-backend:
-	go build -ldflags "$(LDFLAGS)" -o bin/panemux .
+	go build -ldflags "$(LDFLAGS)" -o bin/panemux ./cmd/panemux
 
 # ── Release packaging ─────────────────────────────────────────────────────────
 
@@ -590,7 +593,7 @@ package: release-snapshot
 # ── Dev ───────────────────────────────────────────────────────────────────────
 
 dev-backend:
-	go run . --port 8080
+	go run ./cmd/panemux --port 8080
 
 dev-frontend:
 	cd frontend && npm run dev

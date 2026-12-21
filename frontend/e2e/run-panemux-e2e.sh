@@ -47,7 +47,7 @@ cp "frontend/e2e/$E2E_CONFIG_NAME" "$E2E_CONFIG_PATH"
 
 # Every webServer entry runs this script concurrently, and they would
 # otherwise all build into the same frontend/dist directory at once — which
-# `go run .` then embeds, possibly mid-write. mkdir is atomic on every POSIX
+# `go run` then embeds, possibly mid-write. mkdir is atomic on every POSIX
 # filesystem, so it is the portable lock primitive here (flock is not
 # available everywhere this suite runs).
 if [ -z "${PANEMUX_E2E_BIN_DIR:-}" ]; then
@@ -66,4 +66,4 @@ e2e_stand_ins_first "${E2E_STAND_INS:-}" || exit 1
 if [ -n "${PANEMUX_E2E_BIN_DIR:-}" ]; then
     exec "$PANEMUX_E2E_BIN_DIR/panemux${E2E_TAGS:+-$E2E_TAGS}" --config "$E2E_CONFIG_PATH" --port "$E2E_PORT"
 fi
-exec go run ${E2E_TAGS:+-tags "$E2E_TAGS"} . --config "$E2E_CONFIG_PATH" --port "$E2E_PORT"
+exec go run ${E2E_TAGS:+-tags "$E2E_TAGS"} ./cmd/panemux --config "$E2E_CONFIG_PATH" --port "$E2E_PORT"

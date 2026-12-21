@@ -56,11 +56,18 @@ fixture() {
 		git config user.email "test@example.invalid"
 		git config user.name "pre-push test"
 		printf 'module sample\n\ngo 1.25\n' > go.mod
-		mkdir -p a b a/testdata scripts docs frontend/src testdata/api-contract
+		mkdir -p a b a/testdata cmd/panemux internal/config scripts docs frontend/src testdata/api-contract
 		printf 'package a\n\nfunc A() int {\n\treturn 1\n}\n' > a/a.go
 		printf 'package b\n\nfunc B() int {\n\treturn 1\n}\n' > b/b.go
+		printf 'package config\n' > internal/config/config.go
 		printf 'input\n' > a/testdata/in.txt
-		printf 'package main\n\nfunc main() {}\n' > main.go
+		cat > cmd/panemux/main.go <<'GO'
+package main
+
+import _ "sample/frontend"
+
+func main() {}
+GO
 		printf '#!/bin/sh\n' > scripts/tool.sh
 		printf '#!/bin/sh\n' > scripts/tool_test.sh
 		printf '#!/bin/sh\n' > scripts/lonely.sh
@@ -245,13 +252,23 @@ planfor() {
 expect "a package's testdata selects the package" \
 	"$(planfor a/testdata/in.txt changed)" "go-test ./a" "!gofmt a/testdata/in.txt"
 
-expect "the root package is tested, after building the embedded frontend" \
-	"$(planfor main.go 'package main
+expect "the command package is tested, after building the embedded frontend" \
+	"$(planfor cmd/panemux/main.go 'package main
 
-func main() { _ = 1 }')" "go-test ./." "build-frontend"
+import _ "sample/frontend"
 
-expect "coverage_packages.txt selects the root package without falling back to make check" \
-	"$(planfor coverage_packages.txt './a/...')" "go-test ./." "go-vet ./." "golangci-lint ./." "build-frontend" "!full"
+func main() { _ = 1 }')" "go-test ./cmd/panemux" "build-frontend"
+
+expect "coverage_packages.txt selects the command package without falling back to make check" \
+	"$(planfor coverage_packages.txt './a/...')" "go-test ./cmd/panemux" "go-vet ./cmd/panemux" "golangci-lint ./cmd/panemux" "build-frontend" "!full"
+
+expect "the frontend embed package is tested after building the embedded frontend" \
+	"$(planfor frontend/embed.go 'package frontend
+
+import "embed"
+
+//go:embed dist
+var assets embed.FS')" "go-test ./frontend" "build-frontend"
 
 expect "a path with a space is not split" \
 	"$(planfor 'a/my file.go' 'package a')" "gofmt a/my file.go" "go-test ./a"
@@ -278,10 +295,17 @@ expect "a file built only without the tag still selects the tagged run" \
 package a')" "go-vet-fixture-agent ./a" "fixture-agent-tests"
 
 expect "a frontend module selects tsc and its related tests" \
-	"$(planfor frontend/src/x.ts 'export const x = 2')" "tsc" "vitest src/x.ts" "!go-test ./."
+	"$(planfor frontend/src/x.ts 'export const x = 2')" "tsc" "vitest src/x.ts" "!go-test ./cmd/panemux"
 
 expect "a contract fixture selects the frontend contract test" \
-	"$(planfor testdata/api-contract/health.json '{"ok":true}')" "vitest src/schemas/contract.test.ts" "!go-test ./."
+	"$(planfor testdata/api-contract/health.json '{"ok":true}')" "vitest src/schemas/contract.test.ts" "!go-test ./cmd/panemux"
+
+expect "the shared autolink fixture selects its backend and frontend tests" \
+	"$(planfor testdata/autolink-url-validation.json '[]')" \
+	"go-test ./internal/config" "vitest src/schemas/index.test.ts" tsc "!full"
+
+expect "an unknown shared fixture cannot be narrowed and falls back to make check" \
+	"$(planfor testdata/new-fixture.json '{}')" "full"
 
 expect "a script selects its own test" \
 	"$(planfor scripts/tool.sh 'echo changed')" "shell scripts/tool_test.sh" "shell scripts/tmpdir_guard_test.sh"

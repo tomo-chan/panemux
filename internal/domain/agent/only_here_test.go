@@ -40,10 +40,10 @@ const reexportFile = "internal/tasks/derive.go"
 // literal or an alias is seen as the State it is. The fixture agent's tagged
 // files are checked in a second pass.
 //
-// The module's root package is not checked: it is main, which only wires
-// the packages together and names no state, and it embeds frontend/dist, so
-// building it would make this test need a frontend build that a change to
-// any other package does not get from the pre-push hook.
+// cmd/panemux is not checked: it is main, which only wires the packages
+// together and names no state. Neither is panemux/frontend, which only embeds
+// the built assets. Including either would make this test need a frontend build
+// that a change to another package does not get from the pre-push hook.
 func TestStatesAreDecidedOnlyHere(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	require.NoError(t, err)
@@ -201,13 +201,19 @@ type listedPackage struct {
 	DepOnly    bool
 }
 
-// listPackages lists the module's packages built with tags, but the root
-// package, and the export data of every package they import, by
-// `go list -export`.
+// listPackages lists the module's packages built with tags, except the command
+// and embed-only packages noted above, and the export data of every package
+// they import, by `go list -export`.
 func listPackages(t *testing.T, root, tags string) ([]listedPackage, map[string]string) {
 	t.Helper()
-	notRoot := "{{if ne .Dir .Root}}{{.ImportPath}}{{end}}"
-	patterns := strings.Fields(goList(t, root, "-e", "-tags="+tags, "-f", notRoot, "./..."))
+	listed := strings.Fields(goList(t, root, "-e", "-tags="+tags, "-f", "{{.ImportPath}}", "./..."))
+	patterns := listed[:0]
+	for _, pkg := range listed {
+		if pkg == "panemux/cmd/panemux" || pkg == "panemux/frontend" {
+			continue
+		}
+		patterns = append(patterns, pkg)
+	}
 	require.NotEmpty(t, patterns)
 	out := goList(t, root, append([]string{"-e", "-export", "-deps", "-json", "-tags=" + tags}, patterns...)...)
 	var pkgs []listedPackage

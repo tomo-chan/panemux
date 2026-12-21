@@ -76,7 +76,7 @@ chmod 700 "$TMUX_TMPDIR"
 # Built while HOME is still the real one, so npm and go use their usual
 # caches. The fixture config is copied out of the repository because panemux
 # rewrites its own config file on some API calls.
-(cd "$SHOT_DIR/../.." && make build-frontend >/dev/null && go build -o "$SHOT_ROOT/panemux" .)
+(cd "$SHOT_DIR/../.." && make build-frontend >/dev/null && go build -o "$SHOT_ROOT/panemux" ./cmd/panemux)
 cp "$SHOT_DIR/showcase.yml" "$SHOT_ROOT/showcase.yml"
 
 shot_isolate_env "$SHOT_HOME"

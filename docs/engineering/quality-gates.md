@@ -85,7 +85,8 @@ fixture descendants and verify a detached simulated developer session is never l
 ## Coverage gates
 
 - `make coverage-go` enforces ≥80% combined statement coverage across the packages listed in
-  `coverage_packages.txt` (building the frontend first because `main.go` embeds `frontend/dist`),
+  `coverage_packages.txt` (building the frontend first because `cmd/panemux` imports the package
+  embedding `frontend/dist`),
   with a 120-second timeout per Go package. CI applies the same threshold to the profile its one
   Go test run writes (`make test-go-ci`, then `make coverage-go-report`): the same packages and
   `-coverpkg`, but under `-race`, so the coverage mode is `atomic` and the timeout is 5 minutes
@@ -125,6 +126,9 @@ fixture descendants and verify a detached simulated developer session is never l
 - Legitimate non-red tests (pure refactors, renames, tests pinning unchanged behavior) use
   `//efficacy:exempt <reason>` directly above the test (**reason required**; prefer per-test
   markers over the `efficacy-exempt` PR label).
+- The fail-closed check for an implementation move git does not pair runs before per-test
+  exemption selection. That stop can be waived only with the PR-level `efficacy-exempt` label
+  (`EFFICACY_EXEMPT=1` locally), or avoided by splitting the move into a separate pull request.
 
 ## Mutation testing (`make mutation`)
 
@@ -165,10 +169,11 @@ fixture descendants and verify a detached simulated developer session is never l
 | Change | Checks |
 |---|---|
 | Go (including package `testdata`) | `gofmt -s`, `vet`, pinned `golangci-lint` (checkout cache), package tests (`-short`, no `-race`; real-tmux tests skip in `-short` and run in `make check` and CI) |
-| `coverage_packages.txt` | Root package `.` (`vet`, `golangci-lint`, tests including `TestCoverageScopeCoversEveryPackage`, without falling back to `make check`) |
+| `coverage_packages.txt` | `cmd/panemux` (`vet`, `golangci-lint`, tests including `TestCoverageScopeCoversEveryPackage`, without falling back to `make check`) |
 | Package with fixture-agent files | Also tagged `vet` and `make test-go-fixture-agent` over `FIXTURE_AGENT_PKGS` |
 | `frontend/src` TypeScript | `tsc --noEmit` and `vitest related` |
 | `testdata/api-contract` | Frontend contract test |
+| `testdata/autolink-url-validation.json` | `internal/config` package checks and the frontend schema test |
 | Shell (`*.sh`) | Matching `scripts/<name>_test.sh` and `TMPDIR` guard |
 | `.claude/` | Hook tests (`make test-hooks`) |
 | `frontend/screenshots/` or `frontend/e2e/*.sh` | Screenshot fixture tests (`make test-screenshots-check`) |
@@ -176,9 +181,10 @@ fixture descendants and verify a detached simulated developer session is never l
 | Any Markdown | Link check (`make check-docs-links`); `docs/scenarios.md` also runs `make check-scenarios` |
 
 Shared dependencies/config (`go.mod`, `go.sum`, `Makefile`, `.golangci.yml`, `.node-version`,
-frontend package/build config, runtime selectors, `.githooks/`) or an unknown diff range fall back
-to full `make check`. The hook clears repository-scoped Git env vars before nested fixture repos;
-`make test-pre-push` verifies selection in CI.
+frontend package/build config, runtime selectors, `.githooks/`), shared root `testdata` outside the
+two rows above, or an unknown diff range fall back to full `make check`. The hook clears
+repository-scoped Git env vars before nested fixture repos; `make test-pre-push` verifies selection
+in CI.
 
 ## Accessibility ceilings
 

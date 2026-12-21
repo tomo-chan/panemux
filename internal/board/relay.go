@@ -121,7 +121,7 @@ func (r *Relay) Cursors() []CursorEntry {
 
 // HasClients reports whether the relay knows of at least one message transport-reachable
 // host. Callers can use this to skip starting the poll loop altogether when
-// there is nothing to poll — see main.go's use of this before starting Run.
+// there is nothing to poll — see cmd/panemux/main.go's use of this before starting Run.
 func (r *Relay) HasClients() bool {
 	return len(r.routing().Clients) > 0
 }

@@ -201,6 +201,233 @@ else
 	pass "reports survivors on changed lines only"
 fi
 
+# A cross-directory rename is not a content edit. Without both sides of the
+# rename in the diff pathspec, git shows the destination as a new file and every
+# pre-existing mutant in it becomes one "on a changed line".
+moved_rename_fixture() {
+	repo=$(new_repo) || return 1
+	cat > "$repo/pkg/moved.go" <<'EOF'
+package pkg
+
+func Old(n int) bool {
+	if n > 3 {
+		return true
+	}
+	return false
+}
+EOF
+	commit_on_main "$repo" "pre-existing moved candidate"
+	mkdir -p "$repo/cmd/panemux"
+	(cd "$repo" && git mv pkg/moved.go cmd/panemux/moved.go) > /dev/null 2>&1
+	write_report "$repo/rep.json" '{"go_module":"example","files":[
+ {"file_name":"cmd/panemux/moved.go","mutations":[
+   {"type":"CONDITIONALS_BOUNDARY","status":"LIVED","line":4,"column":5}]}]}'
+}
+
+checks=$((checks + 1))
+moved_rename_fixture || exit 1
+commit_on_branch "$repo" "rename moved.go"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -ne 0 ]; then
+	fail "a pure rename does not make the file's old mutants changed" "exit $rc: $out"
+elif ! printf '%s' "$out" | grep -qi 'nothing was measured'; then
+	fail "the pure rename leaves no mutant on a changed line" "$out"
+else
+	pass "a pure rename does not widen mutation scope to the whole file"
+fi
+
+# A rename can still carry a real edit. An edit elsewhere in the destination
+# file must not scope the mutant on an untouched line.
+checks=$((checks + 1))
+moved_rename_fixture || exit 1
+cat >> "$repo/cmd/panemux/moved.go" <<'EOF'
+
+func Added(n int) int { return n }
+EOF
+commit_on_branch "$repo" "rename and append"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -ne 0 ]; then
+	fail "an edit elsewhere in a renamed file does not widen to the whole file" "exit $rc: $out"
+elif ! printf '%s' "$out" | grep -qi 'nothing was measured'; then
+	fail "the untouched mutant in the renamed file is still out of scope" "$out"
+else
+	pass "an edit elsewhere in a renamed file stays narrowly scoped"
+fi
+
+# The narrowing must not erase a real finding: editing the mutant's own line in
+# the renamed file still reports that survivor.
+checks=$((checks + 1))
+moved_rename_fixture || exit 1
+rewrite=$(mktemp "$work/rewrite.XXXXXX") || exit 1
+awk '{ sub(/if n > 3 \{/, "if n > 4 {"); print }' "$repo/cmd/panemux/moved.go" > "$rewrite" && mv "$rewrite" "$repo/cmd/panemux/moved.go"
+commit_on_branch "$repo" "rename and edit mutant line"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -ne 1 ]; then
+	fail "editing the mutant line in a renamed file still fails" "exit $rc: $out"
+elif ! printf '%s' "$out" | grep -q 'cmd/panemux/moved.go:4'; then
+	fail "the survivor on the edited renamed line is reported" "$out"
+else
+	pass "an edited mutant line in a renamed file is still reported"
+fi
+
+# The same rename with a tab and a non-ASCII byte in the filename. Without
+# `-z`, git C-quotes both in --name-status output; the parser then records a
+# quoted spelling that names no file, and the edited mutant line disappears
+# from scope rather than reaching the survivor logic.
+checks=$((checks + 1))
+tab=$(printf '\t')
+repo=$(new_repo) || exit 1
+odd_src="pkg/moved${tab}é.go"
+odd_dst="cmd/panemux/moved${tab}é.go"
+cat > "$repo/$odd_src" <<'EOF'
+package pkg
+
+func Old(n int) bool {
+	if n > 3 {
+		return true
+	}
+	return false
+}
+EOF
+commit_on_main "$repo" "pre-existing oddly named moved candidate"
+mkdir -p "$repo/cmd/panemux"
+(cd "$repo" && git mv "$odd_src" "$odd_dst") > /dev/null 2>&1
+awk '{ sub(/if n > 3 \{/, "if n > 4 {"); print }' "$repo/$odd_dst" > "$repo/rewritten" &&
+	mv "$repo/rewritten" "$repo/$odd_dst"
+json_dst=$(printf '%s' "$odd_dst" | sed "s/\\\\/\\\\\\\\/g; s/$tab/\\\\t/g; s/\"/\\\\\"/g")
+printf '{"go_module":"example","files":[{"file_name":"%s","mutations":[{"type":"CONDITIONALS_BOUNDARY","status":"LIVED","line":4,"column":5}]}]}' \
+	"$json_dst" > "$repo/rep.json"
+commit_on_branch "$repo" "rename an oddly named file and edit its mutant line"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+needle="$odd_dst:4"
+if [ "$rc" -ne 1 ]; then
+	fail "editing a mutant line in a tab/non-ASCII rename still fails" "exit $rc: $out"
+elif ! printf '%s' "$out" | grep -qF -- "$needle"; then
+	fail "the survivor in the tab/non-ASCII rename names the real path" "$out"
+else
+	pass "a tab/non-ASCII rename keeps its edited mutant line in scope"
+fi
+
+# Gremlins writes its report with Go's json.Marshal, which escapes `<` as
+# `\u003c`. This reader deliberately does not decode Unicode escapes; treating
+# the undecoded spelling as a path makes the survivor vanish, so the only safe
+# verdict is to fail closed. The same is true for braces inside a JSON string
+# and for an escaped quote, both of which the structural awk scanner cannot
+# represent.
+unsupported_filename_fixture() {
+	uf_actual=$1
+	uf_report=$2
+	repo=$(new_repo) || return 1
+	cat > "$repo/$uf_actual" <<'EOF'
+package pkg
+
+func Old(n int) bool {
+	if n > 3 {
+		return true
+	}
+	return false
+}
+EOF
+	commit_on_main "$repo" "pre-existing awkwardly named file"
+	awk '{ sub(/if n > 3 \{/, "if n > 4 {"); print }' "$repo/$uf_actual" > "$repo/rewritten" &&
+		mv "$repo/rewritten" "$repo/$uf_actual"
+	write_report "$repo/rep.json" "$(printf '{"go_module":"example","files":[{"file_name":"%s","mutations":[{"type":"CONDITIONALS_BOUNDARY","status":"LIVED","line":4,"column":5}]}]}' "$uf_report")"
+}
+
+checks=$((checks + 1))
+bs=$(printf '\\')
+unsupported_filename_fixture 'pkg/a<b.go' "pkg/a${bs}u003cb.go" || exit 1
+commit_on_branch "$repo" "edit a file whose report name carries a unicode escape"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'file_name this reader cannot safely read'; then
+	pass "a unicode escape in a report file_name fails closed"
+else
+	fail "a unicode escape in a report file_name fails closed" "exit $rc: $out"
+fi
+
+checks=$((checks + 1))
+unsupported_filename_fixture 'pkg/a{b.go' 'pkg/a{b.go' || exit 1
+commit_on_branch "$repo" "edit a file whose name carries a brace"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'file_name this reader cannot safely read'; then
+	pass "a brace in a report file_name fails closed"
+else
+	fail "a brace in a report file_name fails closed" "exit $rc: $out"
+fi
+
+checks=$((checks + 1))
+quote=$(printf '%b' '\042')
+unsupported_filename_fixture "pkg/a${quote}b.go" "pkg/a${bs}${quote}b.go" || exit 1
+commit_on_branch "$repo" "edit a file whose report name carries an escaped quote"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'file_name this reader cannot safely read'; then
+	pass "an escaped quote in a report file_name fails closed"
+else
+	fail "an escaped quote in a report file_name fails closed" "exit $rc: $out"
+fi
+
+# A mutation object that the reader cannot turn into a complete row must not
+# disappear into the same green result as an empty report. Even without an
+# awkward filename, a missing required field means the report was not read.
+checks=$((checks + 1))
+repo=$(new_repo) || exit 1
+commit_on_main "$repo" "empty base"
+cat > "$repo/pkg/new.go" <<'EOF'
+package pkg
+
+func New(n int) bool {
+	if n > 7 {
+		return true
+	}
+	return false
+}
+EOF
+write_report "$repo/rep.json" '{"go_module":"example","files":[
+ {"file_name":"pkg/new.go","mutations":[{"type":"CONDITIONALS_BOUNDARY","status":"LIVED","column":5}]}]}'
+commit_on_branch "$repo" "add new.go"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'could not safely read every mutation entry'; then
+	pass "a mutation entry missing a required field fails closed"
+else
+	fail "a mutation entry missing a required field fails closed" "exit $rc: $out"
+fi
+
+# A newline is valid in a filename but not in this gate's line-oriented
+# internal tables. It must fail closed rather than risk measuring a partial
+# path.
+checks=$((checks + 1))
+newline=$(printf '\nx')
+newline=${newline%x}
+repo=$(new_repo) || exit 1
+newline_file="pkg/moved${newline}é.go"
+cat > "$repo/$newline_file" <<'EOF'
+package pkg
+
+func Old() int { return 1 }
+EOF
+commit_on_main "$repo" "pre-existing newline path"
+awk '{ sub(/return 1/, "return 2"); print }' "$repo/$newline_file" > "$repo/rewritten" &&
+	mv "$repo/rewritten" "$repo/$newline_file"
+write_report "$repo/rep.json" '{"go_module":"example","files":[]}'
+commit_on_branch "$repo" "edit a newline path"
+out=$(run_checker "$repo" --base main --report rep.json)
+rc=$?
+if [ "$rc" -ne 1 ]; then
+	fail "a newline in a changed path fails closed" "exit $rc: $out"
+elif ! printf '%s' "$out" | grep -q 'a changed path contains a newline'; then
+	fail "the newline failure says why" "$out"
+else
+	pass "a newline in a changed path fails closed"
+fi
+
 # ── 2. A skipped mutant on a changed line is reported as undecided ────────────
 #
 # The fail-open this closes: `gremlins --diff` decides for itself what changed.

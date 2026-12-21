@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"panemux/frontend"
 	"panemux/internal/api"
 	"panemux/internal/board"
 	"panemux/internal/config"
@@ -39,9 +39,6 @@ type cliOptions struct {
 	showVersion bool
 	port        int
 }
-
-//go:embed frontend/dist
-var frontendFS embed.FS
 
 //coverage:exempt process entry point; comment-only documentation path update
 func main() {
@@ -112,7 +109,7 @@ func buildServerServices(
 	handler.SetHostObserver(boardBootstrap.ObserveHost)
 	handler.HostTools().StartAutoUpdates(hosttools.AgmsgTool)
 
-	srv := server.New(cfg, manager, frontendFS, handler)
+	srv := server.New(cfg, manager, frontend.Assets, handler)
 	return srv, boardRelay, boardBootstrap
 }
 

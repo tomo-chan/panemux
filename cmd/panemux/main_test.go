@@ -21,14 +21,14 @@ func TestVersionDefault(t *testing.T) {
 	}
 }
 
-// The root package's startup path used to be untestable end to end:
+// The command package's startup path used to be untestable end to end:
 // parseOptions read the process-global flag.CommandLine, loadConfig called
 // config.Load directly, and startSessionsFromConfig called
 // session.CreateFromConfig directly — so none of them could be driven without
 // spawning real sessions or reading the developer's own config. Each now
 // takes its dependency as an argument (DEVELOPMENT.md's testability rule,
 // docs/engineering/quality-gates.md's principle P3), which is what lets the tests below
-// exist and is why the root package joined COVERAGE_PKGS.
+// exist and is why the command package joined COVERAGE_PKGS.
 
 func TestParseOptions(t *testing.T) {
 	tests := []struct {
