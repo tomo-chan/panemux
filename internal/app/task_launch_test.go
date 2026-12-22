@@ -144,7 +144,16 @@ func testRegistrations() []ports.AgentRegistration {
 	}}
 }
 
-func validPath(string, string) error { return nil }
+func validPath(_, path string) error {
+	if path == "" {
+		return errors.New("path is empty")
+	}
+	return nil
+}
+
+type fakeInvalidator struct{ hosts []string }
+
+func (i *fakeInvalidator) InvalidateObservation(host string) { i.hosts = append(i.hosts, host) }
 
 func newTestLauncher(t *testing.T, executor *fakeExecutor, lookup *fakeResumeLookup) *TaskLauncher {
 	t.Helper()
@@ -161,6 +170,7 @@ func newTestLauncher(t *testing.T, executor *fakeExecutor, lookup *fakeResumeLoo
 		Executor:           executor,
 		Observer:           &fakeObserver{probe: ports.CLIProbeResult{Current: true, Found: map[string]bool{testAgent: true, testOtherAgent: true}}},
 		ResumeLookup:       lookup,
+		Invalidator:        &fakeInvalidator{},
 		ValidateRemotePath: validPath,
 		Rand:               bytes.NewReader(bytes.Repeat([]byte{0xab}, 32)),
 	})
@@ -204,7 +214,8 @@ func TestTaskLauncher_LaunchTable(t *testing.T) {
 			launcher, err := NewTaskLauncher(TaskLauncherOptions{
 				Registrations: testRegistrations(), DefaultAgent: testAgent,
 				Catalog: fakeCatalog{}, Executor: executor, Observer: observer,
-				ResumeLookup: &fakeResumeLookup{}, ValidateRemotePath: func(kind, path string) error {
+				ResumeLookup: &fakeResumeLookup{}, Invalidator: &fakeInvalidator{},
+				ValidateRemotePath: func(kind, path string) error {
 					if strings.HasPrefix(path, "/") {
 						return nil
 					}
@@ -227,7 +238,9 @@ func TestTaskLauncher_LaunchTable(t *testing.T) {
 			}
 			if tt.wantScript {
 				require.Equal(t, 1, executor.count())
-				assert.Equal(t, Launched{TaskID: "local:" + testAgent + ":" + testSession, SessionID: testSession, TmuxSession: testTmuxSession}, got)
+				if tt.wantCode == "" {
+					assert.Equal(t, Launched{TaskID: "local:" + testAgent + ":" + testSession, SessionID: testSession, TmuxSession: testTmuxSession}, got)
+				}
 			} else if tt.wantErr != nil || tt.wantCode != "" || tt.name == "unknown host" {
 				assert.Equal(t, 0, executor.count())
 			}

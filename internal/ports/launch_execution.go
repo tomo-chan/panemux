@@ -38,3 +38,10 @@ type ResumeTarget struct {
 type TaskResumeLookup interface {
 	FindResumeTarget(ctx context.Context, host, agent, sessionID, tmuxSession string) (ResumeTarget, bool, error)
 }
+
+// ObservationInvalidator marks a host's previously published observation as
+// stale. A successful launch changes what the host runs before the next
+// collection can observe it.
+type ObservationInvalidator interface {
+	InvalidateObservation(host string)
+}
