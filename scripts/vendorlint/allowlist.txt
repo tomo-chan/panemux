@@ -26,6 +26,7 @@ internal/api/task_codex_hook.go	taskCodexHookAutoResponse	2	Implements the Codex
 internal/api/task_codex_hook.go	taskCodexHookRequest	2	Implements the Codex hook HTTP feature itself.
 internal/api/task_launch.go	AgentClaude	1	Preserves the public API's legacy empty-agent default by using the compatibility alias.
 internal/api/task_summary.go	AgentClaude	1	Preserves the public summary API's legacy empty-agent default by using the compatibility alias.
+internal/api/tasks.go	AgentClaude	1	Wires the public API's legacy empty-agent default into the launch application while consumers migrate.
 internal/codexhook/codex_hook.go	checkCodexHook	3	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
 internal/codexhook/codex_hook.go	codexHookEnd	3	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
 internal/codexhook/codex_hook.go	codexHookFile	5	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
@@ -149,8 +150,8 @@ internal/tasks/derive.go	AgentDevin	1	Exported legacy agent-name aliases remain 
 internal/tasks/derive.go	Claude	1	Exported legacy agent-name aliases remain for API and task-core compatibility while consumers migrate.
 internal/tasks/derive.go	Codex	1	Exported legacy agent-name aliases remain for API and task-core compatibility while consumers migrate.
 internal/tasks/derive.go	Devin	1	Exported legacy agent-name aliases remain for API and task-core compatibility while consumers migrate.
-internal/tasks/launch.go	AgentClaude	1	Owns the public no-<agent> launch refusal codes and the legacy empty-agent default; launch fragments themselves live in the drivers.
 internal/tasks/launch.go	RefusedNoClaude	1	Owns the public no-<agent> launch refusal codes and the legacy empty-agent default; launch fragments themselves live in the drivers.
 internal/tasks/launch.go	RefusedNoCodex	1	Owns the public no-<agent> launch refusal codes and the legacy empty-agent default; launch fragments themselves live in the drivers.
 internal/tasks/launch.go	RefusedNoDevin	1	Owns the public no-<agent> launch refusal codes and the legacy empty-agent default; launch fragments themselves live in the drivers.
+internal/tasks/service.go	AgentClaude	1	Preserves the legacy empty-agent default in the task core's transitional launcher assembly while consumers migrate.
 internal/tasks/summaries.go	AgentClaude	1	Preserves the legacy Claude-only RequestSummary compatibility entry point; summary execution lives in the drivers.

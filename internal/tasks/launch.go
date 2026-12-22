@@ -3,7 +3,6 @@ package tasks
 import (
 	"context"
 
-	"panemux/internal/agent"
 	"panemux/internal/app"
 )
 
@@ -67,7 +66,7 @@ func (s *Service) Launch(ctx context.Context, req LaunchRequest) (Launched, erro
 		Host: req.Host, Agent: req.Agent, CWD: req.CWD, Prompt: req.Prompt,
 	})
 	if err != nil {
-		return Launched{}, err
+		return Launched{}, err //nolint:wrapcheck // transparent application delegation
 	}
 	return launchedTask(launched), nil
 }
@@ -81,7 +80,7 @@ func (s *Service) Launch(ctx context.Context, req LaunchRequest) (Launched, erro
 func (s *Service) Resume(ctx context.Context, host, agentName, sessionID string) (Launched, error) {
 	launched, err := s.taskLauncher.Resume(ctx, host, agentName, sessionID)
 	if err != nil {
-		return Launched{}, err
+		return Launched{}, err //nolint:wrapcheck // transparent application delegation
 	}
 	return launchedTask(launched), nil
 }
@@ -95,7 +94,3 @@ func (s *Service) CanLaunch(id string) bool { return s.taskLauncher.CanLaunch(id
 
 // LaunchAgents are the agents that can be launched, in registration order.
 func (s *Service) LaunchAgents() []string { return s.taskLauncher.LaunchAgents() }
-
-// refusedNoAgent is the code the launch script refuses with when it finds
-// no binary of the agent.
-func refusedNoAgent(id agent.ID) string { return "no-" + string(id) }

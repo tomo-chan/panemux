@@ -27,9 +27,9 @@ func (c *launchTestConn) InspectGitContext(context.Context, string) (session.Git
 func (c *launchTestConn) Ping(context.Context) error { return nil }
 func (c *launchTestConn) Close() error               { return nil }
 
-type exitFailure struct{ error }
+type launchError struct{ error }
 
-func (e exitFailure) ExitStatus() int { return 1 }
+func (e launchError) ExitStatus() int { return 1 }
 
 func TestLaunchExecutorRunsTheScriptLikeATaskLaunch(t *testing.T) {
 	var gotScript, gotCommand string
@@ -73,7 +73,7 @@ func TestLaunchExecutorErrorShape(t *testing.T) {
 		want string
 	}{
 		{name: "host command failure", run: func(context.Context, string, io.Reader) ([]byte, error) {
-			return nil, exitFailure{errors.New("exit status 1")}
+			return nil, launchError{errors.New("exit status 1")}
 		}, want: "run task launch on dev: exit status 1"},
 		{name: "timeout", run: func(ctx context.Context, _ string, _ io.Reader) ([]byte, error) {
 			<-ctx.Done()

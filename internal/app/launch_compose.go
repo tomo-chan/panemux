@@ -124,7 +124,10 @@ func (c *LaunchComposer) addDrivers(registrations []ports.AgentRegistration) err
 		}
 		c.messages["no-"+id] = id + " was not found on the host"
 		if registration.Launch != nil {
-			if err := checkFragment("launch", id, "run", registration.Launch.NewCommand(), registration.Launch.LaunchRefusals()); err != nil {
+			err := checkFragment(
+				"launch", id, "run", registration.Launch.NewCommand(), registration.Launch.LaunchRefusals(),
+			)
+			if err != nil {
 				return err
 			}
 			c.launch[id] = registration.Launch
@@ -132,7 +135,10 @@ func (c *LaunchComposer) addDrivers(registrations []ports.AgentRegistration) err
 			addRefusals(c.messages, registration.Launch.LaunchRefusals())
 		}
 		if registration.Resume != nil {
-			if err := checkFragment("resume", id, "resume", registration.Resume.ResumeCommand(), registration.Resume.ResumeRefusals()); err != nil {
+			err := checkFragment(
+				"resume", id, "resume", registration.Resume.ResumeCommand(), registration.Resume.ResumeRefusals(),
+			)
+			if err != nil {
 				return err
 			}
 			c.resume[id] = registration.Resume

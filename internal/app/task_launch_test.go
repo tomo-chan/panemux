@@ -24,11 +24,11 @@ const (
 )
 
 type fakeLaunchDriver struct {
+	newErr    error
+	refusals  map[string]string
 	sessionID string
 	tmux      string
 	command   string
-	refusals  map[string]string
-	newErr    error
 }
 
 func (d fakeLaunchDriver) NewSession(io.Reader) (string, string, error) {
@@ -45,8 +45,8 @@ func (d fakeLaunchDriver) LaunchNote() string                { return "" }
 func (d fakeLaunchDriver) LaunchRefusals() map[string]string { return d.refusals }
 
 type fakeResumeDriver struct {
-	command  string
 	refusals map[string]string
+	command  string
 	invalid  bool
 }
 
@@ -62,6 +62,8 @@ func (d fakeResumeDriver) ResumeCommand() string {
 }
 func (d fakeResumeDriver) ResumeRefusals() map[string]string { return d.refusals }
 
+var errUnknownTestHost = errors.New("unknown host")
+
 type fakeCatalog struct{ err error }
 
 func (c fakeCatalog) ValidateHost(host string) error {
@@ -71,15 +73,15 @@ func (c fakeCatalog) ValidateHost(host string) error {
 	if c.err != nil {
 		return c.err
 	}
-	return errors.New("unknown host")
+	return errUnknownTestHost
 }
 
 type fakeExecutor struct {
-	out     []byte
 	err     error
-	mu      sync.Mutex
+	out     []byte
 	scripts []string
 	hosts   []string
+	mu      sync.Mutex
 }
 
 func (e *fakeExecutor) RunLaunch(_ context.Context, host, script string) ([]byte, error) {
@@ -118,11 +120,11 @@ func (o *fakeObserver) CancelProbes()                        {}
 func (o *fakeObserver) WaitForProbes()                       {}
 
 type fakeResumeLookup struct {
-	target   ports.ResumeTarget
-	found    bool
 	err      error
-	calls    int
 	lastTmux string
+	target   ports.ResumeTarget
+	calls    int
+	found    bool
 }
 
 func (l *fakeResumeLookup) FindResumeTarget(
@@ -164,11 +166,13 @@ func newTestLauncher(t *testing.T, executor *fakeExecutor, lookup *fakeResumeLoo
 		lookup = &fakeResumeLookup{found: true, target: ports.ResumeTarget{CWD: "/workspace/user/project"}}
 	}
 	launcher, err := NewTaskLauncher(TaskLauncherOptions{
-		Registrations:      testRegistrations(),
-		DefaultAgent:       testAgent,
-		Catalog:            fakeCatalog{},
-		Executor:           executor,
-		Observer:           &fakeObserver{probe: ports.CLIProbeResult{Current: true, Found: map[string]bool{testAgent: true, testOtherAgent: true}}},
+		Registrations: testRegistrations(),
+		DefaultAgent:  testAgent,
+		Catalog:       fakeCatalog{},
+		Executor:      executor,
+		Observer: &fakeObserver{probe: ports.CLIProbeResult{
+			Current: true, Found: map[string]bool{testAgent: true, testOtherAgent: true},
+		}},
 		ResumeLookup:       lookup,
 		Invalidator:        &fakeInvalidator{},
 		ValidateRemotePath: validPath,
@@ -178,57 +182,64 @@ func newTestLauncher(t *testing.T, executor *fakeExecutor, lookup *fakeResumeLoo
 	return launcher
 }
 
-func TestTaskLauncher_LaunchTable(t *testing.T) {
-	tests := []struct {
-		name        string
-		req         LaunchRequest
-		out         []byte
-		probe       ports.CLIProbeResult
-		wantErr     error
-		wantCode    string
-		wantScript  bool
-		wantReprobe bool
-	}{
-		{name: "success", req: LaunchRequest{CWD: "/workspace/user/project", Prompt: " fix the tests\n"}, wantScript: true},
-		{name: "unknown agent", req: LaunchRequest{Agent: "missing", CWD: "/w", Prompt: "go"}, wantErr: ErrInvalidLaunch},
-		{name: "unknown host", req: LaunchRequest{Host: "missing", CWD: "/w", Prompt: "go"}},
-		{name: "empty prompt", req: LaunchRequest{CWD: "/w", Prompt: " \n"}, wantErr: ErrInvalidLaunch},
-		{name: "relative cwd", req: LaunchRequest{CWD: "relative", Prompt: "go"}, wantErr: ErrInvalidLaunch},
+type launchTableCase struct {
+	wantErr     error
+	req         LaunchRequest
+	name        string
+	wantCode    string
+	probe       ports.CLIProbeResult
+	out         []byte
+	wantScript  bool
+	wantReprobe bool
+}
+
+func launchTableCases() []launchTableCase {
+	return []launchTableCase{
+		{
+			name: "success", wantScript: true,
+			req: LaunchRequest{CWD: "/workspace/user/project", Prompt: " fix the tests\n"},
+		},
+		{
+			name: "unknown agent", wantErr: ErrInvalidLaunch,
+			req: LaunchRequest{Agent: "missing", CWD: "/w", Prompt: "go"},
+		},
+		{
+			name: "unknown host", wantErr: errUnknownTestHost,
+			req: LaunchRequest{Host: "missing", CWD: "/w", Prompt: "go"},
+		},
+		{
+			name: "empty prompt", wantErr: ErrInvalidLaunch,
+			req: LaunchRequest{CWD: "/w", Prompt: " \n"},
+		},
+		{
+			name: "relative cwd", wantErr: ErrInvalidLaunch,
+			req: LaunchRequest{CWD: "relative", Prompt: "go"},
+		},
 		{
 			name: "cli missing", req: LaunchRequest{CWD: "/w", Prompt: "go"},
-			probe:    ports.CLIProbeResult{Current: true, Found: map[string]bool{testAgent: false}},
-			wantCode: "no-" + testAgent, wantReprobe: true,
+			probe:       ports.CLIProbeResult{Current: true, Found: map[string]bool{testAgent: false}},
+			wantCode:    "no-" + testAgent,
+			wantReprobe: true,
 		},
-		{name: "host refusal", req: LaunchRequest{CWD: "/w", Prompt: "go"}, out: []byte("::panemux-launch error tmux-exists\n"), wantCode: RefusedTmuxExists, wantScript: true},
+		{
+			name: "host refusal", req: LaunchRequest{CWD: "/w", Prompt: "go"},
+			out:        []byte("::panemux-launch error tmux-exists\n"),
+			wantCode:   RefusedTmuxExists,
+			wantScript: true,
+		},
 	}
-	for _, tt := range tests {
+}
+
+func TestTaskLauncher_LaunchTable(t *testing.T) {
+	for _, tt := range launchTableCases() {
 		t.Run(tt.name, func(t *testing.T) {
-			executor := &fakeExecutor{out: tt.out}
-			if executor.out == nil {
-				executor.out = []byte("::panemux-launch ok\n")
-			}
-			observer := &fakeObserver{probe: tt.probe}
-			if !tt.probe.Current && tt.probe.Found == nil {
-				observer.probe = ports.CLIProbeResult{Current: true, Found: map[string]bool{testAgent: true, testOtherAgent: true}}
-			}
-			launcher, err := NewTaskLauncher(TaskLauncherOptions{
-				Registrations: testRegistrations(), DefaultAgent: testAgent,
-				Catalog: fakeCatalog{}, Executor: executor, Observer: observer,
-				ResumeLookup: &fakeResumeLookup{}, Invalidator: &fakeInvalidator{},
-				ValidateRemotePath: func(kind, path string) error {
-					if strings.HasPrefix(path, "/") {
-						return nil
-					}
-					return errors.New("path is not absolute")
-				}, Rand: bytes.NewReader(bytes.Repeat([]byte{0xab}, 32)),
-			})
-			require.NoError(t, err)
+			executor, observer, launcher := newLaunchTableLauncher(t, tt)
 
 			got, err := launcher.Launch(context.Background(), tt.req)
 
 			if tt.wantErr != nil {
 				assert.ErrorIs(t, err, tt.wantErr)
-			} else if tt.wantCode == "" && tt.name != "unknown host" {
+			} else if tt.wantCode == "" {
 				require.NoError(t, err)
 			}
 			if tt.wantCode != "" {
@@ -236,17 +247,50 @@ func TestTaskLauncher_LaunchTable(t *testing.T) {
 				require.ErrorAs(t, err, &launchErr)
 				assert.Equal(t, tt.wantCode, launchErr.Code)
 			}
-			if tt.wantScript {
-				require.Equal(t, 1, executor.count())
-				if tt.wantCode == "" {
-					assert.Equal(t, Launched{TaskID: "local:" + testAgent + ":" + testSession, SessionID: testSession, TmuxSession: testTmuxSession}, got)
-				}
-			} else if tt.wantErr != nil || tt.wantCode != "" || tt.name == "unknown host" {
+			if !tt.wantScript {
 				assert.Equal(t, 0, executor.count())
+			} else {
+				require.Equal(t, 1, executor.count())
+				if tt.wantErr == nil && tt.wantCode == "" {
+					want := Launched{
+						TaskID:    "local:" + testAgent + ":" + testSession,
+						SessionID: testSession, TmuxSession: testTmuxSession,
+					}
+					assert.Equal(t, want, got)
+				}
 			}
 			assert.Equal(t, tt.wantReprobe, len(observer.reprobes) == 1)
 		})
 	}
+}
+
+func newLaunchTableLauncher(t *testing.T, tt launchTableCase) (*fakeExecutor, *fakeObserver, *TaskLauncher) {
+	t.Helper()
+	executor := &fakeExecutor{out: tt.out}
+	if executor.out == nil {
+		executor.out = []byte("::panemux-launch ok\n")
+	}
+	observer := &fakeObserver{probe: tt.probe}
+	if !tt.probe.Current && tt.probe.Found == nil {
+		observer.probe = ports.CLIProbeResult{
+			Current: true, Found: map[string]bool{testAgent: true, testOtherAgent: true},
+		}
+	}
+	launcher, err := NewTaskLauncher(TaskLauncherOptions{
+		Registrations: testRegistrations(), DefaultAgent: testAgent,
+		Catalog: fakeCatalog{}, Executor: executor, Observer: observer,
+		ResumeLookup: &fakeResumeLookup{}, Invalidator: &fakeInvalidator{},
+		ValidateRemotePath: absolutePath, Rand: bytes.NewReader(bytes.Repeat([]byte{0xab}, 32)),
+	})
+	require.NoError(t, err)
+	return executor, observer, launcher
+}
+
+func absolutePath(_, path string) error {
+	if strings.HasPrefix(path, "/") {
+		return nil
+	}
+	return errors.New("path is not absolute")
 }
 
 func TestTaskLauncher_LaunchScriptUsesValidatedHeredocsAndDriverIdentity(t *testing.T) {
@@ -264,27 +308,31 @@ func TestTaskLauncher_LaunchScriptUsesValidatedHeredocsAndDriverIdentity(t *test
 	assert.Contains(t, script, "sid='"+testSession+"'")
 	assert.Contains(t, script, "name='"+testTmuxSession+"'")
 	assert.Contains(t, script, "PANEMUX_CWD_abababababababababababababababab")
-	assert.Contains(t, script, "first line\nsecond line\nPANEMUX_PROMPT_abababababababababababababababab")
+	assert.Contains(t, script,
+		"first line\nsecond line\nPANEMUX_PROMPT_abababababababababababababababab")
 	assert.Contains(t, script, testAgent+":new)\n"+`run='exec "$2" -- "$1"'`)
 }
 
 func TestTaskLauncher_ResumeTable(t *testing.T) {
 	tests := []struct {
+		lookupErr  error
+		wantErr    error
 		name       string
 		agent      string
 		sessionID  string
+		wantCode   string
+		wantReuse  string
 		target     ports.ResumeTarget
 		found      bool
-		lookupErr  error
-		wantErr    error
-		wantCode   string
 		wantScript bool
-		wantReuse  string
 	}{
 		{name: "success with occupied session", agent: testAgent, sessionID: testSession, found: true,
-			target: ports.ResumeTarget{CWD: "/workspace/user/project", TmuxSessionOccupied: true}, wantScript: true, wantReuse: "reuse='no'"},
+			target: ports.ResumeTarget{
+				CWD: "/workspace/user/project", TmuxSessionOccupied: true,
+			}, wantScript: true, wantReuse: "reuse='no'"},
 		{name: "success with free session", agent: testAgent, sessionID: testSession, found: true,
-			target: ports.ResumeTarget{CWD: "/workspace/user/project"}, wantScript: true, wantReuse: "reuse='yes'"},
+			target:     ports.ResumeTarget{CWD: "/workspace/user/project"},
+			wantScript: true, wantReuse: "reuse='yes'"},
 		{name: "unknown agent", agent: "missing", sessionID: testSession, wantErr: ErrInvalidLaunch},
 		{name: "invalid session", agent: testAgent, sessionID: "not-a-session", wantErr: ErrInvalidLaunch},
 		{name: "no stopped task", agent: testAgent, sessionID: testSession, wantErr: ErrNoStoppedTask},
@@ -312,7 +360,11 @@ func TestTaskLauncher_ResumeTable(t *testing.T) {
 				assert.Contains(t, script, "mode='resume'")
 				assert.Contains(t, script, tt.wantReuse)
 				assert.Contains(t, script, "sid='"+tt.sessionID+"'")
-				assert.Equal(t, Launched{TaskID: "local:" + testAgent + ":" + testSession, SessionID: testSession, TmuxSession: testTmuxSession}, got)
+				want := Launched{
+					TaskID:    "local:" + testAgent + ":" + testSession,
+					SessionID: testSession, TmuxSession: testTmuxSession,
+				}
+				assert.Equal(t, want, got)
 			} else {
 				assert.Equal(t, 0, executor.count())
 			}
@@ -332,8 +384,12 @@ func TestComposeLaunchValidationTable(t *testing.T) {
 		mutate func([]ports.AgentRegistration) []ports.AgentRegistration
 		want   string
 	}{
-		{name: "empty id", mutate: func(r []ports.AgentRegistration) []ports.AgentRegistration { r[0].ID = ""; return r }, want: "invalid agent ID"},
-		{name: "duplicate driver", mutate: func(r []ports.AgentRegistration) []ports.AgentRegistration { return append(r, r[0]) }, want: "registered twice"},
+		{name: "empty id", want: "invalid agent ID", mutate: func(r []ports.AgentRegistration) []ports.AgentRegistration {
+			r[0].ID = ""
+			return r
+		}},
+		{name: "duplicate driver", want: "registered twice",
+			mutate: func(r []ports.AgentRegistration) []ports.AgentRegistration { return append(r, r[0]) }},
 		{name: "no run variable", mutate: func(r []ports.AgentRegistration) []ports.AgentRegistration {
 			r[0].Launch = fakeLaunchDriver{command: `exec "$2"`}
 			return r

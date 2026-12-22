@@ -36,15 +36,15 @@ type launchParams struct {
 var (
 	launchComposerOnce sync.Once
 	launchComposer     *app.LaunchComposer
-	launchComposerErr  error
+	errLaunchComposer  error
 )
 
 func testLaunchComposer(t interface{ Helper() }) (*app.LaunchComposer, error) {
 	t.Helper()
 	launchComposerOnce.Do(func() {
-		launchComposer, launchComposerErr = app.ComposeLaunch(agent.DriverRegistrations(), session.ValidateRemotePath)
+		launchComposer, errLaunchComposer = app.ComposeLaunch(agent.DriverRegistrations(), session.ValidateRemotePath)
 	})
-	return launchComposer, launchComposerErr
+	return launchComposer, errLaunchComposer
 }
 
 func buildLaunchScript(p launchParams) (string, error) {

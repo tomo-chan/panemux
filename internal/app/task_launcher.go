@@ -34,16 +34,16 @@ type Launched struct {
 // crosses into it, runs it through the launch execution port, and reads only
 // the script's fixed answer.
 type TaskLauncher struct {
-	composer     *LaunchComposer
 	catalog      ports.HostCatalog
 	executor     ports.LaunchExecutor
 	observer     ports.HostObserver
 	resumeLookup ports.TaskResumeLookup
 	invalidator  ports.ObservationInvalidator
 	rand         io.Reader
+	composer     *LaunchComposer
+	resumeLocks  map[string]*resumeLock
 	defaultAgent string
 	mu           sync.Mutex
-	resumeLocks  map[string]*resumeLock
 }
 
 // resumeLock serializes the resumes of one (host, session). users counts
@@ -56,15 +56,15 @@ type resumeLock struct {
 // TaskLauncherOptions are the ports and registrations a launcher is composed
 // from.
 type TaskLauncherOptions struct {
-	Registrations      []ports.AgentRegistration
-	DefaultAgent       string
 	Catalog            ports.HostCatalog
 	Executor           ports.LaunchExecutor
 	Observer           ports.HostObserver
 	ResumeLookup       ports.TaskResumeLookup
 	Invalidator        ports.ObservationInvalidator
-	ValidateRemotePath ports.RemotePathValidator
 	Rand               io.Reader
+	ValidateRemotePath ports.RemotePathValidator
+	DefaultAgent       string
+	Registrations      []ports.AgentRegistration
 }
 
 // NewTaskLauncher validates and wires the launch use case. Composition-time
@@ -115,14 +115,14 @@ func (l *TaskLauncher) Launch(ctx context.Context, req LaunchRequest) (Launched,
 		return Launched{}, fmt.Errorf("%w: agent %q cannot be launched", ErrInvalidLaunch, id)
 	}
 	if err := l.catalog.ValidateHost(req.Host); err != nil {
-		return Launched{}, err
+		return Launched{}, err //nolint:wrapcheck // preserve the host catalog error
 	}
 	if err := l.refuseMissingCLI(req.Host, id); err != nil {
 		return Launched{}, err
 	}
 	sessionID, tmuxSession, err := driver.NewSession(l.rand)
 	if err != nil {
-		return Launched{}, err
+		return Launched{}, err //nolint:wrapcheck // preserve the driver error
 	}
 	return l.execute(ctx, LaunchParams{
 		Agent: id, Mode: LaunchNew, SessionID: sessionID, TmuxSession: tmuxSession,
@@ -142,7 +142,7 @@ func (l *TaskLauncher) Resume(ctx context.Context, host, agentID, sessionID stri
 		return Launched{}, fmt.Errorf("%w: session ID %q is not one %s resumes", ErrInvalidLaunch, sessionID, agentID)
 	}
 	if err := l.catalog.ValidateHost(host); err != nil {
-		return Launched{}, err
+		return Launched{}, err //nolint:wrapcheck // preserve the host catalog error
 	}
 	if err := l.refuseMissingCLI(host, agentID); err != nil {
 		return Launched{}, err
@@ -160,7 +160,7 @@ func (l *TaskLauncher) Resume(ctx context.Context, host, agentID, sessionID stri
 	tmuxSession := driver.TmuxSessionFor(sessionID)
 	target, found, err := l.resumeLookup.FindResumeTarget(ctx, host, agentID, sessionID, tmuxSession)
 	if err != nil {
-		return Launched{}, err
+		return Launched{}, err //nolint:wrapcheck // preserve the fresh-collection error
 	}
 	if !found {
 		return Launched{}, ErrNoStoppedTask
@@ -190,7 +190,7 @@ func (l *TaskLauncher) execute(ctx context.Context, params LaunchParams, host st
 	}
 	out, err := l.executor.RunLaunch(ctx, host, script)
 	if err != nil {
-		return Launched{}, err
+		return Launched{}, err //nolint:wrapcheck // preserve the execution error
 	}
 	if err := l.composer.ParseOutput(out); err != nil {
 		return Launched{}, err

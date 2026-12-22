@@ -265,7 +265,8 @@ type taskLaunchLink struct{ service *tasks.Service }
 func (l *taskLaunchLink) FindResumeTarget(
 	ctx context.Context, host, agent, sessionID, tmuxSession string,
 ) (ports.ResumeTarget, bool, error) {
-	return l.service.FindResumeTarget(ctx, host, agent, sessionID, tmuxSession) //nolint:wrapcheck // transparent composition link
+	target, found, err := l.service.FindResumeTarget(ctx, host, agent, sessionID, tmuxSession)
+	return target, found, err //nolint:wrapcheck // transparent composition link
 }
 
 func (l *taskLaunchLink) InvalidateObservation(host string) {

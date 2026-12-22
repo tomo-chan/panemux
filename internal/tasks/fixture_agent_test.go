@@ -176,7 +176,7 @@ func TestFixtureAgent_LaunchesButDoesNotResume(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, script, "panemux-fixture-agent:new)\n")
 	assert.NotContains(t, script, "panemux-fixture-agent:resume)")
-	err = parseLaunchOutput([]byte("::panemux-launch error " + refusedNoAgent(agent.FixtureAgent) + "\n"))
+	err = parseLaunchOutput([]byte("::panemux-launch error " + "no-" + string(agent.FixtureAgent) + "\n"))
 	require.Error(t, err)
 	assert.Equal(t, "panemux-fixture-agent was not found on the host", err.Error())
 

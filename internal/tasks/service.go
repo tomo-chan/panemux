@@ -263,12 +263,15 @@ func New(opts Options) *Service {
 		summaryCtx:           summaryCtx,
 		summaryCancel:        summaryCancel,
 	}
-	if opts.TaskLauncher != nil {
-		svc.taskLauncher = opts.TaskLauncher
-	} else {
-		svc.taskLauncher = mustTaskLauncher(opts, svc)
-	}
+	svc.taskLauncher = serviceTaskLauncher(opts, svc)
 	return svc
+}
+
+func serviceTaskLauncher(opts Options, svc *Service) TaskLauncher {
+	if opts.TaskLauncher != nil {
+		return opts.TaskLauncher
+	}
+	return mustTaskLauncher(opts, svc)
 }
 
 // mustTaskLauncher is the transitional test assembly used when composition
@@ -277,10 +280,12 @@ func New(opts Options) *Service {
 // arrive, after construction has finished.
 func mustTaskLauncher(opts Options, svc *Service) TaskLauncher {
 	launcher, err := app.NewTaskLauncher(app.TaskLauncherOptions{
-		Registrations:      agent.DriverRegistrations(),
-		DefaultAgent:       AgentClaude,
-		Catalog:            opts.Execution,
-		Executor:           hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{Execution: opts.Execution, HostTimeout: opts.HostTimeout}),
+		Registrations: agent.DriverRegistrations(),
+		DefaultAgent:  AgentClaude,
+		Catalog:       opts.Execution,
+		Executor: hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{
+			Execution: opts.Execution, HostTimeout: opts.HostTimeout,
+		}),
 		Observer:           opts.Observer,
 		ResumeLookup:       svc,
 		Invalidator:        svc,
