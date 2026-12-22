@@ -1,4 +1,4 @@
-package tasks
+package store
 
 import (
 	"errors"
@@ -6,17 +6,34 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"panemux/internal/agent"
 	"panemux/internal/fileops"
 	"panemux/internal/homedir"
+	"panemux/internal/ports"
 )
+
+type Record = ports.TaskRecord
+type RecordKey = ports.TaskRecordKey
+
+var ErrInvalidRecord = ports.ErrInvalidTaskRecord
+
+func newTestRecordStore(path string) *RecordStore {
+	return NewRecordStore(path, func(agentName string) AgentRecordStatus {
+		switch agentName {
+		case "claude", "codex":
+			return AgentRecordStatus{Registered: true, CollectsTasks: true}
+		case "cursor":
+			return AgentRecordStatus{Registered: true}
+		default:
+			return AgentRecordStatus{}
+		}
+	})
+}
 
 func recordsPath(t *testing.T) string {
 	t.Helper()
@@ -24,7 +41,7 @@ func recordsPath(t *testing.T) string {
 }
 
 func TestRecordStore_MissingFileIsNoRecords(t *testing.T) {
-	store := NewRecordStore(recordsPath(t))
+	store := newTestRecordStore(recordsPath(t))
 
 	records, err := store.Records()
 	require.NoError(t, err)
@@ -33,7 +50,7 @@ func TestRecordStore_MissingFileIsNoRecords(t *testing.T) {
 
 func TestRecordStore_PutPersistsAcrossStores(t *testing.T) {
 	path := recordsPath(t)
-	store := NewRecordStore(path)
+	store := newTestRecordStore(path)
 
 	saved, err := store.Put(Record{
 		Host: "build-box", Agent: "claude", SessionID: "7c21e0a4", Done: true, Labels: []string{"payment", "sprint-42"},
@@ -47,7 +64,7 @@ func TestRecordStore_PutPersistsAcrossStores(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0600), info.Mode().Perm(), "the record file is private to the operator")
 
-	reloaded, err := NewRecordStore(path).Records()
+	reloaded, err := newTestRecordStore(path).Records()
 	require.NoError(t, err)
 	assert.Equal(t, map[RecordKey]Record{
 		{Host: "build-box", Agent: "claude", SessionID: "7c21e0a4"}: saved,
@@ -57,7 +74,7 @@ func TestRecordStore_PutPersistsAcrossStores(t *testing.T) {
 // A record is keyed by host, agent and session ID together: the same session
 // ID on two hosts, or under two agents, is two tasks.
 func TestRecordStore_KeysAreHostAgentAndSession(t *testing.T) {
-	store := NewRecordStore(recordsPath(t))
+	store := newTestRecordStore(recordsPath(t))
 	for _, rec := range []Record{
 		{Host: "", Agent: "claude", SessionID: "s1", Labels: []string{"here"}},
 		{Host: "build-box", Agent: "claude", SessionID: "s1", Labels: []string{"remote"}},
@@ -76,7 +93,7 @@ func TestRecordStore_KeysAreHostAgentAndSession(t *testing.T) {
 }
 
 func TestRecordStore_PutReplacesTheWholeRecord(t *testing.T) {
-	store := NewRecordStore(recordsPath(t))
+	store := newTestRecordStore(recordsPath(t))
 	_, err := store.Put(Record{Agent: "claude", SessionID: "s1", Done: true, Labels: []string{"a", "b"}})
 	require.NoError(t, err)
 
@@ -93,7 +110,7 @@ func TestRecordStore_PutReplacesTheWholeRecord(t *testing.T) {
 // ever holds tasks that carry something.
 func TestRecordStore_AnEmptyRecordIsRemoved(t *testing.T) {
 	path := recordsPath(t)
-	store := NewRecordStore(path)
+	store := newTestRecordStore(path)
 	_, err := store.Put(Record{Agent: "claude", SessionID: "s1", Done: true})
 	require.NoError(t, err)
 	_, err = store.Put(Record{Agent: "claude", SessionID: "s2", Labels: []string{"keep"}})
@@ -102,7 +119,7 @@ func TestRecordStore_AnEmptyRecordIsRemoved(t *testing.T) {
 	_, err = store.Put(Record{Agent: "claude", SessionID: "s1", Labels: []string{}})
 	require.NoError(t, err)
 
-	reloaded, err := NewRecordStore(path).Records()
+	reloaded, err := newTestRecordStore(path).Records()
 	require.NoError(t, err)
 	assert.Equal(t, map[RecordKey]Record{
 		{Agent: "claude", SessionID: "s2"}: {Agent: "claude", SessionID: "s2", Labels: []string{"keep"}},
@@ -114,7 +131,7 @@ func TestRecordStore_AnEmptyRecordIsRemoved(t *testing.T) {
 
 func TestRecordStore_FileFormat(t *testing.T) {
 	path := recordsPath(t)
-	store := NewRecordStore(path)
+	store := newTestRecordStore(path)
 	// Put in an order that is none of host, agent or session order, with
 	// records that tie on host, and on host and agent, so each key decides.
 	for _, rec := range []Record{
@@ -143,7 +160,7 @@ func TestRecordStore_FileFormat(t *testing.T) {
 }
 
 func TestRecordStore_ReturnedRecordsAreCopies(t *testing.T) {
-	store := NewRecordStore(recordsPath(t))
+	store := newTestRecordStore(recordsPath(t))
 	_, err := store.Put(Record{Agent: "claude", SessionID: "s1", Labels: []string{"a"}})
 	require.NoError(t, err)
 
@@ -249,7 +266,7 @@ func assertUnreadableAndNotOverwritten(t *testing.T, content, wantErr string) {
 	path := recordsPath(t)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	store := NewRecordStore(path)
+	store := newTestRecordStore(path)
 
 	_, err := store.Records()
 	require.ErrorContains(t, err, wantErr)
@@ -268,7 +285,7 @@ func TestRecordStore_ALoadFailureIsRetried(t *testing.T) {
 	path := recordsPath(t)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte("{"), 0o600))
-	store := NewRecordStore(path)
+	store := newTestRecordStore(path)
 	_, err := store.Records()
 	require.Error(t, err)
 
@@ -281,7 +298,7 @@ func TestRecordStore_ALoadFailureIsRetried(t *testing.T) {
 
 func TestRecordStore_AFailedWriteChangesNothing(t *testing.T) {
 	path := recordsPath(t)
-	store := NewRecordStore(path)
+	store := newTestRecordStore(path)
 	_, err := store.Put(Record{Agent: "claude", SessionID: "s1", Labels: []string{"before"}})
 	require.NoError(t, err)
 
@@ -318,63 +335,13 @@ func TestRecordStore_PutValidates(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			path := recordsPath(t)
-			store := NewRecordStore(path)
+			store := newTestRecordStore(path)
 
 			_, err := store.Put(tc.record)
 			require.ErrorIs(t, err, ErrInvalidRecord)
 			assert.ErrorContains(t, err, tc.wantErr)
 			_, statErr := os.Stat(path)
 			assert.True(t, os.IsNotExist(statErr), "nothing is written")
-		})
-	}
-}
-
-func TestNormalizeLabels(t *testing.T) {
-	longest := strings.Repeat("あ", MaxLabelLength)
-	tooMany := make([]string, MaxLabels+1)
-	for i := range tooMany {
-		tooMany[i] = "l" + strings.Repeat("x", i)
-	}
-	cases := []struct {
-		name    string
-		wantErr string
-		in      []string
-		want    []string
-	}{
-		{name: "nil", in: nil, want: nil},
-		{name: "empty", in: []string{}, want: nil},
-		{name: "kept in the order given", in: []string{"b", "a"}, want: []string{"b", "a"}},
-		{name: "surrounding space trimmed", in: []string{"  payment "}, want: []string{"payment"}},
-		{name: "duplicates dropped", in: []string{"a", "b", "a", " b"}, want: []string{"a", "b"}},
-		{name: "case is significant", in: []string{"Docs", "docs"}, want: []string{"Docs", "docs"}},
-		{name: "inner space and non-ASCII kept", in: []string{"sprint 42", "決済"}, want: []string{"sprint 42", "決済"}},
-		{name: "longest allowed", in: []string{longest}, want: []string{longest}},
-		{name: "blank", in: []string{"a", "   "}, wantErr: "label is empty"},
-		{name: "too long", in: []string{strings.Repeat("x", MaxLabelLength+1)}, wantErr: "longer than 32 characters"},
-		{name: "control character", in: []string{"a\tb"}, wantErr: "control character"},
-		{name: "newline", in: []string{"a\nb"}, wantErr: "control character"},
-		{name: "control character first", in: []string{"\x01a"}, wantErr: "control character"},
-		{name: "only a zero-width space", in: []string{"\u200b"}, wantErr: "format character"},
-		{name: "zero-width space inside", in: []string{"a\u200bb"}, wantErr: "format character"},
-		{name: "right-to-left override", in: []string{"a\u202ebc"}, wantErr: "format character"},
-		{name: "line separator", in: []string{"a\u2028b"}, wantErr: "format character"},
-		{name: "paragraph separator", in: []string{"a\u2029b"}, wantErr: "format character"},
-		{name: "invalid UTF-8", in: []string{"a\xffb"}, wantErr: "not valid UTF-8"},
-		{name: "most allowed", in: tooMany[:MaxLabels], want: tooMany[:MaxLabels]},
-		{name: "too many", in: tooMany, wantErr: "more than 20 labels"},
-		{name: "duplicates do not count toward the limit", in: append(append([]string{}, tooMany[:MaxLabels]...), "l"),
-			want: tooMany[:MaxLabels]},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := NormalizeLabels(tc.in)
-			if tc.wantErr != "" {
-				require.ErrorIs(t, err, ErrInvalidRecord)
-				assert.ErrorContains(t, err, tc.wantErr)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, got)
 		})
 	}
 }
@@ -401,7 +368,7 @@ func TestRecordStore_DefaultPath(t *testing.T) {
 	t.Run("resolved on first use", func(t *testing.T) {
 		home := t.TempDir()
 		homedir.SetForTest(t, home)
-		store := NewRecordStore("")
+		store := newTestRecordStore("")
 
 		_, err := store.Put(Record{Agent: "claude", SessionID: "s", Done: true})
 		require.NoError(t, err)
@@ -410,7 +377,7 @@ func TestRecordStore_DefaultPath(t *testing.T) {
 	})
 	t.Run("no home directory", func(t *testing.T) {
 		homedir.SetFailingForTest(t, errors.New("no home"))
-		store := NewRecordStore("")
+		store := newTestRecordStore("")
 
 		_, err := store.Records()
 		require.ErrorContains(t, err, "no home")
@@ -421,7 +388,7 @@ func TestRecordStore_ReadErrorOtherThanMissing(t *testing.T) {
 	path := recordsPath(t)
 	require.NoError(t, os.MkdirAll(path, 0o700), "a directory where the file should be")
 
-	_, err := NewRecordStore(path).Records()
+	_, err := newTestRecordStore(path).Records()
 	require.ErrorContains(t, err, "reading task record file")
 }
 
@@ -440,7 +407,7 @@ func writeRecordsFile(t *testing.T, path, content string, age time.Duration) {
 // so the edit is neither hidden nor undone by the next save.
 func TestRecordStore_AFileEditedByHandIsReadAgain(t *testing.T) {
 	path := recordsPath(t)
-	store := NewRecordStore(path)
+	store := newTestRecordStore(path)
 	_, err := store.Put(Record{Agent: "claude", SessionID: "a", Done: true})
 	require.NoError(t, err)
 
@@ -455,7 +422,7 @@ func TestRecordStore_AFileEditedByHandIsReadAgain(t *testing.T) {
 
 	_, err = store.Put(Record{Agent: "claude", SessionID: "c", Labels: []string{"x"}})
 	require.NoError(t, err)
-	reloaded, err := NewRecordStore(path).Records()
+	reloaded, err := newTestRecordStore(path).Records()
 	require.NoError(t, err)
 	assert.Equal(t, map[RecordKey]Record{
 		{Agent: "claude", SessionID: "b"}: {Agent: "claude", SessionID: "b", Done: true},
@@ -466,7 +433,7 @@ func TestRecordStore_AFileEditedByHandIsReadAgain(t *testing.T) {
 func TestRecordStore_AFileBrokenOrRemovedByHand(t *testing.T) {
 	t.Run("broken", func(t *testing.T) {
 		path := recordsPath(t)
-		store := NewRecordStore(path)
+		store := newTestRecordStore(path)
 		_, err := store.Put(Record{Agent: "claude", SessionID: "a", Done: true})
 		require.NoError(t, err)
 
@@ -482,7 +449,7 @@ func TestRecordStore_AFileBrokenOrRemovedByHand(t *testing.T) {
 	})
 	t.Run("removed", func(t *testing.T) {
 		path := recordsPath(t)
-		store := NewRecordStore(path)
+		store := newTestRecordStore(path)
 		_, err := store.Put(Record{Agent: "claude", SessionID: "a", Done: true})
 		require.NoError(t, err)
 
@@ -519,7 +486,7 @@ func TestRecordStore_WritesThroughASymlink(t *testing.T) {
 			link := filepath.Join(dir, "tasks.json")
 			require.NoError(t, os.Symlink(tc.target, link))
 
-			_, err := NewRecordStore(link).Put(Record{Agent: "claude", SessionID: "s", Done: true})
+			_, err := newTestRecordStore(link).Put(Record{Agent: "claude", SessionID: "s", Done: true})
 			require.NoError(t, err)
 
 			info, err := os.Lstat(link)
@@ -537,22 +504,12 @@ func TestRecordStore_WritesThroughASymlink(t *testing.T) {
 func TestRecordStore_AFileThatCannotBeCheckedIsReported(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "not-a-directory")
 	require.NoError(t, os.WriteFile(parent, nil, 0o600))
-	store := NewRecordStore(filepath.Join(parent, "tasks.json"))
+	store := newTestRecordStore(filepath.Join(parent, "tasks.json"))
 
 	_, err := store.Records()
 	require.ErrorContains(t, err, "reading task record file")
 	_, err = store.Put(Record{Agent: "claude", SessionID: "s", Done: true})
 	require.ErrorContains(t, err, "reading task record file")
-}
-
-// Only an agent the registry declares collect for has its tasks listed, so
-// only its records can be written.
-func TestRecordableAgentsAreTheCollectAgents(t *testing.T) {
-	for _, d := range agent.All() {
-		assert.Equal(t, d.Has(agent.Collect), recordable(string(d.ID)), "agent %s", d.ID)
-	}
-	assert.False(t, recordable("vim"), "an unregistered agent")
-	assert.False(t, recordable("claude-code"), "an alias is not the ID records carry")
 }
 
 // A record of an agent this build lists no tasks for — one it does not know,
@@ -566,7 +523,7 @@ func TestRecordStore_KeepsRecordsOfAgentsItListsNoTasksFor(t *testing.T) {
 		`{"host":"","agent":"cursor","session_id":"s2","done":true},`+
 		`{"host":"","agent":"claude","session_id":"s0","done":true},`+
 		`{"host":"","agent":"claude-code","session_id":"s3","labels":["y"]}]}`, time.Hour)
-	store := NewRecordStore(path)
+	store := newTestRecordStore(path)
 
 	records, err := store.Records()
 	require.NoError(t, err)
@@ -588,7 +545,7 @@ func TestRecordStore_KeepsRecordsOfAgentsItListsNoTasksFor(t *testing.T) {
 		`{"host":"h","agent":"vim","session_id":"s1","labels":["x"],"done":true}]}`, string(data),
 		"kept records are written back in the same order as the rest")
 
-	again, err := NewRecordStore(path).Records()
+	again, err := newTestRecordStore(path).Records()
 	require.NoError(t, err)
 	assert.Equal(t, []RecordKey{{Agent: "codex", SessionID: "s4"}}, slices.Collect(maps.Keys(again)))
 }
@@ -599,7 +556,7 @@ func TestRecordStore_KeepsFieldsOfAKeptRecordItDoesNotKnow(t *testing.T) {
 	path := recordsPath(t)
 	kept := `{"host":"h","agent":"future-agent","session_id":"s1","done":true,"extra":{"a":[1,2]}}`
 	writeRecordsFile(t, path, `{"version":1,"records":[`+kept+`]}`, time.Hour)
-	store := NewRecordStore(path)
+	store := newTestRecordStore(path)
 
 	_, err := store.Put(Record{Agent: "claude", SessionID: "s0", Done: true})
 	require.NoError(t, err)

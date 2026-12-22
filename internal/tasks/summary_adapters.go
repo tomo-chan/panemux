@@ -155,6 +155,20 @@ func (p summaryPlanned) summarizable(agentName, sessionID string) bool {
 	return ok && r.source.validSessionID(sessionID)
 }
 
+// validateStoredSession is the source-specific validation a summary store
+// needs: unknown for an agent with no source, and that source's answer for
+// one it has. The store applies the generic stored-value shape first.
+func (p summaryPlanned) validateStoredSession(agentName, sessionID string) ports.SummarySessionValidation {
+	r, ok := p.lookup(agentName)
+	if !ok {
+		return ports.SummarySessionUnknown
+	}
+	if !r.source.validSessionID(sessionID) {
+		return ports.SummarySessionInvalid
+	}
+	return ports.SummarySessionValid
+}
+
 // summaryPipelineVersion names what every agent's summaries share: how the
 // answer is handled. Raise it when a change there would make an earlier
 // summary of the same conversation differ; an adapter's own changes raise

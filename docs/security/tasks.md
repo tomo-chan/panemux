@@ -138,7 +138,7 @@ and double-quoted variables; session IDs and tmux names are single-quoted.
   the host, allow only stopped tasks using their own log's guarded CWD, serialize per `(host,
   session)` (`Service.lockResume`), and use `tmux new-window -t "=<name>:" --` only when no running
   task exists there. Only `::panemux-launch` with fixed refusal codes declared by the template or
-  adapters is read; `NormalizeLabels` runs before launch.
+  adapters is read; label validation and normalization run before launch.
 
 ## Task summaries
 
@@ -169,9 +169,9 @@ excerpt on stdin, compile-time instruction after `--`) with:
   **Prompt-injection boundary**: Untrusted conversation text can still steer the summary text,
   remaining-work list, or done-candidate label, so the UI renders every field as plain text and
   marking a task done always requires an explicit human click (never automatic).
-- `SummaryStore` writes metadata + answer (never logs/excerpts) to
-  `~/.config/panemux/task-summaries.json` mode `0600` via `fileops.AtomicWrite`, renaming
-  unparseable or invalid files aside unread.
+- The summary store adapter (`internal/adapters/store`) writes metadata + answer (never
+  logs/excerpts) to `~/.config/panemux/task-summaries.json` mode `0600` via `fileops.AtomicWrite`,
+  renaming unparseable or invalid files aside unread.
 
 ### Codex summary runner and rollout reader
 

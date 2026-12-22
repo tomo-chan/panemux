@@ -13,9 +13,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"panemux/internal/adapters/store"
 	"panemux/internal/config"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
+	"panemux/internal/ports"
 	"panemux/internal/requestsecurity"
 	"panemux/internal/session"
 	"panemux/internal/taskevents"
@@ -167,7 +169,7 @@ type taskResponse struct {
 	// (tasks.StateNote), absent when it says nothing.
 	StateNote string `json:"state_note,omitempty"`
 	// Labels and Done are what a person recorded about the task on the
-	// dashboard (tasks.RecordStore). Done does not change State: a task
+	// dashboard's record store. Done does not change State: a task
 	// marked done that is running again reports the state it is in.
 	Labels []string `json:"labels,omitempty"`
 	tasks.Task
@@ -243,7 +245,7 @@ func taskServiceOptions(h *Handler) tasks.Options {
 			//coverage:exempt a connection needs a reachable SSH server; internal/session tests CommandConn against one
 			return conn, nil
 		},
-		SummaryStore:    tasks.NewSummaryStore(""),
+		SummaryStore:    store.NewSummaryStore(""),
 		AfterCollection: func(target host.Host) { h.hostTools.AfterCollection(target) },
 		ListChanged:     func() { h.touched(taskevents.TopicTasks) },
 	}
@@ -426,13 +428,13 @@ func (h *Handler) GetTasks(w http.ResponseWriter, r *http.Request) {
 // addTaskLabels adds rec's labels to what is already recorded for its task,
 // keeping the rest of the record. It records the labels a task was started
 // with once its agent-chosen session ID is known (tasks.PendingLabels).
-func (h *Handler) addTaskLabels(rec tasks.Record) error {
+func (h *Handler) addTaskLabels(rec ports.TaskRecord) error {
 	records, err := h.taskRecords.Records()
 	if err != nil {
 		return fmt.Errorf("read task records: %w", err)
 	}
 	existing := records[rec.Key()]
-	merged, err := tasks.NormalizeLabels(append(append([]string(nil), existing.Labels...), rec.Labels...))
+	merged, err := ports.NormalizeTaskLabels(append(append([]string(nil), existing.Labels...), rec.Labels...))
 	if err != nil {
 		return fmt.Errorf("merge task labels: %w", err)
 	}

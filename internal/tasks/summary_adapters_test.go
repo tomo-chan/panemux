@@ -17,6 +17,7 @@ import (
 	codexdriver "panemux/internal/adapters/drivers/codex"
 	devindriver "panemux/internal/adapters/drivers/devin"
 	"panemux/internal/agent"
+	"panemux/internal/ports"
 )
 
 // thirdAgent is an agent only these tests register: one with nothing but a
@@ -86,6 +87,13 @@ func TestSummaryAdapters_MatchTheRegistry(t *testing.T) {
 	}
 	_, ok := plan.lookup("aider")
 	assert.False(t, ok, "an agent the registry does not know has no adapter")
+}
+
+func TestSummaryPlanned_ValidateStoredSession(t *testing.T) {
+	plan := thirdSummaryPlan(t)
+	assert.Equal(t, ports.SummarySessionValid, plan.validateStoredSession(string(thirdAgent), "t-1"))
+	assert.Equal(t, ports.SummarySessionInvalid, plan.validateStoredSession(string(thirdAgent), "x-1"))
+	assert.Equal(t, ports.SummarySessionUnknown, plan.validateStoredSession("unknown", "t-1"))
 }
 
 func TestNewSummaryPlan_RejectsAMismatchedRegistration(t *testing.T) {

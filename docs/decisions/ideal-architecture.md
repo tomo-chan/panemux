@@ -652,3 +652,63 @@ resolution. Observable behavior is unchanged.
   still owned by `internal/session`; it contains no direct driver import. Moving the rest of that
   resolution behind driver ports remains later boundary work, frozen by the identifier inventory
   rather than silently expanded.
+
+## Stage 5, first PR: task record and summary storage moves behind ports (2026-12-22)
+
+The first stage-5 PR moves the two files the task dashboard owns — done/label records and saved
+summaries — behind `internal/ports`, with their file implementations in `internal/adapters/store`.
+This PR does not split observation, application services, or the API; those remain later stage-5
+work. The file locations, JSON shapes, permissions, validation, symlink behavior, retention,
+manual-edit handling, and treatment of entries the current build cannot serve are unchanged.
+
+- **The record port is deliberately small**: `TaskRecordStore` reads all serveable records and puts
+  one whole record. `TaskRecord`, `TaskRecordKey`, label normalization, and the invalid-record error
+  live in `internal/ports` because the launch API, pending-label handoff, HTTP record endpoint, and
+  file adapter all share exactly those rules. The store does not expose partial updates: adding or
+  removing labels is an application operation that reads, merges, validates, and writes one complete
+  record. Keeping the port at whole-record granularity avoids making persistence know dashboard
+  merge rules.
+- **Agent policy is injected rather than imported**: a record file is not only a bag of values. An
+  agent that is unknown or lists no tasks is refused for new writes, while its existing records are
+  validated, preserved byte-for-byte with unknown fields, and omitted from the serveable map. That
+  policy depends on the registry, but the store must not import `internal/agent` and thereby pull
+  the driver catalog into persistence. The adapter therefore receives a small policy callback at
+  composition time. Entry-side API composition answers it from the registry's `collect`
+  declarations. This keeps the current composition visible until the planned application layer
+  exists, without moving registry knowledge into either `internal/tasks` or the adapter.
+- **The summary port keeps ordering in the core's hands**: `TaskSummaryStore` loads entries, saves a
+  generation of entries, and reports the persistent error. Save generations remain part of the port
+  because summary scheduling is concurrent: an older save that finishes after a newer one must not
+  replace it. The adapter owns only file mechanics and generic stored-value validation; it does not
+  decide which summary is current, when last-seen timestamps change, or what is retained. Those are
+  task-core scheduling decisions.
+- **Agent-specific session validation is a callback, not a registry dependency**: loading a summary
+  file needs three answers for each entry's session ID shape: valid, invalid, or unknown because the
+  agent has no summary source. That answer belongs to the task core's summary plan and its driver
+  ports, not to the registry alone. `Load` therefore accepts a validator callback. The adapter still
+  owns the generic string shape and bounds before consulting it. An unknown-source entry is kept and
+  written back unserved; an invalid entry makes the file unusable, exactly as before.
+- **The store owns the files, not their meanings**: `internal/adapters/store` owns default paths,
+  canonical JSON writing, atomic symlink-following writes, mtime-and-size reloading, corrupt-file
+  quarantine, and preservation of incompatible entries. It imports `internal/ports`,
+  `internal/homedir`, `internal/fileops`, and the standard library only. It imports neither
+  `internal/tasks` nor `internal/agent`; a boundary test pins both rules, and vendorlint
+  keeps the boundary free of driver names.
+- **The shared agent-ID shape is a port value**: record validation and registry validation use the
+  same agent-ID shape. The registry delegates `ID.Valid` to `ports.ValidAgentID` rather than keeping
+  a second copy that could drift from the persisted-record rule. This does not make the port know
+  which agents are registered; shape and registration remain separate questions.
+- **Temporary compatibility aliases remain in `internal/tasks`**: existing tests and nearby code
+  still use `tasks.Record`, `tasks.RecordKey`, and `tasks.NormalizeLabels`. They are aliases or thin
+  forwarding declarations only. They are not the ownership boundary and are expected to disappear
+  with the later task-core split. New production code uses the ports names directly.
+- **Format compatibility is pinned where the format is owned**: adapter tests write and inspect the
+  current JSON forms, including preservation of unknown fields in records the current build cannot
+  serve. The service-level persistence tests continue to restart services over the same file and
+  verify restoration, retention, quarantine, save failures, and summarizer reuse. The
+  characterization tests are unchanged.
+- **A larger port was rejected**: exposing filtered queries, per-entry summary mutation, or file-format
+  details would make callers depend on persistence mechanics and would spread retention or ordering
+  decisions across packages. Conversely, letting the adapter import the registry or the summary plan
+  would recreate the inward dependency this stage is removing. The injected policy and validation
+  callbacks keep those decisions at their owners while the adapter remains replaceable.

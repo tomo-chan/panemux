@@ -15,8 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"panemux/internal/agent"
 	"panemux/internal/config"
 	"panemux/internal/fileops"
+	"panemux/internal/ports"
 	"panemux/internal/session"
 	"panemux/internal/tasks"
 )
@@ -48,7 +50,7 @@ func recordTaskCollection() []byte {
 func useTaskRecords(t *testing.T, h *Handler) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "panemux", "tasks.json")
-	h.taskRecords = tasks.NewRecordStore(path)
+	h.taskRecords = newTaskRecordStore(path)
 	return path
 }
 
@@ -84,7 +86,7 @@ func TestPutTaskRecord_StoresAndReturnsTheRecord(t *testing.T) {
 		`{"host":"dev-server","agent":"claude","session_id":"run-sess","done":true,"labels":["payment","sprint-42"]}`,
 		rec.Body.String(), "labels come back normalized")
 
-	stored, err := tasks.NewRecordStore(path).Records()
+	stored, err := newTaskRecordStore(path).Records()
 	require.NoError(t, err)
 	assert.Equal(t, tasks.Record{
 		Host: "dev-server", Agent: "claude", SessionID: "run-sess", Done: true, Labels: []string{"payment", "sprint-42"},
@@ -129,6 +131,10 @@ func TestPutTaskRecord_Refusals(t *testing.T) {
 		{
 			name: "unknown agent", body: `{"host":"","agent":"vim","session_id":"s"}`,
 			wantCode: http.StatusBadRequest, wantBody: "unknown agent",
+		},
+		{
+			name: "agent that lists no tasks", body: `{"host":"","agent":"cursor","session_id":"s"}`,
+			wantCode: http.StatusBadRequest, wantBody: "lists no tasks",
 		},
 		{
 			name: "empty label", body: `{"host":"","agent":"claude","session_id":"s","labels":[""]}`,
@@ -261,9 +267,28 @@ func TestPutTaskRecord_ARemovedHostsRecordCanStillBeCleared(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.JSONEq(t,
 		`{"host":"dev-server","agent":"claude","session_id":"s1","done":false,"labels":[]}`, rec.Body.String())
-	stored, err := tasks.NewRecordStore(path).Records()
+	stored, err := newTaskRecordStore(path).Records()
 	require.NoError(t, err)
 	assert.Empty(t, stored)
+}
+
+// The record-store composition derives which agents may receive records from
+// the registry's collect capability, not from a list of agent IDs.
+func TestNewTaskRecordStore_RecordPolicyFollowsCollect(t *testing.T) {
+	for _, definition := range agent.All() {
+		t.Run(string(definition.ID), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "tasks.json")
+			_, err := newTaskRecordStore(path).Put(ports.TaskRecord{
+				Agent: string(definition.ID), SessionID: "s", Done: true,
+			})
+			if definition.Has(agent.Collect) {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "lists no tasks")
+			}
+		})
+	}
 }
 
 // GET /api/tasks offers every label the record file holds as a suggestion

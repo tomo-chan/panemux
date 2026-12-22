@@ -19,8 +19,8 @@ import (
 // log again, and when the excerpt's hash is the one the answer was made from
 // — a tool result appended, which the excerpt leaves out — the answer is
 // current again without asking the agent. With a SummaryStore the answers are
-// saved (summary_store.go) and restored after a restart, which by itself
-// asks nothing. Which tasks are summarized:
+// saved through the summary persistence port and restored after a restart,
+// which by itself asks nothing. Which tasks are summarized:
 //
 //   - A running task that waits for input or is idle is summarized when a
 //     poll finds its log at a version not yet tried.

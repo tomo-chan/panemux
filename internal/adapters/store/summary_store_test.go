@@ -1,8 +1,6 @@
-package tasks
+package store
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,16 +11,43 @@ import (
 	"testing"
 	"time"
 
-	claudedriver "panemux/internal/adapters/drivers/claude"
-	codexdriver "panemux/internal/adapters/drivers/codex"
-	devindriver "panemux/internal/adapters/drivers/devin"
-	"panemux/internal/agent"
 	"panemux/internal/fileops"
 	"panemux/internal/homedir"
+	"panemux/internal/ports"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type storedSummary = ports.TaskSummaryEntry
+type storedLog = ports.TaskSummaryLog
+type Summary = ports.Summary
+
+const (
+	AgentClaude = "claude"
+	AgentCodex  = "codex"
+
+	maxSummaryTextBytes = ports.MaxSummaryTextBytes
+	maxSummaryRemaining = ports.MaxSummaryRemaining
+	maxSummaryItemBytes = ports.MaxSummaryItemBytes
+	truncationMark      = ports.TruncationMark
+)
+
+func truncateUTF8(s string, limit int) string { return ports.TruncateUTF8(s, limit) }
+
+func testSummaryValidator(agentName, sessionID string) ports.SummarySessionValidation {
+	switch agentName {
+	case AgentClaude:
+		return ports.SummarySessionValid
+	case AgentCodex:
+		if len(sessionID) == 36 {
+			return ports.SummarySessionValid
+		}
+		return ports.SummarySessionInvalid
+	default:
+		return ports.SummarySessionUnknown
+	}
+}
 
 var storeNow = time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)
 
@@ -35,7 +60,7 @@ func sampleStoredSummary(host, agent, sessionID string) storedSummary {
 		Remaining:    []string{"Run make check"},
 		SummarizedAt: storeNow.Add(-time.Hour),
 		InputHash:    strings.Repeat("ab", 32),
-		Summarizer:   summarizerVersion(agent),
+		Summarizer:   "summarizer-" + agent,
 		Log:          storedLog{ModTime: 990, Size: 100},
 		LastSeen:     storeNow,
 	}
@@ -55,22 +80,24 @@ func TestDefaultSummaryStorePath(t *testing.T) {
 	homedir.SetFailingForTest(t, errors.New("no home"))
 	_, err = DefaultSummaryStorePath()
 	assert.ErrorContains(t, err, "no home")
-	_, _, err = NewSummaryStore("").load(storeNow, summaryPlan)
+	_, _, err = NewSummaryStore("").Load(storeNow, testSummaryValidator)
 	assert.ErrorContains(t, err, "no home", "the store resolves the default path when it is first used")
 }
 
 func TestSummaryStore_SavesAndLoadsSummaries(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "task-summaries.json")
 	store := NewSummaryStore(path)
-	entries, moved, err := store.load(storeNow, summaryPlan)
+	entries, moved, err := store.Load(storeNow, testSummaryValidator)
 	require.NoError(t, err)
 	assert.Empty(t, entries, "a missing file is an empty store")
 	assert.Empty(t, moved)
 
+	claude := sampleStoredSummary("", AgentClaude, "s10")
+	claude.UnexpectedModel = "Claude-Opus_5.5@example/2026-10-10"
 	codex := sampleStoredSummary("gpu-box", AgentCodex, "019a0000-0000-7000-8000-000000000001")
 	codex.Log.File = "rollout-2026-10-10T00-00-00-019a0000-0000-7000-8000-000000000001.jsonl"
-	saved := []storedSummary{sampleStoredSummary("", AgentClaude, "s10"), codex}
-	require.NoError(t, store.save(1, saved))
+	saved := []storedSummary{claude, codex}
+	require.NoError(t, store.Save(1, saved))
 
 	info, err := os.Stat(path)
 	require.NoError(t, err)
@@ -81,11 +108,25 @@ func TestSummaryStore_SavesAndLoadsSummaries(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &file))
 	assert.EqualValues(t, 1, file["version"])
 
-	loaded, moved, err := NewSummaryStore(path).load(storeNow, summaryPlan)
+	loaded, moved, err := NewSummaryStore(path).Load(storeNow, testSummaryValidator)
 	require.NoError(t, err)
 	assert.Empty(t, moved)
 	assert.ElementsMatch(t, saved, loaded)
 	assert.NoError(t, store.Err())
+}
+
+func TestSummaryStore_LoadWithoutASessionValidatorUsesOnlyGenericValidation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "task-summaries.json")
+	entry := sampleStoredSummary("", AgentCodex, "s10")
+	store := NewSummaryStore(path)
+	_, _, err := store.Load(storeNow, testSummaryValidator)
+	require.NoError(t, err)
+	require.NoError(t, store.Save(1, []storedSummary{entry}))
+
+	loaded, moved, err := NewSummaryStore(path).Load(storeNow, nil)
+	require.NoError(t, err)
+	assert.Empty(t, moved)
+	assert.Equal(t, []storedSummary{entry}, loaded)
 }
 
 // A save that arrives after a newer one was written is dropped, so two
@@ -93,13 +134,13 @@ func TestSummaryStore_SavesAndLoadsSummaries(t *testing.T) {
 func TestSummaryStore_AnOlderSaveDoesNotReplaceANewerOne(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "task-summaries.json")
 	store := NewSummaryStore(path)
-	_, _, err := store.load(storeNow, summaryPlan)
+	_, _, err := store.Load(storeNow, testSummaryValidator)
 	require.NoError(t, err)
 	newer := sampleStoredSummary("", AgentClaude, "newer")
-	require.NoError(t, store.save(2, []storedSummary{newer}))
-	require.NoError(t, store.save(1, []storedSummary{sampleStoredSummary("", AgentClaude, "older")}))
+	require.NoError(t, store.Save(2, []storedSummary{newer}))
+	require.NoError(t, store.Save(1, []storedSummary{sampleStoredSummary("", AgentClaude, "older")}))
 
-	loaded, _, err := NewSummaryStore(path).load(storeNow, summaryPlan)
+	loaded, _, err := NewSummaryStore(path).Load(storeNow, testSummaryValidator)
 	require.NoError(t, err)
 	assert.Equal(t, []storedSummary{newer}, loaded)
 }
@@ -146,7 +187,7 @@ func TestSummaryStore_MovesAsideAFileItCannotUse(t *testing.T) {
 			writeStoreFile(t, path, content)
 			store := NewSummaryStore(path)
 
-			entries, moved, err := store.load(storeNow, summaryPlan)
+			entries, moved, err := store.Load(storeNow, testSummaryValidator)
 			require.NoError(t, err)
 			assert.Empty(t, entries)
 			assert.Equal(t, path+".bad-20261010T120000Z", moved)
@@ -154,8 +195,8 @@ func TestSummaryStore_MovesAsideAFileItCannotUse(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, content, string(kept), "the file is moved aside unchanged")
 
-			require.NoError(t, store.save(1, []storedSummary{valid}), "saving resumes at once")
-			loaded, _, err := NewSummaryStore(path).load(storeNow, summaryPlan)
+			require.NoError(t, store.Save(1, []storedSummary{valid}), "saving resumes at once")
+			loaded, _, err := NewSummaryStore(path).Load(storeNow, testSummaryValidator)
 			require.NoError(t, err)
 			assert.Equal(t, []storedSummary{valid}, loaded)
 		})
@@ -179,10 +220,10 @@ func TestSummaryStore_KeepsASummaryCutAtItsLimit(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "task-summaries.json")
 	store := NewSummaryStore(path)
-	_, _, err := store.load(storeNow, summaryPlan)
+	_, _, err := store.Load(storeNow, testSummaryValidator)
 	require.NoError(t, err)
-	require.NoError(t, store.save(1, []storedSummary{entry}))
-	loaded, moved, err := NewSummaryStore(path).load(storeNow, summaryPlan)
+	require.NoError(t, store.Save(1, []storedSummary{entry}))
+	loaded, moved, err := NewSummaryStore(path).Load(storeNow, testSummaryValidator)
 	require.NoError(t, err)
 	assert.Empty(t, moved)
 	assert.Equal(t, []storedSummary{entry}, loaded)
@@ -194,7 +235,7 @@ func TestSummaryStore_MovingAsideNeverReplacesAnEarlierBadFile(t *testing.T) {
 	var moved []string
 	for i, content := range []string{"{first", "{second", "{third"} {
 		writeStoreFile(t, path, content)
-		_, m, err := NewSummaryStore(path).load(storeNow, summaryPlan)
+		_, m, err := NewSummaryStore(path).Load(storeNow, testSummaryValidator)
 		require.NoError(t, err, "move %d", i)
 		moved = append(moved, m)
 	}
@@ -219,18 +260,18 @@ func TestSummaryStore_GivesUpMovingAsideWhenEveryNameIsTaken(t *testing.T) {
 		writeStoreFile(t, fmt.Sprintf("%s-%d", base, n), "")
 	}
 	writeStoreFile(t, path, "{broken")
-	_, moved, err := NewSummaryStore(path).load(storeNow, summaryPlan)
+	_, moved, err := NewSummaryStore(path).Load(storeNow, testSummaryValidator)
 	require.NoError(t, err)
 	assert.Equal(t, fmt.Sprintf("%s-%d", base, summaryStoreBadLimit-1), moved)
 
 	writeStoreFile(t, path, "{broken")
 	store := NewSummaryStore(path)
-	_, _, err = store.load(storeNow, summaryPlan)
+	_, _, err = store.Load(storeNow, testSummaryValidator)
 	assert.ErrorContains(t, err, "moving aside task summary file")
 	kept, readErr := os.ReadFile(path)
 	require.NoError(t, readErr)
 	assert.Equal(t, "{broken", string(kept))
-	assert.ErrorContains(t, store.save(1, nil), "not loaded")
+	assert.ErrorContains(t, store.Save(1, nil), "not loaded")
 }
 
 // A save that fails does not let an older generation, arriving after it,
@@ -238,22 +279,22 @@ func TestSummaryStore_GivesUpMovingAsideWhenEveryNameIsTaken(t *testing.T) {
 func TestSummaryStore_AnOlderSaveAfterAFailedNewerOneIsDropped(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "task-summaries.json")
 	store := NewSummaryStore(path)
-	_, _, err := store.load(storeNow, summaryPlan)
+	_, _, err := store.Load(storeNow, testSummaryValidator)
 	require.NoError(t, err)
 
 	fileops.SetOpsForTest(t, (&fileops.Spy{WriteErr: errors.New("disk full")}).Ops())
-	require.Error(t, store.save(2, []storedSummary{sampleStoredSummary("", AgentClaude, "newer")}))
+	require.Error(t, store.Save(2, []storedSummary{sampleStoredSummary("", AgentClaude, "newer")}))
 	fileops.SetOpsForTest(t, (&fileops.Spy{}).Ops())
-	require.NoError(t, store.save(1, []storedSummary{sampleStoredSummary("", AgentClaude, "older")}))
+	require.NoError(t, store.Save(1, []storedSummary{sampleStoredSummary("", AgentClaude, "older")}))
 
 	assert.ErrorContains(t, store.Err(), "disk full", "the newest summaries are still unsaved")
 	_, err = os.Stat(path)
 	assert.ErrorIs(t, err, os.ErrNotExist, "the older set is not written")
 
 	newest := []storedSummary{sampleStoredSummary("", AgentClaude, "newest")}
-	require.NoError(t, store.save(3, newest))
+	require.NoError(t, store.Save(3, newest))
 	assert.NoError(t, store.Err())
-	loaded, _, err := NewSummaryStore(path).load(storeNow, summaryPlan)
+	loaded, _, err := NewSummaryStore(path).Load(storeNow, testSummaryValidator)
 	require.NoError(t, err)
 	assert.Equal(t, newest, loaded)
 }
@@ -268,43 +309,43 @@ func TestSummaryStore_RefusesToSaveUntilLoaded(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	store := NewSummaryStore(path)
 
-	_, _, err := store.load(storeNow, summaryPlan)
+	_, _, err := store.Load(storeNow, testSummaryValidator)
 	require.Error(t, err)
 	assert.ErrorContains(t, store.Err(), "task summary file")
-	assert.ErrorContains(t, store.save(1, []storedSummary{sampleStoredSummary("", AgentClaude, "s10")}), "not loaded")
+	assert.ErrorContains(t, store.Save(1, []storedSummary{sampleStoredSummary("", AgentClaude, "s10")}), "not loaded")
 
 	require.NoError(t, os.Chmod(dir, 0o700))
-	_, moved, err := store.load(storeNow, summaryPlan)
+	_, moved, err := store.Load(storeNow, testSummaryValidator)
 	require.NoError(t, err)
 	assert.NotEmpty(t, moved)
 	assert.NoError(t, store.Err())
-	assert.NoError(t, store.save(1, nil))
+	assert.NoError(t, store.Save(1, nil))
 }
 
 func TestSummaryStore_AFailedWriteIsReportedUntilOneSucceeds(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "task-summaries.json")
 	store := NewSummaryStore(path)
-	_, _, err := store.load(storeNow, summaryPlan)
+	_, _, err := store.Load(storeNow, testSummaryValidator)
 	require.NoError(t, err)
 
 	fileops.SetOpsForTest(t, (&fileops.Spy{WriteErr: errors.New("disk full")}).Ops())
-	err = store.save(1, []storedSummary{sampleStoredSummary("", AgentClaude, "s10")})
+	err = store.Save(1, []storedSummary{sampleStoredSummary("", AgentClaude, "s10")})
 	assert.ErrorContains(t, err, "disk full")
 	assert.ErrorContains(t, store.Err(), "disk full")
 
 	fileops.SetOpsForTest(t, (&fileops.Spy{}).Ops())
-	require.NoError(t, store.save(2, nil))
+	require.NoError(t, store.Save(2, nil))
 	assert.NoError(t, store.Err())
 }
 
 func TestSummaryStore_AFailedDirectoryCreationIsReported(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "config")
 	store := NewSummaryStore(filepath.Join(parent, "task-summaries.json"))
-	_, _, err := store.load(storeNow, summaryPlan)
+	_, _, err := store.Load(storeNow, testSummaryValidator)
 	require.NoError(t, err, "a missing directory is an empty store")
 	writeStoreFile(t, parent, "")
 
-	err = store.save(1, nil)
+	err = store.Save(1, nil)
 	assert.ErrorContains(t, err, "creating task summary directory")
 	assert.Equal(t, err, store.Err())
 }
@@ -316,9 +357,9 @@ func TestSummaryStore_WritesThroughASymlink(t *testing.T) {
 	path := filepath.Join(dir, "task-summaries.json")
 	require.NoError(t, os.Symlink(target, path))
 	store := NewSummaryStore(path)
-	_, _, err := store.load(storeNow, summaryPlan)
+	_, _, err := store.Load(storeNow, testSummaryValidator)
 	require.NoError(t, err)
-	require.NoError(t, store.save(1, nil))
+	require.NoError(t, store.Save(1, nil))
 
 	info, err := os.Lstat(path)
 	require.NoError(t, err)
@@ -327,25 +368,19 @@ func TestSummaryStore_WritesThroughASymlink(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// Each agent's summarizer version is made from what that agent's summarizer
-// is given besides the excerpt: for Claude the instruction, the system
-// prompt and the model (issue #353), for Codex and Devin the instruction.
-func TestSummarizerVersion_FollowsTheAgentsInstruction(t *testing.T) {
-	version := func(agent, instruction string) string {
-		sum := sha256.Sum256(fmt.Appendf(nil, "%d\x00%s\x00%s\x00%s",
-			summaryPipelineVersion, agent, instruction, summarySchema))
-		return hex.EncodeToString(sum[:])
-	}
-	assert.Equal(t, version(AgentClaude, claudedriver.Driver{}.RunnerVersion()), summarizerVersion(AgentClaude))
-	assert.Equal(t, version(AgentCodex, codexdriver.Driver{}.RunnerVersion()), summarizerVersion(AgentCodex))
-	assert.Equal(t, version(AgentDevin, devindriver.Driver{}.RunnerVersion()), summarizerVersion(AgentDevin))
-}
+// An entry whose agent has no summary source in this build — one whose
+// adapter was removed — is still a valid cache entry. The summary owner
+// decides not to show it; the store keeps it so it can be written back.
+func TestSummaryStore_KeepsAnEntryWhoseAgentHasNoSource(t *testing.T) {
+	entry := sampleStoredSummary("", "future-agent", "s10")
+	data, err := json.Marshal(summaryStoreFile{Version: 1, Summaries: []storedSummary{entry}})
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "task-summaries.json")
+	writeStoreFile(t, path, string(data))
 
-// A summary is made only for an agent with a summary adapter, by its ID.
-func TestSummarizableAgentsAreTheSummaryAgents(t *testing.T) {
-	for _, d := range agent.All() {
-		assert.Equal(t, d.Has(agent.Summary), summaryPlan.summarizable(string(d.ID), summarySessionID), "agent %s", d.ID)
-	}
-	assert.False(t, summaryPlan.summarizable("vim", "s10"), "an unregistered agent")
-	assert.False(t, summaryPlan.summarizable("claude-code", "s10"), "an alias is not the ID a summary carries")
+	loaded, moved, err := NewSummaryStore(path).Load(storeNow, testSummaryValidator)
+
+	require.NoError(t, err)
+	assert.Empty(t, moved)
+	assert.Equal(t, []storedSummary{entry}, loaded)
 }

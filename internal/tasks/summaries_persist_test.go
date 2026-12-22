@@ -65,7 +65,7 @@ func (f *persistedSummaryFixture) start(t *testing.T) *Service {
 		RunLocal:     f.host.run,
 		Summarizers:  map[agent.ID]SummarizeFunc{agent.Claude: f.summarizer.summarize},
 		Now:          f.clock.Now,
-		SummaryStore: NewSummaryStore(f.path),
+		SummaryStore: newTestSummaryStore(f.path),
 		Logf: func(format string, args ...any) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
@@ -274,7 +274,7 @@ func TestPersistedSummaries_AreKeptApartByHostAgentAndSession(t *testing.T) {
 	collectAndSummarize(svc)
 	keys := map[summaryKey]string{}
 	for _, e := range f.stored(t) {
-		keys[e.key()] = e.Text
+		keys[storedSummaryKeyOf(e)] = e.Text
 	}
 	assert.Equal(t, map[summaryKey]string{
 		{host: "", agent: AgentClaude, sessionID: "s10"}:                                 "Fixing a race.",
@@ -453,7 +453,7 @@ func TestPersistedSummaries_AHostRemovedFromTheConfigIsForgotten(t *testing.T) {
 		RunLocal:     localOutput(minimalOutput("local"), nil),
 		Summarizers:  map[agent.ID]SummarizeFunc{agent.Claude: f.summarizer.summarize},
 		Now:          f.clock.Now,
-		SummaryStore: NewSummaryStore(f.path),
+		SummaryStore: newTestSummaryStore(f.path),
 	})
 	t.Cleanup(svc.Close)
 	_, views := collectAndSummarize(svc)
@@ -488,7 +488,7 @@ func TestPersistedSummaries_CodexIsStoredAndReused(t *testing.T) {
 		s := New(Options{
 			RunLocal:     func(context.Context, string) ([]byte, error) { return codexTranscript("Codex request"), nil },
 			Summarizers:  map[agent.ID]SummarizeFunc{agent.Claude: (&fakeSummarizer{}).summarize, agent.Codex: codex.summarize},
-			SummaryStore: NewSummaryStore(path),
+			SummaryStore: newTestSummaryStore(path),
 		})
 		t.Cleanup(s.Close)
 		return s
@@ -553,7 +553,7 @@ func TestPersistedSummaries_ASummaryFinishingAfterItsHostLeftIsDropped(t *testin
 		RunLocal:     localOutput(minimalOutput("local"), nil),
 		Summarizers:  map[agent.ID]SummarizeFunc{agent.Claude: f.summarizer.summarize},
 		Now:          f.clock.Now,
-		SummaryStore: NewSummaryStore(f.path),
+		SummaryStore: newTestSummaryStore(f.path),
 	})
 	t.Cleanup(svc.Close)
 	snap := svc.Collect(context.Background())

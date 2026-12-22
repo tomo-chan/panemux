@@ -67,8 +67,8 @@ exposes registered `agents`, per-host `availability`, and per-task `actions`.
 | `usage` | Usage limits and spend can be read (declared by no agent yet, #345) | — |
 | `board` | Can participate in Agent Board via the message port | Board rule |
 
-`internal/tasks`'s `recordable` set derives from `collect` declarations; stored records for any
-other agent are preserved untouched ([Done and labels](tasks/lifecycle.md#done-and-labels)). A
+The entry-side record-store composition derives its policy from `collect` declarations; stored
+records for any other agent are preserved untouched ([Done and labels](tasks/lifecycle.md#done-and-labels)). A
 running task carries `Task.Key`, PID, working directory, and (for Codex) its rollout so downstream
 capabilities do not recollect.
 
@@ -161,8 +161,8 @@ reads the optional workdir state parser through the same registrations and consu
 - **Summaries (`summaryAdapters` in `internal/tasks/summary_adapters.go`)**: each adapter provides a
   `summarySource` (session ID rule, fixed log-reading script, excerpt builder) and `summaryRunner`
   (runs the agent's own CLI on the panemux host). Common code owns scheduling, excerpt-hash reuse,
-  retries, concurrency, timeouts, persistence, and `tasks[].actions.summary` without branching on
-  agent ID. Each part folds its version into summary identity (`""` adds nothing). A runner reports
+  retries, concurrency, timeouts, persistence orchestration, and `tasks[].actions.summary` without
+  branching on agent ID; `internal/adapters/store` owns the persisted file. Each part folds its version into summary identity (`""` adds nothing). A runner reports
   an unexpected answer model or nothing.
 - **Board participation (`internal/board` ports implemented by `internal/agmsg`)**: session
   detection returns `agent.ID` from Board rules; `internal/agmsg` maps exactly `board`-declared IDs
