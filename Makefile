@@ -72,17 +72,17 @@ test-go:
 # rather than dropping out of it, and so does a package none of it matches.
 # This suite covers internal packages only; it needs no embedded frontend assets.
 FIXTURE_AGENT_TAG := panemux_fixture_agent
-FIXTURE_AGENT_PKGS := ./internal/agmsg ./internal/agent ./internal/session ./internal/tasks ./internal/api ./internal/server ./internal/adapters/drivers/fixture
+FIXTURE_AGENT_PKGS := ./internal/agmsg ./internal/agent ./internal/session ./internal/app ./internal/api ./internal/server ./internal/adapters/drivers/fixture
 FIXTURE_AGENT_RUN := ^Test(FixtureAgent|[A-Za-z]+_MatchTheRegistry$$|SummaryAdapters_Contract$$|CollectPrefilter_CoversEveryTaskRule$$|RegisteredDefinitionsAreValid$$|WorkdirAdaptersMatchDeclarations$$|APIContractFixtures_FixtureAgent$$)
 FIXTURE_AGENT_REQUIRED := \
 	./internal/agmsg:TestBoardAdapters_MatchTheRegistry \
 	./internal/session:TestWorkdirAdaptersMatchDeclarations \
 	./internal/agent:TestRegisteredDefinitionsAreValid \
-	./internal/tasks:TestCollectAdapters_MatchTheRegistry \
-	./internal/tasks:TestLaunchAdapters_MatchTheRegistry \
-	./internal/tasks:TestSummaryAdapters_MatchTheRegistry \
-	./internal/tasks:TestSummaryAdapters_Contract \
-	./internal/tasks:TestCollectPrefilter_CoversEveryTaskRule \
+	./internal/app:TestCollectAdapters_MatchTheRegistry \
+	./internal/app:TestLaunchAdapters_MatchTheRegistry \
+	./internal/app:TestSummaryAdapters_MatchTheRegistry \
+	./internal/app:TestSummaryAdapters_Contract \
+	./internal/app:TestCollectPrefilter_CoversEveryTaskRule \
 	./internal/api:TestFixtureAgent_ResumeIsRefusedAndRunsNothing \
 	./internal/server:TestAPIContractFixtures_FixtureAgent
 
