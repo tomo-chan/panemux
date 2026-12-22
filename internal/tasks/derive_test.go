@@ -919,11 +919,11 @@ func TestTask_WorkdirSession(t *testing.T) {
 	assert.Equal(t, session.WorkdirSession{
 		Key: agent.SessionKey{Host: "devbox", Agent: agent.Claude, SessionID: "s-1"},
 		PID: 42, CWD: "/workspace/user/project",
-	}, claude.WorkdirSession())
+	}, workdirSession(claude))
 
 	codex := Task{Agent: string(agent.Codex), SessionID: "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", PID: 7, CWD: "/repo"}
 	assert.Equal(t, session.WorkdirSession{
 		Key: agent.SessionKey{Agent: agent.Codex, SessionID: "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"},
 		PID: 7, CWD: "/repo",
-	}, codex.WorkdirSession())
+	}, workdirSession(codex))
 }

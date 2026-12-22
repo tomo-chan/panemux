@@ -111,30 +111,18 @@ type HostObservation struct {
 	Now          int64
 }
 
-// LocationKind says where an agent process runs.
-type LocationKind string
+// LocationKind, Location and LogVersion are domain observation values; the
+// aliases keep the collection port's existing names.
+type LocationKind = domainagent.LocationKind
+type Location = domainagent.Location
+type LogVersion = domainagent.LogVersion
 
-// Where an agent runs. Only a tmux session can be attached to from a pane.
 const (
-	LocationTmux    LocationKind = "tmux"
-	LocationOutside LocationKind = "outside"
-	LocationNone    LocationKind = "none"
-	// LocationDaemon is a session run by a vendor's shared daemon, which no
-	// pane can be told to show.
-	LocationDaemon LocationKind = "daemon"
+	LocationTmux    = domainagent.LocationTmux
+	LocationOutside = domainagent.LocationOutside
+	LocationNone    = domainagent.LocationNone
+	LocationDaemon  = domainagent.LocationDaemon
 )
-
-// Location is where an agent process runs on its host.
-type Location struct {
-	Kind        LocationKind `json:"kind"`
-	TmuxSession string       `json:"tmux_session,omitempty"`
-	// PaneID is the pane an agent outside tmux was started from. It is only
-	// a claim until the browser matches it with the panes it knows.
-	PaneID string `json:"pane_id,omitempty"`
-	// Attachable reports whether a tmux / ssh_tmux pane can attach to
-	// TmuxSession.
-	Attachable bool `json:"attachable"`
-}
 
 // Session is one running agent session as its driver read it. SessionID and
 // PID are the material the caller uses for the session's public ID; StartedAt
@@ -163,18 +151,6 @@ type StoppedSession struct {
 	ModTime   int64
 }
 
-// LogVersion is one state of a conversation log, as collection saw it: its
-// modification time on the host's clock (Unix seconds), its size or another
-// monotonic progress counter, and an agent-specific stream marker. A log
-// that has not changed keeps all three, so a summary made from it is still
-// current.
-type LogVersion struct {
-	// File is a validated vendor stream marker, never a caller-supplied path.
-	File    string
-	ModTime int64
-	Size    int64
-}
-
 // StateNoteInput is what a driver may inspect to explain a session's state.
 // The state itself is always the domain reducer's result.
 type StateNoteInput struct {
@@ -183,13 +159,11 @@ type StateNoteInput struct {
 	Location  Location
 }
 
-// The reasons a vendor session file can be unreadable. They are plain wire
-// values rather than vendor-specific types so the core can carry any driver's
-// diagnostic without knowing its parser.
+// The state-file problem reasons live with the domain's observation values.
 const (
-	StateFileNotJSON          = "not_json"
-	StateFileInvalidPID       = "invalid_pid"
-	StateFileInvalidSessionID = "invalid_session_id"
+	StateFileNotJSON          = domainagent.StateFileNotJSON
+	StateFileInvalidPID       = domainagent.StateFileInvalidPID
+	StateFileInvalidSessionID = domainagent.StateFileInvalidSessionID
 )
 
 // StateFileProblem is one vendor session file that could not be read. Name

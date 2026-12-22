@@ -79,7 +79,7 @@ func TestBuildTasks_DevinMatchesALockInTheProcessTree(t *testing.T) {
 			require.NotNil(t, task.Log)
 			assert.Equal(t, hostNow-30, task.Log.ModTime)
 
-			workdir := task.WorkdirSession()
+			workdir := workdirSession(task)
 			assert.Equal(t, agent.Devin, workdir.Key.Agent)
 			assert.Equal(t, devinSessionA, workdir.Key.SessionID)
 			assert.Equal(t, 220, workdir.PID)

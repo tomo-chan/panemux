@@ -8,7 +8,6 @@ import (
 	"panemux/internal/agent"
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/ports"
-	"panemux/internal/session"
 )
 
 // State is a task's column on the dashboard; internal/domain/agent decides
@@ -32,55 +31,23 @@ const (
 	AgentDevin  = string(agent.Devin)
 )
 
-// LocationKind and Location are the collection port's plain location values;
-// the task API keeps using the same types through these aliases.
-type LocationKind = ports.LocationKind
-type Location = ports.Location
+// LocationKind and Location are domain observation values; the task API
+// keeps using the same types through these aliases.
+type LocationKind = domainagent.LocationKind
+type Location = domainagent.Location
 
 const (
-	LocationTmux    = ports.LocationTmux
-	LocationOutside = ports.LocationOutside
-	LocationNone    = ports.LocationNone
-	LocationDaemon  = ports.LocationDaemon
+	LocationTmux    = domainagent.LocationTmux
+	LocationOutside = domainagent.LocationOutside
+	LocationNone    = domainagent.LocationNone
+	LocationDaemon  = domainagent.LocationDaemon
 )
 
-// Task is one agent session on one host.
-type Task struct {
-	StatusSince *time.Time `json:"status_since,omitempty"`
-	StartedAt   *time.Time `json:"started_at,omitempty"`
-	// Log is the version of the session's conversation log the collection
-	// saw, nil when none was collected. It is what a summary is keyed on,
-	// and is not part of the API.
-	Log *LogVersion `json:"-"`
-	// Host is the ssh_connections key, or "" for the panemux host itself.
-	Host       string `json:"host"`
-	ID         string `json:"id"`
-	Agent      string `json:"agent"`
-	SessionID  string `json:"session_id,omitempty"`
-	CWD        string `json:"cwd,omitempty"`
-	State      State  `json:"state"`
-	WaitingFor string `json:"waiting_for,omitempty"`
-	// WaitSignature identifies the wait a task in StateWait is in, when the
-	// agent recorded when it began; see waitSignature.
-	WaitSignature string   `json:"wait_signature,omitempty"`
-	Location      Location `json:"location"`
-	PID           int      `json:"pid,omitempty"`
-}
+// Task is the domain's task observation value.
+type Task = domainagent.Task
 
-// WorkdirSession is the session the task names, for internal/session's
-// Workdir capability to resolve every working directory of. The log is left
-// for the agent's adapter to find: LogVersion carries a rollout's name, not
-// where it is.
-func (t Task) WorkdirSession() session.WorkdirSession {
-	return session.WorkdirSession{
-		Key: agent.SessionKey{Host: t.Host, Agent: agent.ID(t.Agent), SessionID: t.SessionID},
-		PID: t.PID, CWD: t.CWD,
-	}
-}
-
-// LogVersion is the collection port's conversation-log version, kept as an
-// alias because summaries key their work on the same value.
-type LogVersion = ports.LogVersion
+// LogVersion is the domain's conversation-log version.
+type LogVersion = domainagent.LogVersion
 
 // maxStoppedTasks caps the stopped sessions listed per host (issue #252:
 // the last 7 days, at most 50 per host).
@@ -100,14 +67,12 @@ var validSessionID = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 var validTmuxSessionName = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 
 // UnreadableReason is why a vendor state file could not be read.
-type UnreadableReason string
+type UnreadableReason = domainagent.UnreadableReason
 
-// Unreadable reasons: the file is not a JSON object, its pid is missing or
-// not a positive integer, or its session ID is missing or invalid.
 const (
-	UnreadableNotJSON          = UnreadableReason(ports.StateFileNotJSON)
-	UnreadableInvalidPID       = UnreadableReason(ports.StateFileInvalidPID)
-	UnreadableInvalidSessionID = UnreadableReason(ports.StateFileInvalidSessionID)
+	UnreadableNotJSON          = domainagent.UnreadableNotJSON
+	UnreadableInvalidPID       = domainagent.UnreadableInvalidPID
+	UnreadableInvalidSessionID = domainagent.UnreadableInvalidSessionID
 )
 
 // Bounds, in runes, on the host-supplied text an unreadable state file
@@ -117,24 +82,8 @@ const (
 	maxUnreadableDetail   = 120
 )
 
-// UnreadableStateFile is a vendor state file that could not be read
-// (issue #313). It is not a task; the dashboard shows it as a diagnostic so
-// the operator can compare it with what panemux reads.
-type UnreadableStateFile struct {
-	// Location is where PID runs, present with PID.
-	Location *Location        `json:"location,omitempty"`
-	File     string           `json:"file"`
-	Reason   UnreadableReason `json:"reason"`
-	// Detail is what was found: the JSON error, or the offending field's
-	// value as written, bounded and without control characters.
-	Detail string `json:"detail,omitempty"`
-	// SourceName is the file's full name, which tells two files apart when
-	// their bounded File is the same.
-	SourceName string `json:"-"`
-	// PID is the live agent process the file name (<pid>.json) names;
-	// omitted when the name carries no pid.
-	PID int `json:"pid,omitempty"`
-}
+// UnreadableStateFile is the domain's unreadable state-file diagnostic.
+type UnreadableStateFile = domainagent.UnreadableStateFile
 
 // buildTasks turns one host's raw collection into tasks. host is "" for the
 // panemux host. collectedAt is panemux's own clock when the output arrived:
@@ -373,12 +322,6 @@ func (b *taskBuilder) decide(task *Task, evidence ...domainagent.Evidence) {
 	})
 	task.State, task.StatusSince = a.State, b.hostMillis(a.Since)
 	task.WaitingFor, task.WaitSignature = a.WaitingFor, a.WaitID
-}
-
-// Key is the task's session key; it is not Valid while the session ID is
-// unknown.
-func (t Task) Key() agent.SessionKey {
-	return agent.SessionKey{Host: t.Host, Agent: agent.ID(t.Agent), SessionID: t.SessionID}
 }
 
 // id is the ID of the session of agent on this host: by its session ID, or

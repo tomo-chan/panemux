@@ -25,6 +25,7 @@ import (
 	"panemux/internal/adapters/hostlink"
 	"panemux/internal/agent"
 	"panemux/internal/app"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
 	"panemux/internal/ports"
@@ -34,44 +35,18 @@ import (
 // Conn is the command adapter used by the shared execution pool.
 type Conn = hostexec.Conn
 
-// HostStatus is whether a host's tasks could be collected.
-type HostStatus string
+// Host collection results are domain observation values; these aliases keep
+// the task service's existing API names.
+type HostStatus = domainagent.HostStatus
+type HostResult = domainagent.HostResult
+type BoardAgent = domainagent.BoardAgent
+type Snapshot = domainagent.Snapshot
 
-// Host statuses. Connecting means the first connection is still being set
-// up and has not failed; the host's tasks appear on a later collection.
 const (
-	HostOK         HostStatus = "ok"
-	HostError      HostStatus = "error"
-	HostConnecting HostStatus = "connecting"
+	HostOK         = domainagent.HostOK
+	HostError      = domainagent.HostError
+	HostConnecting = domainagent.HostConnecting
 )
-
-// HostResult is one host's outcome in a collection.
-type HostResult struct {
-	CollectAvailability map[agent.ID]Availability `json:"-"`
-	BoardAgents         []BoardAgent              `json:"-"`
-	CollectedAt         *time.Time                `json:"collected_at,omitempty"`
-	// Name is the ssh_connections key, or "" for the panemux host.
-	Name   string     `json:"name"`
-	Status HostStatus `json:"status"`
-	Error  string     `json:"error,omitempty"`
-	// UnreadableStateFiles are the host's vendor state files that could not
-	// be read (issue #313). Only a full collection reports them.
-	UnreadableStateFiles []UnreadableStateFile `json:"unreadable_state_files,omitempty"`
-}
-
-// BoardAgent is an agent detected from the collection's own process table.
-// PID chooses the newest matching descendant without another pane exec.
-type BoardAgent struct {
-	Agent    agent.ID
-	Location Location
-	PID      int
-}
-
-// Snapshot is one collection across every host.
-type Snapshot struct {
-	Hosts []HostResult `json:"hosts"`
-	Tasks []Task       `json:"tasks"`
-}
 
 // Options configures a Service. Only Hosts and Dial are required.
 type Options struct {

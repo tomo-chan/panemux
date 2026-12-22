@@ -6,54 +6,29 @@ import (
 	"strings"
 
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/ports"
 )
 
-// AvailabilityStatus is whether panemux can use one capability of an agent
-// on a host.
-type AvailabilityStatus string
+// Availability types are domain observation values; these aliases keep the
+// task API's existing names.
+type AvailabilityStatus = domainagent.AvailabilityStatus
+type AvailabilityReason = domainagent.AvailabilityReason
+type Availability = domainagent.Availability
 
-// Availability statuses.
 const (
-	Available           AvailabilityStatus = "available"
-	Degraded            AvailabilityStatus = "degraded"
-	Unavailable         AvailabilityStatus = "unavailable"
-	AvailabilityUnknown AvailabilityStatus = "unknown"
+	Available           = domainagent.Available
+	Degraded            = domainagent.Degraded
+	Unavailable         = domainagent.Unavailable
+	AvailabilityUnknown = domainagent.AvailabilityUnknown
+
+	ReasonCLIMissing         = domainagent.ReasonCLIMissing
+	ReasonUnknownFormat      = domainagent.ReasonUnknownFormat
+	ReasonNotProbed          = domainagent.ReasonNotProbed
+	ReasonProbeFailed        = domainagent.ReasonProbeFailed
+	ReasonAuthMissing        = domainagent.ReasonAuthMissing
+	ReasonSessionInfoMissing = domainagent.ReasonSessionInfoMissing
 )
-
-// AvailabilityReason is why a capability is not simply available.
-type AvailabilityReason string
-
-// Availability reasons. ReasonAuthMissing and ReasonSessionInfoMissing are
-// defined for the stages that report them (#348); nothing reports them yet.
-const (
-	// ReasonCLIMissing: the agent's CLI is on neither PATH nor a login
-	// shell's PATH, so it cannot be launched or resumed.
-	ReasonCLIMissing AvailabilityReason = "cli_missing"
-	// ReasonUnknownFormat: some of what the agent wrote is in a format this
-	// build does not know; its sessions are listed with their state unknown.
-	ReasonUnknownFormat AvailabilityReason = "unknown_format"
-	// ReasonNotProbed: nothing has been found out yet.
-	ReasonNotProbed AvailabilityReason = "not_probed"
-	// ReasonProbeFailed: the probe did not run or did not answer.
-	ReasonProbeFailed        AvailabilityReason = "probe_failed"
-	ReasonAuthMissing        AvailabilityReason = "auth_missing"
-	ReasonSessionInfoMissing AvailabilityReason = "session_info_missing"
-)
-
-// Availability is whether one capability of one agent can be used on a host
-// (issue #373). GET /api/tasks carries it on each host (issue #376).
-type Availability struct {
-	Agent      agent.ID           `json:"agent"`
-	Capability agent.Capability   `json:"capability"`
-	Status     AvailabilityStatus `json:"status"`
-	Reason     AvailabilityReason `json:"reason,omitempty"`
-	// Detail says what was found, bounded and without control characters.
-	Detail string `json:"detail,omitempty"`
-	// ObservedVersion is the agent's version as its newest session
-	// recorded it. It is recorded, never checked.
-	ObservedVersion string `json:"observed_version,omitempty"`
-}
 
 // startProbe and reprobe forward the collection-time probe triggers to the
 // observation adapter, which owns the probe cache.
