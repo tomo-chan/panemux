@@ -10,9 +10,9 @@ import (
 	"testing"
 )
 
-// The driver must remain on the adapter side of the ports boundary: the task
-// core calls it, never the other way round.
-func TestDriverDoesNotImportTasks(t *testing.T) {
+// The driver must remain on the adapter side of the ports boundary: the
+// application calls it, never the other way round.
+func TestDriverDoesNotImportTheApplication(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
@@ -31,8 +31,8 @@ func TestDriverDoesNotImportTasks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if path == "panemux/internal/tasks" {
-				t.Errorf("%s imports the task core", name)
+			if path == "panemux/internal/app" {
+				t.Errorf("%s imports the task application", name)
 			}
 		}
 	}

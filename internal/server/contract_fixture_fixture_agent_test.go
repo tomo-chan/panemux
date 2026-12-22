@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agent"
-	"panemux/internal/tasks"
+	"panemux/internal/ports"
 )
 
 // fixtureAgentSessionID is the fixture agent's session on the panemux host.
@@ -54,8 +54,8 @@ const fixtureAgentCollection = `::panemux-tasks v2
 // without a resume. The same production code as the tasks capture reads it.
 func captureTasksWithFixtureAgent(t *testing.T) ([]byte, map[string]string) {
 	e := newAPIEnv(t)
-	options := tasks.Options{
-		Summarizers: map[agent.ID]tasks.SummarizeFunc{agent.FixtureAgent: fixtureSummarize},
+	options := serverTaskTestOptions{
+		Summarizers: map[agent.ID]ports.SummarizeFunc{agent.FixtureAgent: fixtureSummarize},
 	}
 	runLocal := func(_ context.Context, script string) ([]byte, error) {
 		switch {

@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"strings"
 
+	"panemux/internal/app"
 	"panemux/internal/ports"
-	"panemux/internal/tasks"
 )
 
 // taskLaunchBodyLimit bounds a POST /api/tasks body. A prompt is at most
@@ -23,20 +23,33 @@ type taskLaunchRequest struct {
 	Labels []string `json:"labels"`
 }
 
+// taskLaunched is the API wire shape of a started or resumed task. The
+// application value calls its first field task_id; this endpoint's established
+// contract calls it id.
+type taskLaunched struct {
+	TaskID      string `json:"id,omitempty"`
+	SessionID   string `json:"session_id,omitempty"`
+	TmuxSession string `json:"tmux_session"`
+}
+
+func launchedResponse(launched app.Launched) taskLaunched {
+	return taskLaunched{TaskID: launched.TaskID, SessionID: launched.SessionID, TmuxSession: launched.TmuxSession}
+}
+
 // taskLaunchResponse is a started task. Labels are the labels recorded for
 // it; RecordsError is why they could not be, in which case the task was
 // still started. PendingLabels are the labels of a task whose agent picks
 // its session ID itself (Codex or Devin CLI), held until a collection finds
 // its session (app.PendingLabels).
 type taskLaunchResponse struct {
-	tasks.Launched
+	taskLaunched
 	RecordsError  string   `json:"records_error,omitempty"`
 	Labels        []string `json:"labels,omitempty"`
 	PendingLabels []string `json:"pending_labels,omitempty"`
 }
 
-// taskResumeRequest is the body of POST /api/tasks/resume. Agent defaults to
-// claude.
+// taskResumeRequest is the body of POST /api/tasks/resume. An empty agent uses
+// the composed application default.
 type taskResumeRequest struct {
 	Host      string `json:"host"`
 	Agent     string `json:"agent"`
@@ -69,14 +82,14 @@ func (h *Handler) PostTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	launched, err := h.tasks.Launch(r.Context(), tasks.LaunchRequest{
+	launched, err := h.tasks.Launch(r.Context(), app.LaunchRequest{
 		Host: req.Host, Agent: req.Agent, CWD: req.CWD, Prompt: req.Prompt,
 	})
 	if err != nil {
 		writeTaskLaunchError(w, err)
 		return
 	}
-	resp := taskLaunchResponse{Launched: launched}
+	resp := taskLaunchResponse{taskLaunched: launchedResponse(launched)}
 	switch {
 	case len(labels) == 0:
 	case launched.SessionID == "":
@@ -109,16 +122,12 @@ func (h *Handler) PostTaskResume(w http.ResponseWriter, r *http.Request) {
 	if !decodeStrict(w, r, taskRecordBodyLimit, &req) {
 		return
 	}
-	agent := req.Agent
-	if agent == "" {
-		agent = tasks.AgentClaude
-	}
-	launched, err := h.tasks.Resume(r.Context(), req.Host, agent, req.SessionID)
+	launched, err := h.tasks.Resume(r.Context(), req.Host, req.Agent, req.SessionID)
 	if err != nil {
 		writeTaskLaunchError(w, err)
 		return
 	}
-	writeJSON(w, launched)
+	writeJSON(w, launchedResponse(launched))
 }
 
 // decodeStrict decodes a JSON body, refusing unknown fields, and answers 400
@@ -137,14 +146,14 @@ func decodeStrict(w http.ResponseWriter, r *http.Request, limit int64, v any) bo
 // request was wrong (400), named no configured host (404), the host or the
 // task's state refused it (409), or the host could not be reached (502).
 func writeTaskLaunchError(w http.ResponseWriter, err error) {
-	var refused *tasks.LaunchError
+	var refused *app.LaunchError
 	status := http.StatusBadGateway
 	switch {
-	case errors.Is(err, tasks.ErrInvalidLaunch):
+	case errors.Is(err, app.ErrInvalidLaunch):
 		status = http.StatusBadRequest
-	case errors.Is(err, tasks.ErrUnknownHost):
+	case errors.Is(err, app.ErrUnknownHost):
 		status = http.StatusNotFound
-	case errors.Is(err, tasks.ErrNoStoppedTask), errors.As(err, &refused):
+	case errors.Is(err, app.ErrNoStoppedTask), errors.As(err, &refused):
 		status = http.StatusConflict
 	}
 	http.Error(w, err.Error(), status)

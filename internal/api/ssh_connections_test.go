@@ -21,8 +21,8 @@ import (
 	"panemux/internal/config"
 	"panemux/internal/fileops"
 	"panemux/internal/homedir"
+	"panemux/internal/hostexec"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 )
 
 const sshConnectionsPath = "/api/config/ssh-connections"
@@ -82,7 +82,8 @@ func newSSHConnectionsEnv(t *testing.T, sshConfig string) *sshConnectionsEnv {
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
 
-	h := NewHandler(cfg, session.NewManager())
+	h := newTestHandler(cfg, session.NewManager())
+	h.SetTaskService(composedTaskServiceWithExecution(taskServiceOptions(h), h.execution, nil))
 	h.sshConfigPath = sshPath
 	return &sshConnectionsEnv{h: h, cfg: cfg, path: path, sshPath: sshPath}
 }
@@ -145,7 +146,7 @@ func TestGetConfigSSHConnections_NoEntriesIsAnEmptyList(t *testing.T) {
 
 func TestPostConfigSSHConnection_CreatesPersistsAndBecomesADashboardHost(t *testing.T) {
 	e := newSSHConnectionsEnv(t, fromSSHConfigBlock)
-	useTaskService(e.h, taskCollection("l", ""), map[string]tasks.Conn{})
+	useTaskService(e.h, taskCollection("l", ""), map[string]hostexec.Conn{})
 
 	rec := e.do(t, http.MethodPost, sshConnectionsPath,
 		`{"name":"gpu","host":"gpu.invalid","user":"demo","port":2200,"key_file":"~/.ssh/id","password":"new-secret"}`)
@@ -403,7 +404,7 @@ func TestPutConfigSSHConnection_SameNameInBodyIsAccepted(t *testing.T) {
 func TestPutConfigSSHConnection_DropsTheDashboardConnection(t *testing.T) {
 	e := newSSHConnectionsEnv(t, fromSSHConfigBlock)
 	conn := &closeCountingConn{stubTaskConn: stubTaskConn{output: taskCollection("s", "")}}
-	useTaskService(e.h, taskCollection("l", ""), map[string]tasks.Conn{"used": conn})
+	useTaskService(e.h, taskCollection("l", ""), map[string]hostexec.Conn{"used": conn})
 	e.h.taskGitLookup = noTaskGit
 	getTasks(t, e.h)
 	require.Equal(t, 0, conn.closed)

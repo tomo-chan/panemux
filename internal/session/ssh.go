@@ -628,7 +628,7 @@ func sshShellExecTail(cfg SSHConfig) (string, error) {
 
 // ValidateRemotePath is the remote-path guard for a caller outside this
 // package that builds a path into a shell script: the task dashboard's
-// launch script (internal/tasks).
+// launch script (internal/app).
 func ValidateRemotePath(label, path string) error {
 	return validateRemotePath(label, path)
 }

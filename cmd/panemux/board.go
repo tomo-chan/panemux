@@ -5,11 +5,11 @@ import (
 	"panemux/internal/agmsg"
 	"panemux/internal/board"
 	"panemux/internal/config"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 	"sync"
 	"time"
 )
@@ -51,12 +51,12 @@ func setupBoard(
 		}
 	}
 	bootstrap := newBootstrapWatcher(bootstrapWatcherConfig{
-		PaneLocation: func(id string) tasks.Location {
-			location := tasks.Location{Kind: tasks.LocationOutside, PaneID: id}
+		PaneLocation: func(id string) domainagent.Location {
+			location := domainagent.Location{Kind: domainagent.LocationOutside, PaneID: id}
 			readConfig(func(current *config.Config) {
 				for _, pane := range current.AllPanes() {
 					if pane.ID == id && (pane.Type == config.PaneTypeTmux || pane.Type == config.PaneTypeSSHTmux) {
-						location = tasks.Location{Kind: tasks.LocationTmux, TmuxSession: pane.TmuxSession}
+						location = domainagent.Location{Kind: domainagent.LocationTmux, TmuxSession: pane.TmuxSession}
 					}
 				}
 			})

@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"time"
 
+	"panemux/internal/app"
 	"panemux/internal/host"
 	"panemux/internal/hosttools"
-	"panemux/internal/tasks"
 )
 
 func (h *Handler) dialHostAgent(ctx context.Context, target host.Host, path string) (net.Conn, error) {
@@ -34,17 +34,25 @@ func (h *Handler) dialHostAgent(ctx context.Context, target host.Host, path stri
 	return stream, nil
 }
 
+// ObserveHostAgent observes one host through its host agent. It is exported
+// for the entry point's composition of the task application observer.
+func (h *Handler) ObserveHostAgent(
+	ctx context.Context, name string, full bool,
+) (app.HostResult, []app.Task, error) {
+	return h.observeHostAgent(ctx, name, full) //nolint:wrapcheck // transparent composition seam
+}
+
 func (h *Handler) observeHostAgent(
 	ctx context.Context, name string, full bool,
-) (tasks.HostResult, []tasks.Task, error) {
+) (app.HostResult, []app.Task, error) {
 	release, err := h.hostTools.BeginCall(hosttools.AgentTool, host.Host(name))
 	if err != nil {
-		return tasks.HostResult{}, nil, fmt.Errorf("admit host agent call: %w", err)
+		return app.HostResult{}, nil, fmt.Errorf("admit host agent call: %w", err)
 	}
 	defer release()
 	result, list, err := h.hostAgent.Observe(ctx, name, full)
 	if err != nil {
-		return tasks.HostResult{}, nil, fmt.Errorf("observe host agent: %w", err)
+		return app.HostResult{}, nil, fmt.Errorf("observe host agent: %w", err)
 	}
 	return result, list, nil
 }

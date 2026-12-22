@@ -17,8 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/config"
+	"panemux/internal/hostexec"
+	"panemux/internal/ports"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 )
 
 // launchSessionID is the session ID launchRand makes a launch mint.
@@ -89,10 +90,10 @@ func newLaunchHandler(t *testing.T, host *launchHost) (*Handler, string) {
 	t.Helper()
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}
-	h := NewHandler(cfg, session.NewManager())
+	h := newTestHandler(cfg, session.NewManager())
 	h.SetTaskService(composedTaskService(
-		tasks.Options{Hosts: h.taskHostNames},
-		func(string) (tasks.Conn, error) { return nil, errors.New("i/o timeout") },
+		taskServiceTestOptions{Hosts: h.taskHostNames},
+		func(string) (hostexec.Conn, error) { return nil, errors.New("i/o timeout") },
 		host.run,
 		launchRand(),
 	))
@@ -123,7 +124,7 @@ func TestPostTask_LaunchesAndRecordsTheLabels(t *testing.T) {
 	var resp taskLaunchResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	assert.Equal(t, taskLaunchResponse{
-		Launched: tasks.Launched{
+		taskLaunched: taskLaunched{
 			TaskID: "local:claude:" + launchSessionID, SessionID: launchSessionID, TmuxSession: "task-0f0e0d0c",
 		},
 		Labels: []string{"payment", "sprint-42"},
@@ -131,7 +132,7 @@ func TestPostTask_LaunchesAndRecordsTheLabels(t *testing.T) {
 	records, err := h.taskRecords.Records()
 	require.NoError(t, err)
 	assert.Equal(t, []string{"payment", "sprint-42"},
-		records[tasks.RecordKey{Host: "", Agent: "claude", SessionID: launchSessionID}].Labels)
+		records[ports.TaskRecordKey{Host: "", Agent: "claude", SessionID: launchSessionID}].Labels)
 	require.Equal(t, 1, host.launches())
 	assert.Contains(t, host.scripts[0], "\nfix the flaky test\n")
 }
@@ -222,9 +223,9 @@ func TestPostTaskResume_ResumesAStoppedTask(t *testing.T) {
 	rec := postJSON(t, h, "/api/tasks/resume", `{"host":"","session_id":"`+resumeSessionID+`"}`, nil)
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	var resp tasks.Launched
+	var resp taskLaunched
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	assert.Equal(t, tasks.Launched{
+	assert.Equal(t, taskLaunched{
 		TaskID: "local:claude:" + resumeSessionID, SessionID: resumeSessionID, TmuxSession: "task-5d7e3a90",
 	}, resp)
 	require.Equal(t, 1, host.launches())

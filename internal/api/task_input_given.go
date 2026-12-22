@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/http"
 
-	"panemux/internal/tasks"
+	"panemux/internal/app"
 )
 
 // taskInputGivenRequest is the body of POST /api/tasks/input-given.
@@ -32,7 +32,7 @@ func (h *Handler) PostTaskInputGiven(w http.ResponseWriter, r *http.Request) {
 		}
 		hosts = append(hosts, *req.Host)
 	}
-	if err := h.tasks.DismissWait(req.WaitSignature, hosts...); errors.Is(err, tasks.ErrInvalidWait) {
+	if err := h.tasks.DismissWait(req.WaitSignature, hosts...); errors.Is(err, app.ErrInvalidWait) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}

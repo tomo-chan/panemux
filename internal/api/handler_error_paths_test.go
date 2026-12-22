@@ -71,7 +71,7 @@ func newUnwritableWorkspaceHandler(t *testing.T) *Handler {
 	breakDirectory(t, dir)
 	require.Error(t, cfg.SaveWorkspaces(), "fixture is only meaningful while config writes fail")
 
-	h := NewHandler(cfg, session.NewManager())
+	h := newTestHandler(cfg, session.NewManager())
 	h.sshConfigPath = filepath.Join(os.TempDir(), "panemux-test-ssh-config-nonexistent")
 	return h
 }
@@ -355,7 +355,7 @@ func TestDeleteWorkspace_ConfigWriteFails_KeepsTheWorkspaceAndItsSessions(t *tes
 // leave one behind whose panes have no session at all.
 func TestPostWorkspace_CreateSessionFails_LeavesNoPhantomWorkspaceBehind(t *testing.T) {
 	cfg, _ := loadWorkspaceTestConfigFromFile(t)
-	h := NewHandler(cfg, session.NewManager())
+	h := newTestHandler(cfg, session.NewManager())
 	h.sshConfigPath = filepath.Join(os.TempDir(), "panemux-test-ssh-config-nonexistent")
 	h.createSession = func(*config.PaneConfig, map[string]config.SSHConnection) (session.Session, error) {
 		return nil, errors.New("pty allocation refused")
@@ -445,7 +445,7 @@ func layoutPaneIDs(layout config.LayoutNode) []string {
 // ── Creating sessions ────────────────────────────────────────────────────────
 
 func TestPostSession_InvalidPaneType_Returns422(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.sshConfigPath = filepath.Join(os.TempDir(), "panemux-test-ssh-config-nonexistent")
 
 	rec := doRequest(t, h, http.MethodPost, "/api/sessions", `{"id":"bad-pane","type":"telepathy"}`)
@@ -457,7 +457,7 @@ func TestPostSession_InvalidPaneType_Returns422(t *testing.T) {
 }
 
 func TestPostSession_CreateFails_Returns500(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.sshConfigPath = filepath.Join(os.TempDir(), "panemux-test-ssh-config-nonexistent")
 	h.createSession = func(*config.PaneConfig, map[string]config.SSHConnection) (session.Session, error) {
 		return nil, errors.New("pty allocation refused")
@@ -491,7 +491,7 @@ func TestSSHConfigRoutes_UnreadableConfig_Return500(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewHandler(defaultTestConfig(), session.NewManager())
+			h := newTestHandler(defaultTestConfig(), session.NewManager())
 			h.sshConfigPath = t.TempDir()
 
 			rec := doRequest(t, h, tt.method, "/api/ssh-config/hosts", tt.body)
@@ -512,7 +512,7 @@ func TestPostSSHConfigHost_WriteFails_Returns500(t *testing.T) {
 	sshDir := filepath.Join(base, "ssh-dir")
 	require.NoError(t, os.Symlink(filepath.Join(base, "no-such-target"), sshDir))
 
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.sshConfigPath = filepath.Join(sshDir, "config")
 
 	rec := doRequest(
@@ -528,7 +528,7 @@ func TestPostSSHConfigHost_WriteFails_Returns500(t *testing.T) {
 // ── Opening VSCode ───────────────────────────────────────────────────────────
 
 func TestPostOpenVSCode_CWDLookupFails_Returns500(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.manager.Add(&mockCWDSession{
 		mockSession: mockSession{id: "local-cwd-err", typ: session.TypeLocal},
 		cwdErr:      errors.New("shell is gone"),
@@ -541,7 +541,7 @@ func TestPostOpenVSCode_CWDLookupFails_Returns500(t *testing.T) {
 }
 
 func TestPostOpenVSCode_RelativeCWD_Returns422(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.codeBinaryPath = "/bin/echo"
 	h.manager.Add(&mockCWDSession{
 		mockSession: mockSession{id: "local-rel", typ: session.TypeLocal},
@@ -560,7 +560,7 @@ func TestPostOpenVSCode_CodeBinaryNotFound_Returns500(t *testing.T) {
 	requireNoVSCodeAppBundle(t)
 	emptyPATH(t)
 
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.manager.Add(&mockCWDSession{
 		mockSession: mockSession{id: "local-nocode", typ: session.TypeLocal},
 		cwd:         t.TempDir(),
@@ -573,7 +573,7 @@ func TestPostOpenVSCode_CodeBinaryNotFound_Returns500(t *testing.T) {
 }
 
 func TestPostOpenVSCode_LaunchFails_Returns500(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.codeBinaryPath = filepath.Join(t.TempDir(), "code-that-was-uninstalled")
 	h.manager.Add(&mockCWDSession{
 		mockSession: mockSession{id: "local-launch", typ: session.TypeLocal},
@@ -604,7 +604,7 @@ func TestVSCodeArgs_SSHSessionWithoutConnectionName_Errors(t *testing.T) {
 
 func TestFindVSCode_ResolutionOrder(t *testing.T) {
 	t.Run("configured path wins", func(t *testing.T) {
-		h := NewHandler(defaultTestConfig(), session.NewManager())
+		h := newTestHandler(defaultTestConfig(), session.NewManager())
 		h.codeBinaryPath = "/opt/vscode/bin/code"
 
 		path, err := h.findVSCode()
@@ -618,7 +618,7 @@ func TestFindVSCode_ResolutionOrder(t *testing.T) {
 		want := writeFakeBinary(t, dir, "code", "#!/bin/sh\nexit 0\n")
 		t.Setenv("PATH", dir)
 
-		h := NewHandler(defaultTestConfig(), session.NewManager())
+		h := newTestHandler(defaultTestConfig(), session.NewManager())
 
 		path, err := h.findVSCode()
 
@@ -630,7 +630,7 @@ func TestFindVSCode_ResolutionOrder(t *testing.T) {
 		requireNoVSCodeAppBundle(t)
 		emptyPATH(t)
 
-		h := NewHandler(defaultTestConfig(), session.NewManager())
+		h := newTestHandler(defaultTestConfig(), session.NewManager())
 
 		path, err := h.findVSCode()
 
@@ -643,7 +643,7 @@ func TestFindVSCode_ResolutionOrder(t *testing.T) {
 // ── Browsing directories ─────────────────────────────────────────────────────
 
 func TestGetDirectories_InvalidShowHidden_Returns400(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 
 	rec := doRequest(t, h, http.MethodGet, "/api/directories?path=/tmp&show_hidden=perhaps", "")
 
@@ -652,7 +652,7 @@ func TestGetDirectories_InvalidShowHidden_Returns400(t *testing.T) {
 }
 
 func TestGetDirectories_UnknownConnection_Returns404(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.sshConfigPath = filepath.Join(os.TempDir(), "panemux-test-ssh-config-nonexistent")
 
 	rec := doRequest(t, h, http.MethodGet, "/api/directories?connection=nope&path=/home", "")
@@ -700,7 +700,7 @@ func TestListLocalDirectories_ReadDirFailureMessages(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewHandler(defaultTestConfig(), session.NewManager())
+			h := newTestHandler(defaultTestConfig(), session.NewManager())
 			h.readDirFn = func(string) ([]os.DirEntry, error) { return nil, tt.readDirErr }
 
 			resp, err := h.listLocalDirectories(target, false)
@@ -720,7 +720,7 @@ func TestListLocalDirectories_ChildFailureIsNotSkipped(t *testing.T) {
 	child := filepath.Join(dir, "child")
 	require.NoError(t, os.Mkdir(child, 0755))
 
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	originalReadDir := h.readDirFn
 	h.readDirFn = func(name string) ([]os.DirEntry, error) {
 		if name == child {
@@ -783,7 +783,7 @@ func TestResolveLocalDirectoryBrowsePath(t *testing.T) {
 func TestListLocalDirectories_UnresolvablePath_Errors(t *testing.T) {
 	homedir.SetFailingForTest(t, errNoHomeDir)
 
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 
 	resp, err := h.listLocalDirectories("~", false)
 
@@ -812,6 +812,25 @@ func TestListRemoteDirectories_WrapsLookupFailure(t *testing.T) {
 	assert.Contains(t, err.Error(), "listing remote directories:")
 	assert.Contains(t, err.Error(), "directory path", "must be rejected by validateRemotePath, before any dial")
 	assert.Equal(t, directoryBrowserResponse{}, resp)
+}
+
+// The wire mapping the SSH-dependent wrapper delegates to: every entry keeps
+// its name, path and child flag in order, and an empty listing is an empty
+// array rather than null.
+func TestRemoteDirectoryResponse_MapsEveryEntryInOrder(t *testing.T) {
+	resp := remoteDirectoryResponse("/srv", []session.DirectoryEntry{
+		{Name: "a", Path: "/srv/a", HasChildren: true},
+		{Name: "b", Path: "/srv/b"},
+	})
+
+	assert.Equal(t, "/srv", resp.Path)
+	require.Len(t, resp.Entries, 2)
+	assert.Equal(t, directoryEntryResponse{Name: "a", Path: "/srv/a", HasChildren: true}, resp.Entries[0])
+	assert.Equal(t, directoryEntryResponse{Name: "b", Path: "/srv/b"}, resp.Entries[1])
+
+	empty := remoteDirectoryResponse("/empty", nil)
+	assert.NotNil(t, empty.Entries, "the browser expects an array, not null")
+	assert.Empty(t, empty.Entries)
 }
 
 // runGit runs one git command in dir and fails the test if it does not succeed.
@@ -848,7 +867,7 @@ func TestGitExistsFn_ReportsAMissingGitBinary(t *testing.T) {
 // with the error check deleted: an empty cwd fails sanitizeGitExecDir a few
 // frames later and reaches the same IsGit false by a different route.
 func TestGetGitInfo_CWDLookupFails_IsGitFalse(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t, ghNoPRScript)
 	h.manager.Add(&mockCWDSession{
 		mockSession: mockSession{id: "cwd-err", typ: session.TypeLocal},
@@ -869,7 +888,7 @@ func TestGetGitInfo_CWDLookupFails_IsGitFalse(t *testing.T) {
 // and nothing else.
 func TestGetGitInfo_SessionWithoutActiveWorkdirs_UsesItsOwnCWD(t *testing.T) {
 	dir := initTempGitRepo(t)
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t, ghNoPRScript)
 	h.manager.Add(&mockSSHCWDSession{
 		mockSession: mockSession{id: "no-workdirs", typ: session.TypeLocal},
@@ -894,7 +913,7 @@ func TestGetGitInfo_ActiveWorkdirLookupFails_FallsBackAndLogs(t *testing.T) {
 	dir := initTempGitRepo(t)
 	buf := captureLog(t)
 
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t, ghNoPRScript)
 	h.manager.Add(&mockCWDSession{
 		mockSession: mockSession{id: "workdir-err", typ: session.TypeLocal},
@@ -929,7 +948,7 @@ func TestGetGitInfo_RepoWithoutOrigin_ReturnsBranchWithoutRepoURL(t *testing.T) 
 		"commit", "--allow-empty", "-m", "init",
 	)
 
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t, ghNoPRScript)
 	h.manager.Add(&mockCWDSession{
 		mockSession: mockSession{id: "no-origin", typ: session.TypeLocal},
@@ -948,7 +967,7 @@ func TestGetGitInfo_RepoWithoutOrigin_ReturnsBranchWithoutRepoURL(t *testing.T) 
 }
 
 func TestInspectLocalGitContext_RelativeCWD_ReportsInvalidCWD(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 
 	ctx, err := h.inspectLocalGitContext("relative/path")
 
@@ -962,11 +981,34 @@ func TestInspectLocalGitContext_RelativeCWD_ReportsInvalidCWD(t *testing.T) {
 	assert.Equal(t, "relative/path", ctxErr.CWD)
 }
 
+// The toplevel lookup succeeding is no proof the worktree stays readable:
+// the common-dir query is a second round trip and its failure must surface as
+// the lookup's own error rather than a silently empty CommonDir. The stub git
+// answers the first query and fails every other, so the test cannot pass by
+// git being broken outright.
+func TestInspectLocalGitContext_CommonDirFailure_ReturnsTheLookupError(t *testing.T) {
+	stubGitOnPath(t, `if [ "$*" = "rev-parse --show-toplevel" ]; then
+	printf '/tmp/stubbed-repo\n'
+	exit 0
+fi
+exit 1
+`)
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
+
+	ctx, err := h.inspectLocalGitContext(t.TempDir())
+
+	require.Error(t, err)
+	assert.Equal(t, session.GitContext{}, ctx)
+	var ctxErr *session.GitContextError
+	require.ErrorAs(t, err, &ctxErr)
+	assert.Equal(t, "git rev-parse --path-format=absolute --git-common-dir", ctxErr.Operation)
+}
+
 func TestInspectLocalGitContext_GitNotInstalled_IsNamedAsTheCause(t *testing.T) {
 	dir := t.TempDir()
 	emptyPATH(t)
 
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 
 	_, err := h.inspectLocalGitContext(dir)
 
@@ -1000,7 +1042,7 @@ func TestFormatGitContextLookupError_PlainError_StillNamesCauseAndRemediation(t 
 
 func TestFindGH_ResolutionOrder(t *testing.T) {
 	t.Run("configured path wins", func(t *testing.T) {
-		h := NewHandler(defaultTestConfig(), session.NewManager())
+		h := newTestHandler(defaultTestConfig(), session.NewManager())
 		h.ghBinaryPath = "/opt/gh/bin/gh"
 
 		path, err := h.findGH()
@@ -1014,7 +1056,7 @@ func TestFindGH_ResolutionOrder(t *testing.T) {
 		want := writeFakeBinary(t, dir, "gh", "#!/bin/sh\nexit 0\n")
 		t.Setenv("PATH", dir)
 
-		h := NewHandler(defaultTestConfig(), session.NewManager())
+		h := newTestHandler(defaultTestConfig(), session.NewManager())
 
 		path, err := h.findGH()
 
@@ -1025,7 +1067,7 @@ func TestFindGH_ResolutionOrder(t *testing.T) {
 	t.Run("reports not found", func(t *testing.T) {
 		emptyPATH(t)
 
-		h := NewHandler(defaultTestConfig(), session.NewManager())
+		h := newTestHandler(defaultTestConfig(), session.NewManager())
 
 		path, err := h.findGH()
 
@@ -1059,7 +1101,7 @@ func TestGetGitInfo_UnparsableGHOutput_ReportsNoPR(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewHandler(defaultTestConfig(), session.NewManager())
+			h := newTestHandler(defaultTestConfig(), session.NewManager())
 			h.ghBinaryPath = writeFakeGHBinary(t, "#!/bin/sh\ncat <<'JSON'\n"+tt.stdout+"\nJSON\n")
 			h.manager.Add(&mockCWDSession{
 				mockSession: mockSession{id: "bad-gh", typ: session.TypeLocal},
@@ -1085,7 +1127,7 @@ func TestGetGitInfo_UnparsableGHOutput_ReportsNoPR(t *testing.T) {
 func TestRepoPageURLFromOriginURL_UnreadableSSHConfig_KeepsTheAlias(t *testing.T) {
 	buf := captureLog(t)
 
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.sshConfigPath = t.TempDir()
 
 	assert.Equal(

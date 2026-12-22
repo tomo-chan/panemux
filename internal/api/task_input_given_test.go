@@ -11,8 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/hostexec"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 )
 
 const (
@@ -24,7 +25,7 @@ const (
 // waits on an approval request its hook recorded.
 func inputGivenHandler(t *testing.T) *Handler {
 	t.Helper()
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo { return nil }
 	useTaskRecords(t, h)
 	out := strings.Join([]string{
@@ -42,8 +43,8 @@ func inputGivenHandler(t *testing.T) *Handler {
 		"::end",
 	}, "\n") + "\n"
 	h.SetTaskService(composedTaskService(
-		tasks.Options{Hosts: h.taskHostNames},
-		func(string) (tasks.Conn, error) { return nil, errors.New("unreachable") },
+		taskServiceTestOptions{Hosts: h.taskHostNames},
+		func(string) (hostexec.Conn, error) { return nil, errors.New("unreachable") },
 		func(context.Context, string) ([]byte, error) { return withAllSections([]byte(out)), nil },
 		nil,
 	))
@@ -80,7 +81,7 @@ func TestPostTaskInputGiven_Refusals(t *testing.T) {
 			signature := findTaskResponse(t, getTasks(t, h), id).WaitSignature
 			body := strings.ReplaceAll(tc.body, "w1-a", signature)
 			assert.Equal(t, tc.status, postInputGiven(h, body, tc.crossSite).Code)
-			assert.Equal(t, tasks.StateWait, findTaskResponse(t, getTasks(t, h), id).State)
+			assert.Equal(t, domainagent.StateWait, findTaskResponse(t, getTasks(t, h), id).State)
 		})
 	}
 }

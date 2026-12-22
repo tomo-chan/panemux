@@ -134,6 +134,9 @@ func (l *TaskLauncher) Launch(ctx context.Context, req LaunchRequest) (Launched,
 // one task must not resurrect another live task in the same tmux session, so
 // concurrent resumes of one agent session are serialized.
 func (l *TaskLauncher) Resume(ctx context.Context, host, agentID, sessionID string) (Launched, error) {
+	if agentID == "" {
+		agentID = l.defaultAgent
+	}
 	driver, ok := l.composer.resume[agentID]
 	if !ok {
 		return Launched{}, fmt.Errorf("%w: agent %q cannot be resumed", ErrInvalidLaunch, agentID)

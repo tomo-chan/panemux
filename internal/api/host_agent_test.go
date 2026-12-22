@@ -7,9 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/require"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
+
+	"github.com/stretchr/testify/require"
 )
 
 type stalledAgentConn struct{ stubTaskConn }

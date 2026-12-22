@@ -9,34 +9,37 @@ import (
 	"github.com/stretchr/testify/require"
 	"panemux/internal/agent"
 	"panemux/internal/board"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 )
 
 func TestBoardProjectionUsesHostSnapshotWithoutPaneDetection(t *testing.T) {
-	for _, kind := range []tasks.LocationKind{tasks.LocationOutside, tasks.LocationTmux} {
+	for _, kind := range []domainagent.LocationKind{domainagent.LocationOutside, domainagent.LocationTmux} {
 		t.Run(string(kind), func(t *testing.T) {
 			manager := session.NewManager()
 			sess := &fakeAgentSession{id: "pane", detectErr: errors.New("pane detection must not run")}
 			manager.Add(sess)
-			location := tasks.Location{Kind: kind, PaneID: "pane", TmuxSession: "work"}
+			location := domainagent.Location{Kind: kind, PaneID: "pane", TmuxSession: "work"}
 			cache := board.NewBoardCache()
 			cache.SyncParticipation(map[string]string{"pane": "ssh:dev"})
 			watcher := newBootstrapWatcher(bootstrapWatcherConfig{
 				Manager: manager, PaneHosts: map[string]string{"pane": "ssh:dev"}, Team: "panemux",
-				PaneLocation: func(string) tasks.Location { return location }, Observe: cache.RecordParticipation,
+				PaneLocation: func(string) domainagent.Location { return location }, Observe: cache.RecordParticipation,
 				ParticipationForHost: func(string) board.Participation {
 					return &fakeParticipation{present: true}
 				},
 			})
-			watcher.ObserveHost(tasks.HostResult{Name: "dev", Status: tasks.HostOK, BoardAgents: []tasks.BoardAgent{
-				{Agent: agent.Gemini, PID: 10, Location: location},
-				{Agent: agent.OpenCode, PID: 20, Location: location},
-			}})
+			watcher.ObserveHost(domainagent.HostResult{
+				Name: "dev", Status: domainagent.HostOK,
+				BoardAgents: []domainagent.BoardAgent{
+					{Agent: agent.Gemini, PID: 10, Location: location},
+					{Agent: agent.OpenCode, PID: 20, Location: location},
+				},
+			})
 			watcher.pollOnce(context.Background())
 			require.Equal(t, "opencode", cache.ParticipationSnapshot()["pane"].AgentType)
 			assert.Empty(t, sess.writes)
-			watcher.ObserveHost(tasks.HostResult{Name: "dev", Status: tasks.HostOK})
+			watcher.ObserveHost(domainagent.HostResult{Name: "dev", Status: domainagent.HostOK})
 			watcher.pollOnce(context.Background())
 			assert.Empty(t, cache.ParticipationSnapshot()["pane"].AgentType)
 		})
@@ -50,21 +53,21 @@ func TestConfiguredTmuxPaneUsesSharedDetectionAndClearsOnHostFailure(t *testing.
 	manager := session.NewManager()
 	manager.Add(&fakeAgentSession{id: "pane", detectErr: errors.New("pane detection must not run")})
 	cache, _, watcher := setupTestBoard(t, boardEnabledConfig(pane), manager)
-	watcher.ObserveHost(tasks.HostResult{Status: tasks.HostOK, BoardAgents: []tasks.BoardAgent{
-		{Agent: agent.Codex, PID: 10, Location: tasks.Location{Kind: tasks.LocationTmux, TmuxSession: "work"}},
+	watcher.ObserveHost(domainagent.HostResult{Status: domainagent.HostOK, BoardAgents: []domainagent.BoardAgent{
+		{Agent: agent.Codex, PID: 10, Location: domainagent.Location{Kind: domainagent.LocationTmux, TmuxSession: "work"}},
 	}})
 	watcher.pollOnce(context.Background())
 	require.Equal(t, "codex", cache.ParticipationSnapshot()["pane"].AgentType)
-	watcher.ObserveHost(tasks.HostResult{Status: tasks.HostError})
+	watcher.ObserveHost(domainagent.HostResult{Status: domainagent.HostError})
 	watcher.pollOnce(context.Background())
 	assert.Empty(t, cache.ParticipationSnapshot()["pane"].AgentType)
 }
 
 func TestBoardConnectingObservationIsUndetectedWithoutWarning(t *testing.T) {
 	watcher := newBootstrapWatcher(bootstrapWatcherConfig{
-		PaneLocation: func(string) tasks.Location { return tasks.Location{} },
+		PaneLocation: func(string) domainagent.Location { return domainagent.Location{} },
 	})
-	watcher.ObserveHost(tasks.HostResult{Status: tasks.HostConnecting})
+	watcher.ObserveHost(domainagent.HostResult{Status: domainagent.HostConnecting})
 	id, detected, err := watcher.detectedAgent("pane", boardHostIDLocal)
 	assert.NoError(t, err)
 	assert.False(t, detected)

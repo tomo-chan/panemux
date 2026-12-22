@@ -11,7 +11,6 @@ import (
 	"panemux/internal/agent"
 	"panemux/internal/app"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 )
 
 // The stage-5 move must not change the fixed commands a host executes.
@@ -111,7 +110,7 @@ func hasFixtureLaunchDriver() bool {
 }
 
 func TestTaskLaunchLinkDelegatesToTheTaskService(t *testing.T) {
-	svc := composedTaskService(tasks.Options{}, nil, func(context.Context, string) ([]byte, error) {
+	svc := composedTaskService(taskServiceTestOptions{}, nil, func(context.Context, string) ([]byte, error) {
 		return nil, errors.New("collect failed")
 	}, nil)
 	t.Cleanup(svc.Close)

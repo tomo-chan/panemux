@@ -26,10 +26,11 @@ import (
 // domainPath is this package's import path, which names its State type.
 const domainPath = "panemux/internal/domain/agent"
 
-// reexportFile is the one file outside this package that may declare
-// constants of type State: the API compatibility shell's names for the states,
-// kept until the API is split.
-const reexportFile = "internal/tasks/types.go"
+// reexportFile is the one file outside this package that may declare constants
+// of type State. There is none now that the API uses the application service
+// directly; the hook remains so a temporary compatibility file could be named
+// here without weakening the scan anywhere else.
+const reexportFile = ""
 
 // Outside this package, non-test code may use a value of type State that it
 // did not read from somewhere else only to compare with it (==, != or a

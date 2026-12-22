@@ -11,8 +11,8 @@ import (
 
 	"panemux/internal/agent"
 	"panemux/internal/board"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 )
 
 // bootstrapProbeTimeout bounds an individual messaging presence probe.
@@ -30,7 +30,7 @@ const bootstrapProbeTimeout = 3 * time.Second
 // no dependency on internal/config, mirroring board.RelayConfig's own
 // existing dependency direction (see relay.go's RelayConfig comment).
 type bootstrapWatcherConfig struct {
-	PaneLocation         func(string) tasks.Location
+	PaneLocation         func(string) domainagent.Location
 	Detect               func(string, string) (agent.ID, bool, error)
 	CurrentPaneHosts     func() map[string]string
 	SyncParticipation    func(map[string]string)
@@ -44,9 +44,9 @@ type bootstrapWatcherConfig struct {
 
 // bootstrapWatcher projects shared host observations into pane participation.
 type bootstrapWatcher struct {
-	paneLocation         func(string) tasks.Location
+	paneLocation         func(string) domainagent.Location
 	detect               func(string, string) (agent.ID, bool, error)
-	snapshots            map[string]tasks.HostResult
+	snapshots            map[string]domainagent.HostResult
 	updates              chan struct{}
 	currentPaneHosts     func() map[string]string
 	syncParticipation    func(map[string]string)
@@ -100,7 +100,7 @@ func newBootstrapWatcher(cfg bootstrapWatcherConfig) *bootstrapWatcher {
 	return &bootstrapWatcher{
 		paneLocation:         cfg.PaneLocation,
 		detect:               cfg.Detect,
-		snapshots:            map[string]tasks.HostResult{},
+		snapshots:            map[string]domainagent.HostResult{},
 		updates:              make(chan struct{}, 1),
 		manager:              cfg.Manager,
 		currentPaneHosts:     cfg.CurrentPaneHosts,
@@ -144,7 +144,7 @@ func (b *bootstrapWatcher) runLoop(ctx context.Context, tick <-chan struct{}) {
 
 // ObserveHost accepts the collector's snapshot without blocking publication on
 // optional messaging presence checks. Updates coalesce while a check runs.
-func (b *bootstrapWatcher) ObserveHost(result tasks.HostResult) {
+func (b *bootstrapWatcher) ObserveHost(result domainagent.HostResult) {
 	b.mu.Lock()
 	b.snapshots[result.Name] = result
 	b.mu.Unlock()
@@ -168,18 +168,18 @@ func (b *bootstrapWatcher) detectedAgent(paneID, host string) (agent.ID, bool, e
 	if !known || b.paneLocation == nil {
 		return "", false, nil
 	}
-	if result.Status == tasks.HostConnecting {
+	if result.Status == domainagent.HostConnecting {
 		return "", false, nil
 	}
-	if result.Status != tasks.HostOK {
+	if result.Status != domainagent.HostOK {
 		return "", false, errors.New("host observation unavailable")
 	}
 	location := b.paneLocation(paneID)
-	var newest tasks.BoardAgent
+	var newest domainagent.BoardAgent
 	for _, detected := range result.BoardAgents {
-		matches := location.Kind == tasks.LocationTmux && detected.Location.Kind == tasks.LocationTmux &&
+		matches := location.Kind == domainagent.LocationTmux && detected.Location.Kind == domainagent.LocationTmux &&
 			location.TmuxSession != "" && location.TmuxSession == detected.Location.TmuxSession ||
-			location.Kind == tasks.LocationOutside && detected.Location.Kind == tasks.LocationOutside &&
+			location.Kind == domainagent.LocationOutside && detected.Location.Kind == domainagent.LocationOutside &&
 				detected.Location.PaneID == paneID
 		//mutation:exempt[CONDITIONALS_BOUNDARY] unreachable — collected process PIDs are positive and unique
 		if matches && detected.PID > newest.PID {

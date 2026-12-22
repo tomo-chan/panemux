@@ -3,24 +3,88 @@ package api
 import (
 	"context"
 	"io"
+	"time"
 
 	"panemux/internal/adapters/hostlink"
+	"panemux/internal/adapters/store"
 	"panemux/internal/agent"
 	"panemux/internal/app"
+	"panemux/internal/config"
+	"panemux/internal/host"
 	"panemux/internal/hostexec"
+	"panemux/internal/ports"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
+	"panemux/internal/taskevents"
 )
 
-// composedTaskService assembles the compatibility service the same way
+// newTestHandler preserves the handler construction the task-route tests had
+// when NewHandler itself composed the collector. Production composition now
+// lives in internal/server; tests that substitute transport replace this
+// service with their own through SetTaskService.
+func newTestHandler(cfg *config.Config, manager *session.Manager) *Handler {
+	h := NewHandler(cfg, manager)
+	h.SetTaskService(composedTaskServiceWithExecution(taskServiceOptions(h), h.execution, nil))
+	h.SetTaskRecordStore(newTaskRecordStore(""))
+	return h
+}
+
+// taskServiceTestOptions is the narrow set of application-service inputs the
+// API tests substitute. It keeps the former test composition shape without
+// re-exporting application construction through a production package.
+type taskServiceTestOptions struct {
+	SummaryStore    ports.TaskSummaryStore
+	AfterCollection func(host.Host)
+	Now             func() time.Time
+	Hosts           func() []string
+	Logf            func(format string, args ...any)
+	Summarizers     map[agent.ID]ports.SummarizeFunc
+	ListChanged     func()
+	HostTimeout     time.Duration
+	SummaryTimeout  time.Duration
+}
+
+// taskServiceOptions is the production-shaped collector configuration for
+// tests that exercise the handler's integration with host-tool maintenance.
+func taskServiceOptions(h *Handler) taskServiceTestOptions {
+	return taskServiceTestOptions{
+		Hosts:           h.taskHostNames,
+		SummaryStore:    store.NewSummaryStore(""),
+		AfterCollection: func(target host.Host) { h.hostTools.AfterCollection(target) },
+		ListChanged:     func() { h.touched(taskevents.TopicTasks) },
+	}
+}
+
+// taskLaunchLinkService is the part of the application service the launch
+// composition link needs.
+type taskLaunchLinkService interface {
+	FindResumeTarget(context.Context, string, string, string, string) (ports.ResumeTarget, bool, error)
+	InvalidateObservation(string)
+}
+
+// taskLaunchLink is the test copy of the circular composition seam between
+// the application service and its launch use case.
+type taskLaunchLink struct{ service taskLaunchLinkService }
+
+func (l *taskLaunchLink) FindResumeTarget(
+	ctx context.Context, hostName, agentName, sessionID, tmuxSession string,
+) (ports.ResumeTarget, bool, error) {
+	target, found, err := l.service.FindResumeTarget(ctx, hostName, agentName, sessionID, tmuxSession)
+	return target, found, err //nolint:wrapcheck // transparent composition link
+}
+
+func (l *taskLaunchLink) InvalidateObservation(hostName string) {
+	l.service.InvalidateObservation(hostName)
+}
+
+// composedTaskService assembles the application service the same way
 // production does, with the test's execution transport substituted at the
-// execution-pool port. It intentionally has no fallback inside tasks.New.
+// execution-pool port.
 func composedTaskService(
-	opts tasks.Options,
-	dial func(string) (tasks.Conn, error),
+	opts taskServiceTestOptions,
+	dial func(string) (hostexec.Conn, error),
 	runLocal func(context.Context, string) ([]byte, error),
 	rand io.Reader,
-) *tasks.Service {
+) *TaskApplication {
 	execution := hostexec.New(hostexec.Options{
 		Hosts:    opts.Hosts,
 		Dial:     dial,
@@ -30,7 +94,9 @@ func composedTaskService(
 	return composedTaskServiceWithExecution(opts, execution, rand)
 }
 
-func composedTaskServiceWithExecution(opts tasks.Options, execution *hostexec.Pool, rand io.Reader) *tasks.Service {
+func composedTaskServiceWithExecution(
+	opts taskServiceTestOptions, execution *hostexec.Pool, rand io.Reader,
+) *TaskApplication {
 	registrations := agent.Registrations()
 	observer := hostlink.New(hostlink.Options{
 		Registrations: registrations,
@@ -43,7 +109,7 @@ func composedTaskServiceWithExecution(opts tasks.Options, execution *hostexec.Po
 	link := &taskLaunchLink{}
 	launcher, err := app.NewTaskLauncher(app.TaskLauncherOptions{
 		Registrations: agent.DriverRegistrations(),
-		DefaultAgent:  tasks.AgentClaude,
+		DefaultAgent:  string(agent.Claude),
 		Catalog:       execution,
 		Executor: hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{
 			Execution: execution, HostTimeout: opts.HostTimeout,
@@ -57,11 +123,37 @@ func composedTaskServiceWithExecution(opts tasks.Options, execution *hostexec.Po
 	if err != nil {
 		panic("api test composition: " + err.Error())
 	}
-	opts.Execution = execution
-	opts.Observer = observer
-	opts.TaskLauncher = launcher
-	opts.Registrations = registrations
-	service := tasks.New(opts)
+	var after func(string)
+	if opts.AfterCollection != nil {
+		after = func(name string) { opts.AfterCollection(host.Host(name)) }
+	}
+	service := app.New(app.Options{
+		Execution:       hostlink.NewHostExecution(execution),
+		Observer:        observer,
+		TaskLauncher:    launcher,
+		Registrations:   registrations,
+		Hosts:           opts.Hosts,
+		Now:             opts.Now,
+		Summarizers:     opts.Summarizers,
+		Logf:            opts.Logf,
+		SummaryStore:    opts.SummaryStore,
+		ListChanged:     opts.ListChanged,
+		AfterCollection: after,
+		HostTimeout:     opts.HostTimeout,
+		SummaryTimeout:  opts.SummaryTimeout,
+	})
 	link.service = service
-	return service
+	return NewTaskApplication(service, hostlink.NewGitInspector(execution))
+}
+
+// newTaskRecordStore composes a test record store with the registry's record
+// policy, matching the entry-side production composition.
+func newTaskRecordStore(path string) ports.TaskRecordStore {
+	return store.NewRecordStore(path, func(agentName string) store.AgentRecordStatus {
+		definition, registered := agent.Lookup(agent.ID(agentName))
+		return store.AgentRecordStatus{
+			Registered:    registered,
+			CollectsTasks: registered && definition.Has(agent.Collect),
+		}
+	})
 }

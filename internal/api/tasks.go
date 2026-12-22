@@ -13,9 +13,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"panemux/internal/adapters/hostlink"
-	"panemux/internal/adapters/store"
-	"panemux/internal/agent"
 	"panemux/internal/app"
 	"panemux/internal/config"
 	domainagent "panemux/internal/domain/agent"
@@ -25,7 +22,6 @@ import (
 	"panemux/internal/requestsecurity"
 	"panemux/internal/session"
 	"panemux/internal/taskevents"
-	"panemux/internal/tasks"
 )
 
 // taskGitInfo is the repository, branch and pull request of a task's working
@@ -163,28 +159,28 @@ func isHTTPURL(raw string) bool {
 
 type taskResponse struct {
 	// Actions are the actions the task offers (issue #376).
-	Actions tasks.TaskActions `json:"actions"`
-	Git     *taskGitInfo      `json:"git,omitempty"`
+	Actions app.TaskActions `json:"actions"`
+	Git     *taskGitInfo    `json:"git,omitempty"`
 	// Summary is what the task agent's summary runner made of its conversation
 	// log (issue #258), present only while summaries are enabled and once the
 	// task has one.
-	Summary *tasks.SummaryView `json:"summary,omitempty"`
+	Summary *app.SummaryView `json:"summary,omitempty"`
 	// StateNote is what the task's agent says its state means
-	// (tasks.StateNote), absent when it says nothing.
+	// (app.StateNote), absent when it says nothing.
 	StateNote string `json:"state_note,omitempty"`
 	// Labels and Done are what a person recorded about the task on the
 	// dashboard's record store. Done does not change State: a task
 	// marked done that is running again reports the state it is in.
 	Labels []string `json:"labels,omitempty"`
-	tasks.Task
+	app.Task
 	Done bool `json:"done,omitempty"`
 }
 
 // taskHostResponse is a host's collection result with what is known about
 // using each agent there (issue #376).
 type taskHostResponse struct {
-	tasks.HostResult
-	Availability []tasks.Availability `json:"availability"`
+	app.HostResult
+	Availability []app.Availability `json:"availability"`
 }
 
 type tasksResponse struct {
@@ -198,7 +194,7 @@ type tasksResponse struct {
 	Hosts          []taskHostResponse `json:"hosts"`
 	Tasks          []taskResponse     `json:"tasks"`
 	// Agents is every registered agent, with what it declares (issue #376).
-	Agents []tasks.AgentInfo `json:"agents"`
+	Agents []app.AgentInfo `json:"agents"`
 	// KnownLabels is every label the record file holds, listed task or not,
 	// once each in case-insensitive alphabetical order: the suggestions the
 	// dashboard offers when labeling a task (issue #310). Absent when there
@@ -223,70 +219,8 @@ const taskGitLookupConcurrency = 4
 // taskGitLookupTimeout bounds one remote git lookup.
 const taskGitLookupTimeout = 5 * time.Second
 
-func newTaskService(h *Handler) *tasks.Service {
-	options := taskServiceOptions(h)
-	options.Execution = h.execution
-	observer := hostlink.New(hostlink.Options{
-		Registrations: agent.Registrations(),
-		Execution:     h.execution,
-		ListChanged:   options.ListChanged,
-	})
-	options.Observer = observer
-	options.Observe = h.observeHostAgent
-
-	link := &taskLaunchLink{}
-	launcher, err := app.NewTaskLauncher(app.TaskLauncherOptions{
-		Registrations:      agent.DriverRegistrations(),
-		DefaultAgent:       tasks.AgentClaude,
-		Catalog:            h.execution,
-		Executor:           hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{Execution: h.execution}),
-		Observer:           observer,
-		ResumeLookup:       link,
-		Invalidator:        link,
-		ValidateRemotePath: session.ValidateRemotePath,
-	})
-	//coverage:exempt runs only if the integrated drivers disagree with the launch ports, which application tests forbid
-	if err != nil {
-		panic("api: " + err.Error())
-	}
-	options.TaskLauncher = launcher
-	options.Registrations = agent.Registrations()
-	svc := tasks.New(options)
-	link.service = svc
-	return svc
-}
-
-// taskLaunchLink is the circular composition seam between the task
-// application service and its launch use case: the launcher needs a fresh
-// collection and observation invalidation, while the service delegates the
-// use case to the launcher. The link is filled before the service can serve
-// a request.
-type taskLaunchLink struct{ service *tasks.Service }
-
-func (l *taskLaunchLink) FindResumeTarget(
-	ctx context.Context, host, agent, sessionID, tmuxSession string,
-) (ports.ResumeTarget, bool, error) {
-	target, found, err := l.service.FindResumeTarget(ctx, host, agent, sessionID, tmuxSession)
-	return target, found, err //nolint:wrapcheck // transparent composition link
-}
-
-func (l *taskLaunchLink) InvalidateObservation(host string) {
-	l.service.InvalidateObservation(host)
-}
-
-// taskServiceOptions is the production collector's configuration. The shared
-// execution pool's pane-style dialer is dialTaskHost below.
-func taskServiceOptions(h *Handler) tasks.Options {
-	return tasks.Options{
-		Hosts:           h.taskHostNames,
-		SummaryStore:    store.NewSummaryStore(""),
-		AfterCollection: func(target host.Host) { h.hostTools.AfterCollection(target) },
-		ListChanged:     func() { h.touched(taskevents.TopicTasks) },
-	}
-}
-
 // dialTaskHost opens the shared command connection for a dashboard host.
-func (h *Handler) dialTaskHost(name string) (tasks.Conn, error) {
+func (h *Handler) dialTaskHost(name string) (hostexec.Conn, error) {
 	// A name-only entry with no ~/.ssh/config Host block of the same
 	// name has no host to dial, and is reported here.
 	cfg, err := session.ResolveSSHConfig(name, h.sshConnections(), h.sshConfigPath)
@@ -314,14 +248,21 @@ func (h *Handler) taskHostNames() []string {
 	return names
 }
 
-// SetTaskService replaces the task collector NewHandler built, closing the
+// SetTaskRecordStore installs the composed task record store.
+func (h *Handler) SetTaskRecordStore(records ports.TaskRecordStore) {
+	h.taskRecords = records
+}
+
+// SetTaskService installs the composed task application service, closing the
 // one it replaces. internal/server's contract fixture uses it to capture a
 // GET /api/tasks response that does not depend on the processes, tmux
 // sessions and hosts of the machine running the suite.
-func (h *Handler) SetTaskService(svc *tasks.Service) {
+func (h *Handler) SetTaskService(svc *TaskApplication) {
 	previous := h.tasks
 	h.tasks = svc
-	previous.Close()
+	if previous != nil {
+		previous.Close()
+	}
 }
 
 // taskEventSource is what the task event publisher observes: the handler's
@@ -335,7 +276,7 @@ func (s taskEventSource) ObservationRevision(name string) uint64 {
 	return s.h.tasks.ObservationRevision(name)
 }
 
-func (s taskEventSource) CollectHostLive(ctx context.Context, name string) (tasks.HostResult, []tasks.Task) {
+func (s taskEventSource) CollectHostLive(ctx context.Context, name string) (app.HostResult, []app.Task) {
 	result, list, accept := s.CollectHostLiveDeferred(ctx, name)
 	accept()
 	return result, list
@@ -344,19 +285,19 @@ func (s taskEventSource) CollectHostLive(ctx context.Context, name string) (task
 // CollectHostLiveDeferred lets the publisher discard results before board cache writes.
 func (s taskEventSource) CollectHostLiveDeferred(
 	ctx context.Context, name string,
-) (tasks.HostResult, []tasks.Task, func()) {
+) (app.HostResult, []app.Task, func()) {
 	return s.observe(ctx, name, s.h.tasks.CollectHostLive)
 }
 
 func (s taskEventSource) CollectHostSnapshotDeferred(
 	ctx context.Context, name string,
-) (tasks.HostResult, []tasks.Task, func()) {
+) (app.HostResult, []app.Task, func()) {
 	return s.observe(ctx, name, s.h.tasks.CollectHostSnapshot)
 }
 
 func (s taskEventSource) observe(
-	ctx context.Context, name string, collect func(context.Context, string) (tasks.HostResult, []tasks.Task),
-) (tasks.HostResult, []tasks.Task, func()) {
+	ctx context.Context, name string, collect func(context.Context, string) (app.HostResult, []app.Task),
+) (app.HostResult, []app.Task, func()) {
 	generation := s.h.beginHostCollection()
 	result, list := collect(ctx, name)
 	return result, list, func() {
@@ -390,12 +331,12 @@ func (s taskEventSource) BoardHosts() []string {
 
 // SetTaskObservation connects REST and Board to the event publisher's single
 // host observation loop. Configure it before serving requests.
-func (h *Handler) SetTaskObservation(collect func(context.Context) tasks.Snapshot) {
+func (h *Handler) SetTaskObservation(collect func(context.Context) app.Snapshot) {
 	h.taskSnapshot = collect
 }
 
 // SetHostObserver registers the process's Board projection before startup.
-func (h *Handler) SetHostObserver(observed func(tasks.HostResult)) {
+func (h *Handler) SetHostObserver(observed func(app.HostResult)) {
 	h.hostObserved = observed
 }
 
@@ -411,7 +352,9 @@ func (h *Handler) Close() {
 	h.gitInfoCache.Close()
 	h.taskGitCache.Close()
 	h.boardAttaches.close()
-	h.tasks.Close()
+	if h.tasks != nil {
+		h.tasks.Close()
+	}
 	h.hostTools.Close()
 	h.hostAgent.Close()
 	h.execution.Close()
@@ -435,7 +378,7 @@ func (h *Handler) GetTasks(w http.ResponseWriter, r *http.Request) {
 
 	collected := make(map[string]bool, len(snapshot.Hosts))
 	for _, host := range snapshot.Hosts {
-		if host.Status == tasks.HostOK {
+		if host.Status == app.HostOK {
 			collected[host.Name] = true
 		}
 	}
@@ -444,13 +387,13 @@ func (h *Handler) GetTasks(w http.ResponseWriter, r *http.Request) {
 	resp := tasksResponse{
 		Hosts:            make([]taskHostResponse, 0, len(snapshot.Hosts)),
 		Tasks:            make([]taskResponse, 0, len(snapshot.Tasks)),
-		Agents:           tasks.Agents(),
+		Agents:           h.tasks.Agents(),
 		SummariesEnabled: h.cfg.TaskDashboard.Summary.Enabled,
 	}
 	for _, host := range snapshot.Hosts {
 		resp.Hosts = append(resp.Hosts, taskHostResponse{HostResult: host, Availability: h.tasks.Availability(host.Name)})
 	}
-	var summaries map[string]*tasks.SummaryView
+	var summaries map[string]*app.SummaryView
 	if resp.SummariesEnabled {
 		summaries = h.tasks.Summaries(snapshot.Tasks)
 		if err := h.tasks.SummaryStoreError(); err != nil {
@@ -462,7 +405,7 @@ func (h *Handler) GetTasks(w http.ResponseWriter, r *http.Request) {
 			Task:      task,
 			Git:       taskGitFor(task, git[taskGitKey(task.Host, task.CWD)]),
 			Summary:   summaries[task.ID],
-			StateNote: tasks.StateNote(task),
+			StateNote: h.tasks.StateNote(task),
 			Actions:   h.tasks.TaskActions(task),
 		})
 	}
@@ -477,19 +420,19 @@ func (h *Handler) GetTasks(w http.ResponseWriter, r *http.Request) {
 
 // pendingLabelsSnapshot adapts the collected task state to the launch
 // application's narrow label-claiming input.
-func pendingLabelsSnapshot(snapshot tasks.Snapshot) app.PendingLabelsSnapshot {
+func pendingLabelsSnapshot(snapshot app.Snapshot) app.PendingLabelsSnapshot {
 	out := app.PendingLabelsSnapshot{
 		Hosts: make([]app.PendingLabelsHost, 0, len(snapshot.Hosts)),
 		Tasks: make([]domainagent.Placement, 0, len(snapshot.Tasks)),
 	}
 	for _, host := range snapshot.Hosts {
-		out.Hosts = append(out.Hosts, app.PendingLabelsHost{Name: host.Name, Collected: host.Status == tasks.HostOK})
+		out.Hosts = append(out.Hosts, app.PendingLabelsHost{Name: host.Name, Collected: host.Status == app.HostOK})
 	}
 	for _, task := range snapshot.Tasks {
 		place := domainagent.Placement{
 			Key: domainagent.Key{Host: task.Host, Vendor: task.Agent, SessionID: task.SessionID},
 		}
-		if task.Location.Kind == tasks.LocationTmux {
+		if task.Location.Kind == app.LocationTmux {
 			place.TmuxSession = task.Location.TmuxSession
 		}
 		out.Tasks = append(out.Tasks, place)
@@ -521,7 +464,7 @@ func (h *Handler) addTaskLabels(rec ports.TaskRecord) error {
 // PostTaskHostReconnect drops a host's collection connection and any
 // remembered connection failure, so the next GET /api/tasks dials it again
 // without waiting out the retry delay. The only way it fails is a name that
-// is not an ssh_connections key (tasks.ErrUnknownHost).
+// is not an ssh_connections key (app.ErrUnknownHost).
 func (h *Handler) PostTaskHostReconnect(w http.ResponseWriter, r *http.Request) {
 	if refuseCrossSite(w, r) {
 		return
@@ -538,8 +481,8 @@ func (h *Handler) PostTaskHostReconnect(w http.ResponseWriter, r *http.Request) 
 // is read from the directory as it is now, which for a running task is the
 // branch it is working on. For a stopped one it is whatever was checked out
 // since, so only the repository — which a directory keeps — is reported.
-func taskGitFor(task tasks.Task, info *taskGitInfo) *taskGitInfo {
-	if info == nil || task.State != tasks.StateStop {
+func taskGitFor(task app.Task, info *taskGitInfo) *taskGitInfo {
+	if info == nil || task.State != domainagent.StateStop {
 		return info
 	}
 	if info.Repo == "" && info.RepoURL == "" {
@@ -577,7 +520,7 @@ type taskGitTarget struct {
 // taskGitTargets lists each (host, directory) the tasks of hosts that were
 // collected use, once, in the order they first appear. A directory needs its
 // pull request when any running task uses it.
-func taskGitTargets(list []tasks.Task, collected map[string]bool) []taskGitTarget {
+func taskGitTargets(list []app.Task, collected map[string]bool) []taskGitTarget {
 	var targets []taskGitTarget
 	index := map[string]int{}
 	for _, task := range list {
@@ -591,7 +534,7 @@ func taskGitTargets(list []tasks.Task, collected map[string]bool) []taskGitTarge
 			index[key] = i
 			targets = append(targets, taskGitTarget{host: task.Host, cwd: task.CWD})
 		}
-		targets[i].withPR = targets[i].withPR || task.State != tasks.StateStop
+		targets[i].withPR = targets[i].withPR || task.State != domainagent.StateStop
 	}
 	return targets
 }
@@ -606,7 +549,7 @@ func (h *Handler) taskGitSemaphore() chan struct{} {
 // The pull request is looked up only for a directory a running task uses:
 // taskGitFor never reports one for a stopped task.
 func (h *Handler) taskGitInfos(
-	ctx context.Context, list []tasks.Task, collected map[string]bool,
+	ctx context.Context, list []app.Task, collected map[string]bool,
 ) map[string]*taskGitInfo {
 	targets := taskGitTargets(list, collected)
 	results := make(map[string]*taskGitInfo, len(targets))
@@ -711,8 +654,18 @@ func (h *Handler) lookupTaskGitWithStatus(ctx context.Context, host, cwd string,
 // HostExecution is the shared execution owner used by both boards.
 func (h *Handler) HostExecution() *hostexec.Pool { return h.execution }
 
+// TaskHostNames is the host list the composed task application collects from.
+func (h *Handler) TaskHostNames() []string { return h.taskHostNames() }
+
+// TouchTasks publishes that the task list changed.
+func (h *Handler) TouchTasks() { h.touched(taskevents.TopicTasks) }
+
+// AfterHostCollection applies the host tool cache maintenance that follows
+// a host collection.
+func (h *Handler) AfterHostCollection(target host.Host) { h.hostTools.AfterCollection(target) }
+
 // collectTaskSnapshot also supports handlers embedded without a stream server.
-func (h *Handler) collectTaskSnapshot(ctx context.Context) tasks.Snapshot {
+func (h *Handler) collectTaskSnapshot(ctx context.Context) app.Snapshot {
 	generation := h.beginHostCollection()
 	collect := h.taskSnapshot
 	if collect == nil {

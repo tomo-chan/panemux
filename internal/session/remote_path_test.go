@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// ValidateRemotePath is the guard internal/tasks puts in front of its launch
+// ValidateRemotePath is the guard internal/app puts in front of its launch
 // script; it must accept and refuse exactly what the pane's own guard does.
 func TestValidateRemotePath(t *testing.T) {
 	for path, ok := range map[string]bool{

@@ -62,7 +62,7 @@ func New(
 	if len(handlers) > 0 {
 		apiHandler = handlers[0]
 	} else {
-		apiHandler = api.NewHandler(cfg, manager)
+		apiHandler = ComposeAPIHandler(cfg, manager)
 	}
 	// A separate classic bundle runs only in an opaque preview origin.
 	// Empty frontendFS is used by API-only test servers; their Markdown stays

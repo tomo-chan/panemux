@@ -14,7 +14,7 @@ import (
 const paneIDEnvName = "PANEMUX_PANE_ID"
 
 // validPaneEnvID is the pane ID a shell is told about. It matches
-// internal/tasks's validPaneID, the check the dashboard's collection applies
+// internal/adapters/hostlink's validPaneID, the check the dashboard's collection applies
 // to the value it reads back, so a pane is never given an ID the dashboard
 // would discard. A pane whose ID does not match gets no variable at all. The
 // charset also keeps the value inert in the remote command it is quoted into.

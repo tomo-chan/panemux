@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"panemux/internal/tasks"
+	"panemux/internal/domain/agent"
 )
 
 // Source supplies host collections without owning publication policy.
@@ -19,18 +19,18 @@ type Source interface {
 	Hosts() []string
 	// CollectHostLive observes one host's running tasks within its timeout.
 	// The event model excludes stopped tasks from publication.
-	CollectHostLive(ctx context.Context, name string) (tasks.HostResult, []tasks.Task)
+	CollectHostLive(ctx context.Context, name string) (agent.HostResult, []agent.Task)
 }
 
 // DeferredSource stages optional observation side effects until the publisher
 // accepts the result. The callback must not re-enter the publisher.
 type DeferredSource interface {
-	CollectHostLiveDeferred(context.Context, string) (tasks.HostResult, []tasks.Task, func())
+	CollectHostLiveDeferred(context.Context, string) (agent.HostResult, []agent.Task, func())
 }
 
 // SnapshotSource supplies on-demand full dashboard observations on the same host loop.
 type SnapshotSource interface {
-	CollectHostSnapshotDeferred(context.Context, string) (tasks.HostResult, []tasks.Task, func())
+	CollectHostSnapshotDeferred(context.Context, string) (agent.HostResult, []agent.Task, func())
 }
 
 // BoardSource limits lifetime observation to hosts referenced by Board panes.
@@ -69,7 +69,7 @@ type Publisher struct {
 	// mu guards everything below it.
 	model         *eventModel
 	subs          map[*eventSubscriber]struct{}
-	latest        map[string]tasks.Snapshot
+	latest        map[string]agent.Snapshot
 	fullRequested map[string]bool
 	updated       chan struct{}
 	wake          map[string]chan struct{}
@@ -115,7 +115,7 @@ func New(src Source, opts Options) *Publisher {
 		model:         newEventModel(newEpoch()),
 		subs:          map[*eventSubscriber]struct{}{},
 		looping:       map[string]bool{},
-		latest:        map[string]tasks.Snapshot{},
+		latest:        map[string]agent.Snapshot{},
 		fullRequested: map[string]bool{},
 		updated:       make(chan struct{}),
 		wake:          map[string]chan struct{}{},
@@ -201,7 +201,7 @@ func (p *Publisher) Close() {
 // observed at once.
 func (p *Publisher) startLocked() {
 	p.observing = true
-	p.latest = map[string]tasks.Snapshot{}
+	p.latest = map[string]agent.Snapshot{}
 	p.fullRequested = map[string]bool{}
 	p.stop = make(chan struct{})
 	p.publishLocked(p.model.markPending())
@@ -299,7 +299,7 @@ func (p *Publisher) observeHost(name string) {
 			}
 			_, separateFull := p.src.(SnapshotSource)
 			if full || !separateFull {
-				p.latest[name] = tasks.Snapshot{Hosts: []tasks.HostResult{result}, Tasks: observed}
+				p.latest[name] = agent.Snapshot{Hosts: []agent.HostResult{result}, Tasks: observed}
 				delete(p.fullRequested, name)
 			} else if p.readers == 0 {
 				delete(p.latest, name)
@@ -339,7 +339,7 @@ func (p *Publisher) syncRevisionLocked(name string) {
 	}
 }
 
-func (p *Publisher) collectHost(name string, full bool) (tasks.HostResult, []tasks.Task, func()) {
+func (p *Publisher) collectHost(name string, full bool) (agent.HostResult, []agent.Task, func()) {
 	if src, ok := p.src.(SnapshotSource); ok && full {
 		return src.CollectHostSnapshotDeferred(p.ctx, name)
 	}
@@ -362,7 +362,7 @@ func (p *Publisher) continueLocked(name string) bool {
 	delete(p.wake, name)
 	delete(p.revisions, name)
 	delete(p.latest, name)
-	p.publishLocked(p.model.applyHost(name, tasks.HostResult{Status: HostPending}, nil))
+	p.publishLocked(p.model.applyHost(name, agent.HostResult{Status: HostPending}, nil))
 	return false
 }
 
@@ -434,7 +434,7 @@ func (p *Publisher) stopIfUnusedLocked() {
 
 // Collect requests full snapshots through each existing host loop. Cached full
 // results are reused until a live cycle or revision invalidates them.
-func (p *Publisher) Collect(ctx context.Context) tasks.Snapshot {
+func (p *Publisher) Collect(ctx context.Context) agent.Snapshot {
 	p.mu.Lock()
 	p.readers++
 	if !p.closed && !p.observing {
@@ -451,14 +451,14 @@ func (p *Publisher) Collect(ctx context.Context) tasks.Snapshot {
 		p.requestFullLocked()
 		ready := len(p.latest) == len(p.model.hosts)
 		if ready || p.closed || ctx.Err() != nil {
-			snapshot := tasks.Snapshot{Tasks: []tasks.Task{}}
+			snapshot := agent.Snapshot{Tasks: []agent.Task{}}
 			for _, name := range p.model.sortedHostNames() {
 				if latest, ok := p.latest[name]; ok {
 					snapshot.Hosts = append(snapshot.Hosts, latest.Hosts...)
 					snapshot.Tasks = append(snapshot.Tasks, latest.Tasks...)
 				} else {
-					snapshot.Hosts = append(snapshot.Hosts, tasks.HostResult{
-						Name: name, Status: tasks.HostError, Error: "observation canceled",
+					snapshot.Hosts = append(snapshot.Hosts, agent.HostResult{
+						Name: name, Status: agent.HostError, Error: "observation canceled",
 					})
 				}
 			}

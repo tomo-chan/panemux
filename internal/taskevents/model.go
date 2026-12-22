@@ -1,5 +1,5 @@
 // Package taskevents is the task event publisher (issue #293): it observes
-// the running tasks on every host through internal/tasks while the task
+// the running tasks on every host through the task application while the task
 // event stream has a subscriber, and publishes every change in their state
 // as an ordered frame. It only observes and publishes; what a change means
 // is each receiver's decision. docs/backend/tasks/events.md is the
@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"panemux/internal/tasks"
+	"panemux/internal/domain/agent"
 )
 
 // This file is what the stream publishes, and the model it is derived from:
@@ -22,7 +22,7 @@ import (
 
 // HostPending is a host whose observation has started and that has not
 // answered yet. Only the task event stream uses it.
-const HostPending tasks.HostStatus = "pending"
+const HostPending agent.HostStatus = "pending"
 
 // FrameType is a task event frame's `type`.
 type FrameType string
@@ -70,16 +70,16 @@ type TaskView struct {
 	Agent       string         `json:"agent"`
 	SessionID   string         `json:"session_id,omitempty"`
 	CWD         string         `json:"cwd,omitempty"`
-	State       tasks.State    `json:"state"`
+	State       agent.State    `json:"state"`
 	WaitingFor  string         `json:"waiting_for,omitempty"`
 	WaitID      string         `json:"wait_id,omitempty"`
-	Location    tasks.Location `json:"location"`
+	Location    agent.Location `json:"location"`
 }
 
 // HostView is what the stream publishes about one host.
 type HostView struct {
 	Name   string           `json:"name"`
-	Status tasks.HostStatus `json:"status"`
+	Status agent.HostStatus `json:"status"`
 	Error  string           `json:"error,omitempty"`
 }
 
@@ -91,7 +91,7 @@ type Frame struct {
 	Type      FrameType
 	Epoch     string
 	Op        FrameOp
-	PrevState tasks.State
+	PrevState agent.State
 	// Topic is a touch frame's.
 	Topic Topic
 	// Hosts and Tasks are a snapshot's.
@@ -121,7 +121,7 @@ type changeFrameJSON struct {
 	Type      FrameType   `json:"type"`
 	Epoch     string      `json:"epoch"`
 	Op        FrameOp     `json:"op"`
-	PrevState tasks.State `json:"prev_state,omitempty"`
+	PrevState agent.State `json:"prev_state,omitempty"`
 	Seq       uint64      `json:"seq"`
 }
 
@@ -183,7 +183,7 @@ func (m *eventModel) hostFrame(op FrameOp, view HostView) Frame {
 	return m.next(Frame{Type: FrameHost, Op: op, Host: &view})
 }
 
-func (m *eventModel) taskFrame(op FrameOp, prev tasks.State, view TaskView) Frame {
+func (m *eventModel) taskFrame(op FrameOp, prev agent.State, view TaskView) Frame {
 	return m.next(Frame{Type: FrameTask, Op: op, PrevState: prev, Task: &view})
 }
 
@@ -237,7 +237,7 @@ func (m *eventModel) markPending() []Frame {
 // applyHost records one observation of a host. A host that did not answer
 // publishes its status only and keeps its tasks as last observed; one that
 // did publishes the difference from them.
-func (m *eventModel) applyHost(name string, result tasks.HostResult, observed []tasks.Task) []Frame {
+func (m *eventModel) applyHost(name string, result agent.HostResult, observed []agent.Task) []Frame {
 	h, ok := m.hosts[name]
 	if !ok {
 		return nil
@@ -248,13 +248,13 @@ func (m *eventModel) applyHost(name string, result tasks.HostResult, observed []
 		h.view = view
 		frames = append(frames, m.hostFrame(OpChanged, view))
 	}
-	if result.Status != tasks.HostOK {
+	if result.Status != agent.HostOK {
 		return frames
 	}
 
-	current := make(map[string]tasks.Task, len(observed))
+	current := make(map[string]agent.Task, len(observed))
 	for _, task := range observed {
-		if task.State == tasks.StateStop {
+		if task.State == agent.StateStop {
 			continue
 		}
 		if _, dup := current[task.ID]; !dup {
@@ -305,7 +305,7 @@ func unsignedWaitID(epoch string, seq uint64) string {
 
 // view reduces an observed task to its view. prev is the task's previous
 // view when known.
-func (m *eventModel) view(task tasks.Task, prev TaskView, known bool) TaskView {
+func (m *eventModel) view(task agent.Task, prev TaskView, known bool) TaskView {
 	v := TaskView{
 		StatusSince: task.StatusSince,
 		ID:          task.ID,
@@ -316,14 +316,14 @@ func (m *eventModel) view(task tasks.Task, prev TaskView, known bool) TaskView {
 		State:       task.State,
 		Location:    task.Location,
 	}
-	if task.State != tasks.StateWait {
+	if task.State != agent.StateWait {
 		return v
 	}
 	v.WaitingFor = task.WaitingFor
 	switch {
 	case task.WaitSignature != "":
 		v.WaitID = task.WaitSignature
-	case known && prev.State == tasks.StateWait && prev.WaitingFor == task.WaitingFor && isUnsignedWaitID(prev.WaitID):
+	case known && prev.State == agent.StateWait && prev.WaitingFor == task.WaitingFor && isUnsignedWaitID(prev.WaitID):
 		v.WaitID = prev.WaitID
 	default:
 		v.WaitID = pendingWaitID

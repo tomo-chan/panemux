@@ -19,8 +19,8 @@ import (
 	"panemux/internal/cachedir"
 	"panemux/internal/config"
 	"panemux/internal/homedir"
+	"panemux/internal/hostexec"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 )
 
 // These tests pin what each /api route answers, through the package's
@@ -100,12 +100,13 @@ func newCharacterizedRouter(t *testing.T) *chi.Mux {
 		},
 	}}
 	h := api.NewHandler(cfg, session.NewManager())
+	h.SetTaskRecordStore(composedTaskRecordStore(""))
 	h.SetTaskService(composedTaskService(
-		tasks.Options{
+		characterizedTaskOptions{
 			Hosts: func() []string { return []string{"build-box"} },
 			Logf:  func(string, ...any) {},
 		},
-		func(string) (tasks.Conn, error) { return nil, errors.New("no network in this test") },
+		func(string) (hostexec.Conn, error) { return nil, errors.New("no network in this test") },
 		codexWaitingHost,
 		nil,
 	))

@@ -16,7 +16,7 @@ import (
 func TestGetSession_NeverReturnsTheToken(t *testing.T) {
 	cfg := defaultTestConfig()
 	cfg.Server.AuthToken = "sekret"
-	h := NewHandler(cfg, session.NewManager())
+	h := newTestHandler(cfg, session.NewManager())
 	r := setupRouterWithHandler(h)
 
 	rec := httptest.NewRecorder()
@@ -57,7 +57,7 @@ func TestGetSession_AgentBoardEnabled(t *testing.T) {
 			cfg := defaultTestConfig()
 			cfg.Server.AuthToken = "sekret"
 			tt.mutateLayout(cfg)
-			h := NewHandler(cfg, session.NewManager())
+			h := newTestHandler(cfg, session.NewManager())
 			r := setupRouterWithHandler(h)
 
 			rec := httptest.NewRecorder()

@@ -9,8 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"panemux/internal/tasks"
 )
 
 // These tests run only with the panemux_fixture_agent tag, which registers
@@ -31,9 +29,9 @@ func TestFixtureAgent_LaunchReachesTheHost(t *testing.T) {
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	var resp taskLaunchResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	assert.Equal(t, tasks.Launched{
+	assert.Equal(t, taskLaunched{
 		TaskID: "local:panemux-fixture-agent:" + launchSessionID, SessionID: launchSessionID, TmuxSession: "task-0f0e0d0c",
-	}, resp.Launched)
+	}, resp.taskLaunched)
 	require.Equal(t, 1, host.launches())
 	assert.Contains(t, host.scripts[0], "\nfix the flaky test\n")
 }

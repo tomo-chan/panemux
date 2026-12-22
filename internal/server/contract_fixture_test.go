@@ -30,8 +30,10 @@ import (
 	"panemux/internal/preview"
 	"panemux/internal/session"
 	"panemux/internal/taskevents"
-	"panemux/internal/tasks"
 
+	"panemux/internal/api"
+	"panemux/internal/hostexec"
+	"panemux/internal/ports"
 	"panemux/internal/testcap"
 )
 
@@ -268,14 +270,14 @@ var contractFixtures = map[string]contractFixture{
 	// onward is production code.
 	"tasks": {capture: func(t *testing.T) ([]byte, map[string]string) {
 		e := newAPIEnv(t)
-		options := tasks.Options{
+		options := serverTaskTestOptions{
 			Hosts: func() []string { return []string{"build-box", "gpu-box"} },
-			Summarizers: map[agent.ID]tasks.SummarizeFunc{
+			Summarizers: map[agent.ID]ports.SummarizeFunc{
 				agent.Claude: fixtureSummarize,
 				agent.Codex:  fixtureSummarize,
 			},
 		}
-		dial := func(name string) (tasks.Conn, error) {
+		dial := func(name string) (hostexec.Conn, error) {
 			if name == "build-box" {
 				return fixtureTaskConn{}, nil
 			}
@@ -334,8 +336,8 @@ var contractFixtures = map[string]contractFixture{
 	// that has not changed is the one already made (issue #258).
 	"task-summary": {capture: func(t *testing.T) ([]byte, map[string]string) {
 		e := newAPIEnv(t)
-		options := tasks.Options{
-			Summarizers: map[agent.ID]tasks.SummarizeFunc{
+		options := serverTaskTestOptions{
+			Summarizers: map[agent.ID]ports.SummarizeFunc{
 				agent.Claude: fixtureSummarize,
 				agent.Codex:  fixtureSummarize,
 			},
@@ -580,7 +582,7 @@ const fixtureStoppedSessionID = "5d7e3a90-1b2c-4d3e-8f40-51627384a5b6"
 // fixtureLocalTaskCollection and attach a fake session instead of tmux.
 func useFixtureTmuxAttach(e *apiEnv) {
 	e.srv.api.SetTaskService(composedTaskService(
-		tasks.Options{},
+		serverTaskTestOptions{},
 		nil,
 		func(context.Context, string) ([]byte, error) { return []byte(fixtureLocalTaskCollection), nil },
 		nil,
@@ -612,8 +614,8 @@ func useFixtureHostTerminal(e *apiEnv) {
 		})
 }
 
-func fixtureLaunchService() *tasks.Service {
-	return composedTaskService(tasks.Options{}, nil, func(_ context.Context, script string) ([]byte, error) {
+func fixtureLaunchService() *api.TaskApplication {
+	return composedTaskService(serverTaskTestOptions{}, nil, func(_ context.Context, script string) ([]byte, error) {
 		if strings.Contains(script, "::panemux-launch") {
 			return []byte("::panemux-launch ok\n"), nil
 		}
@@ -716,11 +718,11 @@ func fixtureTranscript(instruction, reply string) []byte {
 
 // fixtureSummarize stands in for claude: a conversation that says it is
 // released has nothing left, which makes it a done candidate.
-func fixtureSummarize(_ context.Context, excerpt string) (tasks.Summary, error) {
+func fixtureSummarize(_ context.Context, excerpt string) (ports.Summary, error) {
 	if strings.Contains(excerpt, "Released.") {
-		return tasks.Summary{Text: "service-b was released.", Remaining: []string{}}, nil
+		return ports.Summary{Text: "service-b was released.", Remaining: []string{}}, nil
 	}
-	return tasks.Summary{
+	return ports.Summary{
 		Text:      "Adding task summaries to the dashboard.",
 		Remaining: []string{"Update the docs", "Run make check"},
 	}, nil
@@ -1229,8 +1231,8 @@ func assertNoMachinePaths(t *testing.T, name, written string) {
 // useChangingTaskCollection points e's collector at fixtureLocalTaskCollection
 // on its first observation and later on each following one.
 func useChangingTaskCollection(e *wsEnv, later string, observations *atomic.Int32) {
-	options := tasks.Options{Hosts: func() []string { return []string{"gpu-box"} }}
-	dial := func(string) (tasks.Conn, error) { return nil, errors.New("dial tcp: i/o timeout") }
+	options := serverTaskTestOptions{Hosts: func() []string { return []string{"gpu-box"} }}
+	dial := func(string) (hostexec.Conn, error) { return nil, errors.New("dial tcp: i/o timeout") }
 	runLocal := func(context.Context, string) ([]byte, error) {
 		if observations.Add(1) == 1 {
 			return []byte(fixtureLocalTaskCollection), nil

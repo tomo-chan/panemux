@@ -45,7 +45,7 @@ attach and the WebSocket, preserving the running tmux job for the existing recov
 Only `NewTmuxLocalAttach` and `NewTmuxSSHAttach` reach tmux for task attaches
 ([API](../api/tasks.md#post-apitasksattach)):
 
-- The request supplies only a task ID; `tasks.Service.FindTask` resolves host and tmux name from a
+- The request supplies only a task ID; `app.Service.FindTask` resolves host and tmux name from a
   fresh collection.
 - `validateTmuxAttachName` rejects empty names and anything outside `^[a-zA-Z0-9_.-]+$` (excluding
   quotes, whitespace, metacharacters, `:`, and `=`) before exec or SSH dial.
