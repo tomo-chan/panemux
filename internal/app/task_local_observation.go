@@ -29,7 +29,7 @@ func (s *Service) ReadLocalObservation(ctx context.Context, full bool) LocalObse
 	if ok {
 		result.CollectedAt = &at
 	}
-	return LocalObservation{raw: raw, result: result, regs: s.registrations, full: full, ok: ok}
+	return LocalObservation{at: at, raw: raw, result: result, regs: s.registrations, full: full, ok: ok}
 }
 
 func (o LocalObservation) Snapshot(name string) (HostResult, []Task) {
@@ -39,9 +39,9 @@ func (o LocalObservation) Snapshot(name string) (HostResult, []Task) {
 		return result, nil
 	}
 	if !o.full {
-		return result, buildLiveTasks(o.regs, name, o.raw, o.at)
+		return result, deriveLiveTasks(o.regs, name, o.raw, o.at)
 	}
-	list, unreadable, formats := buildTasksWithDiagnostics(o.regs, name, o.raw, o.at)
+	list, unreadable, formats := deriveTasksWithDiagnostics(o.regs, name, o.raw, o.at)
 	result.CollectAvailability = map[domainagent.ID]Availability{}
 	for _, adapter := range collectAdapters(o.regs) {
 		result.CollectAvailability[adapter.id] = collectAvailabilityOf(adapter.id, formats[adapter.id])
