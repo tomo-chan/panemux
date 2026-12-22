@@ -224,7 +224,7 @@ func TestLaunchAndResume_ACLIMissingOnTheHostIsRefusedBeforeAnythingRuns(t *test
 	require.ErrorAs(t, err, &refused)
 	assert.Equal(t, RefusedNoClaude, refused.Code)
 	assert.EqualError(t, err, "claude was not found on the host")
-	svc.probeRuns.Wait()
+	waitProbes(svc)
 	launches, collects, probes := host.counts()
 	assert.Equal(t, 0, launches)
 	assert.Equal(t, 2, probes, "probed again, though the first probe is younger than its TTL")
@@ -232,7 +232,7 @@ func TestLaunchAndResume_ACLIMissingOnTheHostIsRefusedBeforeAnythingRuns(t *test
 	_, err = svc.Resume(context.Background(), "", AgentClaude, testSessionID)
 	require.ErrorAs(t, err, &refused)
 	assert.Equal(t, RefusedNoClaude, refused.Code)
-	svc.probeRuns.Wait()
+	waitProbes(svc)
 	launches, collectsAfter, _ := host.counts()
 	assert.Equal(t, 0, launches)
 	assert.Equal(t, collects, collectsAfter, "refused before the host is collected for the resume")
@@ -244,7 +244,7 @@ func TestLaunchAndResume_ACLIMissingOnTheHostIsRefusedBeforeAnythingRuns(t *test
 	host.probe = probeAnswer("cli claude found", "cli codex found")
 	host.mu.Unlock()
 	svc.reprobe("")
-	svc.probeRuns.Wait()
+	waitProbes(svc)
 	_, err = svc.Launch(context.Background(), LaunchRequest{Agent: AgentClaude, CWD: "/w", Prompt: "go"})
 	require.NoError(t, err, "found once the host is probed again")
 }
@@ -302,22 +302,20 @@ func TestLaunchAndResume_WhatIsNotKnownToBeMissingIsLeftToTheLaunchScript(t *tes
 // A remote host's probe counts only for the connection it ran over: one
 // from before a reconnect does not refuse a launch.
 func TestCLIMissing_OnlyForTheCurrentConnection(t *testing.T) {
-	current := Conn(&fakeConn{})
+	missing := probeAnswer("cli claude missing", "cli codex found")
+	first := &fakeConn{output: minimalOutput("s"), probeOutput: missing}
+	second := &fakeConn{output: minimalOutput("s"), probeOutput: missing}
+	dialer := &fakeDialer{conns: []*fakeConn{first, second}}
 	svc := New(Options{Hosts: func() []string { return []string{"build-box"} },
-		Dial: func(string) (Conn, error) { return current, nil }})
-	_, err := svc.execution.Connect(context.Background(), "build-box")
-	require.NoError(t, err)
+		Dial: dialer.dial, RunLocal: (&probeHost{collection: minimalOutput("l")}).run})
 	defer svc.Close()
-	old := &fakeConn{}
-	svc.mu.Lock()
-	svc.probes = map[string]probeEntry{"build-box": {conn: old, found: map[agent.ID]bool{agent.Claude: false}}}
-	svc.mu.Unlock()
-	assert.False(t, svc.cliMissing("build-box", agent.Claude))
 
-	current = old
-	require.NoError(t, svc.execution.Reconnect("build-box"))
-	_, err = svc.execution.Connect(context.Background(), "build-box")
-	require.NoError(t, err)
+	collectAndProbe(svc)
 	assert.True(t, svc.cliMissing("build-box", agent.Claude))
-	assert.False(t, svc.cliMissing("build-box", agent.Codex), "an agent the probe did not answer for")
+	assert.False(t, svc.cliMissing("build-box", agent.Codex), "the probe answered that codex is present")
+
+	require.NoError(t, svc.Reconnect("build-box"))
+	assert.False(t, svc.cliMissing("build-box", agent.Claude), "the old connection's answer is not the new one's")
+	collectAndProbe(svc)
+	assert.True(t, svc.cliMissing("build-box", agent.Claude), "the new connection's own probe answers")
 }

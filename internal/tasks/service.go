@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"panemux/internal/adapters/hostlink"
 	"panemux/internal/agent"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
@@ -77,6 +78,10 @@ type Options struct {
 	Observe func(context.Context, string, bool) (HostResult, []Task, error)
 	// Execution supplies the shared pool; nil constructs one from the legacy adapter options.
 	Execution *hostexec.Pool
+	// Observer supplies host collection and CLI probing. Nil constructs the
+	// hostlink adapter from the legacy adapter options; production composition
+	// injects it explicitly.
+	Observer ports.HostObserver
 	// Hosts returns the ssh_connections keys to collect from, read on every
 	// collection so a connection added or removed in the config is picked up.
 	Hosts func() []string
@@ -116,6 +121,8 @@ type Options struct {
 	RetryAfter time.Duration
 	// SummaryTimeout bounds one summarizer call.
 	SummaryTimeout time.Duration
+	// ProbeTimeout bounds one agent CLI probe.
+	ProbeTimeout time.Duration
 }
 
 const (
@@ -140,20 +147,13 @@ type Service struct {
 	// unreadableLogged is, per host, the unreadable state files last logged,
 	// keyed by their full name; guarded by mu.
 	unreadableLogged map[string]map[string]UnreadableStateFile
-	// probes are each host's last agent probe, collectAvailability each
-	// host's collect availability from its last full collection, by agent
-	// (issue #373), and collectFailed the error of each host whose last full
-	// collection failed; all guarded by mu.
-	probes              map[string]probeEntry
+	// observer runs host collection and owns the agent probe cache.
+	observer ports.HostObserver
+	// collectAvailability is each host's collect availability from its last
+	// full collection, by agent (issue #373), and collectFailed the error of
+	// each host whose last full collection failed; both guarded by mu.
 	collectAvailability map[string]map[agent.ID]Availability
 	collectFailed       map[string]string
-	// probing are the hosts whose probe is running, guarded by mu. The
-	// probes run beside the collections, under probeCtx, which ends when
-	// the service is closed; probeRuns counts them, and probeTimeout
-	// bounds each.
-	probing     map[string]bool
-	probeCtx    context.Context
-	probeCancel context.CancelFunc
 	// dismissedWaits are the wait signatures of the codex approval requests
 	// marked "Input given" (issue #384); guarded by mu. They live in memory
 	// only: after a restart a request whose turn has finished is not shown
@@ -183,8 +183,6 @@ type Service struct {
 	summaryCancel  context.CancelFunc
 	opts           Options
 	summaryWG      sync.WaitGroup
-	probeRuns      sync.WaitGroup
-	probeTimeout   time.Duration
 	mu             sync.Mutex
 	summaryMu      sync.Mutex
 	summaryGen     uint64
@@ -228,18 +226,17 @@ func New(opts Options) *Service {
 		opts.SummaryTimeout = defaultSummaryTimeout
 	}
 	summaryCtx, summaryCancel := context.WithCancel(context.Background())
-	probeCtx, probeCancel := context.WithCancel(context.Background())
 	ownsExecution := opts.Execution == nil
 	if ownsExecution {
 		opts.Execution = hostexec.New(hostexec.Options{
 			Hosts: opts.Hosts, Dial: opts.Dial, RunLocal: opts.RunLocal, Now: opts.Now, RetryAfter: opts.RetryAfter,
 		})
 	}
+	if opts.Observer == nil {
+		opts.Observer = legacyObserver(opts)
+	}
 	return &Service{
-		probing:              map[string]bool{},
-		probeCtx:             probeCtx,
-		probeCancel:          probeCancel,
-		probeTimeout:         probeTimeout,
+		observer:             opts.Observer,
 		opts:                 opts,
 		execution:            opts.Execution,
 		ownsExecution:        ownsExecution,
@@ -254,6 +251,20 @@ func New(opts Options) *Service {
 		summaryCtx:           summaryCtx,
 		summaryCancel:        summaryCancel,
 	}
+}
+
+// legacyObserver is the transitional test assembly used when composition did
+// not inject an observer. Production wiring constructs hostlink explicitly.
+func legacyObserver(opts Options) ports.HostObserver {
+	return hostlink.New(hostlink.Options{
+		Registrations: agent.Registrations(),
+		Execution:     opts.Execution,
+		Now:           opts.Now,
+		Logf:          opts.Logf,
+		ListChanged:   opts.ListChanged,
+		HostTimeout:   opts.HostTimeout,
+		ProbeTimeout:  opts.ProbeTimeout,
+	})
 }
 
 // runLocal runs the collection script with `sh -s`. The command is a
@@ -369,7 +380,7 @@ func (s *Service) hostNames() []string {
 }
 
 func (s *Service) collectHost(ctx context.Context, name string) (HostResult, []Task) {
-	result, raw, collectedAt, ok := s.collectRaw(ctx, name, collectPlan.full)
+	result, raw, collectedAt, ok := s.collectRaw(ctx, name, ports.HostCollectionFull)
 	if !ok {
 		if result.Status == HostError {
 			s.recordCollectFailure(name, result.Error)
@@ -433,23 +444,20 @@ func (s *Service) logUnreadableStateFiles(host string, files []UnreadableStateFi
 }
 
 func (s *Service) collectHostAttention(ctx context.Context, name string) (HostResult, []Task) {
-	result, raw, collectedAt, ok := s.collectRaw(ctx, name, collectPlan.live)
+	result, raw, collectedAt, ok := s.collectRaw(ctx, name, ports.HostCollectionLive)
 	if !ok {
 		return result, nil
 	}
 	return result, buildLiveTasks(name, raw, collectedAt)
 }
 
-// collectRaw runs run's script on one host within HostTimeout and parses what it
-// printed. ok is false when the host failed, which result then reports.
+// collectRaw observes one host through the observation port. ok is false
+// when the host failed, which result then reports.
 func (s *Service) collectRaw(
-	ctx context.Context, name string, run collectRun,
+	ctx context.Context, name string, mode ports.HostCollectionMode,
 ) (result HostResult, raw rawSnapshot, collectedAt time.Time, ok bool) {
-	ctx, cancel := context.WithTimeout(ctx, s.opts.HostTimeout)
-	defer cancel()
-
 	result = HostResult{Name: name}
-	out, err := s.runHostScript(ctx, name, run.script, "task collection")
+	collection, err := s.observer.Collect(ctx, name, mode)
 	if err != nil {
 		result.Status = HostError
 		if errors.Is(err, errConnecting) {
@@ -461,12 +469,7 @@ func (s *Service) collectRaw(
 	}
 
 	collectedAt = s.opts.Now()
-	raw, err = parseCollectOutput(out, run)
-	if err != nil {
-		result.Status = HostError
-		result.Error = err.Error()
-		return result, rawSnapshot{}, time.Time{}, false
-	}
+	raw = rawSnapshotFromCollection(collection)
 	raw.Answered = s.answeredWaits()
 	if s.opts.AfterCollection != nil {
 		s.opts.AfterCollection(host.Host(name))
@@ -580,14 +583,13 @@ func (s *Service) ForgetHost(name string) {
 // The caller retains ownership of an injected pool shared with Agent Board.
 func (s *Service) Close() {
 	s.summaryCancel()
-	s.probeCancel()
+	s.observer.Close()
 	s.mu.Lock()
 	s.closed = true
 	s.mu.Unlock()
 	if s.ownsExecution {
 		s.execution.Close()
 	}
-	s.probeRuns.Wait()
 }
 
 // forgetHostsExcept closes connections to hosts no longer configured.
@@ -602,11 +604,6 @@ func (s *Service) forgetHostsExcept(names []string) {
 			delete(s.unreadableLogged, name)
 		}
 	}
-	for name := range s.probes {
-		if name != "" && !keep[name] {
-			delete(s.probes, name)
-		}
-	}
 	for name := range s.collectAvailability {
 		if name != "" && !keep[name] {
 			delete(s.collectAvailability, name)
@@ -618,6 +615,7 @@ func (s *Service) forgetHostsExcept(names []string) {
 		}
 	}
 	s.mu.Unlock()
+	s.observer.RetainHosts(names)
 	s.execution.Retain(names)
 }
 

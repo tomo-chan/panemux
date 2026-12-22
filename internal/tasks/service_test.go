@@ -52,14 +52,15 @@ type fakeConn struct {
 	gitErr  error
 	pingErr error
 	// hangOn makes Run block, as hang below does, for that script only.
-	hangOn  string
-	output  []byte
-	cmds    []string
-	stdins  []string
-	gitCWDs []string
-	closed  int
-	pings   int
-	mu      sync.Mutex
+	hangOn      string
+	probeOutput []byte
+	output      []byte
+	cmds        []string
+	stdins      []string
+	gitCWDs     []string
+	closed      int
+	pings       int
+	mu          sync.Mutex
 	// hang makes Run block until its context ends, like a script that
 	// outlasts the collection's time budget on a healthy connection.
 	hang bool
@@ -83,6 +84,9 @@ func (c *fakeConn) Run(ctx context.Context, cmd string, stdin io.Reader) ([]byte
 	c.cmds = append(c.cmds, cmd)
 	if stdin != nil {
 		c.stdins = append(c.stdins, string(data))
+	}
+	if string(data) == probeScript && c.probeOutput != nil {
+		return c.probeOutput, c.runErr
 	}
 	return c.output, c.runErr
 }

@@ -10,6 +10,9 @@ import (
 	"syscall"
 	"time"
 
+	"panemux/internal/adapters/hostlink"
+	"panemux/internal/agent"
+	"panemux/internal/hostexec"
 	"panemux/internal/tasks"
 )
 
@@ -65,7 +68,14 @@ func runCommand(version string) error {
 		defer stop()
 		err = stopAgent(stopCtx)
 	case serveCommand:
-		service := tasks.New(tasks.Options{})
+		execution := hostexec.New(hostexec.Options{})
+		service := tasks.New(tasks.Options{
+			Execution: execution,
+			Observer: hostlink.New(hostlink.Options{
+				Registrations: agent.Registrations(),
+				Execution:     execution,
+			}),
+		})
 		defer service.Close()
 		err = ServeLocal(ctx, NewServer(ServerOptions{Collect: service.ReadLocalObservation}))
 	default:

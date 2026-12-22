@@ -99,10 +99,6 @@ var validSessionID = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 // `tmux new-session -A -s <name>` a pane runs.
 var validTmuxSessionName = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 
-// validPaneID is the PANEMUX_PANE_ID value collection keeps. It matches
-// internal/session's validPaneEnvID, the only IDs a pane's shell is given.
-var validPaneID = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
-
 // UnreadableReason is why a vendor state file could not be read.
 type UnreadableReason string
 
@@ -254,7 +250,7 @@ func newTaskBuilder(host string, raw rawSnapshot, collectedAt time.Time) *taskBu
 		ProcessByPID: b.procs,
 		ProcessCWDs:  raw.ProcessCWDs,
 	}
-	for _, r := range collectPlan.full.adapters {
+	for _, r := range collectAdapters() {
 		collected, ok := raw.Agents[r.id]
 		if !ok {
 			collected = r.adapter.NewCollection()

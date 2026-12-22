@@ -12,44 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agent"
-	"panemux/internal/ports"
 )
-
-// The composed scripts carry every section under its qualified name: the
-// common ones bare, an adapter's under its agent's ID.
-func TestCollectScripts_NameEverySectionInItsNamespace(t *testing.T) {
-	assert.True(t, strings.Contains(collectScript, "echo '"+collectHeader+"'"))
-	assert.Equal(t, "::panemux-tasks v2", collectHeader)
-	for _, name := range []string{
-		"ps", "exe", "tmux", sectionCWD, "argv", "env",
-		"claude/state", "codex/open", "codex/permission", "devin/locks",
-	} {
-		assert.Contains(t, collectScript, "echo '::section "+name+"'", name)
-		assert.Contains(t, attentionScript, "echo '::section "+name+"'", name)
-	}
-	for _, name := range []string{"claude/transcripts", "codex/rollouts", "devin/sessions"} {
-		assert.Contains(t, collectScript, "echo '::section "+name+"'", name)
-		assert.NotContains(t, attentionScript, "::section "+name, name)
-	}
-	assert.Equal(t,
-		[]string{
-			"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "exe", "tmux", sectionCWD, "argv", "env",
-			"claude/transcripts", "codex/rollouts", "devin/sessions",
-		},
-		collectPlan.full.sections)
-	assert.Equal(t,
-		[]string{
-			"claude/state", "codex/open", "codex/permission", "devin/locks",
-			"ps", "exe", "tmux", sectionCWD, "argv", "env",
-		},
-		collectPlan.live.sections)
-}
 
 // Every agent the registry says collects has an adapter registered under
 // its ID, and no adapter is registered for an agent that does not collect.
 func TestCollectAdapters_MatchTheRegistry(t *testing.T) {
-	require.NoError(t, validateCollectAdapters(agent.All(), collectAdapters()))
-
 	registered := map[agent.ID]bool{}
 	for _, r := range collectAdapters() {
 		registered[r.id] = true
@@ -57,114 +24,6 @@ func TestCollectAdapters_MatchTheRegistry(t *testing.T) {
 	for _, d := range agent.All() {
 		assert.Equal(t, d.Has(agent.Collect), registered[d.ID], d.ID)
 	}
-}
-
-type fakeAdapter struct {
-	secs  []ports.CollectSection
-	hints []string
-}
-
-func (f fakeAdapter) Sections() []ports.CollectSection      { return f.secs }
-func (f fakeAdapter) ProcessHints() []string                { return f.hints }
-func (f fakeAdapter) NewCollection() ports.AgentCollection  { return &claudeCollected{} }
-func (f fakeAdapter) StateNote(ports.StateNoteInput) string { return "" }
-func (f fakeAdapter) withSections(s ...ports.CollectSection) fakeAdapter {
-	f.secs = s
-	return f
-}
-
-func TestComposeCollect_RejectsAMismatchedRegistration(t *testing.T) {
-	collects := agent.Definition{ID: "third", Capabilities: []agent.Capability{agent.Detect, agent.Collect}}
-	detectsOnly := agent.Definition{ID: "fourth", Capabilities: []agent.Capability{agent.Detect}}
-	ok := fakeAdapter{hints: []string{"third"}}.withSections(ports.CollectSection{Name: "state", Stage: ports.StageLive})
-
-	defs := []agent.Definition{collects}
-	only := func(a ports.CollectionDriver) []registeredCollect {
-		return []registeredCollect{{id: "third", adapter: a}}
-	}
-	tests := []struct {
-		name     string
-		want     string
-		defs     []agent.Definition
-		adapters []registeredCollect
-	}{
-		{"valid", "", defs, only(ok)},
-		{"a slash-led process path hint", "", defs,
-			only(fakeAdapter{secs: ok.secs, hints: []string{"/x-y/z.js"}})},
-		{"a collecting agent without an adapter", `"third" declares collect`, defs, nil},
-		{"an adapter for an unregistered agent", `"fifth" is not registered`, defs,
-			[]registeredCollect{{id: "third", adapter: ok}, {id: "fifth", adapter: ok}}},
-		{"an adapter for an agent that does not collect", `"fourth" does not declare collect`,
-			[]agent.Definition{collects, detectsOnly},
-			[]registeredCollect{{id: "third", adapter: ok}, {id: "fourth", adapter: ok}}},
-		{"two adapters for one agent", `"third" is registered twice`, defs,
-			[]registeredCollect{{id: "third", adapter: ok}, {id: "third", adapter: ok}}},
-		{"a duplicate section", `section "third/state" is declared twice`, defs, only(ok.withSections(
-			ports.CollectSection{Name: "state"}, ports.CollectSection{Name: "state", Stage: ports.StageStopped}))},
-		{"an unknown collect stage", `invalid collect stage 99`, defs, only(ok.withSections(
-			ports.CollectSection{Name: "state", Stage: ports.CollectStage(99)}))},
-		{"a section name with a slash", `invalid section name "a/b"`, defs,
-			only(ok.withSections(ports.CollectSection{Name: "a/b"}))},
-		{"an empty section name", `invalid section name ""`, defs, only(ok.withSections(ports.CollectSection{Name: ""}))},
-		{"a process hint the prefilter cannot carry", `invalid process hint "a|b"`, defs,
-			only(fakeAdapter{secs: ok.secs, hints: []string{"a|b"}})},
-		{"a process path hint with a space", `invalid process hint "/x y"`, defs,
-			only(fakeAdapter{secs: ok.secs, hints: []string{"/x y"}})},
-		{"a process path hint with a quote", `invalid process hint "/x'y"`, defs,
-			only(fakeAdapter{secs: ok.secs, hints: []string{"/x'y"}})},
-		{"no process hint", `"third" has no process hint`, defs, only(fakeAdapter{secs: ok.secs})},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := composeCollect(tc.defs, tc.adapters)
-			if tc.want == "" {
-				require.NoError(t, err)
-				return
-			}
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.want)
-		})
-	}
-}
-
-// A composed plan puts each adapter's live sections before the common ones
-// and its stopped sections after them, and only the full run has the latter.
-func TestComposeCollect_OrdersSectionsByStage(t *testing.T) {
-	defs := []agent.Definition{{ID: "third", Capabilities: []agent.Capability{agent.Collect}}}
-	adapter := fakeAdapter{hints: []string{"third"}}.withSections(
-		ports.CollectSection{Name: "logs", Stage: ports.StageStopped, Script: "echo logs\n"},
-		ports.CollectSection{Name: "state", Stage: ports.StageLive, Files: true, Script: "echo state\n"},
-	)
-	plan, err := composeCollect(defs, []registeredCollect{{id: "third", adapter: adapter}})
-	require.NoError(t, err)
-
-	assert.Equal(t,
-		[]string{"third/state", "ps", "exe", "tmux", sectionCWD, "argv", "env", "third/logs"},
-		plan.full.sections)
-	assert.Equal(t,
-		[]string{"third/state", "ps", "exe", "tmux", sectionCWD, "argv", "env"},
-		plan.live.sections)
-	assert.Less(t, strings.Index(plan.full.script, "echo state"), strings.Index(plan.full.script, "::section ps"))
-	assert.Greater(t, strings.Index(plan.full.script, "echo logs"), strings.Index(plan.full.script, "::section env"))
-	assert.NotContains(t, plan.live.script, "echo logs")
-	assert.True(t, strings.HasSuffix(plan.full.script, collectEnd))
-	assert.True(t, strings.HasSuffix(plan.live.script, collectEnd))
-	assert.Contains(t, plan.full.script, "-v ci='third'")
-}
-
-// Composition owns the boundary between two fragments: a section script
-// that is valid shell without a final newline must not consume the next
-// section's header.
-func TestComposeCollect_TerminatesAScriptFragmentWithoutANewline(t *testing.T) {
-	defs := []agent.Definition{{ID: "third", Capabilities: []agent.Capability{agent.Collect}}}
-	adapter := fakeAdapter{hints: []string{"third"}}.withSections(
-		ports.CollectSection{Name: "state", Stage: ports.StageLive, Script: "printf x"},
-	)
-	plan, err := composeCollect(defs, []registeredCollect{{id: "third", adapter: adapter}})
-	require.NoError(t, err)
-
-	assert.Contains(t, plan.live.script, "printf x\necho '::section ps'")
-	assert.NotContains(t, plan.live.script, "printf xecho '::section ps'")
 }
 
 // The cwd and env prefilter is composed from the adapters' hints, and lets
@@ -189,34 +48,25 @@ var taskRuleSampleCommands = []string{
 	"/usr/local/bin/CODEX", "Codex resume", "/usr/local/bin/DEVIN", "Devin --cloud",
 }
 
-func TestComposePrefilterHints_SeparatesComponentsAndCommandPaths(t *testing.T) {
-	defs := []agent.Definition{
-		{ID: "sensitive", Detection: agent.Detection{Task: &agent.TaskRule{CaseSensitiveNames: true}}},
-		{ID: "insensitive", Detection: agent.Detection{Task: &agent.TaskRule{}}},
-	}
-	adapters := []registeredCollect{
-		{id: "sensitive", adapter: fakeAdapter{hints: []string{"exact", "/Pkg/Cli.js"}}},
-		{id: "insensitive", adapter: fakeAdapter{hints: []string{"legacy", "/Mixed/Cli.js"}}},
-	}
-
-	hints := composePrefilterHints(defs, adapters)
-	assert.Equal(t, []string{"exact"}, hints.caseSensitive)
-	assert.Equal(t, []string{"legacy"}, hints.caseInsensitive)
-	assert.Equal(t, []string{`/Pkg/Cli\\.js`}, hints.substringsCaseSensitive)
-	assert.Equal(t, []string{`/mixed/cli\\.js`}, hints.substringsCaseInsensitive)
-	assert.Equal(t, []string{"exact", "/Pkg/Cli.js", "legacy", "/Mixed/Cli.js"}, hints.all)
-}
+var prefilterInvocation = regexp.MustCompile(
+	`(?s)\t\} \| awk -F '\\t' -v cs='([^']*)' -v ci='([^']*)' -v css='([^']*)' -v cis='([^']*)' '\n(.*?)\n'\n\)\nif`)
 
 func TestCollectPrefilter_CoversEveryTaskRule(t *testing.T) {
-	var hints []string
 	for _, r := range collectAdapters() {
-		hints = append(hints, r.adapter.ProcessHints()...)
+		definition, ok := agent.Lookup(r.id)
+		require.True(t, ok, r.id)
+		for _, hint := range r.adapter.ProcessHints() {
+			want := hint
+			if definition.Detection.Task == nil || !definition.Detection.Task.CaseSensitiveNames {
+				want = strings.ToLower(want)
+			}
+			if strings.HasPrefix(want, "/") {
+				want = strings.ReplaceAll(regexp.QuoteMeta(want), `\`, `\\`)
+			}
+			assert.Contains(t, collectScript, want)
+		}
 	}
-	for _, hint := range hints {
-		assert.Contains(t, collectPlan.prefilter, hint)
-	}
-	matcher := regexp.MustCompile(`(?s)\t\} \| awk -F '\\t'(?: -v [a-z]+='[^']*')+ '\n(.*?)\n'\n\)\nif`)
-	m := matcher.FindStringSubmatch(collectScript)
+	m := prefilterInvocation.FindStringSubmatch(collectScript)
 	require.NotNil(t, m, "the cwd section's executable prefilter")
 	samples := slices.Concat(taskRuleSampleCommands, fixtureSampleCommands)
 	var rows []string
@@ -226,11 +76,11 @@ func TestCollectPrefilter_CoversEveryTaskRule(t *testing.T) {
 	rows = append(rows, prefilterExecutableRows()...)
 	//nolint:gosec // the program is collectScript's own constant
 	cmd := exec.Command("awk", "-F", "\t",
-		"-v", "cs="+collectPlan.prefilterCaseSensitive,
-		"-v", "ci="+collectPlan.prefilterCaseInsensitive,
-		"-v", "css="+collectPlan.prefilterSubstringCaseSensitive,
-		"-v", "cis="+collectPlan.prefilterSubstringCaseInsensitive,
-		m[1],
+		"-v", "cs="+m[1],
+		"-v", "ci="+m[2],
+		"-v", "css="+m[3],
+		"-v", "cis="+m[4],
+		m[5],
 	)
 	cmd.Stdin = strings.NewReader(strings.Join(rows, "\n") + "\n")
 	out, err := cmd.Output()
@@ -285,68 +135,6 @@ func prefilterExecutableRows() []string {
 		rows = append(rows, "E\t"+pid+"\t"+tc.executable, "C\t"+pid+"\t"+tc.command)
 	}
 	return rows
-}
-
-func TestParseCollectOutput_FailsWhenADeclaredSectionIsMissing(t *testing.T) {
-	for _, missing := range collectPlan.full.sections {
-		t.Run(missing, func(t *testing.T) {
-			lines := []string{collectHeader, "::now 1000"}
-			for _, name := range collectPlan.full.sections {
-				if name != missing {
-					lines = append(lines, "::section "+name)
-				}
-			}
-			_, err := parseCollectOutput(joinLines(append(lines, "::end")...), collectPlan.full)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), `missing section "`+missing+`"`)
-		})
-	}
-}
-
-// The attention collection asks for the live sections only. A stopped
-// section in its output is still a section it knows: it is read, and the
-// live tasks do not use it.
-func TestParseCollectOutput_AttentionNeedsTheLiveSectionsOnly(t *testing.T) {
-	lines := []string{collectHeader, "::now 1000"}
-	for _, name := range collectPlan.live.sections {
-		lines = append(lines, "::section "+name)
-	}
-	_, err := parseCollectOutput(joinLines(append(lines, "::end")...), collectPlan.live)
-	require.NoError(t, err)
-
-	_, err = parseCollectOutput(joinLines(append(lines, "::section claude/transcripts", "::end")...), collectPlan.live)
-	require.NoError(t, err)
-	_, err = parseCollectOutput(joinLines(append(lines, "::section claude/other", "::end")...), collectPlan.live)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `unknown section "claude/other"`)
-}
-
-func TestParseCollectOutput_RejectsTheFirstProtocolVersion(t *testing.T) {
-	_, err := parseCollectOutput(fullOutput("::panemux-tasks v1", "::now 1000", "::end"), collectPlan.full)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no header")
-}
-
-// The bare section names of the first protocol are no longer sections.
-func TestParseCollectOutput_RejectsUnqualifiedAgentSections(t *testing.T) {
-	for _, old := range []string{"state", "transcripts", "codex-open", "codex-rollouts"} {
-		_, err := parseCollectOutput(fullOutput(collectHeader, "::now 1000", "::section "+old, "::end"), collectPlan.full)
-		require.Error(t, err, old)
-		assert.Contains(t, err.Error(), "unknown section", old)
-	}
-}
-
-// ::file is accepted only in a section that declares it.
-func TestParseCollectOutput_AcceptsFilesOnlyWhereDeclared(t *testing.T) {
-	for _, name := range collectPlan.full.sections {
-		out := fullOutput(collectHeader, "::now 1000", "::section "+name, "::file 1.json", "{}", "::end")
-		_, err := parseCollectOutput(out, collectPlan.full)
-		if name == "claude/state" {
-			assert.NoError(t, err, name)
-		} else {
-			assert.Error(t, err, name)
-		}
-	}
 }
 
 // parityOutput is one host's output: the live sections with a waiting

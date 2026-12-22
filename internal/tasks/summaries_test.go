@@ -754,7 +754,7 @@ func TestSummaries_FinishedRunIsReported(t *testing.T) {
 	t.Cleanup(svc.Close)
 
 	collectAndSummarize(svc)
-	svc.probeRuns.Wait()
+	waitProbes(svc)
 
 	assert.Equal(t, int32(2), finished.Load(), "the summary, and the availability probe the collection started")
 }

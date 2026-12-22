@@ -1,6 +1,8 @@
 package tasks
 
 import (
+	"bytes"
+	"encoding/hex"
 	"slices"
 	"strings"
 
@@ -37,6 +39,19 @@ const (
 	codexWaitingForQuestion   = "a question from codex"
 	codexWaitingForPermission = "a permission request from codex"
 )
+
+func joinLines(lines ...string) []byte {
+	return []byte(strings.Join(lines, "\n") + "\n")
+}
+
+func hexArgv(args ...string) string {
+	var encoded bytes.Buffer
+	for _, arg := range args {
+		encoded.WriteString(arg)
+		encoded.WriteByte(0)
+	}
+	return hex.EncodeToString(encoded.Bytes())
+}
 
 // fixtureRaw is one host's collection written as tests write it: the common
 // sections and every adapter's sections side by side. snapshot hands each
