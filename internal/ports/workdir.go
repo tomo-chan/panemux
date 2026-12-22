@@ -11,12 +11,10 @@ import (
 // home directory. The host implementation owns the mechanics of turning it
 // into a local filesystem path or a safely quoted remote shell argument; a
 // driver only joins and passes this opaque value.
-//
-//nolint:govet // fieldalignment: the logical path fields stay in constructor order in this tiny opaque value.
 type WorkdirPath struct {
-	base     workdirPathBase
 	root     string
 	relative string
+	base     workdirPathBase
 }
 
 type workdirPathBase uint8
@@ -121,10 +119,10 @@ type HomeSubdirFileLookup struct {
 // host knowing the driver; Label is used in diagnostics. Parse is owned by
 // the driver and never crosses to the host as executable text.
 type WorkdirLogRead struct {
-	Path      WorkdirPath
 	Parse     func([]byte) (string, error)
 	Namespace string
 	Label     string
+	Path      WorkdirPath
 	// MissingIsEmpty treats a not-yet-created log as no working directory
 	// rather than an error on hosts that can distinguish that case locally.
 	MissingIsEmpty bool
