@@ -122,9 +122,7 @@ func (c *codexLaunchHost) run(_ context.Context, script string) ([]byte, error) 
 func TestGetTasks_RecordsTheLabelsACodexTaskWasStartedWith(t *testing.T) {
 	h, path := newLaunchHandler(t, &launchHost{})
 	host := &codexLaunchHost{}
-	h.SetTaskService(tasks.New(tasks.Options{
-		Hosts: func() []string { return nil }, RunLocal: host.run, Rand: launchRand(),
-	}))
+	h.SetTaskService(composedTaskService(tasks.Options{Hosts: func() []string { return nil }}, nil, host.run, launchRand()))
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo { return nil }
 	_, err := h.taskRecords.Put(tasks.Record{
 		Agent: tasks.AgentCodex, SessionID: resumeCodexSessionID, Done: true, Labels: []string{"payment", "older"},
@@ -175,9 +173,7 @@ func TestGetTasks_KeepsACodexTasksLabelsItCouldNotRecord(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h, path := newLaunchHandler(t, &launchHost{})
 			host := &codexLaunchHost{}
-			h.SetTaskService(tasks.New(tasks.Options{
-				Hosts: func() []string { return nil }, RunLocal: host.run, Rand: launchRand(),
-			}))
+			h.SetTaskService(composedTaskService(tasks.Options{Hosts: func() []string { return nil }}, nil, host.run, launchRand()))
 			h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo { return nil }
 			rec := postJSON(t, h, "/api/tasks", `{"host":"","agent":"codex","cwd":"/w","prompt":"go","labels":["api"]}`, nil)
 			require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())

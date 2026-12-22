@@ -111,9 +111,9 @@ func hasFixtureLaunchDriver() bool {
 }
 
 func TestTaskLaunchLinkDelegatesToTheTaskService(t *testing.T) {
-	svc := tasks.New(tasks.Options{RunLocal: func(context.Context, string) ([]byte, error) {
+	svc := composedTaskService(tasks.Options{}, nil, func(context.Context, string) ([]byte, error) {
 		return nil, errors.New("collect failed")
-	}})
+	}, nil)
 	t.Cleanup(svc.Close)
 	link := &taskLaunchLink{service: svc}
 

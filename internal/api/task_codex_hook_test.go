@@ -18,7 +18,6 @@ import (
 	"panemux/internal/host"
 	"panemux/internal/hosttools"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 	"time"
 )
 
@@ -88,7 +87,6 @@ func codexHookHandler(t *testing.T, hooksJSON string) (*Handler, string) {
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"build-box": {Host: "build.invalid"}}
 	h := NewHandler(cfg, session.NewManager())
-	h.SetTaskService(tasks.New(taskServiceOptions(h)))
 	t.Cleanup(h.Close)
 	return h, home
 }
@@ -202,10 +200,9 @@ func TestCodexHookAutoUpdateFollowsSuccessfulTaskCollections(t *testing.T) {
 			require.Equal(t, http.StatusOK, enabled.Code)
 			options := taskServiceOptions(h)
 			options.Hosts = func() []string { return nil }
-			options.RunLocal = func(context.Context, string) ([]byte, error) {
+			h.SetTaskService(composedTaskService(options, nil, func(context.Context, string) ([]byte, error) {
 				return taskCollection("session", "/workspace/user/project"), nil
-			}
-			h.SetTaskService(tasks.New(options))
+			}, nil))
 			if live {
 				h.tasks.CollectAttention(context.Background())
 			} else {
