@@ -7,8 +7,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"io"
 	"maps"
+	"panemux/internal/adapters/hostlink"
 	"panemux/internal/agent"
 	"panemux/internal/agmsg"
+	"panemux/internal/app"
 	"panemux/internal/board"
 	"panemux/internal/config"
 	"panemux/internal/host"
@@ -66,6 +68,30 @@ func (*boardCommandConn) InspectGitContext(context.Context, string) (session.Git
 	return session.GitContext{}, nil
 }
 
+type boardTestLaunch struct{}
+
+func (boardTestLaunch) Launch(context.Context, app.LaunchRequest) (app.Launched, error) {
+	return app.Launched{}, errors.New("launch is outside the board test")
+}
+func (boardTestLaunch) Resume(context.Context, string, string, string) (app.Launched, error) {
+	return app.Launched{}, errors.New("resume is outside the board test")
+}
+func (boardTestLaunch) CanLaunch(string) bool  { return false }
+func (boardTestLaunch) LaunchAgents() []string { return nil }
+
+func newBoardTaskService(pool *hostexec.Pool, hosts func() []string) *tasks.Service {
+	return tasks.New(tasks.Options{
+		Execution: pool,
+		Observer: hostlink.New(hostlink.Options{
+			Registrations: agent.Registrations(),
+			Execution:     pool,
+		}),
+		TaskLauncher:  boardTestLaunch{},
+		Registrations: agent.Registrations(),
+		Hosts:         hosts,
+	})
+}
+
 func TestBoardHostWithoutPanesSharesTaskConnectionAndRecovers(t *testing.T) {
 	isolatedHome(t)
 	now := time.Unix(1, 0)
@@ -96,7 +122,7 @@ func TestBoardHostWithoutPanesSharesTaskConnectionAndRecovers(t *testing.T) {
 	}, time.Second, time.Millisecond)
 	require.Equal(t, 1, c.reads)
 	require.Equal(t, 2, dials)
-	svc := tasks.New(tasks.Options{Execution: p, Hosts: func() []string { return []string{"dev"} }})
+	svc := newBoardTaskService(p, func() []string { return []string{"dev"} })
 	t.Cleanup(svc.Close)
 	result, _ := svc.CollectHostLive(context.Background(), "dev")
 	require.Equal(t, tasks.HostOK, result.Status, result.Error)
@@ -226,7 +252,7 @@ func TestTaskServiceBorrowsSharedExecutionLifetime(t *testing.T) {
 	pool := hostexec.New(hostexec.Options{Hosts: func() []string { return []string{"dev"} },
 		Dial: func(string) (hostexec.Conn, error) { return conn, nil }})
 	defer pool.Close()
-	svc := tasks.New(tasks.Options{Execution: pool})
+	svc := newBoardTaskService(pool, nil)
 	svc.Close()
 	_, err := pool.Run(context.Background(), "dev", "", "--limit")
 	require.NoError(t, err, "closing a consumer must not close the caller-owned executor")
