@@ -39,9 +39,9 @@ task dashboard.
 - **Aliases**: alternate names for the same agent (such as `claude-code` for npm installations).
   `agent.Resolve` maps an ID or alias to its canonical ID. IDs and aliases share the same shape rule
   and are globally unique across both sets.
-- External messaging type names belong to the
-  [agmsg adapter](agent-board/agmsg.md#agent-type-mapping), which validates its mapping against
-  `board` declarations.
+- External messaging type names are registration data: a Board rule carries the agent's
+  [agmsg type](agent-board/agmsg.md#agent-type-mapping), and the agmsg adapter validates that
+  every `board` declaration has a unique, well-formed type.
 - **Session keys (`agent.SessionKey{Host, Agent, SessionID}`)**: identify one agent session (`Host`
   is `""` for the panemux host or an `ssh_connections` key). Session IDs are unique only within an
   `(Host, Agent)` pair. A session whose ID is not yet decided has no key and never matches a keyed
@@ -165,9 +165,10 @@ implements only the vendor-neutral host-reading port and dispatch.
   branching on agent ID; `internal/adapters/store` owns the persisted file. Each part folds its version into summary identity (`""` adds nothing). A runner reports
   an unexpected answer model or nothing.
 - **Board participation (`internal/board` ports implemented by `internal/agmsg`)**: session
-  detection returns `agent.ID` from Board rules; `internal/agmsg` maps exactly `board`-declared IDs
-  to transport type names ([Agent type mapping](agent-board/agmsg.md#agent-type-mapping)) and checks
-  host availability without writing to PTYs.
+  detection returns `agent.ID` from Board rules. The same Board registration carries the agent's
+  agmsg transport type ([Agent type mapping](agent-board/agmsg.md#agent-type-mapping)); entry
+  composition passes the registrations to `internal/agmsg`, which validates their type shape and
+  uniqueness and checks host availability without writing to PTYs.
 
 ## Adding an agent
 
@@ -186,9 +187,9 @@ branch on agent name:
    unknown/repeated capabilities, and mismatched rules; invalid registrations stop startup).
 5. Update `TestRegisteredAgents` in the same change.
 6. Add contract test inputs for every declared capability (summary adapters require a contract
-   sample). For `board`, add the transport mapping in
-   `internal/agmsg/agent_adapters.go` keeping transport names out of `internal/agent` and
-   `internal/session`.
+   sample). For `board`, set `AgmsgType` on the registration's `ports.BoardProcessRule` (a
+   board-only catalog entry passes it to `boardOnly`); no adapter-side mapping or vendorlint
+   exception is needed.
 7. Match CLI name to agent ID (launch scripts and availability probes currently look up the CLI by
    ID, [#428](https://github.com/tomo-chan/panemux/issues/428)).
 8. Add acceptance rows to [docs/scenarios.md](../scenarios.md) and collection details to
@@ -204,7 +205,7 @@ branch on agent name:
 | `resume` | `ports.ResumeDriver`, composed by `internal/app` | the registration's `Resume` port | `TestLaunchAdapters_MatchTheRegistry` | `tasks[].actions.resume`; Resume button; `POST /api/tasks/resume` |
 | `summary` | `summarySource` & `summaryRunner` (`internal/app/task_summary_adapters.go`); drivers implement `ports.SummarySource` & `ports.SummaryRunner` | the registration's `SummarySource` and `SummaryRunner` ports, received by `summaryAdapters` | `TestSummaryAdapters_MatchTheRegistry`, `TestSummaryAdapters_Contract` | `tasks[].actions.summary`, `tasks[].summary`; Work & Summarize |
 | `workdir` | `ports.WorkdirResolver` (`internal/ports`) | the registration's `WorkdirResolver` port, dispatched by `internal/session` | `TestWorkdirAdaptersMatchDeclarations` | Pane header working directory and log follow agent session |
-| `board` | `MessageClient` / `Participation` (`internal/board`), implemented by `internal/agmsg` | `internal/agmsg/agent_adapters.go` | `TestBoardAdapters_MatchTheRegistry` | Detected for Agent Board display (detection never joins) |
+| `board` | `MessageClient` / `Participation` (`internal/board`), implemented by `internal/agmsg` | `AgmsgType` in the registration's `Board` rule | `TestBoardAdapters_MatchTheRegistry` | Detected for Agent Board display (detection never joins) |
 | `usage` | — (declared by no agent yet, [#345](https://github.com/tomo-chan/panemux/issues/345)) | — | — | — |
 
 An absent capability is absent everywhere (no availability row, no task action, no button, and

@@ -52,9 +52,9 @@ Only `internal/agmsg` invokes agmsg scripts (`internal/board` depends on `Messag
   agmsg's opaque host-local row IDs. Panemux persists only local private (`0600`) operational
   metadata—one relay cursor per host/team—never a second message store.
 - **Package layout**: `internal/board` (ports, relay, cache, cursors, participation snapshots,
-  own-send ledger), `internal/agmsg` (script adapter, paths, versions, parsing, availability, agent
-  type mapping), `internal/host` & `internal/hostexec` (host identity, shared execution pool),
-  `internal/session` (terminal sessions, workdir lookup, SSH command transport), `internal/api`/`ws`/
+  own-send ledger), `internal/agmsg` (script adapter, paths, versions, parsing, availability,
+  registration type validation), `internal/host` & `internal/hostexec` (host identity, shared
+  execution pool), `internal/session` (terminal sessions, workdir lookup, SSH command transport), `internal/api`/`ws`/
   `server` (authenticated surfaces).
 
 | Resource | Panemux host | SSH-reached host |

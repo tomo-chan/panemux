@@ -1017,3 +1017,28 @@ and agent identity strings so neither side imports the registry.
   remain the same. Tests compare the command strings before and after the move and exercise real
   driver resolvers against a generic fake host; the refactor is a relocation of ownership, not a
   change to pane metadata behavior.
+
+## Agent Board transport types move into registrations (2026-12-23)
+
+Agent Board's agmsg transport type is now part of the driver's Board registration instead of a
+parallel adapter-side list. `ports.BoardProcessRule.AgmsgType` carries the value beside the process
+patterns; Claude carries `claude-code`, and the other current board agents carry the same type names
+they had before. This lets a new agent be added without an exception in the adapter or vendorlint.
+
+- **The type belongs to the Board rule, not the whole registration**: only an agent detectable by Agent Board needs one. The fixture agent still declares no Board rule and therefore has no transport
+  type. The value does not participate in process matching, so changing it cannot change which
+  process is detected.
+- **Composition passes registrations to the adapter**: `cmd/panemux` passes
+  `agent.Registrations()` to `internal/agmsg`'s validation. The adapter does not import
+  `internal/agent`, because the registry imports the driver catalog and would pull composition back
+  into the adapter — the same boundary hostlink already follows. `internal/ports` remains limited to
+  the standard library and domain values, and the type-shape check uses `ports.ValidAgentID`.
+- **Keeping `agent.All()` was rejected**: a registry `Definition` is public detection and capability
+  data, not the driver registration itself. Either extending it with a transport-only field or
+  keeping a second adapter list would preserve the coupling this change removes. Passing the
+  existing registrations avoids a new parallel declaration and makes a missing or duplicate type
+  impossible to hide behind registry shape.
+- **The behavior is unchanged**: no host-visible command, process rule, relay write, or agmsg
+  invocation changed. The exact current type names are pinned by contract tests in ordinary and
+  fixture-agent builds. Validation remains startup enforcement because Board composition runs
+  whether or not Agent Board is enabled, preserving the previous package-initialization startup check in the composition path.
