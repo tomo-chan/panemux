@@ -27,7 +27,7 @@ internal/sshconfig
 internal/hostexec
 
 # Task launch and resume, and the Codex permission hook (docs/security/tasks.md).
-internal/tasks/launch.go
+internal/app
 internal/adapters/drivers/claude/launch.go
 internal/adapters/drivers/codex/launch.go
 internal/adapters/drivers/devin/launch.go

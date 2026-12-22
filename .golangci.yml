@@ -45,6 +45,27 @@ linters:
             - "!$test"
           allow:
             - $gostd
+        # The ports are the inward boundary every use case and adapter shares:
+        # they know the domain's plain values and no transport, registry, or
+        # application package.
+        ports:
+          files:
+            - "**/internal/ports/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - panemux/internal/domain
+        # Application use cases compose ports and domain values only. They do
+        # not know the registry catalog, adapters, the legacy task core, or the
+        # API that assembles them.
+        app:
+          files:
+            - "**/internal/app/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - panemux/internal/domain
+            - panemux/internal/ports
     dupl:
       threshold: 100
     forbidigo:
