@@ -6,7 +6,7 @@ import (
 )
 
 // rawSnapshot is one host's collection output after the observation adapter
-// has read its line protocol, before the task core interprets it into tasks.
+// has read its line protocol, before the application interprets it into tasks.
 // The adapter returns agent IDs as strings; the core restores the registry's
 // ID type at this boundary.
 type rawSnapshot struct {

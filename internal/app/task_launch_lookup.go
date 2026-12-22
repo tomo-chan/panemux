@@ -7,10 +7,11 @@ import (
 	"panemux/internal/ports"
 )
 
-// FindResumeTarget is the launch application's transitional read of task
-// state. It collects the host fully, finds the stopped task the resume
-// names, and reports whether its tmux session is occupied. The general task
-// state derivation still lives here until the next stage-5 change moves it.
+// FindResumeTarget is the launch use case's narrow read of task state. It
+// collects the host fully, finds the stopped task the resume names, and
+// reports whether its tmux session is occupied. The service implements it so
+// the launcher depends only on the port, not on the concrete service it is
+// composed with.
 func (s *Service) FindResumeTarget(
 	ctx context.Context, host, agentName, sessionID, tmuxSession string,
 ) (ports.ResumeTarget, bool, error) {
@@ -31,8 +32,8 @@ func (s *Service) FindResumeTarget(
 }
 
 // InvalidateObservation implements the launch application's observation
-// invalidation port. The public method is the transitional composition seam;
-// revision ownership itself remains here until observation state moves.
+// invalidation port. The public method is the composition seam between the
+// service and launcher; revision ownership itself remains in the service.
 func (s *Service) InvalidateObservation(name string) {
 	s.invalidateObservation(name)
 }

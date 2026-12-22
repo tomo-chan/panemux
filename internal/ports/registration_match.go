@@ -51,22 +51,3 @@ func boardHasExclude(rule *BoardProcessRule, command string) bool {
 	}
 	return false
 }
-
-// MatchTask returns the first registration whose task process rule matches.
-// When that registration does not consider the process interactive, no later
-// overlapping registration may claim it.
-func MatchTask(
-	registrations []AgentRegistration, command, executable string, exactArgv ...[]string,
-) (AgentRegistration, bool) {
-	for _, registration := range registrations {
-		rule := registration.Task
-		if rule == nil || !rule.Process(command, executable, exactArgv...) {
-			continue
-		}
-		if rule.Interactive != nil && !rule.Interactive(command, executable, exactArgv...) {
-			return AgentRegistration{}, false
-		}
-		return registration, true
-	}
-	return AgentRegistration{}, false
-}

@@ -212,7 +212,7 @@ func (b *taskBuilder) liveTasks() []Task {
 	return live
 }
 
-// taskForSession assembles the task core's API value from a driver's plain
+// taskForSession assembles the application's API value from a driver's plain
 // session. The driver supplies identity material, timestamps on the host's
 // clock and evidence; the builder owns the public ID, clock conversion and
 // state reduction.

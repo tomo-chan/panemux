@@ -77,7 +77,7 @@ type PendingLabelsHost struct {
 
 // PendingLabelsSnapshot is the launch use case's narrow read of a task
 // collection: which hosts were collected, and where each collected agent
-// session runs. The task core owns how those placements are derived.
+// session runs. The application service owns how those placements are derived.
 type PendingLabelsSnapshot struct {
 	Hosts []PendingLabelsHost
 	Tasks []domainagent.Placement

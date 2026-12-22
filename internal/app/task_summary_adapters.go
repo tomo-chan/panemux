@@ -11,7 +11,7 @@ import (
 
 // summaryAdapters is every summary source and runner the integrated drivers
 // register, in registry order. A task is summarized by its own agent's
-// runner; no other agent's CLI stands in for it. The task core receives the
+// runner; no other agent's CLI stands in for it. The application receives the
 // ports from the registry and does not enumerate vendor packages itself.
 // TestSummaryAdapters_MatchTheRegistry keeps this list and the registry's
 // declarations in step.

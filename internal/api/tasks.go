@@ -475,7 +475,7 @@ func (h *Handler) GetTasks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
-// pendingLabelsSnapshot adapts the task core's collected state to the launch
+// pendingLabelsSnapshot adapts the collected task state to the launch
 // application's narrow label-claiming input.
 func pendingLabelsSnapshot(snapshot tasks.Snapshot) app.PendingLabelsSnapshot {
 	out := app.PendingLabelsSnapshot{
