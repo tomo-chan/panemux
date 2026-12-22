@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -12,7 +12,7 @@ func TestAgentObservationAndTransparentFallback(t *testing.T) {
 	for _, failure := range []bool{false, true} {
 		t.Run(map[bool]string{false: "agent", true: "exec fallback"}[failure], func(t *testing.T) {
 			calls := 0
-			svc := New(Options{Observe: func(context.Context, string, bool) (HostResult, []Task, error) {
+			svc := newTestService(testOptions{Observe: func(context.Context, string, bool) (HostResult, []Task, error) {
 				if failure {
 					return HostResult{}, nil, errors.New("agent timed out")
 				}

@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agent"
-	"panemux/internal/app"
 	"panemux/internal/session"
 )
 
@@ -19,7 +18,7 @@ import (
 // its ID, every agent that resumes has a resume port, and the application
 // accepts the real composition.
 func TestLaunchAdapters_MatchTheRegistry(t *testing.T) {
-	_, err := app.ComposeLaunch(agent.DriverRegistrations(), session.ValidateRemotePath)
+	_, err := ComposeLaunch(agent.DriverRegistrations(), session.ValidateRemotePath)
 	require.NoError(t, err)
 
 	launches, resumes := map[agent.ID]bool{}, map[agent.ID]bool{}
@@ -36,7 +35,7 @@ func TestLaunchAdapters_MatchTheRegistry(t *testing.T) {
 // An agent the registry knows but that declares neither launch nor resume
 // is refused before anything runs.
 func TestLaunchAndResume_AnAgentWithoutTheCapabilityRunsNothing(t *testing.T) {
-	svc := New(Options{Rand: launchRand(), RunLocal: func(context.Context, string) ([]byte, error) {
+	svc := newTestService(testOptions{Rand: launchRand(), RunLocal: func(context.Context, string) ([]byte, error) {
 		t.Fatal("ran a script for an agent that cannot be launched")
 		return nil, nil
 	}})
@@ -51,7 +50,7 @@ func TestLaunchAndResume_AnAgentWithoutTheCapabilityRunsNothing(t *testing.T) {
 }
 
 func TestCanLaunch(t *testing.T) {
-	svc := New(Options{})
+	svc := newTestService(testOptions{})
 	defer svc.Close()
 	assert.True(t, svc.CanLaunch(AgentClaude))
 	assert.True(t, svc.CanLaunch(AgentCodex))
@@ -96,7 +95,7 @@ func TestLaunchAndResume_ACLIMissingOnTheHostIsRefusedBeforeAnythingRuns(t *test
 		collection: minimalOutput("s"),
 		probe:      probeAnswer("cli claude missing", "cli codex found"),
 	}}
-	svc := New(Options{RunLocal: host.run})
+	svc := newTestService(testOptions{RunLocal: host.run})
 	defer svc.Close()
 	collectAndProbe(svc)
 
@@ -159,7 +158,7 @@ func TestLaunchAndResume_WhatIsNotKnownToBeMissingIsLeftToTheLaunchScript(t *tes
 			host := &probedLaunchHost{probeHost: probeHost{
 				collection: tt.collection, probe: tt.probe, probeErr: tt.probeErr,
 			}}
-			svc := New(Options{Now: func() time.Time { return time.Unix(1000, 0) }, RunLocal: host.run})
+			svc := newTestService(testOptions{Now: func() time.Time { return time.Unix(1000, 0) }, RunLocal: host.run})
 			defer svc.Close()
 			if tt.collectsFirst {
 				collectAndProbe(svc)
@@ -187,7 +186,7 @@ func TestCLIMissing_OnlyForTheCurrentConnection(t *testing.T) {
 	first := &fakeConn{output: minimalOutput("s"), probeOutput: missing}
 	second := &fakeConn{output: minimalOutput("s"), probeOutput: missing}
 	dialer := &fakeDialer{conns: []*fakeConn{first, second}}
-	svc := New(Options{Hosts: func() []string { return []string{"build-box"} },
+	svc := newTestService(testOptions{Hosts: func() []string { return []string{"build-box"} },
 		Dial: dialer.dial, RunLocal: (&probeHost{collection: minimalOutput("l")}).run})
 	defer svc.Close()
 

@@ -1,6 +1,6 @@
 //go:build !panemux_fixture_agent
 
-package tasks
+package app
 
 import (
 	"testing"
@@ -20,7 +20,7 @@ var (
 // A shipped build has no fixture agent adapters (issue #377).
 func TestShippedBuild_HasNoFixtureAgentAdapters(t *testing.T) {
 	assert.NotContains(t, collectScript, "panemux-fixture-agent")
-	svc := New(Options{})
+	svc := newTestService(testOptions{})
 	defer svc.Close()
 	assert.Equal(t, []string{"claude", "codex", "devin"}, svc.LaunchAgents())
 	assert.False(t, svc.CanLaunch("panemux-fixture-agent"))

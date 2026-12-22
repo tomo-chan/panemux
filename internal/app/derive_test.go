@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"encoding/json"
@@ -696,7 +696,7 @@ func TestTaskBuilder_ResolvesLocationsOnlyForSessions(t *testing.T) {
 	procs = append(procs, claudeProc(2000, 1199))
 	raw := fixtureRaw{Now: hostNow, Processes: procs}.snapshot()
 
-	builder := newTaskBuilder("", raw, collectedAt)
+	builder := newTaskBuilder(agent.Registrations(), "", raw, collectedAt)
 
 	live := builder.liveTasks()
 

@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -13,7 +13,7 @@ func TestAfterCollectionNotifiesOnlySuccessfulCollections(t *testing.T) {
 		for _, outcome := range []string{"success", "run failure", "parse failure"} {
 			t.Run(mode+"/"+outcome, func(t *testing.T) {
 				notifications := make(chan host.Host, 4)
-				s := New(Options{
+				s := newTestService(testOptions{
 					AfterCollection: func(h host.Host) { notifications <- h },
 					RunLocal: func(_ context.Context, _ string) ([]byte, error) {
 						if outcome == "run failure" {

@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 
 func TestHostSnapshotDetectsBoardAgentsInTheSameCollection(t *testing.T) {
 	calls := 0
-	svc := New(Options{RunLocal: func(_ context.Context, script string) ([]byte, error) {
+	svc := newTestService(testOptions{RunLocal: func(_ context.Context, script string) ([]byte, error) {
 		if script != collectScript {
 			return nil, nil
 		}
@@ -39,7 +39,7 @@ func TestHostSnapshotDetectsBoardAgentsInTheSameCollection(t *testing.T) {
 }
 
 func TestHostObservationRevisionsFollowExplicitMutations(t *testing.T) {
-	svc := New(Options{Hosts: func() []string { return []string{"dev"} }})
+	svc := newTestService(testOptions{Hosts: func() []string { return []string{"dev"} }})
 	t.Cleanup(svc.Close)
 	assert.Zero(t, svc.ObservationRevision("dev"))
 	assert.Zero(t, svc.ObservationRevision(""))
@@ -56,7 +56,7 @@ func TestHostObservationRevisionsFollowExplicitMutations(t *testing.T) {
 }
 
 func TestHostSnapshotLimitsTmuxBoardDetectionToSelectedPane(t *testing.T) {
-	svc := New(Options{RunLocal: func(context.Context, string) ([]byte, error) {
+	svc := newTestService(testOptions{RunLocal: func(context.Context, string) ([]byte, error) {
 		return fullOutput("::panemux-tasks v2", "::now 1000", "::section ps",
 			"10 1 sh", "11 10 claude", "20 1 sh", "99 20 codex",
 			"::section tmux", "10 1:1 work", "20 0:1 work", "::end"), nil

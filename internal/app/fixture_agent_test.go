@@ -1,6 +1,6 @@
 //go:build panemux_fixture_agent
 
-package tasks
+package app
 
 import (
 	"context"
@@ -154,7 +154,7 @@ func TestFixtureAgent_LiveTasksAreTheSameInTheFullAndTheAttentionCollection(t *t
 }
 
 func TestFixtureAgent_LaunchesButDoesNotResume(t *testing.T) {
-	svc := New(Options{})
+	svc := newTestService(testOptions{})
 	defer svc.Close()
 	assert.True(t, svc.CanLaunch(fixtureAgentName))
 	assert.Contains(t, svc.LaunchAgents(), fixtureAgentName)
@@ -187,7 +187,7 @@ func TestFixtureAgent_LaunchesButDoesNotResume(t *testing.T) {
 	assert.Equal(t, "task-"+id[:8], tmuxSession)
 
 	host := &probeHost{collection: minimalOutput("s"), probe: fixtureProbe("found")}
-	svc = New(Options{RunLocal: host.run})
+	svc = newTestService(testOptions{RunLocal: host.run})
 	defer svc.Close()
 	collectAndProbe(svc)
 	runs := host.collects
@@ -209,7 +209,7 @@ func TestFixtureAgent_Availability(t *testing.T) {
 		status AvailabilityStatus
 	}{{"found", Available}, {"missing", Unavailable}} {
 		host := &probeHost{collection: minimalOutput("s"), probe: fixtureProbe(tt.probe)}
-		svc := New(Options{RunLocal: host.run})
+		svc := newTestService(testOptions{RunLocal: host.run})
 		collectAndProbe(svc)
 		list := svc.Availability("")
 		svc.Close()
@@ -221,7 +221,7 @@ func TestFixtureAgent_Availability(t *testing.T) {
 
 func TestFixtureAgent_TaskActions(t *testing.T) {
 	host := &probeHost{collection: minimalOutput("s"), probe: fixtureProbe("found")}
-	svc := New(Options{RunLocal: host.run})
+	svc := newTestService(testOptions{RunLocal: host.run})
 	defer svc.Close()
 	collectAndProbe(svc)
 

@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"os/exec"
@@ -18,7 +18,7 @@ import (
 // its ID, and no adapter is registered for an agent that does not collect.
 func TestCollectAdapters_MatchTheRegistry(t *testing.T) {
 	registered := map[agent.ID]bool{}
-	for _, r := range collectAdapters() {
+	for _, r := range collectAdapters(agent.Registrations()) {
 		registered[r.id] = true
 	}
 	for _, d := range agent.All() {
@@ -52,7 +52,7 @@ var prefilterInvocation = regexp.MustCompile(
 	`(?s)\t\} \| awk -F '\\t' -v cs='([^']*)' -v ci='([^']*)' -v css='([^']*)' -v cis='([^']*)' '\n(.*?)\n'\n\)\nif`)
 
 func TestCollectPrefilter_CoversEveryTaskRule(t *testing.T) {
-	for _, r := range collectAdapters() {
+	for _, r := range collectAdapters(agent.Registrations()) {
 		definition, ok := agent.Lookup(r.id)
 		require.True(t, ok, r.id)
 		for _, hint := range r.adapter.ProcessHints() {

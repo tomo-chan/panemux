@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"bytes"
@@ -421,7 +421,7 @@ func launchRand() io.Reader {
 
 func TestLaunch_LocalRunsTheScriptOnThePanemuxHost(t *testing.T) {
 	var scripts []string
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Rand: launchRand(),
 		RunLocal: func(_ context.Context, script string) ([]byte, error) {
 			scripts = append(scripts, script)
@@ -447,7 +447,7 @@ func TestLaunch_LocalRunsTheScriptOnThePanemuxHost(t *testing.T) {
 func TestLaunch_RemoteRunsTheScriptOverTheHostConnection(t *testing.T) {
 	conn := &fakeConn{output: []byte("::panemux-launch ok\n")}
 	dialer := &fakeDialer{conns: []*fakeConn{conn}}
-	svc := New(Options{Rand: launchRand(), Hosts: func() []string { return []string{"build-box"} }, Dial: dialer.dial})
+	svc := newTestService(testOptions{Rand: launchRand(), Hosts: func() []string { return []string{"build-box"} }, Dial: dialer.dial})
 	defer svc.Close()
 
 	got, err := svc.Launch(context.Background(), LaunchRequest{Host: "build-box", CWD: "/remote/home/demo", Prompt: "go"})
@@ -461,14 +461,14 @@ func TestLaunch_RemoteRunsTheScriptOverTheHostConnection(t *testing.T) {
 
 func TestLaunch_Errors(t *testing.T) {
 	t.Run("unknown host", func(t *testing.T) {
-		svc := New(Options{Rand: launchRand(), Hosts: func() []string { return []string{"build-box"} }})
+		svc := newTestService(testOptions{Rand: launchRand(), Hosts: func() []string { return []string{"build-box"} }})
 		defer svc.Close()
 		_, err := svc.Launch(context.Background(), LaunchRequest{Host: "other", CWD: "/w", Prompt: "go"})
 		assert.ErrorIs(t, err, ErrUnknownHost)
 	})
 	t.Run("invalid input runs nothing", func(t *testing.T) {
 		ran := false
-		svc := New(Options{Rand: launchRand(), RunLocal: func(context.Context, string) ([]byte, error) {
+		svc := newTestService(testOptions{Rand: launchRand(), RunLocal: func(context.Context, string) ([]byte, error) {
 			ran = true
 			return nil, nil
 		}})
@@ -478,20 +478,20 @@ func TestLaunch_Errors(t *testing.T) {
 		assert.False(t, ran)
 	})
 	t.Run("random source fails", func(t *testing.T) {
-		svc := New(Options{Rand: bytes.NewReader(nil)})
+		svc := newTestService(testOptions{Rand: bytes.NewReader(nil)})
 		defer svc.Close()
 		_, err := svc.Launch(context.Background(), LaunchRequest{CWD: "/w", Prompt: "go"})
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, ErrInvalidLaunch)
 	})
 	t.Run("random source fails on the tag", func(t *testing.T) {
-		svc := New(Options{Rand: bytes.NewReader(make([]byte, 16))})
+		svc := newTestService(testOptions{Rand: bytes.NewReader(make([]byte, 16))})
 		defer svc.Close()
 		_, err := svc.Launch(context.Background(), LaunchRequest{CWD: "/w", Prompt: "go"})
 		require.Error(t, err)
 	})
 	t.Run("host refusal", func(t *testing.T) {
-		svc := New(Options{Rand: launchRand(), RunLocal: localOutput([]byte("::panemux-launch error tmux-exists\n"), nil)})
+		svc := newTestService(testOptions{Rand: launchRand(), RunLocal: localOutput([]byte("::panemux-launch error tmux-exists\n"), nil)})
 		defer svc.Close()
 		_, err := svc.Launch(context.Background(), LaunchRequest{CWD: "/w", Prompt: "go"})
 		var launchErr *LaunchError
@@ -499,7 +499,7 @@ func TestLaunch_Errors(t *testing.T) {
 		assert.Equal(t, RefusedTmuxExists, launchErr.Code)
 	})
 	t.Run("local run fails", func(t *testing.T) {
-		svc := New(Options{Rand: launchRand(), RunLocal: localOutput(nil, errors.New("boom"))})
+		svc := newTestService(testOptions{Rand: launchRand(), RunLocal: localOutput(nil, errors.New("boom"))})
 		defer svc.Close()
 		_, err := svc.Launch(context.Background(), LaunchRequest{CWD: "/w", Prompt: "go"})
 		assert.ErrorContains(t, err, "boom")
@@ -507,7 +507,7 @@ func TestLaunch_Errors(t *testing.T) {
 	t.Run("a transport failure drops the connection", func(t *testing.T) {
 		conn := &fakeConn{runErr: errors.New("connection reset")}
 		dialer := &fakeDialer{conns: []*fakeConn{conn}}
-		svc := New(Options{Rand: launchRand(), Hosts: func() []string { return []string{"build-box"} }, Dial: dialer.dial})
+		svc := newTestService(testOptions{Rand: launchRand(), Hosts: func() []string { return []string{"build-box"} }, Dial: dialer.dial})
 		defer svc.Close()
 		_, err := svc.Launch(context.Background(), LaunchRequest{Host: "build-box", CWD: "/w", Prompt: "go"})
 		assert.ErrorContains(t, err, "task launch on build-box")
@@ -515,7 +515,7 @@ func TestLaunch_Errors(t *testing.T) {
 	})
 	t.Run("a dial failure", func(t *testing.T) {
 		dialer := &fakeDialer{errs: []error{errors.New("no route")}}
-		svc := New(Options{Rand: launchRand(), Hosts: func() []string { return []string{"build-box"} }, Dial: dialer.dial})
+		svc := newTestService(testOptions{Rand: launchRand(), Hosts: func() []string { return []string{"build-box"} }, Dial: dialer.dial})
 		defer svc.Close()
 		_, err := svc.Launch(context.Background(), LaunchRequest{Host: "build-box", CWD: "/w", Prompt: "go"})
 		assert.ErrorContains(t, err, "no route")
@@ -545,7 +545,7 @@ func stoppedOutput(stoppedID, cwd, runningID string) []byte {
 func TestResume_RunsClaudeForAStoppedTaskInItsRecordedDirectory(t *testing.T) {
 	runningID := "11111111-2222-4333-8444-555555555555"
 	var scripts []string
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Now: func() time.Time { return time.Unix(1000, 0) },
 		RunLocal: func(_ context.Context, script string) ([]byte, error) {
 			scripts = append(scripts, script)
@@ -650,7 +650,7 @@ func TestResume_ASessionInAnUnknownFormatIsNotResumed(t *testing.T) {
 
 func checkResumeRefusal(t *testing.T, tt resumeRefusal) {
 	t.Helper()
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Now: func() time.Time { return time.Unix(1000, 0) }, RunLocal: tt.runLocal, Rand: launchRand(),
 		Hosts: func() []string { return []string{"build-box"} },
 	})
@@ -668,7 +668,7 @@ func TestResume_AHostStillConnectingIsNotResumed(t *testing.T) {
 	gate := make(chan struct{})
 	defer close(gate)
 	dialer := &fakeDialer{gate: gate, conns: []*fakeConn{{}}}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Rand: launchRand(), Hosts: func() []string { return []string{"build-box"} }, Dial: dialer.dial,
 		HostTimeout: 10 * time.Millisecond,
 	})
@@ -848,7 +848,7 @@ func TestResume_ReusesTheTaskSessionOnlyWhenNoAgentRunsInIt(t *testing.T) {
 	for _, occupant := range []bool{false, true} {
 		t.Run(map[bool]string{false: "empty", true: "an agent runs in it"}[occupant], func(t *testing.T) {
 			var launchScript string
-			svc := New(Options{
+			svc := newTestService(testOptions{
 				Now: func() time.Time { return time.Unix(1000, 0) }, Rand: launchRand(),
 				RunLocal: func(_ context.Context, script string) ([]byte, error) {
 					if script == collectScript {
@@ -882,7 +882,7 @@ func TestResume_OverlappingResumesOfOneTaskAreSerialized(t *testing.T) {
 	)
 	firstLaunch := make(chan struct{})
 	release := make(chan struct{})
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Now: func() time.Time { return time.Unix(1000, 0) }, Rand: launchRand(),
 		RunLocal: func(_ context.Context, script string) ([]byte, error) {
 			mu.Lock()
@@ -934,7 +934,7 @@ func TestResume_GivesUpWaitingForAnotherResumeWhenItsRequestEnds(t *testing.T) {
 	)
 	firstLaunch := make(chan struct{})
 	release := make(chan struct{})
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Now: func() time.Time { return time.Unix(1000, 0) }, Rand: launchRand(),
 		RunLocal: func(_ context.Context, script string) ([]byte, error) {
 			mu.Lock()

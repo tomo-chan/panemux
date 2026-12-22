@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -136,7 +136,7 @@ func (f *fakeSummarizer) set(result Summary, err error) {
 
 func newSummaryService(t *testing.T, host *summaryHost, summarizer *fakeSummarizer) *Service {
 	t.Helper()
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		RunLocal:    host.run,
 		Summarizers: map[agent.ID]SummarizeFunc{agent.Claude: summarizer.summarize},
 		Now:         func() time.Time { return collectedAt },
@@ -428,7 +428,7 @@ func TestSummaries_ReadARemoteLogOverTheHostsConnection(t *testing.T) {
 		false: conversationLog("remote work"),
 	}}
 	summarizer := &fakeSummarizer{result: Summary{Text: "remote", Remaining: []string{"x"}}}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:       func() []string { return []string{"gpu-box"} },
 		Dial:        func(string) (Conn, error) { return conn, nil },
 		RunLocal:    localOutput(minimalOutput("local"), nil),
@@ -498,7 +498,7 @@ func TestSummaries_CloseStopsRunningSummaries(t *testing.T) {
 	host := &summaryHost{}
 	host.set(hostCollection(100, "idle"), conversationLog("a"))
 	summarizer := &fakeSummarizer{gate: make(chan struct{})}
-	svc := New(Options{RunLocal: host.run, Summarizers: map[agent.ID]SummarizeFunc{agent.Claude: summarizer.summarize}})
+	svc := newTestService(testOptions{RunLocal: host.run, Summarizers: map[agent.ID]SummarizeFunc{agent.Claude: summarizer.summarize}})
 	snap := svc.Collect(context.Background())
 	svc.Summaries(snap.Tasks)
 	require.Eventually(t, func() bool { return summarizer.calls() == 1 }, 5*time.Second, 10*time.Millisecond)
@@ -529,7 +529,7 @@ func TestSummaries_CloseEndsASummaryWaitingForASlot(t *testing.T) {
 		<-release
 		return Summary{Text: "s", Remaining: []string{}}, nil
 	}
-	svc := New(Options{RunLocal: host.run, Summarizers: map[agent.ID]SummarizeFunc{agent.Claude: slow}})
+	svc := newTestService(testOptions{RunLocal: host.run, Summarizers: map[agent.ID]SummarizeFunc{agent.Claude: slow}})
 	snap := svc.Collect(context.Background())
 	svc.Summaries(snap.Tasks)
 	require.Eventually(t, func() bool { return calls.Load() == summaryConcurrency },
@@ -565,7 +565,7 @@ func TestSummaries_TimeOut(t *testing.T) {
 	host := &summaryHost{}
 	host.set(hostCollection(100, "idle"), conversationLog("a"))
 	summarizer := &fakeSummarizer{gate: make(chan struct{})}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		RunLocal: host.run, Summarizers: map[agent.ID]SummarizeFunc{agent.Claude: summarizer.summarize},
 		SummaryTimeout: 50 * time.Millisecond,
 	})
@@ -617,7 +617,7 @@ func TestSummaries_AHostRemovedFromTheConfigLosesItsSummaries(t *testing.T) {
 	var mu sync.Mutex
 	hosts := []string{"gpu-box"}
 	summarizer := &fakeSummarizer{result: Summary{Text: "remote", Remaining: []string{"x"}}}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts: func() []string {
 			mu.Lock()
 			defer mu.Unlock()
@@ -648,7 +648,7 @@ func TestSummaries_NothingStartsAfterClose(t *testing.T) {
 	host := &summaryHost{}
 	host.set(hostCollection(100, "idle"), conversationLog("a"))
 	summarizer := &fakeSummarizer{}
-	svc := New(Options{RunLocal: host.run, Summarizers: map[agent.ID]SummarizeFunc{agent.Claude: summarizer.summarize}})
+	svc := newTestService(testOptions{RunLocal: host.run, Summarizers: map[agent.ID]SummarizeFunc{agent.Claude: summarizer.summarize}})
 	snap := svc.Collect(context.Background())
 	svc.Close()
 
@@ -745,7 +745,7 @@ func TestSummaries_FinishedRunIsReported(t *testing.T) {
 	host := &summaryHost{}
 	host.set(hostCollection(100, "idle"), conversationLog("Fix the flaky test", "Found the race"))
 	var finished atomic.Int32
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		RunLocal:    host.run,
 		Summarizers: map[agent.ID]SummarizeFunc{agent.Claude: (&fakeSummarizer{result: Summary{Text: "x"}}).summarize},
 		Now:         func() time.Time { return collectedAt },

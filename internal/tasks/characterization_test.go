@@ -228,11 +228,11 @@ var stateCases = []struct {
 func TestCharacterization_HostOutputToTaskState(t *testing.T) {
 	for _, tt := range stateCases {
 		t.Run(tt.name, func(t *testing.T) {
-			svc := tasks.New(tasks.Options{
-				RunLocal: answerScript(tt.rows),
-				Now:      func() time.Time { return charCollectedAt },
-				Logf:     func(string, ...any) {},
-			})
+			svc := newCharacterizationService(
+				answerScript(tt.rows),
+				func() time.Time { return charCollectedAt },
+				func(string, ...any) {},
+			)
 			defer svc.Close()
 			snap := svc.Collect(context.Background())
 			require.Len(t, snap.Hosts, 1)
@@ -266,8 +266,8 @@ func TestCharacterization_InputGivenClearsOnlyThatWait(t *testing.T) {
 			"codex/permission": {charSession + " " + charTurn + " " + strconv.FormatInt(at, 10)},
 		}
 	}
-	svc := tasks.New(tasks.Options{
-		RunLocal: func(ctx context.Context, script string) ([]byte, error) {
+	svc := newCharacterizationService(
+		func(ctx context.Context, script string) ([]byte, error) {
 			// The availability probe runs beside the test and has no sections:
 			// it must not read at, which the test moves between collections.
 			if !scriptSection.MatchString(script) {
@@ -275,9 +275,9 @@ func TestCharacterization_InputGivenClearsOnlyThatWait(t *testing.T) {
 			}
 			return answerScript(rows())(ctx, script)
 		},
-		Now:  func() time.Time { return charCollectedAt },
-		Logf: func(string, ...any) {},
-	})
+		func() time.Time { return charCollectedAt },
+		func(string, ...any) {},
+	)
 	defer svc.Close()
 
 	first := svc.Collect(context.Background()).Tasks

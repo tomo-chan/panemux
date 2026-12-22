@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -226,7 +226,7 @@ func TestService_SSHHostCodexPermissionWaitsAndClearsLikeLocal(t *testing.T) {
 		return permissionOutput(at)
 	}
 	conn := &fakeConn{output: output()}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:    func() []string { return []string{"build-box"} },
 		Dial:     func(string) (Conn, error) { return conn, nil },
 		RunLocal: func(context.Context, string) ([]byte, error) { return permissionOutput(at), nil },

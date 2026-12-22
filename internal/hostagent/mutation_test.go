@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"panemux/internal/app"
 	domainagent "panemux/internal/domain/agent"
 )
 
@@ -139,7 +140,7 @@ func TestDefaultServerIdleBoundary(t *testing.T) {
 }
 
 func TestMaximumHostAliasIsAccepted(t *testing.T) {
-	observation := domainagent.Observation{}
+	observation := app.LocalObservation{}
 	server := NewServer(ServerOptions{Collect: func(context.Context, bool) domainagent.Observation { return observation }})
 	local, peer := net.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -168,7 +169,7 @@ func TestStaleSocketRemovalErrorIsPreserved(t *testing.T) {
 func TestZeroCollectionIntervalUsesFiveSeconds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		server := NewServer(ServerOptions{Collect: func(context.Context, bool) domainagent.Observation {
-			return domainagent.Observation{}
+			return app.LocalObservation{}
 		}})
 		require.Positive(t, server.opts.Interval)
 		ctx, cancel := context.WithCancel(context.Background())
@@ -220,7 +221,7 @@ func TestFinalUnsubscribeCancelsCollection(t *testing.T) {
 		close(collecting)
 		<-ctx.Done()
 		close(canceled)
-		return domainagent.Observation{}
+		return app.LocalObservation{}
 	}})
 	defer func() { cancel(); server.collectors.Wait() }()
 	_, unsubscribe := server.subscribe(ctx, false)

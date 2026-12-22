@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"bytes"
@@ -213,7 +213,7 @@ func TestTmuxSessionForCodex(t *testing.T) {
 
 func TestLaunch_CodexTaskHasNoSessionIDYet(t *testing.T) {
 	var scripts []string
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Rand: bytes.NewReader(append([]byte{0x0a, 0x1b, 0x2c, 0x3d}, bytes.Repeat([]byte{0xab}, 16)...)),
 		RunLocal: func(_ context.Context, script string) ([]byte, error) {
 			scripts = append(scripts, script)
@@ -233,7 +233,7 @@ func TestLaunch_CodexTaskHasNoSessionIDYet(t *testing.T) {
 }
 
 func TestLaunch_CodexTaskWhenTheRandomSourceFails(t *testing.T) {
-	svc := New(Options{Rand: bytes.NewReader(nil)})
+	svc := newTestService(testOptions{Rand: bytes.NewReader(nil)})
 	defer svc.Close()
 	_, err := svc.Launch(context.Background(), LaunchRequest{Agent: AgentCodex, CWD: "/w", Prompt: "go"})
 	require.ErrorContains(t, err, "generate tmux session name")
@@ -241,7 +241,7 @@ func TestLaunch_CodexTaskWhenTheRandomSourceFails(t *testing.T) {
 }
 
 func TestLaunch_UnknownAgentRunsNothing(t *testing.T) {
-	svc := New(Options{Rand: launchRand(), RunLocal: func(context.Context, string) ([]byte, error) {
+	svc := newTestService(testOptions{Rand: launchRand(), RunLocal: func(context.Context, string) ([]byte, error) {
 		t.Fatal("ran a script for an unknown agent")
 		return nil, nil
 	}})
@@ -268,7 +268,7 @@ func stoppedCodexOutput(stoppedID, cwd, runningID string) []byte {
 
 func TestResume_RunsCodexForAStoppedCodexTask(t *testing.T) {
 	var scripts []string
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Now: func() time.Time { return time.Unix(1000, 0) },
 		RunLocal: func(_ context.Context, script string) ([]byte, error) {
 			scripts = append(scripts, script)
@@ -311,7 +311,7 @@ func TestResume_CodexRefusals(t *testing.T) {
 		{name: "unknown agent", agent: "aider", sid: codexSessionA, wantIs: ErrInvalidLaunch},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			svc := New(Options{Now: func() time.Time { return time.Unix(1000, 0) }, RunLocal: collection(t), Rand: launchRand()})
+			svc := newTestService(testOptions{Now: func() time.Time { return time.Unix(1000, 0) }, RunLocal: collection(t), Rand: launchRand()})
 			defer svc.Close()
 			_, err := svc.Resume(context.Background(), "", tt.agent, tt.sid)
 			assert.ErrorIs(t, err, tt.wantIs)

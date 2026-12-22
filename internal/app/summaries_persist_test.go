@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -61,7 +61,7 @@ func newPersistedSummaryFixture(t *testing.T) *persistedSummaryFixture {
 // start is one run of panemux: a new Service over the same file.
 func (f *persistedSummaryFixture) start(t *testing.T) *Service {
 	t.Helper()
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		RunLocal:     f.host.run,
 		Summarizers:  map[agent.ID]SummarizeFunc{agent.Claude: f.summarizer.summarize},
 		Now:          f.clock.Now,
@@ -443,7 +443,7 @@ func TestPersistedSummaries_AHostRemovedFromTheConfigIsForgotten(t *testing.T) {
 	var mu sync.Mutex
 	hosts := []string{"gpu-box"}
 	conn := &scriptedConn{outputs: map[bool][]byte{true: hostCollection(100, "busy"), false: conversationLog("a")}}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts: func() []string {
 			mu.Lock()
 			defer mu.Unlock()
@@ -485,7 +485,7 @@ func TestPersistedSummaries_CodexIsStoredAndReused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "task-summaries.json")
 	codex := &fakeSummarizer{result: Summary{Text: "Codex"}}
 	start := func() *Service {
-		s := New(Options{
+		s := newTestService(testOptions{
 			RunLocal:     func(context.Context, string) ([]byte, error) { return codexTranscript("Codex request"), nil },
 			Summarizers:  map[agent.ID]SummarizeFunc{agent.Claude: (&fakeSummarizer{}).summarize, agent.Codex: codex.summarize},
 			SummaryStore: newTestSummaryStore(path),
@@ -543,7 +543,7 @@ func TestPersistedSummaries_ASummaryFinishingAfterItsHostLeftIsDropped(t *testin
 	var mu sync.Mutex
 	hosts := []string{"gpu-box"}
 	conn := &scriptedConn{outputs: map[bool][]byte{true: hostCollection(100, "idle"), false: conversationLog("a")}}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts: func() []string {
 			mu.Lock()
 			defer mu.Unlock()

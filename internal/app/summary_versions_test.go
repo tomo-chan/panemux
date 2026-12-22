@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"crypto/sha256"
@@ -23,9 +23,9 @@ func TestSummarizerVersion_FollowsTheAgentsInstruction(t *testing.T) {
 			summaryPipelineVersion, agent, instruction, summarySchema))
 		return hex.EncodeToString(sum[:])
 	}
-	assert.Equal(t, version(AgentClaude, claudedriver.Driver{}.RunnerVersion()), summarizerVersion(AgentClaude))
-	assert.Equal(t, version(AgentCodex, codexdriver.Driver{}.RunnerVersion()), summarizerVersion(AgentCodex))
-	assert.Equal(t, version(AgentDevin, devindriver.Driver{}.RunnerVersion()), summarizerVersion(AgentDevin))
+	assert.Equal(t, version(AgentClaude, claudedriver.Driver{}.RunnerVersion()), summaryPlan.summarizerVersion(AgentClaude))
+	assert.Equal(t, version(AgentCodex, codexdriver.Driver{}.RunnerVersion()), summaryPlan.summarizerVersion(AgentCodex))
+	assert.Equal(t, version(AgentDevin, devindriver.Driver{}.RunnerVersion()), summaryPlan.summarizerVersion(AgentDevin))
 }
 
 // A summary is made only for an agent with a summary adapter, by its ID.

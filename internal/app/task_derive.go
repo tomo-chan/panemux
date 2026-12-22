@@ -72,19 +72,19 @@ const (
 // UnreadableStateFile is the domain's unreadable state-file diagnostic.
 type UnreadableStateFile = domainagent.UnreadableStateFile
 
-// buildTasks turns one host's raw collection into tasks. host is "" for the
+// deriveTasks turns one host's raw collection into tasks. host is "" for the
 // panemux host. collectedAt is panemux's own clock when the output arrived:
 // every time a host reports is converted by its age against the host's own
 // clock (raw.Now), so a host whose clock is off does not shift the dashboard.
-func buildTasks(registrations []ports.AgentRegistration, host string, raw rawSnapshot, collectedAt time.Time) []Task {
-	tasks, _, _ := buildTasksWithDiagnostics(registrations, host, raw, collectedAt)
+func deriveTasks(registrations []ports.AgentRegistration, host string, raw rawSnapshot, collectedAt time.Time) []Task {
+	tasks, _, _ := deriveTasksWithDiagnostics(registrations, host, raw, collectedAt)
 	return tasks
 }
 
-// buildTasksWithDiagnostics is buildTasks with the host's unreadable state
+// deriveTasksWithDiagnostics is deriveTasks with the host's unreadable state
 // files, ordered by file name, and what each agent wrote in a format this
 // build does not know.
-func buildTasksWithDiagnostics(
+func deriveTasksWithDiagnostics(
 	registrations []ports.AgentRegistration, host string, raw rawSnapshot, collectedAt time.Time,
 ) ([]Task, []UnreadableStateFile, map[domainagent.ID]formatReport) {
 	b := newTaskBuilder(registrations, host, raw, collectedAt)
@@ -105,10 +105,10 @@ func buildTasksWithDiagnostics(
 	return tasks, unreadable, formats
 }
 
-// buildLiveTasks is buildTasks without the stopped sessions and their log
+// deriveLiveTasks is deriveTasks without the stopped sessions and their log
 // versions: the running tasks alone, as the attention collection lists them.
 // A Devin lock's own metadata already carries the live session's activity.
-func buildLiveTasks(registrations []ports.AgentRegistration, host string, raw rawSnapshot, collectedAt time.Time) []Task {
+func deriveLiveTasks(registrations []ports.AgentRegistration, host string, raw rawSnapshot, collectedAt time.Time) []Task {
 	return newTaskBuilder(registrations, host, raw, collectedAt).liveTasks()
 }
 

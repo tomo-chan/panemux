@@ -82,14 +82,13 @@ func TestLocalAgentUsesValidatedSocket(t *testing.T) {
 	path := isolatedRuntime(t)
 	listener, err := listen(path)
 	require.NoError(t, err)
-	service := tasks.New(tasks.Options{RunLocal: func(_ context.Context, script string) ([]byte,
-		error) {
+	service := newObservationTestService(func(_ context.Context, script string) ([]byte, error) {
 		return syntheticCollection(script), nil
-	}})
+	}, nil)
 	defer service.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- NewServer(ServerOptions{Collect: service.ReadLocalObservation}).Serve(ctx, listener) }()
+	go func() { done <- NewServer(ServerOptions{Collect: observeLocal(service)}).Serve(ctx, listener) }()
 	defer func() { cancel(); require.NoError(t, <-done) }()
 	tool := NewTool(inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
 		data, _ := json.Marshal(struct {

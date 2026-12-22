@@ -1,10 +1,9 @@
-package tasks
+package app
 
 import (
 	"sync"
 
 	"panemux/internal/agent"
-	"panemux/internal/app"
 	"panemux/internal/session"
 )
 
@@ -12,14 +11,20 @@ import (
 // task-core helpers readable. The helpers are test-only adapters over the
 // application service's composer; production code does not use them.
 
-type launchMode = app.LaunchMode
+type launchMode = LaunchMode
 
 const (
-	launchNew    = app.LaunchNew
-	launchResume = app.LaunchResume
+	launchNew    = LaunchNew
+	launchResume = LaunchResume
 )
 
-const maxPromptBytes = app.MaxPromptBytes
+const maxPromptBytes = MaxPromptBytes
+
+const (
+	RefusedNoClaude = "no-claude"
+	RefusedNoCodex  = "no-codex"
+	RefusedNoDevin  = "no-devin"
+)
 
 type launchParams struct {
 	agent          string
@@ -35,14 +40,14 @@ type launchParams struct {
 
 var (
 	launchComposerOnce sync.Once
-	launchComposer     *app.LaunchComposer
+	launchComposer     *LaunchComposer
 	errLaunchComposer  error
 )
 
-func testLaunchComposer(t interface{ Helper() }) (*app.LaunchComposer, error) {
+func testLaunchComposer(t interface{ Helper() }) (*LaunchComposer, error) {
 	t.Helper()
 	launchComposerOnce.Do(func() {
-		launchComposer, errLaunchComposer = app.ComposeLaunch(agent.DriverRegistrations(), session.ValidateRemotePath)
+		launchComposer, errLaunchComposer = ComposeLaunch(agent.DriverRegistrations(), session.ValidateRemotePath)
 	})
 	return launchComposer, errLaunchComposer
 }
@@ -52,7 +57,7 @@ func buildLaunchScript(p launchParams) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return composer.BuildScript(app.LaunchParams{
+	return composer.BuildScript(LaunchParams{
 		Agent: p.agent, Mode: p.mode, SessionID: p.sessionID, TmuxSession: p.tmuxSession,
 		CWD: p.cwd, Prompt: p.prompt, Tag: p.tag, ReuseSession: p.reuseSession,
 		HandoverTenths: p.handoverTenths,

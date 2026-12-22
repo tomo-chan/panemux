@@ -113,9 +113,12 @@ func newSummaryPlan(registrations []ports.AgentRegistration, regs []registeredSu
 	}
 	plan := summaryPlanned{adapters: map[domainagent.ID]registeredSummary{}}
 	for _, r := range regs {
+		registration, registered := registrationByID(registrations, r.id)
 		switch {
 		case !known[r.id]:
-			return summaryPlanned{}, fmt.Errorf("summary adapter %q is not registered", r.id)
+			return summaryPlanned{}, fmt.Errorf("summary adapter %q is not registered in the agent registry", r.id)
+		case registered && registration.SummarySource == nil:
+			return summaryPlanned{}, fmt.Errorf("summary adapter %q does not declare summary in the agent registry", r.id)
 		case plan.adapters[r.id].source != nil:
 			return summaryPlanned{}, fmt.Errorf("summary adapter %q is registered twice", r.id)
 		case r.source == nil:

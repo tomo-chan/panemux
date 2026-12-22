@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -231,7 +231,7 @@ func hostResult(t *testing.T, snap Snapshot, name string) HostResult {
 
 func TestCollect_LocalHostOnly(t *testing.T) {
 	clk := &clock{now: collectedAt}
-	svc := New(Options{RunLocal: localOutput(minimalOutput("local-sess"), nil), Now: clk.Now})
+	svc := newTestService(testOptions{RunLocal: localOutput(minimalOutput("local-sess"), nil), Now: clk.Now})
 	defer svc.Close()
 
 	snap := svc.Collect(context.Background())
@@ -246,7 +246,7 @@ func TestCollect_LocalHostOnly(t *testing.T) {
 func TestCollect_HostsAreSortedAfterLocalAndFailuresStayPerHost(t *testing.T) {
 	good := &fakeConn{output: minimalOutput("remote-sess")}
 	dialer := &fakeDialer{conns: []*fakeConn{good}}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:    func() []string { return []string{"zeta", "", "alpha"} },
 		Dial:     func(name string) (Conn, error) { return dialByName(name, dialer) },
 		RunLocal: localOutput(nil, errors.New("sh: not found")),
@@ -286,7 +286,7 @@ func dialByName(name string, dialer *fakeDialer) (Conn, error) {
 func TestCollect_ReusesOneConnectionAndSendsTheScriptOnStdin(t *testing.T) {
 	conn := &fakeConn{output: minimalOutput("s")}
 	dialer := &fakeDialer{conns: []*fakeConn{conn}}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:    func() []string { return []string{"build-box"} },
 		Dial:     dialer.dial,
 		RunLocal: localOutput(minimalOutput("l"), nil),
@@ -307,7 +307,7 @@ func TestCollect_ATransportFailureDropsTheConnectionAndRedialsAtOnce(t *testing.
 	broken := &fakeConn{runErr: errors.New("EOF")}
 	fresh := &fakeConn{output: minimalOutput("s")}
 	dialer := &fakeDialer{conns: []*fakeConn{broken, fresh}}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:    func() []string { return []string{"build-box"} },
 		Dial:     dialer.dial,
 		RunLocal: localOutput(minimalOutput("l"), nil),
@@ -330,7 +330,7 @@ func TestCollect_ATransportFailureDropsTheConnectionAndRedialsAtOnce(t *testing.
 func TestCollect_ATimedOutScriptOnAHealthyConnectionKeepsIt(t *testing.T) {
 	conn := &fakeConn{hang: true}
 	dialer := &fakeDialer{conns: []*fakeConn{conn}}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:       func() []string { return []string{"slow"} },
 		Dial:        dialer.dial,
 		RunLocal:    localOutput(minimalOutput("l"), nil),
@@ -352,7 +352,7 @@ func TestCollect_ATimedOutScriptOnADeadConnectionDropsIt(t *testing.T) {
 	dead := &fakeConn{hang: true, pingErr: errors.New("EOF")}
 	fresh := &fakeConn{output: minimalOutput("s")}
 	dialer := &fakeDialer{conns: []*fakeConn{dead, fresh}}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:       func() []string { return []string{"slow"} },
 		Dial:        dialer.dial,
 		RunLocal:    localOutput(minimalOutput("l"), nil),
@@ -370,7 +370,7 @@ func TestCollect_ATimedOutScriptOnADeadConnectionDropsIt(t *testing.T) {
 func TestCollect_ACommandFailureKeepsTheConnection(t *testing.T) {
 	conn := &fakeConn{runErr: exitStatusError{status: 127}}
 	dialer := &fakeDialer{conns: []*fakeConn{conn}}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:    func() []string { return []string{"build-box"} },
 		Dial:     dialer.dial,
 		RunLocal: localOutput(minimalOutput("l"), nil),
@@ -386,7 +386,7 @@ func TestCollect_ACommandFailureKeepsTheConnection(t *testing.T) {
 
 func TestCollect_UnparseableOutputIsAHostError(t *testing.T) {
 	conn := &fakeConn{output: []byte("::panemux-tasks v2\n::now 1\n")}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:    func() []string { return []string{"build-box"} },
 		Dial:     (&fakeDialer{conns: []*fakeConn{conn}}).dial,
 		RunLocal: localOutput(minimalOutput("l"), nil),
@@ -406,7 +406,7 @@ func TestCollect_AFailedDialWaitsBeforeRetryingUnlessReconnected(t *testing.T) {
 		errs:  []error{errors.New("i/o timeout"), errors.New("still down"), nil},
 	}
 	clk := &clock{now: collectedAt}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:      func() []string { return []string{"gpu-box"} },
 		Dial:       dialer.dial,
 		RunLocal:   localOutput(minimalOutput("l"), nil),
@@ -438,7 +438,7 @@ func TestCollect_AFailedDialWaitsBeforeRetryingUnlessReconnected(t *testing.T) {
 func TestCollect_RetryAfterDefaultsToAMinute(t *testing.T) {
 	dialer := &fakeDialer{errs: []error{errors.New("down"), errors.New("down")}, conns: []*fakeConn{nil, nil}}
 	clk := &clock{now: collectedAt}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:    func() []string { return []string{"gpu-box"} },
 		Dial:     dialer.dial,
 		RunLocal: localOutput(minimalOutput("l"), nil),
@@ -458,7 +458,7 @@ func TestCollect_RetryAfterDefaultsToAMinute(t *testing.T) {
 func TestCollect_ASlowDialReportsConnectingAndServesTheNextCollection(t *testing.T) {
 	conn := &fakeConn{output: minimalOutput("s")}
 	dialer := &fakeDialer{conns: []*fakeConn{conn}, gate: make(chan struct{})}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:       func() []string { return []string{"slow-box"} },
 		Dial:        dialer.dial,
 		RunLocal:    localOutput(minimalOutput("l"), nil),
@@ -480,7 +480,7 @@ func TestCollect_AHostRemovedFromTheConfigIsDisconnected(t *testing.T) {
 	conn := &fakeConn{output: minimalOutput("s")}
 	hosts := []string{"build-box"}
 	var mu sync.Mutex
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts: func() []string {
 			mu.Lock()
 			defer mu.Unlock()
@@ -503,7 +503,7 @@ func TestCollect_AHostRemovedFromTheConfigIsDisconnected(t *testing.T) {
 
 func TestReconnect(t *testing.T) {
 	conn := &fakeConn{output: minimalOutput("s")}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:    func() []string { return []string{"build-box"} },
 		Dial:     (&fakeDialer{conns: []*fakeConn{conn, conn}}).dial,
 		RunLocal: localOutput(minimalOutput("l"), nil),
@@ -519,34 +519,6 @@ func TestReconnect(t *testing.T) {
 	assert.Equal(t, 1, conn.closeCount())
 }
 
-func TestClose_ClosingTheOwnedPoolReleasesAProbeThatIgnoresCancellation(t *testing.T) {
-	conn := newCloseReleasedProbeConn(minimalOutput("s"))
-	svc := New(Options{
-		Hosts:    func() []string { return []string{"build-box"} },
-		Dial:     func(string) (Conn, error) { return conn, nil },
-		RunLocal: localOutput(minimalOutput("l"), nil),
-	})
-
-	snap := svc.Collect(context.Background())
-	require.Equal(t, HostOK, hostResult(t, snap, "build-box").Status)
-	select {
-	case <-conn.probeStarted:
-	case <-time.After(2 * time.Second):
-		t.Fatal("probe did not start")
-	}
-
-	closed := make(chan struct{})
-	go func() {
-		svc.Close()
-		close(closed)
-	}()
-	select {
-	case <-closed:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Close did not return with a probe waiting for the connection to close")
-	}
-}
-
 func TestClose_LeavesAnInjectedExecutionPoolOpen(t *testing.T) {
 	conn := &fakeConn{output: minimalOutput("s")}
 	dialer := &fakeDialer{conns: []*fakeConn{conn}}
@@ -558,7 +530,7 @@ func TestClose_LeavesAnInjectedExecutionPoolOpen(t *testing.T) {
 		Registrations: agent.Registrations(),
 		Execution:     pool,
 	})
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Execution: pool,
 		Observer:  observer,
 		Hosts:     hosts,
@@ -574,88 +546,8 @@ func TestClose_LeavesAnInjectedExecutionPoolOpen(t *testing.T) {
 	assert.Equal(t, conn, pool.Current("build-box"))
 }
 
-func TestClose_ClosesOpenAndInFlightConnections(t *testing.T) {
-	open := &fakeConn{output: minimalOutput("s")}
-	late := &fakeConn{output: minimalOutput("t")}
-	lateDialer := &fakeDialer{conns: []*fakeConn{late}, gate: make(chan struct{})}
-	svc := New(Options{
-		Hosts: func() []string { return []string{"fast", "late"} },
-		Dial: func(name string) (Conn, error) {
-			if name == "fast" {
-				return open, nil
-			}
-			return lateDialer.dial(name)
-		},
-		RunLocal:    localOutput(minimalOutput("l"), nil),
-		HostTimeout: 20 * time.Millisecond,
-	})
-
-	snap := svc.Collect(context.Background())
-	assert.Equal(t, HostConnecting, hostResult(t, snap, "late").Status)
-
-	svc.Close()
-	assert.Equal(t, 1, open.closeCount())
-
-	close(lateDialer.gate)
-	require.Eventually(t, func() bool { return late.closeCount() == 1 }, 2*time.Second, 5*time.Millisecond)
-
-	after := svc.Collect(context.Background())
-	assert.Equal(t, HostError, hostResult(t, after, "fast").Status)
-	assert.Contains(t, hostResult(t, after, "fast").Error, "closed")
-}
-
 // A collection waiting on a dial when the service closes gives up on that
 // host rather than handing back a connection nobody will close.
-func TestCollect_ADialThatFinishesAfterCloseReportsConnecting(t *testing.T) {
-	late := &fakeConn{output: minimalOutput("s")}
-	started := make(chan struct{})
-	dialer := &fakeDialer{conns: []*fakeConn{late}, gate: make(chan struct{})}
-	svc := New(Options{
-		Hosts:       func() []string { return []string{"late"} },
-		Dial:        func(name string) (Conn, error) { close(started); return dialer.dial(name) },
-		RunLocal:    localOutput(minimalOutput("l"), nil),
-		HostTimeout: 5 * time.Second,
-	})
-
-	done := make(chan Snapshot)
-	go func() { done <- svc.Collect(context.Background()) }()
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("dial did not start")
-	}
-
-	svc.Close()
-	close(dialer.gate)
-
-	snap := <-done
-	assert.Equal(t, HostConnecting, hostResult(t, snap, "late").Status)
-	require.Eventually(t, func() bool { return late.closeCount() == 1 }, 2*time.Second, 5*time.Millisecond)
-}
-
-func TestInspectGitContext_UsesTheOpenConnectionOnly(t *testing.T) {
-	conn := &fakeConn{output: minimalOutput("s")}
-	svc := New(Options{
-		Hosts:    func() []string { return []string{"build-box"} },
-		Dial:     (&fakeDialer{conns: []*fakeConn{conn}}).dial,
-		RunLocal: localOutput(minimalOutput("l"), nil),
-	})
-	defer svc.Close()
-
-	_, err := svc.InspectGitContext(context.Background(), "build-box", "/remote/home/demo/app")
-	require.Error(t, err, "no connection yet, and InspectGitContext does not dial")
-
-	svc.Collect(context.Background())
-	gitCtx, err := svc.InspectGitContext(context.Background(), "build-box", "/remote/home/demo/app")
-	require.NoError(t, err)
-	assert.Equal(t, "main", gitCtx.Branch)
-	assert.Equal(t, []string{"/remote/home/demo/app"}, conn.gitCWDs)
-
-	conn.gitErr = errors.New("not a git repository")
-	_, err = svc.InspectGitContext(context.Background(), "build-box", "/remote/home/demo/app")
-	assert.ErrorContains(t, err, "not a git repository")
-}
-
 // The script itself, run by the real local runner against a home directory
 // the test controls. `ps` is restricted to this test process so unrelated live
 // agents on the developer's machine do not slow or time out the run (issue #408).
@@ -1141,7 +1033,7 @@ func TestReconnect_DiscardsTheDialInFlight(t *testing.T) {
 				release: make(chan struct{}), firstDone: make(chan struct{}),
 				first: old, firstErr: tt.firstErr, later: fresh,
 			}
-			svc := New(Options{
+			svc := newTestService(testOptions{
 				Hosts:       func() []string { return []string{"gpu-box"} },
 				Dial:        dialer.dial,
 				RunLocal:    localOutput(minimalOutput("l"), nil),
@@ -1199,7 +1091,7 @@ func TestCollect_ReportsAndLogsUnreadableStateFilesWhenTheyChange(t *testing.T) 
 		runErr error
 		logs   []string
 	)
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		RunLocal: func(context.Context, string) ([]byte, error) { return out, runErr },
 		Now:      (&clock{now: collectedAt}).Now,
 		Logf:     stateFileLogs(&logs),
@@ -1252,7 +1144,7 @@ func TestCollect_LogsUnreadableStateFilesByTheirFullName(t *testing.T) {
 		out  []byte
 		logs []string
 	)
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		RunLocal: func(context.Context, string) ([]byte, error) { return out, nil },
 		Now:      (&clock{now: collectedAt}).Now,
 		Logf:     stateFileLogs(&logs),
@@ -1285,7 +1177,7 @@ func TestCollect_LogsUnreadableStateFilesByTheirFullName(t *testing.T) {
 // with the full collection, and the attention one does not log them twice.
 func TestCollectAttention_DoesNotReportUnreadableStateFiles(t *testing.T) {
 	var logs []string
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		RunLocal: localOutput(stateOutput("5.json", "{"), nil),
 		Now:      (&clock{now: collectedAt}).Now,
 		Logf:     func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) },

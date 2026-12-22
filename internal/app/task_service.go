@@ -307,7 +307,7 @@ func (s *Service) collectHost(ctx context.Context, name string) (HostResult, []T
 		}
 		return result, nil
 	}
-	tasks, unreadable, formats := buildTasksWithDiagnostics(s.registrations, name, raw, collectedAt)
+	tasks, unreadable, formats := deriveTasksWithDiagnostics(s.registrations, name, raw, collectedAt)
 	result.UnreadableStateFiles = unreadable
 	s.logUnreadableStateFiles(name, unreadable)
 	s.recordCollectAvailability(name, formats)
@@ -368,7 +368,7 @@ func (s *Service) collectHostAttention(ctx context.Context, name string) (HostRe
 	if !ok {
 		return result, nil
 	}
-	return result, buildLiveTasks(s.registrations, name, raw, collectedAt)
+	return result, deriveLiveTasks(s.registrations, name, raw, collectedAt)
 }
 
 // collectRaw observes one host through the observation port. ok is false

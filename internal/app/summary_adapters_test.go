@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -24,10 +24,6 @@ import (
 // summary adapter, added without touching the common summary code
 // (issue #347). Its UI and E2E checks are stage G's (#377).
 const thirdAgent agent.ID = "third"
-
-var thirdDefinition = agent.Definition{
-	ID: thirdAgent, DisplayName: "Third", Capabilities: []agent.Capability{agent.Detect, agent.Summary},
-}
 
 type thirdSummarySource struct{}
 
@@ -67,11 +63,39 @@ func (thirdSummaryRunner) newSummarizer() SummarizeFunc {
 	}
 }
 
+type thirdPortSummarySource struct{}
+
+func (thirdPortSummarySource) ValidSummarySessionID(string) bool { return false }
+func (thirdPortSummarySource) LogScript(string, LogVersion) (string, error) {
+	return "", ErrInvalidSummary
+}
+func (thirdPortSummarySource) Excerpt([]byte, string) (string, bool, error) { return "", false, nil }
+func (thirdPortSummarySource) SourceVersion() string                        { return "" }
+
+type thirdPortSummaryRunner struct{}
+
+func (thirdPortSummaryRunner) RunnerVersion() string                { return "" }
+func (thirdPortSummaryRunner) UnexpectedModelWarning(string) string { return "" }
+func (thirdPortSummaryRunner) NewSummarizer() SummarizeFunc {
+	return func(context.Context, string) (Summary, error) { return Summary{}, nil }
+}
+
+var thirdPortsRegistration = ports.AgentRegistration{
+	ID:            string(thirdAgent),
+	DisplayName:   "Third",
+	SummarySource: thirdPortSummarySource{},
+	SummaryRunner: thirdPortSummaryRunner{},
+}
+
+func thirdTestRegistrations() []ports.AgentRegistration {
+	return append(agent.Registrations(), thirdPortsRegistration)
+}
+
 var thirdRegistration = registeredSummary{id: thirdAgent, source: thirdSummarySource{}, runner: thirdSummaryRunner{}}
 
 func thirdSummaryPlan(t *testing.T) *summaryPlanned {
 	t.Helper()
-	plan, err := newSummaryPlan(append(agent.All(), thirdDefinition), append(summaryAdapters(), thirdRegistration))
+	plan, err := newSummaryPlan(thirdTestRegistrations(), append(summaryAdapters(agent.Registrations()), thirdRegistration))
 	require.NoError(t, err)
 	return &plan
 }
@@ -79,7 +103,7 @@ func thirdSummaryPlan(t *testing.T) *summaryPlanned {
 // Every agent the registry declares summary for has exactly one adapter,
 // and no adapter is registered for an agent that does not declare it.
 func TestSummaryAdapters_MatchTheRegistry(t *testing.T) {
-	plan, err := newSummaryPlan(agent.All(), summaryAdapters())
+	plan, err := newSummaryPlan(agent.Registrations(), summaryAdapters(agent.Registrations()))
 	require.NoError(t, err)
 	for _, d := range agent.All() {
 		_, ok := plan.lookup(string(d.ID))
@@ -97,9 +121,9 @@ func TestSummaryPlanned_ValidateStoredSession(t *testing.T) {
 }
 
 func TestNewSummaryPlan_RejectsAMismatchedRegistration(t *testing.T) {
-	defs := []agent.Definition{
-		thirdDefinition,
-		{ID: "fourth", Capabilities: []agent.Capability{agent.Detect}},
+	defs := []ports.AgentRegistration{
+		thirdPortsRegistration,
+		{ID: "fourth", DisplayName: "Fourth"},
 	}
 	adapter := func(id agent.ID) registeredSummary {
 		return registeredSummary{id: id, source: thirdSummarySource{}, runner: thirdSummaryRunner{}}
@@ -208,7 +232,7 @@ func TestSummaryAdapters_Contract(t *testing.T) {
 	maps.Copy(samples, fixtureSummaryContractSamples)
 	// Every registered adapter is checked, so one added without a sample
 	// fails here rather than going unchecked.
-	for _, reg := range append(summaryAdapters(), thirdRegistration) {
+	for _, reg := range append(summaryAdapters(agent.Registrations()), thirdRegistration) {
 		t.Run(string(reg.id), func(t *testing.T) {
 			sample, ok := samples[reg.id]
 			require.True(t, ok, "%s has a summary adapter and no contract sample", reg.id)
@@ -231,8 +255,8 @@ type summaryContractSample struct {
 //
 //efficacy:exempt pins hashes the adapter refactoring must leave unchanged
 func TestSummarizerVersion_KeepsClaudeAndCodexHashes(t *testing.T) {
-	assert.Equal(t, "aef5808a03ed7ecc08a7ec4251e2bc2c671113475f53b711896bba9efd0cfa5e", summarizerVersion(AgentClaude))
-	assert.Equal(t, "de0cf733e38c4773f59761a8a3aee578971ee0e5ccb5a082e319dfd7a82ed056", summarizerVersion(AgentCodex))
+	assert.Equal(t, "aef5808a03ed7ecc08a7ec4251e2bc2c671113475f53b711896bba9efd0cfa5e", summaryPlan.summarizerVersion(AgentClaude))
+	assert.Equal(t, "de0cf733e38c4773f59761a8a3aee578971ee0e5ccb5a082e319dfd7a82ed056", summaryPlan.summarizerVersion(AgentCodex))
 }
 
 // A source's or runner's version is part of the summarizer's identity: a
@@ -247,7 +271,7 @@ func TestSummarizerVersion_FoldsInTheAdaptersVersions(t *testing.T) {
 		"runner": {id: thirdAgent, source: thirdSummarySource{},
 			runner: versionedRunner{thirdSummaryRunner{}, "third-runner-2"}},
 	} {
-		changed, err := newSummaryPlan([]agent.Definition{thirdDefinition}, []registeredSummary{reg})
+		changed, err := newSummaryPlan([]ports.AgentRegistration{thirdPortsRegistration}, []registeredSummary{reg})
 		require.NoError(t, err)
 		assert.NotEqual(t, base, changed.summarizerVersion(string(thirdAgent)), name)
 	}
@@ -270,7 +294,7 @@ func (r versionedRunner) version() string { return r.v }
 
 func newThirdSummaryService(t *testing.T, host *summaryHost, summarizer *fakeSummarizer) *Service {
 	t.Helper()
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		RunLocal:    host.run,
 		Summarizers: map[agent.ID]SummarizeFunc{thirdAgent: summarizer.summarize},
 		Now:         func() time.Time { return collectedAt },
@@ -362,7 +386,7 @@ func TestSummaries_AThirdAgentsFailuresAreKeptApart(t *testing.T) {
 // Without an override, an agent's summary is made by its own runner; no
 // other agent's CLI stands in for it.
 func TestSummaries_UseTheAgentsOwnRunnerWithoutAnOverride(t *testing.T) {
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		RunLocal: (&summaryHost{log: []byte("text")}).run,
 		Summarizers: map[agent.ID]SummarizeFunc{agent.Claude: func(context.Context, string) (Summary, error) {
 			t.Error("Claude's runner made a third agent's summary")
@@ -407,12 +431,12 @@ func TestSummaries_AnUnexpectedModelIsLoggedInTheRunnersWords(t *testing.T) {
 		{"silent", silentRunner{}, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			plan, err := newSummaryPlan([]agent.Definition{thirdDefinition},
+			plan, err := newSummaryPlan([]ports.AgentRegistration{thirdPortsRegistration},
 				[]registeredSummary{{id: thirdAgent, source: thirdSummarySource{}, runner: tt.runner}})
 			require.NoError(t, err)
 			var logged []string
 			summarizer := &fakeSummarizer{result: Summary{Text: "x", UnexpectedModel: "big-model-1"}}
-			svc := New(Options{
+			svc := newTestService(testOptions{
 				RunLocal:    (&summaryHost{log: []byte("Fix it")}).run,
 				Summarizers: map[agent.ID]SummarizeFunc{thirdAgent: summarizer.summarize},
 				Logf:        func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) },

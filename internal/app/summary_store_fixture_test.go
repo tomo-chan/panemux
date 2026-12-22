@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"strings"
@@ -44,7 +44,7 @@ func sampleStoredSummary(host, agentName, sessionID string) storedSummary {
 		Remaining:    []string{"Run make check"},
 		SummarizedAt: now.Add(-time.Hour),
 		InputHash:    strings.Repeat("ab", 32),
-		Summarizer:   summarizerVersion(agentName),
+		Summarizer:   summaryPlan.summarizerVersion(agentName),
 		Log:          storedLog{ModTime: 990, Size: 100},
 		LastSeen:     now,
 	}

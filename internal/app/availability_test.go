@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -91,7 +91,7 @@ func availabilityOf(list []Availability, id agent.ID, c agent.Capability) Availa
 }
 
 func TestAvailability_BeforeAnyCollectionNothingIsProbed(t *testing.T) {
-	svc := New(Options{RunLocal: (&probeHost{}).run})
+	svc := newTestService(testOptions{RunLocal: (&probeHost{}).run})
 	defer svc.Close()
 	list := svc.Availability("")
 	require.Len(t, list, 9, "collect, launch and resume of claude, codex and devin")
@@ -111,7 +111,7 @@ func TestAvailability_AMissingCLIMakesLaunchAndResumeUnavailable(t *testing.T) {
 		collection: minimalOutput("s"),
 		probe:      probeAnswer("cli claude found", "cli codex missing"),
 	}
-	svc := New(Options{RunLocal: host.run})
+	svc := newTestService(testOptions{RunLocal: host.run})
 	defer svc.Close()
 
 	snap := collectAndProbe(svc)
@@ -147,7 +147,7 @@ func TestAvailability_AFailedProbeDoesNotFailTheCollection(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			host := tc.host
 			host.collection = minimalOutput("s")
-			svc := New(Options{RunLocal: host.run})
+			svc := newTestService(testOptions{RunLocal: host.run})
 			defer svc.Close()
 
 			snap := collectAndProbe(svc)
@@ -167,7 +167,7 @@ func TestAvailability_AFailedProbeDoesNotFailTheCollection(t *testing.T) {
 func TestAvailability_TheProbeIsCachedPerHostForFiveMinutes(t *testing.T) {
 	clk := &clock{now: collectedAt}
 	host := &probeHost{collection: minimalOutput("s"), probeErr: errors.New("exit 1")}
-	svc := New(Options{RunLocal: host.run, Now: clk.Now})
+	svc := newTestService(testOptions{RunLocal: host.run, Now: clk.Now})
 	defer svc.Close()
 
 	svc.CollectAttention(context.Background())
@@ -192,7 +192,7 @@ func TestAvailability_TheProbeIsCachedPerHostForFiveMinutes(t *testing.T) {
 // A host whose collection fails is not probed.
 func TestAvailability_AFailedCollectionIsNotProbed(t *testing.T) {
 	host := &probeHost{collection: []byte("garbage\n")}
-	svc := New(Options{RunLocal: host.run})
+	svc := newTestService(testOptions{RunLocal: host.run})
 	defer svc.Close()
 	collectAndProbe(svc)
 	assert.Zero(t, host.probeCount())
@@ -204,7 +204,7 @@ func TestAvailability_ARemoteHostIsProbedAgainAfterReconnecting(t *testing.T) {
 	first := &fakeConn{output: minimalOutput("s")}
 	second := &fakeConn{output: minimalOutput("s")}
 	dialer := &fakeDialer{conns: []*fakeConn{first, second}}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:    func() []string { return []string{"build-box"} },
 		Dial:     dialer.dial,
 		RunLocal: (&probeHost{collection: minimalOutput("l")}).run,
@@ -229,7 +229,7 @@ func TestAvailability_ARemoteHostIsProbedAgainAfterReconnecting(t *testing.T) {
 func TestAvailability_AHostRemovedFromTheConfigIsForgotten(t *testing.T) {
 	conn := &fakeConn{output: minimalOutput("s")}
 	hosts := []string{"build-box"}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:    func() []string { return hosts },
 		Dial:     (&fakeDialer{conns: []*fakeConn{conn}}).dial,
 		RunLocal: (&probeHost{collection: minimalOutput("l")}).run,
@@ -266,7 +266,7 @@ func TestAvailability_AnUnknownFormatDegradesCollectAndIsLoggedOnChange(t *testi
 	)
 	host := &probeHost{collection: unknown, probe: probeAnswer("cli claude found", "cli codex found")}
 	var logs []string
-	svc := New(Options{RunLocal: host.run, Logf: func(format string, args ...any) {
+	svc := newTestService(testOptions{RunLocal: host.run, Logf: func(format string, args ...any) {
 		logs = append(logs, strings.TrimSpace(fmt.Sprintf(format, args...)))
 	}})
 	defer svc.Close()
@@ -333,7 +333,7 @@ func TestAvailability_TheProbeOutlivesTheRequestThatStartedIt(t *testing.T) {
 		probe:      probeAnswer("cli claude found", "cli codex found"),
 		block:      make(chan struct{}),
 	}
-	svc := New(Options{RunLocal: host.run})
+	svc := newTestService(testOptions{RunLocal: host.run})
 	defer svc.Close()
 
 	svc.Collect(ctx)
@@ -351,7 +351,7 @@ func TestAvailability_ClosingTheServiceAbandonsAProbe(t *testing.T) {
 		probeErr:   errors.New("signal: killed"),
 		block:      make(chan struct{}),
 	}
-	svc := New(Options{RunLocal: host.run})
+	svc := newTestService(testOptions{RunLocal: host.run})
 	svc.Collect(context.Background())
 	svc.Close()
 	assert.Equal(t, 1, host.probeCount())
@@ -367,7 +367,7 @@ func TestAvailability_TheProbeDoesNotHoldUpTheCollection(t *testing.T) {
 		probe:      probeAnswer("cli claude found", "cli codex found"),
 		block:      make(chan struct{}),
 	}
-	svc := New(Options{RunLocal: host.run})
+	svc := newTestService(testOptions{RunLocal: host.run})
 	defer svc.Close()
 
 	start := time.Now()
@@ -391,7 +391,7 @@ func TestAvailability_TheProbeDoesNotHoldUpTheCollection(t *testing.T) {
 func TestAvailability_AStaleResultIsReportedUntilTheNextProbeAnswers(t *testing.T) {
 	clk := &clock{now: collectedAt}
 	host := &probeHost{collection: minimalOutput("s"), probe: probeAnswer("cli claude found", "cli codex found")}
-	svc := New(Options{RunLocal: host.run, Now: clk.Now})
+	svc := newTestService(testOptions{RunLocal: host.run, Now: clk.Now})
 	defer svc.Close()
 	collectAndProbe(svc)
 
@@ -422,7 +422,7 @@ func TestAvailability_AProbeOutOfTimeSaysSoAndKeepsTheConnection(t *testing.T) {
 		}
 		clk := &clock{now: collectedAt}
 		logf := func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
-		svc := New(Options{RunLocal: host.run, Now: clk.Now, Logf: logf, ProbeTimeout: budget})
+		svc := newTestService(testOptions{RunLocal: host.run, Now: clk.Now, Logf: logf, ProbeTimeout: budget})
 		defer svc.Close()
 
 		collectAndProbe(svc)
@@ -442,7 +442,7 @@ func TestAvailability_AProbeOutOfTimeSaysSoAndKeepsTheConnection(t *testing.T) {
 	})
 	t.Run("remote", func(t *testing.T) {
 		conn := &fakeConn{output: minimalOutput("s"), hangOn: probeScript}
-		svc := New(Options{
+		svc := newTestService(testOptions{
 			Hosts:        func() []string { return []string{"build-box"} },
 			Dial:         (&fakeDialer{conns: []*fakeConn{conn}}).dial,
 			RunLocal:     (&probeHost{collection: minimalOutput("l")}).run,
@@ -467,7 +467,7 @@ func TestAvailability_AProbeOutOfTimeSaysSoAndKeepsTheConnection(t *testing.T) {
 // good one makes collect available again.
 func TestAvailability_AFailedCollectionMakesCollectUnknown(t *testing.T) {
 	host := &probeHost{collection: minimalOutput("s"), probe: probeAnswer("cli claude found", "cli codex found")}
-	svc := New(Options{RunLocal: host.run})
+	svc := newTestService(testOptions{RunLocal: host.run})
 	defer svc.Close()
 	collectAndProbe(svc)
 	require.Equal(t, Available, availabilityOf(svc.Availability(""), agent.Claude, agent.Collect).Status)
@@ -492,7 +492,7 @@ func TestAvailability_AFailedCollectionMakesCollectUnknown(t *testing.T) {
 func TestAvailability_AFinishedProbeIsReported(t *testing.T) {
 	host := &probeHost{collection: minimalOutput("s"), probe: probeAnswer("cli claude found", "cli codex found")}
 	reported := 0
-	svc := New(Options{RunLocal: host.run, ListChanged: func() { reported++ }})
+	svc := newTestService(testOptions{RunLocal: host.run, ListChanged: func() { reported++ }})
 	defer svc.Close()
 
 	collectAndProbe(svc)

@@ -12,7 +12,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"panemux/internal/cachedir"
-	"panemux/internal/tasks"
 )
 
 // The detached child is the test executable, serving synthetic state only.
@@ -20,11 +19,11 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[1] == "__serve" {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		service := tasks.New(tasks.Options{RunLocal: func(context.Context, string) ([]byte, error) {
+		service := newObservationTestService(func(context.Context, string) ([]byte, error) {
 			return nil, context.Canceled
-		}})
+		}, nil)
 		defer service.Close()
-		if err := ServeLocal(ctx, NewServer(ServerOptions{Collect: service.ReadLocalObservation})); err != nil {
+		if err := ServeLocal(ctx, NewServer(ServerOptions{Collect: observeLocal(service)})); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			if errors.Is(err, ErrAlreadyRunning) {
 				os.Exit(AlreadyRunningExitCode)

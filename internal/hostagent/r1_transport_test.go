@@ -28,9 +28,9 @@ func syntheticCollection(script string) []byte {
 
 func delayedObservationClient(t *testing.T, release <-chan struct{}) (*Client, *atomic.Int32) {
 	t.Helper()
-	service := tasks.New(tasks.Options{RunLocal: func(_ context.Context, script string) ([]byte, error) {
+	service := newObservationTestService(func(_ context.Context, script string) ([]byte, error) {
 		return syntheticCollection(script), nil
-	}})
+	}, nil)
 	t.Cleanup(service.Close)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

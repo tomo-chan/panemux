@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"testing"
@@ -10,7 +10,7 @@ import (
 )
 
 func TestAgents_ListsTheRegistryWithItsCapabilitiesAndNotes(t *testing.T) {
-	list := Agents()
+	list := Agents(agent.Registrations())
 	all := agent.All()
 	require.Len(t, list, len(all))
 	for i, d := range all {
@@ -38,7 +38,7 @@ func TestTaskActions(t *testing.T) {
 	for _, tt := range taskActionCases() {
 		t.Run(tt.name, func(t *testing.T) {
 			host := &probeHost{collection: minimalOutput("s"), probe: tt.probe}
-			svc := New(Options{RunLocal: host.run})
+			svc := newTestService(testOptions{RunLocal: host.run})
 			defer svc.Close()
 			collectAndProbe(svc)
 
@@ -163,7 +163,7 @@ func resumeActionCases() []taskActionCase {
 }
 
 func TestTaskActions_BeforeTheHostIsProbedResumeIsUnknown(t *testing.T) {
-	svc := New(Options{RunLocal: (&probeHost{}).run})
+	svc := newTestService(testOptions{RunLocal: (&probeHost{}).run})
 	defer svc.Close()
 	got := svc.TaskActions(Task{Agent: AgentClaude, SessionID: "019a1f2e-7c21-7e0a-8b3d-55f0c2b8e41a",
 		CWD: "/workspace/user/project", State: StateStop})
@@ -198,7 +198,7 @@ func TestStateNote(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Contains(t, StateNote(tt.task), tt.want)
+			assert.Contains(t, StateNote(agent.Registrations(), tt.task), tt.want)
 		})
 	}
 	for _, task := range []Task{
@@ -207,7 +207,7 @@ func TestStateNote(t *testing.T) {
 		{Agent: AgentCodex, SessionID: "s", State: StateWait},
 		{Agent: "unknown-agent", State: StateRun},
 	} {
-		assert.Empty(t, StateNote(task), "%+v", task)
+		assert.Empty(t, StateNote(agent.Registrations(), task), "%+v", task)
 	}
 }
 
@@ -217,7 +217,7 @@ func TestStateNote(t *testing.T) {
 //
 //efficacy:exempt the agents named here were refused by name before the registry decided it; the refusal is unchanged
 func TestRequestAgentSummary_RefusesAnAgentThatDoesNotSummarize(t *testing.T) {
-	svc := New(Options{RunLocal: (&probeHost{}).run})
+	svc := newTestService(testOptions{RunLocal: (&probeHost{}).run})
 	defer svc.Close()
 	for _, name := range []string{"cursor", "unknown-agent", ""} {
 		_, err := svc.RequestAgentSummary("", name, "019a1f2e-7c21-7e0a-8b3d-55f0c2b8e41a")
@@ -246,7 +246,7 @@ func TestTaskActions_SummaryIsAvailableOnlyWhereRequestAgentSummaryAcceptsIt(t *
 		"990\tlogged.jsonl\t\t17",
 		"::end",
 	), probe: probeAnswer("cli claude found", "cli codex found")}
-	svc := New(Options{RunLocal: host.run})
+	svc := newTestService(testOptions{RunLocal: host.run})
 	defer svc.Close()
 	snap := collectAndProbe(svc)
 	require.Len(t, snap.Tasks, 2)

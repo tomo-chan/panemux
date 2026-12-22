@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 
 func TestLocalObservationRendersHostWithoutRepeatingCollection(t *testing.T) {
 	calls := 0
-	svc := New(Options{RunLocal: func(context.Context, string) ([]byte, error) {
+	svc := newTestService(testOptions{RunLocal: func(context.Context, string) ([]byte, error) {
 		calls++
 		return fullOutput("::panemux-tasks v2", "::now 1000",
 			"::section ps", "10 1 claude", "::section tmux", "10 1:1 work", "::end"), nil

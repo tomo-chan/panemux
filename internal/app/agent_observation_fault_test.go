@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 
 func TestAgentFullObservationMaintainsHooksAndDismissalBoundary(t *testing.T) {
 	observed := 0
-	svc := New(Options{Observe: func(context.Context, string, bool) (HostResult, []Task, error) {
+	svc := newTestService(testOptions{Observe: func(context.Context, string, bool) (HostResult, []Task, error) {
 		return HostResult{Status: HostOK}, []Task{{ID: "live", WaitSignature: "permission"}}, nil
 	}, AfterCollection: func(host.Host) { observed++ }, RunLocal: func(context.Context, string) ([]byte, error) {
 		return fullOutput("::panemux-tasks v2", "::now 1000", "::end"), nil

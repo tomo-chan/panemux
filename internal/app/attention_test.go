@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -41,7 +41,7 @@ func attentionOutput() []byte {
 // only running tasks, and signs a wait exactly as the full collection does.
 func TestCollectAttention_ListsLiveTasksWithTheSameSignature(t *testing.T) {
 	var scripts []string
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		RunLocal: func(_ context.Context, script string) ([]byte, error) {
 			scripts = append(scripts, script)
 			return attentionOutput(), nil
@@ -80,7 +80,7 @@ func TestCollectAttention_LeavesTheSummaryTasksAlone(t *testing.T) {
 		"990\tlive-sess.jsonl\t\t10",
 		"::end",
 	)
-	svc := New(Options{RunLocal: localOutput(out, nil), Now: (&clock{now: collectedAt}).Now})
+	svc := newTestService(testOptions{RunLocal: localOutput(out, nil), Now: (&clock{now: collectedAt}).Now})
 	defer svc.Close()
 
 	svc.Collect(context.Background())
@@ -97,7 +97,7 @@ func TestCollectAttention_LeavesTheSummaryTasksAlone(t *testing.T) {
 func TestCollectAttention_FailuresStayPerHost(t *testing.T) {
 	good := &fakeConn{output: attentionOutput()}
 	dialer := &fakeDialer{conns: []*fakeConn{good}}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:    func() []string { return []string{"zeta", "alpha"} },
 		Dial:     func(name string) (Conn, error) { return dialByName(name, dialer) },
 		RunLocal: localOutput(nil, errors.New("sh: not found")),
@@ -124,7 +124,7 @@ func TestCollectAttention_FailuresStayPerHost(t *testing.T) {
 
 // With every host failing the answer still lists the hosts, and no tasks.
 func TestCollectAttention_AllHostsFailing(t *testing.T) {
-	svc := New(Options{RunLocal: localOutput([]byte("not the protocol"), nil), Now: (&clock{now: collectedAt}).Now})
+	svc := newTestService(testOptions{RunLocal: localOutput([]byte("not the protocol"), nil), Now: (&clock{now: collectedAt}).Now})
 	defer svc.Close()
 
 	snap := svc.CollectAttention(context.Background())
@@ -171,7 +171,7 @@ func TestCollectHostLive_IsOneHostOfTheAttentionCollection(t *testing.T) {
 	good := &fakeConn{output: attentionOutput()}
 	dialer := &fakeDialer{conns: []*fakeConn{good}}
 	var scripts []string
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts: func() []string { return []string{"alpha", ""} },
 		Dial:  func(name string) (Conn, error) { return dialByName(name, dialer) },
 		RunLocal: func(_ context.Context, script string) ([]byte, error) {
@@ -203,7 +203,7 @@ func TestServiceHosts_ForgetsRemovedHosts(t *testing.T) {
 	conn := &fakeConn{output: attentionOutput()}
 	dialer := &fakeDialer{conns: []*fakeConn{conn}}
 	hosts := []string{"alpha"}
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Hosts:    func() []string { return hosts },
 		Dial:     func(name string) (Conn, error) { return dialByName(name, dialer) },
 		RunLocal: localOutput(attentionOutput(), nil),

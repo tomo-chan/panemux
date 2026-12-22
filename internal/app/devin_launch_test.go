@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -135,7 +135,7 @@ func TestBuildLaunchScript_DevinAgentRules(t *testing.T) {
 // recorded once a collection sees the session devin chose.
 func TestLaunch_DevinTaskHasNoSessionIDYet(t *testing.T) {
 	var scripts []string
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Rand: launchRand(),
 		RunLocal: func(_ context.Context, script string) ([]byte, error) {
 			scripts = append(scripts, script)
@@ -166,7 +166,7 @@ func TestResume_RunsDevinForAStoppedTaskInItsRecordedDirectory(t *testing.T) {
 		"::end",
 	)
 	var scripts []string
-	svc := New(Options{
+	svc := newTestService(testOptions{
 		Rand: launchRand(),
 		RunLocal: func(_ context.Context, script string) ([]byte, error) {
 			if strings.Contains(script, "::panemux-launch") {
@@ -197,7 +197,7 @@ func TestTaskActions_DevinStoppedTaskResumes(t *testing.T) {
 		collection: minimalOutput("s"),
 		probe:      probeAnswer("cli claude found", "cli codex found", "cli devin found"),
 	}
-	svc := New(Options{RunLocal: host.run})
+	svc := newTestService(testOptions{RunLocal: host.run})
 	defer svc.Close()
 	collectAndProbe(svc)
 
@@ -220,7 +220,7 @@ func TestTaskActions_DevinStoppedTaskResumes(t *testing.T) {
 }
 
 func TestAgents_DevinLaunchNote(t *testing.T) {
-	for _, info := range Agents() {
+	for _, info := range Agents(agent.Registrations()) {
 		if info.ID == agent.Devin {
 			assert.Contains(t, info.Notes.Launch, "Devin CLI chooses its session ID once it has started its session")
 			return

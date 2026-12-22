@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -49,7 +49,7 @@ func TestSummaries_CodexRoutingStatesAndAgentIsolation(t *testing.T) {
 	for _, state := range []State{StateWait, StateIdle, StateBusy, StateStop, StateUnknown} {
 		t.Run(string(state), func(t *testing.T) {
 			claude, codex := &fakeSummarizer{result: Summary{Text: "Claude"}}, &fakeSummarizer{result: Summary{Text: "Codex"}}
-			s := New(Options{RunLocal: func(_ context.Context, script string) ([]byte, error) {
+			s := newTestService(testOptions{RunLocal: func(_ context.Context, script string) ([]byte, error) {
 				if strings.Contains(script, ".codex/sessions") {
 					return codexTranscript("Codex request"), nil
 				}
@@ -120,7 +120,7 @@ func TestBuildTasks_CodexLogSelection(t *testing.T) {
 func TestSummaries_CodexFIFOReleasesSlots(t *testing.T) {
 	fakeCodex(t, `printf x > "$answer"; rm "$answer"; mkfifo "$answer"`)
 	runner := codexdriver.Driver{}.NewSummarizer()
-	s := New(Options{RunLocal: codexTestTranscriptForScript, Summarizers: codexOnly(runner), SummaryTimeout: fifoTimeout})
+	s := newTestService(testOptions{RunLocal: codexTestTranscriptForScript, Summarizers: codexOnly(runner), SummaryTimeout: fifoTimeout})
 	t.Cleanup(func() {
 		s.Close()
 		s.waitSummaries()

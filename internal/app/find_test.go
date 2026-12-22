@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 func TestFindTask(t *testing.T) {
 	newService := func(local []byte, localErr error, conns map[string]*fakeConn) (*Service, map[string]int) {
 		dials := map[string]int{}
-		svc := New(Options{
+		svc := newTestService(testOptions{
 			Hosts: func() []string { return []string{"dev", "dev-2"} },
 			Dial: func(name string) (Conn, error) {
 				dials[name]++

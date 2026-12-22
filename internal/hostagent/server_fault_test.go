@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"panemux/internal/app"
 	domainagent "panemux/internal/domain/agent"
 )
 
@@ -25,15 +26,14 @@ func taskObservation(t *testing.T, invalidClock bool) domainagent.Observation {
 
 func taskObservationAt(t *testing.T, now time.Time, sessionID string) domainagent.Observation {
 	t.Helper()
-	service := tasks.New(tasks.Options{Now: func() time.Time { return now },
-		RunLocal: func(_ context.Context, script string) ([]byte, error) {
-			output := string(syntheticCollection(script))
-			output = strings.Replace(output, "::section claude/state\n", "::section claude/state\n::file 10.json\n"+
-				`{"pid":10,"sessionId":"`+sessionID+`","cwd":"/workspace/demo","status":"working","startedAt":990000}`+
-				"\n::file 11.json\n{\n", 1)
-			output = strings.Replace(output, "::section ps\n", "::section ps\n10 1 claude\n11 1 claude\n", 1)
-			return []byte(output), nil
-		}})
+	service := newObservationTestService(func(_ context.Context, script string) ([]byte, error) {
+		output := string(syntheticCollection(script))
+		output = strings.Replace(output, "::section claude/state\n", "::section claude/state\n::file 10.json\n"+
+			`{"pid":10,"sessionId":"`+sessionID+`","cwd":"/workspace/demo","status":"working","startedAt":990000}`+
+			"\n::file 11.json\n{\n", 1)
+		output = strings.Replace(output, "::section ps\n", "::section ps\n10 1 claude\n11 1 claude\n", 1)
+		return []byte(output), nil
+	}, func() time.Time { return now })
 	defer service.Close()
 	return service.ReadLocalObservation(context.Background(), true)
 }
@@ -115,7 +115,7 @@ func TestSlowSubscriberKeepsOnlyNewestObservation(t *testing.T) {
 	server := NewServer(ServerOptions{Interval: time.Millisecond, Collect: func(context.Context,
 		bool) domainagent.Observation {
 		calls.Add(1)
-		return domainagent.Observation{}
+		return app.LocalObservation{}
 	}})
 	defer func() { cancel(); server.collectors.Wait() }()
 	updates, unsubscribe := server.subscribe(ctx, false)

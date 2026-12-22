@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/app"
 )
 
 type faultConn struct {
@@ -96,12 +96,11 @@ func TestAgentMalformedMessagesAndTransportErrors(t *testing.T) {
 }
 
 func TestServerRejectsInvalidRequestsAndJoinsFailedConnections(t *testing.T) {
-	service := tasks.New(tasks.Options{RunLocal: func(context.Context, string) ([]byte, error) {
-		return nil,
-			errors.New("unavailable")
-	}})
+	service := newObservationTestService(func(context.Context, string) ([]byte, error) {
+		return nil, errors.New("unavailable")
+	}, nil)
 	defer service.Close()
-	server := NewServer(ServerOptions{Collect: service.ReadLocalObservation})
+	server := NewServer(ServerOptions{Collect: observeLocal(service)})
 	for _, input := range []string{"!\n", "{\"op\":\"invalid\"}\n", `{"op":"subscribe","host":"` +
 		strings.Repeat("a", 1025) + `"}` + "\n",
 		"{\"op\":\"subscribe\"}\n{\"op\":\"subscribe\"}\n"} {
@@ -116,7 +115,7 @@ func TestServerRejectsInvalidRequestsAndJoinsFailedConnections(t *testing.T) {
 }
 
 func TestServerObservationMetadataAndEncodeErrors(t *testing.T) {
-	_, err := sendObservation(faultConn{Reader: strings.NewReader("")}, domainagent.Observation{}, "", nil)
+	_, err := sendObservation(faultConn{Reader: strings.NewReader("")}, app.LocalObservation{}, "", nil)
 	require.NoError(t, err)
 	file, err := os.CreateTemp(t.TempDir(), "log-*")
 	require.NoError(t, err)

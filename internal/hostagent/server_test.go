@@ -14,11 +14,11 @@ import (
 func TestProtocolPingAndIdleExit(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	svc := tasks.New(tasks.Options{RunLocal: func(context.Context, string) ([]byte, error) {
+	svc := newObservationTestService(func(context.Context, string) ([]byte, error) {
 		return nil, context.DeadlineExceeded
-	}})
+	}, nil)
 	defer svc.Close()
-	server := NewServer(ServerOptions{Collect: svc.ReadLocalObservation,
+	server := NewServer(ServerOptions{Collect: observeLocal(svc),
 		IdleTimeout: 40 * time.Millisecond, Interval: time.Hour})
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(context.Background(), listener) }()
