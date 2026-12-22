@@ -66,6 +66,34 @@ linters:
             - $gostd
             - panemux/internal/domain
             - panemux/internal/ports
+        # The API is a transport entry. It may use the task application, the
+        # domain and ports, plus the not-yet-separated HTTP-adjacent packages
+        # it already owns composition for; adapters, the registry catalog and
+        # the removed internal/tasks shell stay behind the server composition.
+        api:
+          files:
+            - "**/internal/api/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/go-chi/chi/v5
+            - panemux/internal/agmsg
+            - panemux/internal/app
+            - panemux/internal/codexhook
+            - panemux/internal/config
+            - panemux/internal/domain
+            - panemux/internal/homedir
+            - panemux/internal/host
+            - panemux/internal/hostagent
+            - panemux/internal/hostexec
+            - panemux/internal/hosttools
+            - panemux/internal/portforward
+            - panemux/internal/ports
+            - panemux/internal/preview
+            - panemux/internal/requestsecurity
+            - panemux/internal/session
+            - panemux/internal/sshconfig
+            - panemux/internal/taskevents
     dupl:
       threshold: 100
     forbidigo:
