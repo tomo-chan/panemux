@@ -110,7 +110,7 @@ var changingRoutes = map[string]struct {
 // Every route that is not a GET is in changingRoutes, and touchedTopic
 // answers for it what the table says.
 func TestEveryChangingRouteIsClassified(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	t.Cleanup(h.Close)
 	seen := map[string]bool{}
 	require.NoError(t, chi.Walk(setupRouterWithHandler(h),
@@ -138,7 +138,7 @@ func TestEveryChangingRouteIsClassified(t *testing.T) {
 
 // Only a change that succeeded is announced, through the real route table.
 func TestTouchAfter_AnnouncesSuccessfulChangesOnly(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	var got []taskevents.Topic
 	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
 	r := setupRouterWithHandler(h)
@@ -166,7 +166,7 @@ func TestTouchAfter_AnnouncesSuccessfulChangesOnly(t *testing.T) {
 }
 
 func TestTaskServiceOptions_FinishedSummaryTouchesTasks(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	var got []taskevents.Topic
 	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
 

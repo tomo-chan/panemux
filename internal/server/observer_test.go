@@ -7,20 +7,20 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"panemux/internal/tasks"
 )
 
 func TestEnabledBoardStartsObservationWithoutABrowserSubscriber(t *testing.T) {
 	e := newAPIEnv(t)
 	e.cfg.AgentBoard.Enabled = true
 	observed := make(chan struct{}, 1)
-	e.srv.api.SetTaskService(composedTaskService(tasks.Options{}, nil, func(context.Context, string) ([]byte, error) {
-		select {
-		case observed <- struct{}{}:
-		default:
-		}
-		return []byte(fixtureLocalTaskCollection), nil
-	}, nil))
+	e.srv.api.SetTaskService(composedTaskService(
+		serverTaskTestOptions{}, nil, func(context.Context, string) ([]byte, error) {
+			select {
+			case observed <- struct{}{}:
+			default:
+			}
+			return []byte(fixtureLocalTaskCollection), nil
+		}, nil))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })

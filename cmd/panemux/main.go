@@ -102,7 +102,7 @@ func main() {
 func buildServerServices(
 	cfg *config.Config, manager *session.Manager,
 ) (*server.Server, *board.Relay, *bootstrapWatcher) {
-	handler := api.NewHandler(cfg, manager)
+	handler := server.ComposeAPIHandler(cfg, manager)
 	_, boardRelay, boardBootstrap := setupBoard(
 		cfg, manager, handler.HostExecution(), handler.HostTools(), handler.ReadBoardConfig,
 	)

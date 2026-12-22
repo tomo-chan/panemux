@@ -1,6 +1,6 @@
 package api
 
-import "panemux/internal/tasks"
+import "panemux/internal/app"
 
 // Task collections start in one order and may finish in another, and an SSH
 // connection can be changed while one is in flight. The host observer (the
@@ -22,7 +22,7 @@ func (h *Handler) beginHostCollection() uint64 {
 // configured. Equal generations replace each other; only strictly older
 // results are stale. A failed or pending result still advances the host's
 // generation, so a late older result cannot follow it.
-func (h *Handler) acceptHostResult(generation uint64, result tasks.HostResult) bool {
+func (h *Handler) acceptHostResult(generation uint64, result app.HostResult) bool {
 	h.cfgMu.RLock()
 	defer h.cfgMu.RUnlock()
 	if result.Name != "" {
@@ -55,7 +55,7 @@ func (h *Handler) invalidateObservedConnections(names []string) {
 		h.hostGeneration++
 		h.hostGenerations[name] = h.hostGeneration
 		if h.hostObserved != nil {
-			h.hostObserved(tasks.HostResult{Name: name, Status: tasks.HostConnecting})
+			h.hostObserved(app.HostResult{Name: name, Status: app.HostConnecting})
 		}
 	}
 }

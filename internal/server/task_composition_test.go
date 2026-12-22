@@ -3,37 +3,38 @@ package server
 import (
 	"context"
 	"io"
+	"time"
 
 	"panemux/internal/adapters/hostlink"
 	"panemux/internal/agent"
+	"panemux/internal/api"
 	"panemux/internal/app"
 	"panemux/internal/hostexec"
 	"panemux/internal/ports"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 )
 
-type serverTaskLaunchLink struct{ service *tasks.Service }
-
-func (l *serverTaskLaunchLink) FindResumeTarget(
-	ctx context.Context, host, agentName, sessionID, tmuxSession string,
-) (ports.ResumeTarget, bool, error) {
-	return l.service.FindResumeTarget(ctx, host, agentName, sessionID, tmuxSession)
-}
-
-func (l *serverTaskLaunchLink) InvalidateObservation(host string) {
-	l.service.InvalidateObservation(host)
+// serverTaskTestOptions is the narrow application-service input set server
+// integration tests substitute.
+type serverTaskTestOptions struct {
+	Hosts          func() []string
+	Now            func() time.Time
+	Logf           func(format string, args ...any)
+	ListChanged    func()
+	Summarizers    map[agent.ID]ports.SummarizeFunc
+	HostTimeout    time.Duration
+	SummaryTimeout time.Duration
 }
 
 // composedTaskService gives server integration tests the same task-service
 // composition as production, with the transport substituted at the execution
-// pool. tasks.New itself deliberately keeps no fallback.
+// pool.
 func composedTaskService(
-	opts tasks.Options,
-	dial func(string) (tasks.Conn, error),
+	opts serverTaskTestOptions,
+	dial func(string) (hostexec.Conn, error),
 	runLocal func(context.Context, string) ([]byte, error),
 	rand io.Reader,
-) *tasks.Service {
+) *api.TaskApplication {
 	execution := hostexec.New(hostexec.Options{
 		Hosts: opts.Hosts, Dial: dial, RunLocal: runLocal, Now: opts.Now,
 	})
@@ -42,10 +43,10 @@ func composedTaskService(
 		Registrations: registrations, Execution: execution, Now: opts.Now, Logf: opts.Logf,
 		ListChanged: opts.ListChanged, HostTimeout: opts.HostTimeout,
 	})
-	link := &serverTaskLaunchLink{}
+	link := &taskLaunchLink{}
 	launcher, err := app.NewTaskLauncher(app.TaskLauncherOptions{
 		Registrations: agent.DriverRegistrations(),
-		DefaultAgent:  tasks.AgentClaude,
+		DefaultAgent:  string(agent.Claude),
 		Catalog:       execution,
 		Executor: hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{
 			Execution: execution, HostTimeout: opts.HostTimeout,
@@ -59,11 +60,19 @@ func composedTaskService(
 	if err != nil {
 		panic("server test composition: " + err.Error())
 	}
-	opts.Execution = execution
-	opts.Observer = observer
-	opts.TaskLauncher = launcher
-	opts.Registrations = registrations
-	service := tasks.New(opts)
+	service := app.New(app.Options{
+		Execution:      hostlink.NewHostExecution(execution),
+		Observer:       observer,
+		TaskLauncher:   launcher,
+		Registrations:  registrations,
+		Hosts:          opts.Hosts,
+		Now:            opts.Now,
+		Logf:           opts.Logf,
+		ListChanged:    opts.ListChanged,
+		Summarizers:    opts.Summarizers,
+		HostTimeout:    opts.HostTimeout,
+		SummaryTimeout: opts.SummaryTimeout,
+	})
 	link.service = service
-	return service
+	return api.NewTaskApplication(service, hostlink.NewGitInspector(execution))
 }

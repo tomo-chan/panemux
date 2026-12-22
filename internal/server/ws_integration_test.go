@@ -18,7 +18,6 @@ import (
 	"panemux/internal/cachedir"
 	"panemux/internal/homedir"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 )
 
 // This file is the /ws half of gate G3(a) in docs/engineering/quality-gates.md, and
@@ -381,7 +380,7 @@ func TestWSIntegration_TerminalRoute_ReportsFinalStateWhenThePaneExits(t *testin
 // the suite.
 func (e *wsEnv) useLocalTaskCollection(out string) {
 	e.srv.api.SetTaskService(composedTaskService(
-		tasks.Options{},
+		serverTaskTestOptions{},
 		nil,
 		func(context.Context, string) ([]byte, error) { return []byte(out), nil },
 		nil,

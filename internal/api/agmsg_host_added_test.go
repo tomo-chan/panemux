@@ -9,10 +9,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/stretchr/testify/require"
 	"panemux/internal/fileops"
 	"panemux/internal/host"
 	"panemux/internal/hosttools"
+
+	"github.com/stretchr/testify/require"
 )
 
 type addedHostTool struct {

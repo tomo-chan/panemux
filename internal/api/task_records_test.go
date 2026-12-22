@@ -17,10 +17,11 @@ import (
 
 	"panemux/internal/agent"
 	"panemux/internal/config"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/fileops"
+	"panemux/internal/hostexec"
 	"panemux/internal/ports"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 )
 
 // recordTaskCollection is one host's collection with a running claude session
@@ -58,9 +59,9 @@ func newRecordHandler(t *testing.T) (*Handler, string) {
 	t.Helper()
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}
-	h := NewHandler(cfg, session.NewManager())
+	h := newTestHandler(cfg, session.NewManager())
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo { return nil }
-	useTaskService(h, recordTaskCollection(), map[string]tasks.Conn{
+	useTaskService(h, recordTaskCollection(), map[string]hostexec.Conn{
 		"dev-server": &stubTaskConn{output: recordTaskCollection()},
 	})
 	return h, useTaskRecords(t, h)
@@ -88,9 +89,9 @@ func TestPutTaskRecord_StoresAndReturnsTheRecord(t *testing.T) {
 
 	stored, err := newTaskRecordStore(path).Records()
 	require.NoError(t, err)
-	assert.Equal(t, tasks.Record{
+	assert.Equal(t, ports.TaskRecord{
 		Host: "dev-server", Agent: "claude", SessionID: "run-sess", Done: true, Labels: []string{"payment", "sprint-42"},
-	}, stored[tasks.RecordKey{Host: "dev-server", Agent: "claude", SessionID: "run-sess"}])
+	}, stored[ports.TaskRecordKey{Host: "dev-server", Agent: "claude", SessionID: "run-sess"}])
 }
 
 // Clearing a record answers with the empty record, and the response always
@@ -181,7 +182,7 @@ func TestGetTasks_CarriesEachTasksRecord(t *testing.T) {
 
 	running := findTaskResponse(t, resp, "local:claude:run-sess")
 	assert.True(t, running.Done, "a running task keeps its done record")
-	assert.Equal(t, tasks.StateBusy, running.State, "done does not change the state the host reported")
+	assert.Equal(t, domainagent.StateBusy, running.State, "done does not change the state the host reported")
 	assert.Equal(t, []string{"a"}, running.Labels)
 
 	stopped := findTaskResponse(t, resp, "local:claude:stop-sess")

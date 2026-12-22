@@ -22,8 +22,8 @@ import (
 	"panemux/internal/config"
 	"panemux/internal/homedir"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 
+	"panemux/internal/ports"
 	"panemux/internal/testcap"
 )
 
@@ -599,8 +599,8 @@ var apiCases = map[string]apiCase{
 		assert.Equal(t, http.StatusConflict, rr.Code, "summaries are off by default: %s", rr.Body.String())
 
 		e.cfg.TaskDashboard.Summary.Enabled = true
-		options := tasks.Options{
-			Summarizers: map[agent.ID]tasks.SummarizeFunc{agent.Claude: fixtureSummarize},
+		options := serverTaskTestOptions{
+			Summarizers: map[agent.ID]ports.SummarizeFunc{agent.Claude: fixtureSummarize},
 		}
 		runLocal := func(_ context.Context, script string) ([]byte, error) {
 			if strings.Contains(script, "sid='55f0c2b8'") {

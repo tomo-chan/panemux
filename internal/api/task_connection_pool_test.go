@@ -10,10 +10,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"panemux/internal/app"
+	"panemux/internal/fileops"
+	"panemux/internal/hostexec"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"panemux/internal/fileops"
-	"panemux/internal/tasks"
 )
 
 type trackedTaskPoolConn struct {
@@ -29,14 +31,15 @@ func sshEnvWithWarmTaskPool(t *testing.T) (*sshConnectionsEnv, *atomic.Int32, *t
 	t.Cleanup(e.h.Close)
 	old := &trackedTaskPoolConn{stubTaskConn: stubTaskConn{output: taskCollection("old-target", "")}}
 	dials := &atomic.Int32{}
-	e.h.SetTaskService(composedTaskService(tasks.Options{Hosts: e.h.taskHostNames}, func(string) (tasks.Conn, error) {
-		if dials.Add(1) == 1 {
-			return old, nil
-		}
-		return &stubTaskConn{output: []byte("new target cannot report tasks")}, nil
-	}, nil, nil))
+	e.h.SetTaskService(composedTaskService(
+		taskServiceTestOptions{Hosts: e.h.taskHostNames}, func(string) (hostexec.Conn, error) {
+			if dials.Add(1) == 1 {
+				return old, nil
+			}
+			return &stubTaskConn{output: []byte("new target cannot report tasks")}, nil
+		}, nil, nil))
 	result, _ := e.h.TaskEventSource().CollectHostLive(context.Background(), "secret")
-	require.Equal(t, tasks.HostOK, result.Status)
+	require.Equal(t, app.HostOK, result.Status)
 	require.Equal(t, int32(1), dials.Load())
 	return e, dials, old
 }
@@ -70,7 +73,7 @@ func TestTaskConnectionChangesRedialBeforeAcceptingFreshCollection(t *testing.T)
 					`{"name":"secret","host":"`+target+`"}`).Code)
 			}
 			result, _ := e.h.TaskEventSource().CollectHostLive(context.Background(), "secret")
-			assert.Equal(t, tasks.HostError, result.Status, "fresh collection must use the new target, which cannot report")
+			assert.Equal(t, app.HostError, result.Status, "fresh collection must use the new target, which cannot report")
 			assert.Equal(t, int32(2), dials.Load(), "the old pooled connection must not survive the config boundary")
 			assert.Equal(t, int32(1), old.closed.Load())
 		})
@@ -95,7 +98,7 @@ func TestTaskConnectionUnchangedAndFailedSavePreservePool(t *testing.T) {
 			e.h.cfgMu.Unlock()
 			require.Equal(t, !fail, ok)
 			result, _ := e.h.TaskEventSource().CollectHostLive(context.Background(), "secret")
-			assert.Equal(t, tasks.HostOK, result.Status)
+			assert.Equal(t, app.HostOK, result.Status)
 			assert.Equal(t, int32(1), dials.Load())
 			assert.Equal(t, int32(0), old.closed.Load())
 		})

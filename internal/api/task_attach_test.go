@@ -19,8 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/config"
+	"panemux/internal/hostexec"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 )
 
 // attachCollection holds a claude task in the tmux session "review-api", one
@@ -117,10 +117,10 @@ func newAttachEnv(t *testing.T, runLocal func(context.Context, string) ([]byte, 
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}
 	e := &attachEnv{timers: &fakeAttachTimers{}, created: map[string]*mockSession{}}
-	h := NewHandler(cfg, session.NewManager())
+	h := newTestHandler(cfg, session.NewManager())
 	h.SetTaskService(composedTaskService(
-		tasks.Options{Hosts: h.taskHostNames},
-		func(string) (tasks.Conn, error) { return nil, errors.New("i/o timeout") },
+		taskServiceTestOptions{Hosts: h.taskHostNames},
+		func(string) (hostexec.Conn, error) { return nil, errors.New("i/o timeout") },
 		runLocal,
 		nil,
 	))
@@ -310,9 +310,10 @@ func TestPostTaskAttach_Refusals(t *testing.T) {
 
 func TestPostTaskAttach_AnSSHTaskAttachesOnItsConnection(t *testing.T) {
 	e := newAttachEnv(t, attachLocal())
-	e.h.SetTaskService(composedTaskService(tasks.Options{Hosts: e.h.taskHostNames}, func(string) (tasks.Conn, error) {
-		return &attachConn{out: attachCollection()}, nil
-	}, func(context.Context, string) ([]byte, error) { return nil, errors.New("must not run") }, nil))
+	e.h.SetTaskService(composedTaskService(
+		taskServiceTestOptions{Hosts: e.h.taskHostNames}, func(string) (hostexec.Conn, error) {
+			return &attachConn{out: attachCollection()}, nil
+		}, func(context.Context, string) ([]byte, error) { return nil, errors.New("must not run") }, nil))
 
 	rec := e.post(t, "ssh:dev-server:claude:in-tmux")
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())

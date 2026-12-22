@@ -7,24 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"panemux/internal/adapters/store"
-	"panemux/internal/agent"
+	"panemux/internal/app"
 	"panemux/internal/ports"
-	"panemux/internal/tasks"
 )
-
-// newTaskRecordStore composes the record store with the registry's record
-// policy. The store owns the file format; this is the entry-side composition
-// that decides which registered agents collect tasks.
-func newTaskRecordStore(path string) ports.TaskRecordStore {
-	return store.NewRecordStore(path, func(agentName string) store.AgentRecordStatus {
-		definition, registered := agent.Lookup(agent.ID(agentName))
-		return store.AgentRecordStatus{
-			Registered:    registered,
-			CollectsTasks: registered && definition.Has(agent.Collect),
-		}
-	})
-}
 
 // taskRecordBodyLimit bounds a PUT /api/tasks/records body. The largest valid
 // record — twenty labels of 32 characters — is well under 4 KiB.
@@ -61,7 +46,7 @@ func (h *Handler) PutTaskRecord(w http.ResponseWriter, r *http.Request) {
 	clearing := !req.Done && len(req.Labels) == 0
 	if req.Host != "" && !clearing {
 		if _, ok := h.sshConnections()[req.Host]; !ok {
-			http.Error(w, tasks.ErrUnknownHost.Error(), http.StatusNotFound)
+			http.Error(w, app.ErrUnknownHost.Error(), http.StatusNotFound)
 			return
 		}
 	}

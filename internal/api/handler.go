@@ -23,7 +23,6 @@ import (
 	"panemux/internal/session"
 	"panemux/internal/sshconfig"
 	"panemux/internal/taskevents"
-	"panemux/internal/tasks"
 )
 
 // Handler provides REST API endpoints.
@@ -38,9 +37,9 @@ type Handler struct {
 	hostGenerationsMu sync.Mutex
 	hostGeneration    uint64
 	gitInfoCache      *swrCache[string, gitInfoResponse]
-	tasks             *tasks.Service
-	taskSnapshot      func(context.Context) tasks.Snapshot
-	hostObserved      func(tasks.HostResult)
+	tasks             *TaskApplication
+	taskSnapshot      func(context.Context) app.Snapshot
+	hostObserved      func(app.HostResult)
 	execution         *hostexec.Pool
 	hostTools         *hosttools.Service
 	hostAgent         *hostagent.Client
@@ -119,8 +118,7 @@ func NewHandler(
 		}
 	}
 	h.taskGitSemaphore()
-	options := taskServiceOptions(h)
-	h.execution = hostexec.New(hostexec.Options{Hosts: options.Hosts, Dial: h.dialTaskHost})
+	h.execution = hostexec.New(hostexec.Options{Hosts: h.taskHostNames, Dial: h.dialTaskHost})
 	agentTool := hostagent.NewTool(h.execution, hostagent.Source{})
 	h.hostAgent = hostagent.NewClient(agentTool, h.dialHostAgent)
 	h.hostTools = hosttools.New(hosttools.Options{
@@ -133,8 +131,6 @@ func NewHandler(
 		CodexHookAuto: hosttools.NewCodexHookAutoStore(""),
 		GlobalAuto:    map[hosttools.ID]func() bool{hosttools.AgmsgTool: h.agmsgAutoEnabled},
 	})
-	h.tasks = newTaskService(h)
-	h.taskRecords = newTaskRecordStore("")
 	h.login = newLoginCodes(func() time.Time { return h.nowFn() })
 	h.pendingTaskLabels = app.NewPendingLabels(func() time.Time { return h.nowFn() }, log.Printf)
 	h.createSession = session.CreateFromConfig

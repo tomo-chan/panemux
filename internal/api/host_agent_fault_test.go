@@ -9,12 +9,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	"panemux/internal/app"
 	"panemux/internal/host"
 	"panemux/internal/hostagent"
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
-	"panemux/internal/tasks"
+
+	"github.com/stretchr/testify/require"
 )
 
 type agentInputFunc func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error)
@@ -68,7 +69,7 @@ func TestAgentDialAndObservationPorts(t *testing.T) {
 	defer h.hostAgent.Close()
 	result, _, err := h.observeHostAgent(context.Background(), "remote", false)
 	require.NoError(t, err)
-	require.Equal(t, tasks.HostOK, result.Status)
+	require.Equal(t, app.HostOK, result.Status)
 	_, _, err = h.observeHostAgent(context.Background(), "absent", false)
 	require.Error(t, err)
 }
@@ -82,7 +83,7 @@ func respondToAgent(conn net.Conn) {
 		return
 	}
 	_ = enc.Encode(hostagent.Message{Op: "snapshot", Protocol: hostagent.Protocol,
-		Host: tasks.HostResult{Status: tasks.HostOK}})
+		Host: app.HostResult{Status: app.HostOK}})
 	for dec.Decode(&req) == nil {
 		_ = enc.Encode(hostagent.Message{Op: "pong", Protocol: hostagent.Protocol, ID: req.ID})
 	}

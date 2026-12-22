@@ -7,9 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
 	"panemux/internal/host"
 	"panemux/internal/hosttools"
+
+	"github.com/stretchr/testify/require"
 )
 
 type deadlineAgentTool struct {

@@ -24,9 +24,6 @@ internal/api/task_codex_hook.go	SetCodexHookAuto	1	Implements the Codex hook HTT
 internal/api/task_codex_hook.go	taskCodexHookAutoRequest	2	Implements the Codex hook HTTP feature itself.
 internal/api/task_codex_hook.go	taskCodexHookAutoResponse	2	Implements the Codex hook HTTP feature itself.
 internal/api/task_codex_hook.go	taskCodexHookRequest	2	Implements the Codex hook HTTP feature itself.
-internal/api/task_launch.go	AgentClaude	1	Preserves the public API's legacy empty-agent default by using the compatibility alias.
-internal/api/task_summary.go	AgentClaude	1	Preserves the public summary API's legacy empty-agent default by using the compatibility alias.
-internal/api/tasks.go	AgentClaude	1	Wires the public API's legacy empty-agent default into the launch application while consumers migrate.
 internal/codexhook/codex_hook.go	checkCodexHook	3	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
 internal/codexhook/codex_hook.go	codexHookEnd	3	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
 internal/codexhook/codex_hook.go	codexHookFile	5	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
@@ -68,6 +65,7 @@ internal/hosttools/service.go	codexHookAuto	4	Wires and orchestrates the separat
 internal/hosttools/service.go	forgetCodexHookAuto	1	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
 internal/hosttools/service.go	installCodexHook	1	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
 internal/hosttools/service.go	withCodexHookAuto	1	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
+internal/server/task_composition.go	Claude	1	The server composition root preserves the public API's legacy empty-agent default while wiring the integrated launch registrations.
 internal/session/devin_workdir.go	devinSessionCWD	2	Pane working-directory resolution still owns vendor-specific local state lookup; moving that boundary is later work outside stage 4.
 internal/session/devin_workdir.go	devinSessionForPID	1	Pane working-directory resolution still owns vendor-specific local state lookup; moving that boundary is later work outside stage 4.
 internal/session/devin_workdir.go	queryDevinSessionCWD	2	Pane working-directory resolution still owns vendor-specific local state lookup; moving that boundary is later work outside stage 4.

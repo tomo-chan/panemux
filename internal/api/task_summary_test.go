@@ -17,8 +17,10 @@ import (
 
 	"panemux/internal/adapters/store"
 	"panemux/internal/agent"
+	"panemux/internal/app"
+	"panemux/internal/hostexec"
+	"panemux/internal/ports"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 )
 
 // summaryCollection is a panemux host with an idle claude session "idle-s"
@@ -51,11 +53,11 @@ type countingSummarizer struct {
 	mu    sync.Mutex
 }
 
-func (c *countingSummarizer) summarize(context.Context, string) (tasks.Summary, error) {
+func (c *countingSummarizer) summarize(context.Context, string) (ports.Summary, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.calls++
-	return tasks.Summary{Text: "Fixing a flaky test.", Remaining: []string{"Run make check"}}, nil
+	return ports.Summary{Text: "Fixing a flaky test.", Remaining: []string{"Run make check"}}, nil
 }
 
 func (c *countingSummarizer) count() int {
@@ -69,11 +71,11 @@ func (c *countingSummarizer) count() int {
 // summarizer.
 func useSummaryTaskService(t *testing.T, h *Handler, summarizer *countingSummarizer) {
 	t.Helper()
-	options := tasks.Options{
+	options := taskServiceTestOptions{
 		Hosts:       h.taskHostNames,
-		Summarizers: map[agent.ID]tasks.SummarizeFunc{agent.Claude: summarizer.summarize},
+		Summarizers: map[agent.ID]ports.SummarizeFunc{agent.Claude: summarizer.summarize},
 	}
-	dial := func(string) (tasks.Conn, error) { return nil, errors.New("unreachable") }
+	dial := func(string) (hostexec.Conn, error) { return nil, errors.New("unreachable") }
 	runLocal := func(_ context.Context, script string) ([]byte, error) {
 		if strings.Contains(script, "::panemux-transcript") {
 			return summaryLog(), nil
@@ -88,7 +90,7 @@ func summaryHandler(t *testing.T, enabled bool) (*Handler, *countingSummarizer) 
 	t.Helper()
 	cfg := defaultTestConfig()
 	cfg.TaskDashboard.Summary.Enabled = enabled
-	h := NewHandler(cfg, session.NewManager())
+	h := newTestHandler(cfg, session.NewManager())
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo { return nil }
 	useTaskRecords(t, h)
 	summarizer := &countingSummarizer{}
@@ -122,7 +124,7 @@ func TestGetTasks_SummarizesAnIdleTask(t *testing.T) {
 	var idle taskResponse
 	require.Eventually(t, func() bool {
 		idle = findTaskResponse(t, getTasks(t, h), "local:claude:idle-s")
-		return idle.Summary != nil && idle.Summary.State == tasks.SummaryReady
+		return idle.Summary != nil && idle.Summary.State == app.SummaryReady
 	}, 5*time.Second, 20*time.Millisecond)
 	assert.Equal(t, "Fixing a flaky test.", idle.Summary.Text)
 	assert.Equal(t, []string{"Run make check"}, idle.Summary.Remaining)
@@ -174,13 +176,13 @@ func TestPostTaskSummary(t *testing.T) {
 
 	rec := postTaskSummary(t, h, `{"host":"","session_id":"stopped-s"}`)
 	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
-	var view tasks.SummaryView
+	var view app.SummaryView
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &view))
-	assert.Contains(t, []tasks.SummaryState{tasks.SummaryPending, tasks.SummaryReady}, view.State)
+	assert.Contains(t, []app.SummaryState{app.SummaryPending, app.SummaryReady}, view.State)
 
 	require.Eventually(t, func() bool {
 		stopped := findTaskResponse(t, getTasks(t, h), "local:claude:stopped-s")
-		return stopped.Summary != nil && stopped.Summary.State == tasks.SummaryReady
+		return stopped.Summary != nil && stopped.Summary.State == app.SummaryReady
 	}, 5*time.Second, 20*time.Millisecond)
 	assert.Equal(t, 2, summarizer.count(), "the idle task by the poll, the stopped one on request")
 }
@@ -192,9 +194,9 @@ func TestPostTaskSummary_CodexIdentityAndRouting(t *testing.T) {
 	body := `{"type":"session_meta","payload":{"id":"` + sid + `"}}` + "\n" +
 		`{"type":"response_item","payload":{"type":"message","role":"user","content":[` +
 		`{"type":"input_text","text":"request"}]}}` + "\n"
-	options := tasks.Options{
+	options := taskServiceTestOptions{
 		Hosts: h.taskHostNames,
-		Summarizers: map[agent.ID]tasks.SummarizeFunc{
+		Summarizers: map[agent.ID]ports.SummarizeFunc{
 			agent.Claude: claude.summarize,
 			agent.Codex:  codex.summarize,
 		},
@@ -227,9 +229,9 @@ func TestPostTaskSummary_DevinIdentityAndRouting(t *testing.T) {
 	h, _ := summaryHandler(t, true)
 	devin, claude, codex := &countingSummarizer{}, &countingSummarizer{}, &countingSummarizer{}
 	body := `{"role":"user","content":"request","metadata":{"is_user_input":true}}` + "\n"
-	options := tasks.Options{
+	options := taskServiceTestOptions{
 		Hosts: h.taskHostNames,
-		Summarizers: map[agent.ID]tasks.SummarizeFunc{
+		Summarizers: map[agent.ID]ports.SummarizeFunc{
 			agent.Claude: claude.summarize,
 			agent.Codex:  codex.summarize,
 			agent.Devin:  devin.summarize,
@@ -305,7 +307,7 @@ func TestPostTaskSummary_AfterCloseIsUnavailable(t *testing.T) {
 	h, summarizer := summaryHandler(t, true)
 	require.Eventually(t, func() bool {
 		idle := findTaskResponse(t, getTasks(t, h), "local:claude:idle-s")
-		return idle.Summary != nil && idle.Summary.State == tasks.SummaryReady
+		return idle.Summary != nil && idle.Summary.State == app.SummaryReady
 	}, 5*time.Second, 20*time.Millisecond, "the poll's own summary has finished")
 	h.Close()
 
@@ -318,7 +320,7 @@ func TestPostTaskSummary_AfterCloseIsUnavailable(t *testing.T) {
 // The production collector saves its summaries (issue #352) in
 // ~/.config/panemux/task-summaries.json.
 func TestTaskServiceOptions_SavesSummaries(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	t.Cleanup(h.Close)
 	assert.NotNil(t, taskServiceOptions(h).SummaryStore)
 }
@@ -331,13 +333,13 @@ func TestGetTasks_ReportsWhySummariesAreNotSaved(t *testing.T) {
 			h, summarizer := summaryHandler(t, enabled)
 			// A directory where the file should be cannot be read.
 			path := t.TempDir()
-			options := tasks.Options{
+			options := taskServiceTestOptions{
 				Hosts:        h.taskHostNames,
-				Summarizers:  map[agent.ID]tasks.SummarizeFunc{agent.Claude: summarizer.summarize},
+				Summarizers:  map[agent.ID]ports.SummarizeFunc{agent.Claude: summarizer.summarize},
 				SummaryStore: store.NewSummaryStore(path),
 				Logf:         func(string, ...any) {},
 			}
-			dial := func(string) (tasks.Conn, error) { return nil, errors.New("unreachable") }
+			dial := func(string) (hostexec.Conn, error) { return nil, errors.New("unreachable") }
 			runLocal := func(context.Context, string) ([]byte, error) { return summaryCollection(), nil }
 			h.SetTaskService(composedTaskService(options, dial, runLocal, nil))
 			resp := getTasks(t, h)

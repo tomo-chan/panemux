@@ -15,8 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"panemux/internal/agent"
 	"panemux/internal/fileops"
-	"panemux/internal/tasks"
+	"panemux/internal/ports"
 )
 
 // A new codex task has no session ID when it starts — codex picks one once
@@ -66,9 +67,9 @@ func TestPostTaskResume_ResumesAStoppedCodexTask(t *testing.T) {
 	rec := postJSON(t, h, "/api/tasks/resume", `{"host":"","agent":"codex","session_id":"`+resumeCodexSessionID+`"}`, nil)
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	var resp tasks.Launched
+	var resp taskLaunched
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	assert.Equal(t, tasks.Launched{
+	assert.Equal(t, taskLaunched{
 		TaskID: "local:codex:" + resumeCodexSessionID, SessionID: resumeCodexSessionID, TmuxSession: "task-5ebcc524",
 	}, resp)
 	require.Equal(t, 1, host.launches())
@@ -123,14 +124,14 @@ func TestGetTasks_RecordsTheLabelsACodexTaskWasStartedWith(t *testing.T) {
 	h, path := newLaunchHandler(t, &launchHost{})
 	host := &codexLaunchHost{}
 	h.SetTaskService(composedTaskService(
-		tasks.Options{Hosts: func() []string { return nil }},
+		taskServiceTestOptions{Hosts: func() []string { return nil }},
 		nil,
 		host.run,
 		launchRand(),
 	))
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo { return nil }
-	_, err := h.taskRecords.Put(tasks.Record{
-		Agent: tasks.AgentCodex, SessionID: resumeCodexSessionID, Done: true, Labels: []string{"payment", "older"},
+	_, err := h.taskRecords.Put(ports.TaskRecord{
+		Agent: string(agent.Codex), SessionID: resumeCodexSessionID, Done: true, Labels: []string{"payment", "older"},
 	})
 	require.NoError(t, err)
 
@@ -148,14 +149,14 @@ func TestGetTasks_RecordsTheLabelsACodexTaskWasStartedWith(t *testing.T) {
 	records, err := h.taskRecords.Records()
 	require.NoError(t, err)
 	assert.Equal(t, []string{"payment", "older", "api"},
-		records[tasks.RecordKey{Agent: tasks.AgentCodex, SessionID: resumeCodexSessionID}].Labels)
+		records[ports.TaskRecordKey{Agent: string(agent.Codex), SessionID: resumeCodexSessionID}].Labels)
 }
 
 // Held labels that cannot be recorded stay held, and the tasks are listed
 // all the same: the record file cannot be read, the labels would take the
-// task past tasks.MaxLabels, or the file cannot be written.
+// task past ports.MaxTaskLabels, or the file cannot be written.
 func TestGetTasks_KeepsACodexTasksLabelsItCouldNotRecord(t *testing.T) {
-	tooMany := make([]string, tasks.MaxLabels)
+	tooMany := make([]string, ports.MaxTaskLabels)
 	for i := range tooMany {
 		tooMany[i] = fmt.Sprintf("l%02d", i)
 	}
@@ -168,7 +169,9 @@ func TestGetTasks_KeepsACodexTasksLabelsItCouldNotRecord(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte("not json"), 0o600))
 		}},
 		{name: "too many labels", setup: func(t *testing.T, h *Handler, _ string) {
-			_, err := h.taskRecords.Put(tasks.Record{Agent: tasks.AgentCodex, SessionID: resumeCodexSessionID, Labels: tooMany})
+			_, err := h.taskRecords.Put(ports.TaskRecord{
+				Agent: string(agent.Codex), SessionID: resumeCodexSessionID, Labels: tooMany,
+			})
 			require.NoError(t, err)
 		}},
 		{name: "record file cannot be written", setup: func(t *testing.T, _ *Handler, _ string) {
@@ -179,7 +182,7 @@ func TestGetTasks_KeepsACodexTasksLabelsItCouldNotRecord(t *testing.T) {
 			h, path := newLaunchHandler(t, &launchHost{})
 			host := &codexLaunchHost{}
 			h.SetTaskService(composedTaskService(
-				tasks.Options{Hosts: func() []string { return nil }},
+				taskServiceTestOptions{Hosts: func() []string { return nil }},
 				nil,
 				host.run,
 				launchRand(),

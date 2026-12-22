@@ -334,7 +334,7 @@ func TestSWRCacheReportsAStoredChange(t *testing.T) {
 }
 
 func TestGitInfoCacheChangeTouchesSessions(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	var got []taskevents.Topic
 	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
 	h.gitInfoCache.ReadOrRefresh("pane", func(context.Context, gitInfoResponse, bool) (gitInfoResponse, bool) {
@@ -348,7 +348,7 @@ func TestGitInfoCacheChangeTouchesSessions(t *testing.T) {
 // opened since) touches the task list; the first load, which /api/tasks
 // waits for, and a refresh that finds the same answer, do not.
 func TestTaskGitCacheRefreshTouchesTasks(t *testing.T) {
-	h := NewHandler(defaultTestConfig(), session.NewManager())
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	t.Cleanup(h.Close)
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	h.nowFn = func() time.Time { return now }

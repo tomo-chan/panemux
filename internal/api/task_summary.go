@@ -5,7 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"panemux/internal/tasks"
+	"panemux/internal/app"
+	"panemux/internal/ports"
 )
 
 // taskSummaryRequest is the body of POST /api/tasks/summary.
@@ -32,15 +33,20 @@ func (h *Handler) PostTaskSummary(w http.ResponseWriter, r *http.Request) {
 	if !decodeStrict(w, r, taskRecordBodyLimit, &req) {
 		return
 	}
+	var (
+		view *app.SummaryView
+		err  error
+	)
 	if req.Agent == "" {
-		req.Agent = tasks.AgentClaude
+		view, err = h.tasks.RequestSummary(req.Host, req.SessionID)
+	} else {
+		view, err = h.tasks.RequestAgentSummary(req.Host, req.Agent, req.SessionID)
 	}
-	view, err := h.tasks.RequestAgentSummary(req.Host, req.Agent, req.SessionID)
 	switch {
-	case errors.Is(err, tasks.ErrInvalidSummary):
+	case errors.Is(err, ports.ErrInvalidSummary):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
-	case errors.Is(err, tasks.ErrNoSummaryTask):
+	case errors.Is(err, app.ErrNoSummaryTask):
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	case err != nil:

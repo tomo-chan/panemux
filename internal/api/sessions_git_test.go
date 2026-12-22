@@ -7,17 +7,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"panemux/internal/config"
 	"panemux/internal/session"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSessionsGitSelectionServesCacheWithoutWaitingForColdLoad(t *testing.T) {
 	mgr := session.NewManager()
 	mgr.Add(newMockSession("ready"))
 	mgr.Add(newMockSession("cold"))
-	h := NewHandler(&config.Config{}, mgr)
+	h := newTestHandler(&config.Config{}, mgr)
 	t.Cleanup(h.Close)
 	h.gitInfoCache.Set("ready", gitInfoResponse{IsGit: true, Branch: "topic"})
 	// Simulate an SSH lookup already occupying the singleflight slot.
@@ -60,7 +61,7 @@ func TestSessionsGitSelectionServesCacheWithoutWaitingForColdLoad(t *testing.T) 
 func TestSessionsColdGitLoadAppearsInTheNextOverview(t *testing.T) {
 	mgr := session.NewManager()
 	mgr.Add(newMockSession("cold"))
-	h := NewHandler(&config.Config{}, mgr)
+	h := newTestHandler(&config.Config{}, mgr)
 	t.Cleanup(h.Close)
 	request := func() string {
 		rr := httptest.NewRecorder()

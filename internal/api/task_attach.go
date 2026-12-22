@@ -13,9 +13,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"panemux/internal/app"
 	"panemux/internal/config"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 )
 
 // The board's temporary attach (issue #283): a tmux client the task dashboard
@@ -159,13 +159,13 @@ func (h *Handler) PostTaskAttach(w http.ResponseWriter, r *http.Request) {
 	task, err := h.tasks.FindTask(r.Context(), req.ID)
 	if err != nil {
 		status := http.StatusBadGateway
-		if errors.Is(err, tasks.ErrTaskNotFound) {
+		if errors.Is(err, app.ErrTaskNotFound) {
 			status = http.StatusNotFound
 		}
 		http.Error(w, err.Error(), status)
 		return
 	}
-	if task.Location.Kind != tasks.LocationTmux || !task.Location.Attachable {
+	if task.Location.Kind != app.LocationTmux || !task.Location.Attachable {
 		http.Error(w, "the task is not running in a tmux session a pane can attach to", http.StatusConflict)
 		return
 	}
