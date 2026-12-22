@@ -2,7 +2,7 @@
 # Stands in for the fixture agent's CLI in the task-dashboard e2e fixture
 # (issue #377). The fixture agent exists only in a panemux built with the
 # panemux_fixture_agent tag (internal/agent/fixture_agent.go); this is the
-# CLI its adapters are written against (internal/tasks/fixture_agent.go).
+# CLI its adapters are written against (internal/adapters/drivers/fixture).
 # run-panemux-task-dashboard-e2e.sh puts this directory first on PATH, so
 # both the launch script and the summary resolve it the way they resolve any
 # agent's CLI.

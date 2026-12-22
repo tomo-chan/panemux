@@ -142,12 +142,3 @@ internal/session/workdir.go	codexWorkdir	4	Pane working-directory adapters still
 internal/session/workdir.go	devinSessionForPID	2	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
 internal/session/workdir.go	devinWorkdir	4	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
 internal/session/workdir.go	validClaudeSessionID	1	Pane working-directory adapters still resolve vendor session formats; moving that boundary is later work outside stage 4.
-internal/tasks/launch.go	RefusedNoClaude	1	Owns the public no-<agent> launch refusal codes and the legacy empty-agent default; launch fragments themselves live in the drivers.
-internal/tasks/launch.go	RefusedNoCodex	1	Owns the public no-<agent> launch refusal codes and the legacy empty-agent default; launch fragments themselves live in the drivers.
-internal/tasks/launch.go	RefusedNoDevin	1	Owns the public no-<agent> launch refusal codes and the legacy empty-agent default; launch fragments themselves live in the drivers.
-internal/tasks/types.go	AgentClaude	1	Exported legacy agent-name aliases remain for API compatibility until the task API is split.
-internal/tasks/types.go	AgentCodex	1	Exported legacy agent-name aliases remain for API compatibility until the task API is split.
-internal/tasks/types.go	AgentDevin	1	Exported legacy agent-name aliases remain for API compatibility until the task API is split.
-internal/tasks/types.go	Claude	1	Registry constants behind the exported legacy agent-name aliases remain for API compatibility until the task API is split.
-internal/tasks/types.go	Codex	1	Registry constants behind the exported legacy agent-name aliases remain for API compatibility until the task API is split.
-internal/tasks/types.go	Devin	1	Registry constants behind the exported legacy agent-name aliases remain for API compatibility until the task API is split.

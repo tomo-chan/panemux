@@ -1,5 +1,5 @@
 // Package taskevents is the task event publisher (issue #293): it observes
-// the running tasks on every host through internal/tasks while the task
+// the running tasks on every host through the task application while the task
 // event stream has a subscriber, and publishes every change in their state
 // as an ordered frame. It only observes and publishes; what a change means
 // is each receiver's decision. docs/backend/tasks/events.md is the

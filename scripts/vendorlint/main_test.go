@@ -397,7 +397,7 @@ func TestAllowlistPermitsOnlyInventoriedSymbols(t *testing.T) {
 	allowlist := "internal/agent/registry.go\tClaude\t1\tPublic stable agent ID constants.\n"
 	status, _, stderr := runFixture(t, map[string]string{
 		"internal/agent/registry.go": "package agent\n\nconst Claude = \"claude\"\n",
-		"internal/tasks/other.go":    "package tasks\n\nconst Codex = \"codex\"\n",
+		"internal/app/other.go":      "package tasks\n\nconst Codex = \"codex\"\n",
 	}, &allowlist)
 	if status != 1 {
 		t.Fatalf("status %d, stderr %s", status, stderr)
@@ -405,7 +405,7 @@ func TestAllowlistPermitsOnlyInventoriedSymbols(t *testing.T) {
 	if strings.Contains(stderr, "registry.go") {
 		t.Fatalf("allowlisted file reported:\n%s", stderr)
 	}
-	if !strings.Contains(stderr, "internal/tasks/other.go") || !strings.Contains(stderr, "Codex") {
+	if !strings.Contains(stderr, "internal/app/other.go") || !strings.Contains(stderr, "Codex") {
 		t.Fatalf("unlisted file missing from diagnostics:\n%s", stderr)
 	}
 }

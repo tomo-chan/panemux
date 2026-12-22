@@ -1122,7 +1122,7 @@ func TestTaskEventSource_ObservesTheCurrentCollector(t *testing.T) {
 	assert.Equal(t, "local:claude:replaced", live[0].ID)
 }
 
-// collectionSections are the sections internal/tasks's full collection
+// collectionSections are the sections internal/adapters/hostlink's full collection
 // asks every host for (::panemux-tasks v2).
 var collectionSections = append([]string{
 	"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "exe", "tmux", "cwd", "argv", "env",
