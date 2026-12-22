@@ -120,8 +120,8 @@ Workflows run on `ubuntu-latest` (Ubuntu 26.04), except `ci.yml` and `release-pl
   GoReleaser's before-hook. Keep release builds on 24.04 until corrected ([#480](https://github.com/tomo-chan/panemux/issues/480)).
   (uutils multicall `sleep`/`mkdir` issues affecting unit tests were fixed in #423, so
   `coverage-blocks.yml`, `efficacy.yml`, and `mutation.yml` run on 26.04.)
-- **`zsh` prerequisite**: Neither image includes `zsh`, required by `internal/tasks` login-shell
-  launch tests under `CI=true` (#445). Every workflow running `internal/tasks` tests (`ci.yml`,
+- **`zsh` prerequisite**: Neither image includes `zsh`, required by `internal/app` login-shell
+  launch tests under `CI=true` (#445). Every workflow running `internal/app` tests (`ci.yml`,
   `coverage-blocks.yml`, `efficacy.yml`, `mutation.yml`, and `release-please.yml`'s `goreleaser`
   job) must install `zsh` via `apt-get` first.
 
