@@ -15,9 +15,9 @@ import (
 )
 
 // These tests pin what a host's collection output turns into, through the
-// package's public API only: tasks.New with a RunLocal that answers the
-// collection script, then Collect. They are the characterization the agent
-// state rules are rebuilt against (docs/decisions/ideal-architecture.md), so
+// package's public API only: tasks.New around an execution port whose local
+// run answers the collection script, then Collect. They are the characterization
+// the agent state rules are rebuilt against (docs/decisions/ideal-architecture.md), so
 // they name no unexported function or type and hold whatever the code
 // behind Collect becomes.
 
