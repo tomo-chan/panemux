@@ -1,0 +1,40 @@
+package ports
+
+import "context"
+
+// RemotePathValidator refuses a working-directory value that cannot safely
+// cross panemux's remote shell boundary. kind names the value in the error.
+// The application core owns when validation happens; the adapter owns the
+// path syntax and shell-quoting rules.
+type RemotePathValidator func(kind, path string) error
+
+// HostCatalog validates host membership without exposing how hosts are
+// configured or connected. The empty host is the panemux host and is valid.
+type HostCatalog interface {
+	ValidateHost(host string) error
+}
+
+// LaunchExecutor runs one already-composed, fixed task launch script on a
+// host. The implementation owns the execution timeout, the literal shell
+// invocation, connection failure handling, and the launch error text. Script
+// text is trusted application output; request values reach it only through
+// the validated heredocs and allowlisted fields the application composes.
+type LaunchExecutor interface {
+	RunLaunch(ctx context.Context, host, script string) ([]byte, error)
+}
+
+// ResumeTarget is the part of a stopped task's collected state its resume
+// needs. TmuxSessionOccupied reports whether any collected task already uses
+// the tmux session the resume would create.
+type ResumeTarget struct {
+	CWD                 string
+	TmuxSessionOccupied bool
+}
+
+// TaskResumeLookup finds the stopped task a resume names in a fresh host
+// collection. It is the launch use case's narrow read of task state; the
+// general derivation of task state remains outside the launch application
+// service until that responsibility moves in the next stage-5 change.
+type TaskResumeLookup interface {
+	FindResumeTarget(ctx context.Context, host, agent, sessionID, tmuxSession string) (ResumeTarget, bool, error)
+}
