@@ -13,6 +13,7 @@ type HostExecution interface {
 	ValidateHost(string) error
 	Reconnect(string) error
 	Forget(string)
+	Retain([]string)
 	Close()
 }
 

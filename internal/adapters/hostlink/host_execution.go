@@ -12,6 +12,7 @@ type hostExecutionBackend interface {
 	ValidateHost(string) error
 	Reconnect(string) error
 	Forget(string)
+	Retain([]string)
 	Close()
 }
 
@@ -38,4 +39,7 @@ func (e hostExecution) Reconnect(name string) error {
 }
 
 func (e hostExecution) Forget(name string) { e.backend.Forget(name) }
-func (e hostExecution) Close()             { e.backend.Close() }
+
+func (e hostExecution) Retain(names []string) { e.backend.Retain(names) }
+
+func (e hostExecution) Close() { e.backend.Close() }

@@ -2,6 +2,7 @@ package hostlink
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"panemux/internal/host"
@@ -30,7 +31,10 @@ func (r *recordingHostExecution) Reconnect(name string) error {
 	return nil
 }
 func (r *recordingHostExecution) Forget(name string) { r.calls = append(r.calls, "forget:"+name) }
-func (r *recordingHostExecution) Close()             { r.calls = append(r.calls, "close") }
+func (r *recordingHostExecution) Retain(names []string) {
+	r.calls = append(r.calls, "retain:"+strings.Join(names, ","))
+}
+func (r *recordingHostExecution) Close() { r.calls = append(r.calls, "close") }
 
 func TestHostExecutionAdapterConvertsHostNamesAndDelegatesControl(t *testing.T) {
 	backend := &recordingHostExecution{}
@@ -46,6 +50,7 @@ func TestHostExecutionAdapterConvertsHostNamesAndDelegatesControl(t *testing.T) 
 	require.NoError(t, execution.ValidateHost("build-box"))
 	require.NoError(t, execution.Reconnect("build-box"))
 	execution.Forget("build-box")
+	execution.Retain([]string{"build-box"})
 	execution.Close()
-	assert.Equal(t, []string{"validate:build-box", "reconnect:build-box", "forget:build-box", "close"}, backend.calls)
+	assert.Equal(t, []string{"validate:build-box", "reconnect:build-box", "forget:build-box", "retain:build-box", "close"}, backend.calls)
 }

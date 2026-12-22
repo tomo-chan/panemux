@@ -1,0 +1,379 @@
+package app
+
+import (
+	"regexp"
+	"sort"
+	"time"
+
+	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/ports"
+)
+
+// State is a task's column on the dashboard; internal/domain/agent decides
+// it, and these names are that package's.
+type State = domainagent.State
+
+// The states; see internal/domain/agent.
+const (
+	StateBusy    = domainagent.StateBusy
+	StateWait    = domainagent.StateWait
+	StateIdle    = domainagent.StateIdle
+	StateRun     = domainagent.StateRun
+	StateUnknown = domainagent.StateUnknown
+	StateStop    = domainagent.StateStop
+)
+
+// LocationKind and Location are domain observation values; the task API
+// keeps using the same types through these aliases.
+type LocationKind = domainagent.LocationKind
+type Location = domainagent.Location
+
+const (
+	LocationTmux    = domainagent.LocationTmux
+	LocationOutside = domainagent.LocationOutside
+	LocationNone    = domainagent.LocationNone
+	LocationDaemon  = domainagent.LocationDaemon
+)
+
+// Task is the domain's task observation value.
+type Task = domainagent.Task
+
+// LogVersion is the domain's conversation-log version.
+type LogVersion = domainagent.LogVersion
+
+// maxStoppedTasks caps the stopped sessions listed per host (issue #252:
+// the last 7 days, at most 50 per host).
+const maxStoppedTasks = 50
+
+// maxParentWalk bounds the walk up the process tree; a real tree is far
+// shallower, and the bound also ends a cycle in a malformed `ps` listing.
+const maxParentWalk = 64
+
+// validSessionID is the shape a vendor session ID must have before it is
+// used in an ID or a file name.
+var validSessionID = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+
+// UnreadableReason is why a vendor state file could not be read.
+type UnreadableReason = domainagent.UnreadableReason
+
+const (
+	UnreadableNotJSON          = domainagent.UnreadableNotJSON
+	UnreadableInvalidPID       = domainagent.UnreadableInvalidPID
+	UnreadableInvalidSessionID = domainagent.UnreadableInvalidSessionID
+)
+
+// Bounds, in runes, on the host-supplied text an unreadable state file
+// carries to the API and the log.
+const (
+	maxUnreadableFileName = 128
+	maxUnreadableDetail   = 120
+)
+
+// UnreadableStateFile is the domain's unreadable state-file diagnostic.
+type UnreadableStateFile = domainagent.UnreadableStateFile
+
+// buildTasks turns one host's raw collection into tasks. host is "" for the
+// panemux host. collectedAt is panemux's own clock when the output arrived:
+// every time a host reports is converted by its age against the host's own
+// clock (raw.Now), so a host whose clock is off does not shift the dashboard.
+func buildTasks(registrations []ports.AgentRegistration, host string, raw rawSnapshot, collectedAt time.Time) []Task {
+	tasks, _, _ := buildTasksWithDiagnostics(registrations, host, raw, collectedAt)
+	return tasks
+}
+
+// buildTasksWithDiagnostics is buildTasks with the host's unreadable state
+// files, ordered by file name, and what each agent wrote in a format this
+// build does not know.
+func buildTasksWithDiagnostics(
+	registrations []ports.AgentRegistration, host string, raw rawSnapshot, collectedAt time.Time,
+) ([]Task, []UnreadableStateFile, map[domainagent.ID]formatReport) {
+	b := newTaskBuilder(registrations, host, raw, collectedAt)
+	live := b.liveTasks()
+	tasks := b.withLogVersions(append(live, b.stoppedTasks()...))
+	var unreadable []UnreadableStateFile
+	formats := map[domainagent.ID]formatReport{}
+	for _, a := range b.agents {
+		if d, ok := a.collected.(ports.StateFileDiagnostics); ok {
+			for _, problem := range d.StateFileProblems(b.observation) {
+				unreadable = append(unreadable, b.unreadableStateFile(problem))
+			}
+		}
+		if f, ok := a.collected.(ports.FormatDiagnostics); ok {
+			formats[a.id] = formatReportFrom(f.InspectFormats(b.observation))
+		}
+	}
+	return tasks, unreadable, formats
+}
+
+// buildLiveTasks is buildTasks without the stopped sessions and their log
+// versions: the running tasks alone, as the attention collection lists them.
+// A Devin lock's own metadata already carries the live session's activity.
+func buildLiveTasks(registrations []ports.AgentRegistration, host string, raw rawSnapshot, collectedAt time.Time) []Task {
+	return newTaskBuilder(registrations, host, raw, collectedAt).liveTasks()
+}
+
+// unreadableStateFile enriches a driver's state-file problem with the same
+// bounds and process location the API has always carried.
+func (b *taskBuilder) unreadableStateFile(problem ports.StateFileProblem) UnreadableStateFile {
+	file := UnreadableStateFile{
+		SourceName: problem.Name,
+		File:       boundedText(problem.Name, maxUnreadableFileName),
+		Reason:     UnreadableReason(problem.Reason),
+		Detail:     boundedText(problem.Detail, maxUnreadableDetail),
+	}
+	if problem.PID > 0 {
+		location := b.locationFor(problem.PID)
+		file.PID, file.Location = problem.PID, &location
+	}
+	return file
+}
+
+// formatReportFrom folds a driver's plain format facts into the bounded,
+// counted report availability uses.
+func formatReportFrom(facts ports.FormatFacts) formatReport {
+	var report formatReport
+	for _, observation := range facts.Observations {
+		report.add(observation.Kind, observation.Example)
+	}
+	for _, version := range facts.Versions {
+		report.observeVersion(version.Version, version.At)
+	}
+	return report
+}
+
+type taskBuilder struct {
+	collectedAt time.Time
+	procs       map[int]process
+	panes       map[int]tmuxPane
+	host        string
+	observation ports.HostObservation
+	// liveSessions are each adapter's live sessions as the adapter returned
+	// them, kept for that adapter's stopped-session narrowing.
+	liveSessions map[domainagent.ID][]ports.Session
+	// locationCache is the locations resolved for sessions and diagnostics,
+	// computed lazily so ordinary processes never walk their parent chain.
+	locationCache map[int]ports.Location
+	// agents are the adapters' prepared parts, in registration order. An
+	// adapter the output has no part for gets an empty one.
+	agents []builderAgent
+	raw    rawSnapshot
+}
+
+type builderAgent struct {
+	collected ports.AgentCollection
+	id        domainagent.ID
+}
+
+func newTaskBuilder(registrations []ports.AgentRegistration, host string, raw rawSnapshot, collectedAt time.Time) *taskBuilder {
+	b := &taskBuilder{
+		host:          host,
+		raw:           raw,
+		collectedAt:   collectedAt,
+		procs:         make(map[int]process, len(raw.Processes)),
+		panes:         make(map[int]tmuxPane, len(raw.TmuxPanes)),
+		locationCache: make(map[int]ports.Location),
+	}
+	for _, p := range raw.Processes {
+		b.procs[p.PID] = p
+	}
+	for _, p := range raw.TmuxPanes {
+		b.panes[p.PanePID] = p
+	}
+	b.observation = ports.HostObservation{
+		Host:         host,
+		Now:          raw.Now,
+		Processes:    append([]ports.Process(nil), raw.Processes...),
+		ProcessByPID: b.procs,
+		ProcessCWDs:  raw.ProcessCWDs,
+	}
+	for _, r := range collectAdapters(registrations) {
+		collected, ok := raw.Agents[r.id]
+		if !ok {
+			collected = r.adapter.NewCollection()
+		}
+		b.agents = append(b.agents, builderAgent{id: r.id, collected: collected.Prepared()})
+	}
+	return b
+}
+
+// liveTasks are every adapter's running tasks, ordered by ID.
+func (b *taskBuilder) liveTasks() []Task {
+	var live []Task
+	b.liveSessions = make(map[domainagent.ID][]ports.Session, len(b.agents))
+	for _, a := range b.agents {
+		sessions := a.collected.LiveSessions(b.observation)
+		b.liveSessions[a.id] = append([]ports.Session(nil), sessions...)
+		for _, session := range sessions {
+			live = append(live, b.taskForSession(a.id, session))
+		}
+	}
+	//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — ids are unique within a host, so no two compare equal
+	sort.Slice(live, func(i, j int) bool { return live[i].ID < live[j].ID })
+	return live
+}
+
+// taskForSession assembles the task core's API value from a driver's plain
+// session. The driver supplies identity material, timestamps on the host's
+// clock and evidence; the builder owns the public ID, clock conversion and
+// state reduction.
+func (b *taskBuilder) taskForSession(id domainagent.ID, session ports.Session) Task {
+	vendor := string(id)
+	location := session.Location
+	if location.Kind == "" {
+		location = b.locationFor(session.PID)
+	}
+	task := Task{
+		Host:      b.host,
+		ID:        b.id(vendor, session.SessionID, session.PID),
+		Agent:     vendor,
+		SessionID: session.SessionID,
+		CWD:       session.CWD,
+		Log:       session.Log,
+		StartedAt: b.hostMillis(session.StartedAt),
+		Location:  location,
+		PID:       session.PID,
+	}
+	evidence := append([]domainagent.Evidence(nil), session.Evidence...)
+	b.decide(&task, evidence...)
+	return task
+}
+
+// stoppedTasks are the sessions no live task handles, newest first across
+// the agents and at most maxStoppedTasks of them together. Each adapter
+// narrows its own logs; among equal times the adapters' registration order,
+// and each adapter's own order, are kept.
+func (b *taskBuilder) stoppedTasks() []Task {
+	var candidates []stoppedCandidate
+	for _, a := range b.agents {
+		for _, session := range a.collected.StoppedSessions(b.observation, b.liveSessions[a.id]) {
+			candidates = append(candidates, stoppedCandidate{
+				agent: string(a.id), sessionID: session.SessionID, cwd: session.CWD, modTime: session.ModTime,
+			})
+		}
+	}
+	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].modTime > candidates[j].modTime })
+	//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — at exactly the cap the slice keeps every candidate
+	if len(candidates) > maxStoppedTasks {
+		candidates = candidates[:maxStoppedTasks]
+	}
+	tasks := make([]Task, 0, len(candidates))
+	for _, c := range candidates {
+		task := Task{
+			Host:      b.host,
+			ID:        b.id(c.agent, c.sessionID, 0),
+			Agent:     c.agent,
+			SessionID: c.sessionID,
+			CWD:       c.cwd,
+			Location:  Location{Kind: LocationNone},
+		}
+		// The log's last write is when the session stopped, as far as the
+		// host shows.
+		b.decide(&task, domainagent.Evidence{
+			Source: domainagent.SourceProcess, Reading: domainagent.ReadingExited, Since: c.modTime * 1000,
+		})
+		tasks = append(tasks, task)
+	}
+	return tasks
+}
+
+// stoppedCandidate is a conversation log that may be listed as a stopped
+// task.
+type stoppedCandidate struct {
+	agent, sessionID, cwd string
+	modTime               int64
+}
+
+// withLogVersions lets each task's adapter supply the version of its log.
+func (b *taskBuilder) withLogVersions(tasks []Task) []Task {
+	for i := range tasks {
+		for _, a := range b.agents {
+			if tasks[i].Agent == string(a.id) {
+				tasks[i].Log = a.collected.LogVersionFor(tasks[i].SessionID, tasks[i].Log)
+			}
+		}
+	}
+	return tasks
+}
+
+// decide sets task's state from evidence through internal/domain/agent's
+// Reduce: the vendor code reads its files into evidence, and decides no
+// state itself. Every piece is observed at this collection.
+func (b *taskBuilder) decide(task *Task, evidence ...domainagent.Evidence) {
+	for i := range evidence {
+		evidence[i].Observed = b.raw.Now * 1000
+	}
+	a := domainagent.Reduce(domainagent.SessionObservation{
+		Key:      domainagent.Key{Host: b.host, Vendor: task.Agent, SessionID: task.SessionID},
+		Evidence: evidence,
+		Answered: b.raw.Answered,
+	})
+	task.State, task.StatusSince = a.State, b.hostMillis(a.Since)
+	task.WaitingFor, task.WaitSignature = a.WaitingFor, a.WaitID
+}
+
+// id is the ID of the session of agent on this host: by its session ID, or
+// by its process, pid, while it has none.
+func (b *taskBuilder) id(agent, sessionID string, pid int) string {
+	return domainagent.Key{Host: b.host, Vendor: agent, SessionID: sessionID}.ID(pid)
+}
+
+// locationFor resolves the one process a session, diagnostic or board agent
+// is bound to. Results are cached within this collection; no process's
+// parents are walked before a driver or the board actually uses that process.
+func (b *taskBuilder) locationFor(pid int) Location {
+	if location, ok := b.locationCache[pid]; ok {
+		return location
+	}
+	location := b.locate(pid)
+	b.locationCache[pid] = location
+	return location
+}
+
+// locate walks from pid up its parents until one is a tmux pane's process.
+// An agent outside tmux carries the pane its own environment names; an
+// ancestor's is not used, as the agent is what inherited it from the pane.
+func (b *taskBuilder) locate(pid int) Location {
+	if pane, ok := b.tmuxPane(pid); ok {
+		return Location{
+			Kind: LocationTmux, TmuxSession: pane.Session,
+			Attachable: validTmuxSessionName.MatchString(pane.Session),
+		}
+	}
+	return Location{Kind: LocationOutside, PaneID: b.raw.PaneIDs[pid]}
+}
+
+func (b *taskBuilder) tmuxPane(pid int) (tmuxPane, bool) {
+	seen := map[int]bool{}
+	for current, steps := pid, 0; steps < maxParentWalk; steps++ {
+		//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — parsed PIDs and parent PIDs cannot be negative
+		if current <= 0 || seen[current] {
+			break
+		}
+		seen[current] = true
+		if pane, ok := b.panes[current]; ok {
+			return pane, true
+		}
+		proc, ok := b.procs[current]
+		if !ok {
+			break
+		}
+		current = proc.PPID
+	}
+	return tmuxPane{}, false
+}
+
+// hostMillis converts a host timestamp (Unix milliseconds on the host's own
+// clock) to panemux's clock by its age. Zero means "not reported". A
+// timestamp ahead of the host's clock is treated as "just now".
+func (b *taskBuilder) hostMillis(millis int64) *time.Time {
+	if millis <= 0 {
+		return nil
+	}
+	age := time.Duration(b.raw.Now*1000-millis) * time.Millisecond
+	//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — at zero the clamp assigns the value it already holds
+	if age < 0 {
+		age = 0
+	}
+	t := b.collectedAt.Add(-age)
+	return &t
+}
