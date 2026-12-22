@@ -212,3 +212,54 @@ func TestParseClaudeProjectCWD_TrackedBackupTieBreakUsesAlphabeticalLastPath(t *
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Dir(worktreeFile), cwd)
 }
+
+func TestParseClaudeProjectCWD_NoSignalsReturnsEmpty(t *testing.T) {
+	cwd, err := parseClaudeProjectCWD([]byte("\n{\"type\":\"user\",\"cwd\":\"\"}\n"))
+
+	require.NoError(t, err)
+	assert.Empty(t, cwd)
+}
+
+func TestClaudeRecordPathIgnoresMalformedJSON(t *testing.T) {
+	cwd, candidate := claudeRecordPath([]byte("not-json"))
+
+	assert.Empty(t, cwd)
+	assert.Empty(t, candidate.Path)
+	assert.False(t, candidate.IsDir)
+}
+
+func TestLatestClaudeTrackedPathEmptyWhenEveryPathIsAuxiliary(t *testing.T) {
+	path := latestClaudeTrackedPath(map[string]json.RawMessage{
+		"/Users/demo/.claude/plans/demo.md": {},
+	})
+
+	assert.Empty(t, path)
+	assert.Empty(t, latestClaudeTrackedPath(nil))
+}
+
+func TestParseClaudeProjectCWD_IgnoresUnusableToolUses(t *testing.T) {
+	data := []byte("" +
+		"{\"type\":\"assistant\",\"message\":{\"content\":[" +
+		"{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":\"not-an-object\"}," +
+		"{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{}}," +
+		"{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"/Users/demo/.claude/plans/demo.md\"}}," +
+		"{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":\"not-an-object\"}," +
+		"{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"echo no-cd\"}}," +
+		"{\"type\":\"tool_use\",\"name\":\"UnknownTool\",\"input\":{\"file_path\":\"/ignored/file\"}}" +
+		"]}}\n")
+
+	cwd, err := parseClaudeProjectCWD(data)
+	require.NoError(t, err)
+	assert.Empty(t, cwd)
+}
+
+func TestClaudeToolPathIgnoresMalformedToolUseJSON(t *testing.T) {
+	candidate := claudeToolPath(json.RawMessage("not-json"))
+
+	assert.Empty(t, candidate.Path)
+	assert.False(t, candidate.IsDir)
+}
+
+func TestClaudeBashCommandDirFindsNothingWithoutACDCommand(t *testing.T) {
+	assert.Empty(t, claudeBashCommandDir("echo no-cd"))
+}

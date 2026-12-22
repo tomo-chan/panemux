@@ -132,3 +132,39 @@ func TestParseCodexSessionCWD_LargeExecCommandRecord(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/tmp/worktree-from-large-command", cwd)
 }
+
+func TestParseCodexSessionCWD_IgnoresMalformedAndUnknownRecords(t *testing.T) {
+	data := []byte("" +
+		"not-json\n" +
+		"{\"type\":\"unknown\",\"payload\":{\"cwd\":\"/ignored\"}}\n" +
+		"{\"type\":\"turn_context\",\"payload\":\"not-an-object\"}\n" +
+		"{\"type\":\"response_item\",\"payload\":\"not-an-object\"}\n" +
+		"{\"type\":\"response_item\",\"payload\":{\"type\":\"function_call_output\"," +
+		"\"name\":\"exec_command\",\"arguments\":\"{\\\"workdir\\\":\\\"/ignored\\\"}\"}}\n" +
+		"{\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\"," +
+		"\"name\":\"other\",\"arguments\":\"{\\\"workdir\\\":\\\"/ignored\\\"}\"}}\n" +
+		"{\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\"," +
+		"\"name\":\"exec_command\",\"arguments\":\"\"}}\n" +
+		"{\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\"," +
+		"\"name\":\"exec_command\",\"arguments\":\"{\"}}\n" +
+		"{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/repo/main\"}}\n")
+
+	cwd, err := parseCodexSessionCWD(data)
+	require.NoError(t, err)
+	assert.Equal(t, "/repo/main", cwd)
+}
+
+func TestCodexSessionPathFindsNothingWithoutACodexRollout(t *testing.T) {
+	path, ok := codexSessionPath([]string{"/tmp/other.log", "/home/user/.codex/not-sessions/rollout.txt"})
+
+	assert.False(t, ok)
+	assert.Empty(t, path)
+}
+
+func TestParseCodexSessionCWD_EmptyAndUnterminatedLines(t *testing.T) {
+	data := []byte("\n{\"type\":\"turn_context\",\"payload\":{\"cwd\":\"/tmp/worktree\"}}")
+
+	cwd, err := parseCodexSessionCWD(data)
+	require.NoError(t, err)
+	assert.Equal(t, "/tmp/worktree", cwd)
+}

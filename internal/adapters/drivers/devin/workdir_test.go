@@ -169,13 +169,16 @@ func TestDevinWorkdirLookupScript_RejectsInvalidSessionIDFilenames(t *testing.T)
 }
 
 type workdirHostFake struct {
-	locks      map[string]string
-	processes  []ports.WorkdirProcess
-	processErr error
-	cwd        string
-	sqliteErr  error
-	queries    []string
-	dbExists   bool
+	processErr         error
+	sqliteErr          error
+	listErr            error
+	fileExistsErr      error
+	locks              map[string]string
+	cwd                string
+	queries            []string
+	processes          []ports.WorkdirProcess
+	dbExists           bool
+	includeMissingLock bool
 }
 
 func (h *workdirHostFake) HostKey() string { return "" }
@@ -193,9 +196,15 @@ func (h *workdirHostFake) ListFileNames(dir ports.WorkdirPath, suffix string) ([
 	if !home || root != ".local/share/devin/cli/session_locks" {
 		return nil, nil
 	}
-	names := make([]string, 0, len(h.locks))
+	if h.listErr != nil {
+		return nil, h.listErr
+	}
+	names := make([]string, 0, len(h.locks)+1)
 	for sessionID := range h.locks {
 		names = append(names, sessionID+suffix)
+	}
+	if h.includeMissingLock {
+		names = append(names, "missing-session"+suffix)
 	}
 	sort.Strings(names)
 	return names, nil
@@ -223,7 +232,9 @@ func (h *workdirHostFake) ReadFile(path ports.WorkdirPath) ([]byte, error) {
 	return []byte(content), nil
 }
 
-func (h *workdirHostFake) FileExists(ports.WorkdirPath) (bool, error) { return h.dbExists, nil }
+func (h *workdirHostFake) FileExists(ports.WorkdirPath) (bool, error) {
+	return h.dbExists, h.fileExistsErr
+}
 
 func (h *workdirHostFake) SQLiteScalar(_ ports.WorkdirPath, query string) (string, error) {
 	h.queries = append(h.queries, query)
@@ -334,4 +345,162 @@ func TestLocalDevinWorkdirLookupProcessListFailure(t *testing.T) {
 	_, _, err := devinSessionForPID(h, 220)
 
 	assert.ErrorIs(t, err, listErr)
+}
+
+type workdirRemoteHostFake struct {
+	out    []byte
+	err    error
+	script string
+	workdirHostFake
+}
+
+func (h *workdirRemoteHostFake) RunWorkdirScript(script string) ([]byte, error) {
+	h.script = script
+	return h.out, h.err
+}
+
+func TestDevinWorkdirLocate(t *testing.T) {
+	t.Run("returns the located session", func(t *testing.T) {
+		h := &workdirHostFake{
+			locks: map[string]string{"persistent-boursin": "220\n"}, processes: devinWorkdirProcessTree(),
+			dbExists: true, cwd: "/workspace/user/project",
+		}
+
+		session, ok, err := (Driver{}).Locate(h, 220)
+
+		require.NoError(t, err)
+		assert.True(t, ok)
+		assert.Equal(t, AgentID, session.Agent)
+		assert.Equal(t, "persistent-boursin", session.SessionID)
+		assert.Equal(t, 220, session.PID)
+		assert.Equal(t, "/workspace/user/project", session.CWD)
+	})
+
+	t.Run("reports no session when the lookup finds nothing", func(t *testing.T) {
+		h := &workdirHostFake{processes: devinWorkdirProcessTree()}
+
+		_, ok, err := (Driver{}).Locate(h, 220)
+
+		require.NoError(t, err)
+		assert.False(t, ok)
+	})
+
+	t.Run("preserves the lookup error", func(t *testing.T) {
+		listErr := errors.New("ps failed")
+		h := &workdirHostFake{processErr: listErr}
+
+		_, _, err := (Driver{}).Locate(h, 220)
+
+		assert.ErrorIs(t, err, listErr)
+	})
+}
+
+func TestDevinWorkdirWorkdirs(t *testing.T) {
+	t.Run("uses the session working directory it already has", func(t *testing.T) {
+		cwds, err := (Driver{}).Workdirs(&workdirHostFake{}, ports.WorkdirSession{CWD: "/workspace/user/project"})
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"/workspace/user/project"}, cwds)
+	})
+
+	t.Run("locates the session when the task did not record its working directory", func(t *testing.T) {
+		h := &workdirHostFake{
+			locks: map[string]string{"persistent-boursin": "220\n"}, processes: devinWorkdirProcessTree(),
+			dbExists: true, cwd: "/workspace/user/project",
+		}
+
+		cwds, err := (Driver{}).Workdirs(h, ports.WorkdirSession{PID: 220})
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"/workspace/user/project"}, cwds)
+	})
+
+	t.Run("returns nothing when no session can be located", func(t *testing.T) {
+		cwds, err := (Driver{}).Workdirs(
+			&workdirHostFake{processes: devinWorkdirProcessTree()}, ports.WorkdirSession{PID: 220},
+		)
+
+		require.NoError(t, err)
+		assert.Empty(t, cwds)
+	})
+
+	t.Run("preserves the locate error", func(t *testing.T) {
+		listErr := errors.New("ps failed")
+
+		cwds, err := (Driver{}).Workdirs(&workdirHostFake{processErr: listErr}, ports.WorkdirSession{PID: 220})
+
+		assert.ErrorIs(t, err, listErr)
+		assert.Empty(t, cwds)
+	})
+
+	t.Run("returns nothing when the located session has no recorded working directory", func(t *testing.T) {
+		h := &workdirHostFake{
+			locks: map[string]string{"persistent-boursin": "220\n"}, processes: devinWorkdirProcessTree(),
+		}
+
+		cwds, err := (Driver{}).Workdirs(h, ports.WorkdirSession{PID: 220})
+
+		require.NoError(t, err)
+		assert.Empty(t, cwds)
+	})
+}
+
+func TestRemoteDevinWorkdirLookupUsesTheCompositeScript(t *testing.T) {
+	h := &workdirRemoteHostFake{out: []byte("persistent-boursin\t/workspace/user/project\n")}
+
+	sessionID, cwd, err := devinSessionForPID(h, 220)
+
+	require.NoError(t, err)
+	assert.Equal(t, "persistent-boursin", sessionID)
+	assert.Equal(t, "/workspace/user/project", cwd)
+	assert.Equal(t, fmt.Sprintf(devinWorkdirLookupScript, 220), h.script)
+}
+
+func TestRemoteDevinWorkdirLookupPreservesTheScriptError(t *testing.T) {
+	scriptErr := errors.New("ssh failed")
+	h := &workdirRemoteHostFake{err: scriptErr}
+
+	_, _, err := devinSessionForPID(h, 220)
+
+	assert.ErrorIs(t, err, scriptErr)
+}
+
+func TestLocalDevinWorkdirLookupPreservesTheLockListingError(t *testing.T) {
+	listErr := errors.New("lock directory unreadable")
+	h := &workdirHostFake{processes: devinWorkdirProcessTree(), listErr: listErr}
+
+	_, _, err := devinSessionForPID(h, 220)
+
+	assert.ErrorIs(t, err, listErr)
+}
+
+func TestLocalDevinWorkdirLookupIgnoresAnUnreadableLock(t *testing.T) {
+	h := &workdirHostFake{
+		locks: map[string]string{"persistent-boursin": "220\n"}, processes: devinWorkdirProcessTree(),
+		dbExists: true, cwd: "/workspace/user/project", includeMissingLock: true,
+	}
+
+	sessionID, cwd, err := devinSessionForPID(h, 220)
+
+	require.NoError(t, err)
+	assert.Equal(t, "persistent-boursin", sessionID)
+	assert.Equal(t, "/workspace/user/project", cwd)
+}
+
+func TestDevinSessionCWDRejectsAnInvalidSessionIDBeforeQuerying(t *testing.T) {
+	h := &workdirHostFake{dbExists: true}
+
+	_, err := devinSessionCWD(h, "bad;id")
+
+	assert.EqualError(t, err, "invalid devin session ID")
+	assert.Empty(t, h.queries)
+}
+
+func TestDevinSessionCWDPreservesTheDatabaseStatError(t *testing.T) {
+	statErr := errors.New("stat failed")
+	h := &workdirHostFake{fileExistsErr: statErr}
+
+	_, err := devinSessionCWD(h, "persistent-boursin")
+
+	assert.ErrorIs(t, err, statErr)
 }
