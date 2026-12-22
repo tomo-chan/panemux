@@ -12,7 +12,11 @@ import (
 
 	"panemux/internal/adapters/hostlink"
 	"panemux/internal/agent"
+	"panemux/internal/app"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/hostexec"
+	"panemux/internal/ports"
+	"panemux/internal/session"
 	"panemux/internal/tasks"
 )
 
@@ -31,6 +35,22 @@ func RunCommand(version string) int {
 		return exitCode(err)
 	}
 	return 0
+}
+
+// serveLaunchLink connects the observation service and launch use case in
+// the agent's composition. The agent only serves observations, but keeping
+// the same composition shape avoids a partial service.
+type serveLaunchLink struct{ service *tasks.Service }
+
+func (l *serveLaunchLink) FindResumeTarget(
+	ctx context.Context, host, agent, sessionID, tmuxSession string,
+) (ports.ResumeTarget, bool, error) {
+	target, found, err := l.service.FindResumeTarget(ctx, host, agent, sessionID, tmuxSession)
+	return target, found, err //nolint:wrapcheck // transparent composition link
+}
+
+func (l *serveLaunchLink) InvalidateObservation(host string) {
+	l.service.InvalidateObservation(host)
 }
 
 func exitCode(err error) int {
@@ -69,15 +89,36 @@ func runCommand(version string) error {
 		err = stopAgent(stopCtx)
 	case serveCommand:
 		execution := hostexec.New(hostexec.Options{})
-		service := tasks.New(tasks.Options{
-			Execution: execution,
-			Observer: hostlink.New(hostlink.Options{
-				Registrations: agent.Registrations(),
-				Execution:     execution,
-			}),
+		observer := hostlink.New(hostlink.Options{
+			Registrations: agent.Registrations(),
+			Execution:     execution,
 		})
+		link := &serveLaunchLink{}
+		launcher, launchErr := app.NewTaskLauncher(app.TaskLauncherOptions{
+			Registrations:      agent.DriverRegistrations(),
+			DefaultAgent:       tasks.AgentClaude,
+			Catalog:            execution,
+			Executor:           hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{Execution: execution}),
+			Observer:           observer,
+			ResumeLookup:       link,
+			Invalidator:        link,
+			ValidateRemotePath: session.ValidateRemotePath,
+		})
+		if launchErr != nil {
+			return fmt.Errorf("compose task launcher: %w", launchErr)
+		}
+		service := tasks.New(tasks.Options{
+			Execution:     execution,
+			Observer:      observer,
+			TaskLauncher:  launcher,
+			Registrations: agent.Registrations(),
+		})
+		link.service = service
 		defer service.Close()
-		err = ServeLocal(ctx, NewServer(ServerOptions{Collect: service.ReadLocalObservation}))
+		collect := func(ctx context.Context, full bool) domainagent.Observation {
+			return service.ReadLocalObservation(ctx, full)
+		}
+		err = ServeLocal(ctx, NewServer(ServerOptions{Collect: collect}))
 	default:
 		return errors.New("unknown agent operation")
 	}

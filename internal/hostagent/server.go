@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"panemux/internal/agent"
-	"panemux/internal/tasks"
+	domainagent "panemux/internal/domain/agent"
 )
 
 const Protocol = 2
@@ -34,29 +34,29 @@ type Request struct {
 
 // Message wraps the existing task structures, preserving their internal-only metadata.
 type Message struct {
-	ServerTime      *time.Time                      `json:"server_time,omitempty"`
-	ObservedAt      *time.Time                      `json:"observed_at,omitempty"`
-	UnreadableNames []string                        `json:"unreadable_names,omitempty"`
-	Availability    map[agent.ID]tasks.Availability `json:"availability,omitempty"`
-	Op              string                          `json:"op"`
-	Host            tasks.HostResult                `json:"host"`
-	Tasks           []tasks.Task                    `json:"tasks,omitempty"`
-	BoardAgents     []tasks.BoardAgent              `json:"board_agents,omitempty"`
-	Logs            []*tasks.LogVersion             `json:"logs,omitempty"`
-	ID              uint64                          `json:"id,omitempty"`
-	Protocol        int                             `json:"protocol"`
+	ServerTime      *time.Time                            `json:"server_time,omitempty"`
+	ObservedAt      *time.Time                            `json:"observed_at,omitempty"`
+	UnreadableNames []string                              `json:"unreadable_names,omitempty"`
+	Availability    map[agent.ID]domainagent.Availability `json:"availability,omitempty"`
+	Op              string                                `json:"op"`
+	Host            domainagent.HostResult                `json:"host"`
+	Tasks           []domainagent.Task                    `json:"tasks,omitempty"`
+	BoardAgents     []domainagent.BoardAgent              `json:"board_agents,omitempty"`
+	Logs            []*domainagent.LogVersion             `json:"logs,omitempty"`
+	ID              uint64                                `json:"id,omitempty"`
+	Protocol        int                                   `json:"protocol"`
 }
 
 type ServerOptions struct {
-	Collect     func(context.Context, bool) tasks.LocalObservation
+	Collect     func(context.Context, bool) domainagent.Observation
 	Interval    time.Duration
 	IdleTimeout time.Duration
 }
 
 type observationLane struct {
-	subscribers map[chan tasks.LocalObservation]bool
+	subscribers map[chan domainagent.Observation]bool
 	cancel      context.CancelFunc
-	latest      *tasks.LocalObservation
+	latest      *domainagent.Observation
 }
 
 type Server struct {
@@ -78,7 +78,7 @@ func NewServer(opts ServerOptions) *Server {
 	return &Server{opts: opts, idleSince: time.Now()}
 }
 
-func (s *Server) subscribe(ctx context.Context, full bool) (<-chan tasks.LocalObservation, func()) {
+func (s *Server) subscribe(ctx context.Context, full bool) (<-chan domainagent.Observation, func()) {
 	index := 0
 	if full {
 		index = 1
@@ -86,9 +86,9 @@ func (s *Server) subscribe(ctx context.Context, full bool) (<-chan tasks.LocalOb
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lane := &s.lanes[index]
-	ch := make(chan tasks.LocalObservation, 1)
+	ch := make(chan domainagent.Observation, 1)
 	if lane.subscribers == nil {
-		lane.subscribers = map[chan tasks.LocalObservation]bool{}
+		lane.subscribers = map[chan domainagent.Observation]bool{}
 		collectCtx, cancel := context.WithCancel(ctx)
 		lane.cancel = cancel
 		s.collectors.Add(1)
@@ -237,7 +237,7 @@ func (s *Server) serveClient(ctx context.Context, conn net.Conn, stop context.Ca
 		return
 	}
 	requests := readRequests(ctx, conn)
-	var updates <-chan tasks.LocalObservation
+	var updates <-chan domainagent.Observation
 	unsubscribe := func() {}
 	defer func() { unsubscribe() }()
 	var subscription Request
@@ -280,7 +280,7 @@ func (s *Server) serveClient(ctx context.Context, conn net.Conn, stop context.Ca
 	}
 }
 
-func observationMessage(observation tasks.LocalObservation, host string) Message {
+func observationMessage(observation domainagent.Observation, host string) Message {
 	result, list := observation.Snapshot(host)
 	msg := Message{Op: opSnapshot, Host: result, Tasks: list, BoardAgents: result.BoardAgents,
 		Availability: result.CollectAvailability}
@@ -293,7 +293,7 @@ func observationMessage(observation tasks.LocalObservation, host string) Message
 	return msg
 }
 
-func sendObservation(conn net.Conn, observation tasks.LocalObservation, host string, previous []byte) ([]byte, error) {
+func sendObservation(conn net.Conn, observation domainagent.Observation, host string, previous []byte) ([]byte, error) {
 	msg := observationMessage(observation, host)
 	// Collection timestamps are freshness, not a state change.
 	at := msg.Host.CollectedAt

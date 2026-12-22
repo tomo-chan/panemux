@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"panemux/internal/tasks"
+	domainagent "panemux/internal/domain/agent"
 )
 
-func taskObservation(t *testing.T, invalidClock bool) tasks.LocalObservation {
+func taskObservation(t *testing.T, invalidClock bool) domainagent.Observation {
 	t.Helper()
 	now := time.Now()
 	if invalidClock {
@@ -23,7 +23,7 @@ func taskObservation(t *testing.T, invalidClock bool) tasks.LocalObservation {
 	return taskObservationAt(t, now, "sample")
 }
 
-func taskObservationAt(t *testing.T, now time.Time, sessionID string) tasks.LocalObservation {
+func taskObservationAt(t *testing.T, now time.Time, sessionID string) domainagent.Observation {
 	t.Helper()
 	service := tasks.New(tasks.Options{Now: func() time.Time { return now },
 		RunLocal: func(_ context.Context, script string) ([]byte, error) {
@@ -84,7 +84,7 @@ func TestRequestCancellationAndServerWriteFailures(t *testing.T) {
 			defer cancel()
 			observation := taskObservation(t, true)
 			server := NewServer(ServerOptions{Collect: func(context.Context,
-				bool) tasks.LocalObservation {
+				bool) domainagent.Observation {
 				return observation
 			}})
 			local, peer := net.Pipe()
@@ -113,9 +113,9 @@ func TestSlowSubscriberKeepsOnlyNewestObservation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var calls atomic.Int32
 	server := NewServer(ServerOptions{Interval: time.Millisecond, Collect: func(context.Context,
-		bool) tasks.LocalObservation {
+		bool) domainagent.Observation {
 		calls.Add(1)
-		return tasks.LocalObservation{}
+		return domainagent.Observation{}
 	}})
 	defer func() { cancel(); server.collectors.Wait() }()
 	updates, unsubscribe := server.subscribe(ctx, false)
@@ -130,7 +130,7 @@ func TestNewSubscriberReceivesCachedObservationWithoutCollectingAgain(t *testing
 	ctx, cancel := context.WithCancel(context.Background())
 	observation := taskObservation(t, false)
 	var calls atomic.Int32
-	server := NewServer(ServerOptions{Interval: time.Hour, Collect: func(context.Context, bool) tasks.LocalObservation {
+	server := NewServer(ServerOptions{Interval: time.Hour, Collect: func(context.Context, bool) domainagent.Observation {
 		calls.Add(1)
 		return observation
 	}})

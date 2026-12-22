@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
-	"panemux/internal/tasks"
 )
 
 func syntheticCollection(script string) []byte {
@@ -37,7 +37,7 @@ func delayedObservationClient(t *testing.T, release <-chan struct{}) (*Client, *
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	server := NewServer(ServerOptions{Interval: 20 * time.Millisecond,
-		Collect: func(ctx context.Context, full bool) tasks.LocalObservation {
+		Collect: func(ctx context.Context, full bool) domainagent.Observation {
 			if full {
 				select {
 				case <-release:
@@ -75,7 +75,7 @@ func TestSlowInitialSnapshotDoesNotConsumePingBudget(t *testing.T) {
 	go func() { time.Sleep(pingTimeout + 100*time.Millisecond); close(release) }()
 	result, _, err := client.Observe(context.Background(), "remote", true)
 	require.NoError(t, err)
-	require.Equal(t, tasks.HostOK, result.Status)
+	require.Equal(t, domainagent.HostOK, result.Status)
 	_, _, err = client.Observe(context.Background(), "remote", true)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, starts.Load())
@@ -98,7 +98,7 @@ func TestClockCorrectionDoesNotIncludeSnapshotAge(t *testing.T) {
 	now := time.Now()
 	collected := now.Add(-time.Hour - 10*time.Second)
 	started := now.Add(-time.Hour - time.Minute)
-	message := Message{Host: tasks.HostResult{CollectedAt: &collected}, Tasks: []tasks.Task{{StartedAt: &started}}}
+	message := Message{Host: domainagent.HostResult{CollectedAt: &collected}, Tasks: []domainagent.Task{{StartedAt: &started}}}
 	adjustObservationClock(&message, time.Hour)
 	require.WithinDuration(t, now.Add(-time.Minute), *message.Tasks[0].StartedAt, time.Millisecond)
 	require.WithinDuration(t, now.Add(-10*time.Second), *message.Host.CollectedAt, time.Millisecond)
@@ -114,7 +114,7 @@ func TestPendingSnapshotKeepsSubscriptionForNextObservation(t *testing.T) {
 	close(release)
 	result, _, err := client.Observe(context.Background(), "remote", true)
 	require.NoError(t, err)
-	require.Equal(t, tasks.HostOK, result.Status)
+	require.Equal(t, domainagent.HostOK, result.Status)
 	require.EqualValues(t, 1, starts.Load())
 }
 

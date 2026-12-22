@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"panemux/internal/tasks"
+	domainagent "panemux/internal/domain/agent"
 )
 
 func TestProtocolPingAndIdleExit(t *testing.T) {
@@ -32,7 +32,7 @@ func TestProtocolPingAndIdleExit(t *testing.T) {
 	require.NoError(t, dec.Decode(&msg))
 	require.Equal(t, "snapshot", msg.Op)
 	require.Equal(t, "remote", msg.Host.Name)
-	require.Equal(t, tasks.HostError, msg.Host.Status)
+	require.Equal(t, domainagent.HostError, msg.Host.Status)
 	require.NoError(t, enc.Encode(Request{Op: "ping", ID: 7}))
 	require.NoError(t, dec.Decode(&msg))
 	require.Equal(t, "pong", msg.Op)

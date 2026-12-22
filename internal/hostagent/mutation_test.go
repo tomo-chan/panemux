@@ -14,14 +14,14 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"panemux/internal/tasks"
+	domainagent "panemux/internal/domain/agent"
 )
 
 func TestStreamReadPreservesTransportFailureAndSnapshotFailure(t *testing.T) {
 	failure := errors.New("read interrupted")
 	_, err := scanMessage(bufio.NewScanner(io.MultiReader(strings.NewReader(""), errorReader{err: failure})))
 	require.ErrorIs(t, err, failure)
-	s := &stream{err: failure, latest: &Message{Host: tasks.HostResult{Status: tasks.HostOK}}}
+	s := &stream{err: failure, latest: &Message{Host: domainagent.HostResult{Status: domainagent.HostOK}}}
 	_, err = s.snapshot(context.Background())
 	require.ErrorIs(t, err, failure, "a cached success must not hide a broken stream")
 }
@@ -62,9 +62,9 @@ func TestExtraInternalMetadataDoesNotIndexPastPublicArrays(t *testing.T) {
 	lane, err := client.lane(clientKey{host: "remote"})
 	require.NoError(t, err)
 	lane.stream = &stream{conn: faultConn{Reader: strings.NewReader("")}, changed: make(chan struct{}), pong: 1,
-		latest: &Message{Host: tasks.HostResult{Status: tasks.HostOK}, UnreadableNames: []string{"orphan"},
-			Tasks: []tasks.Task{{ID: "one"}, {ID: "two"}},
-			Logs:  []*tasks.LogVersion{{Size: 9}}}}
+		latest: &Message{Host: domainagent.HostResult{Status: domainagent.HostOK}, UnreadableNames: []string{"orphan"},
+			Tasks: []domainagent.Task{{ID: "one"}, {ID: "two"}},
+			Logs:  []*domainagent.LogVersion{{Size: 9}}}}
 	result, list, err := client.Observe(context.Background(), "remote", false)
 	require.NoError(t, err)
 	require.Empty(t, result.UnreadableStateFiles)
@@ -139,8 +139,8 @@ func TestDefaultServerIdleBoundary(t *testing.T) {
 }
 
 func TestMaximumHostAliasIsAccepted(t *testing.T) {
-	observation := tasks.LocalObservation{}
-	server := NewServer(ServerOptions{Collect: func(context.Context, bool) tasks.LocalObservation { return observation }})
+	observation := domainagent.Observation{}
+	server := NewServer(ServerOptions{Collect: func(context.Context, bool) domainagent.Observation { return observation }})
 	local, peer := net.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -167,8 +167,8 @@ func TestStaleSocketRemovalErrorIsPreserved(t *testing.T) {
 
 func TestZeroCollectionIntervalUsesFiveSeconds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		server := NewServer(ServerOptions{Collect: func(context.Context, bool) tasks.LocalObservation {
-			return tasks.LocalObservation{}
+		server := NewServer(ServerOptions{Collect: func(context.Context, bool) domainagent.Observation {
+			return domainagent.Observation{}
 		}})
 		require.Positive(t, server.opts.Interval)
 		ctx, cancel := context.WithCancel(context.Background())
@@ -205,7 +205,7 @@ func TestSnapshotFreshnessHandlesMissingAndOlderTimestamps(t *testing.T) {
 		{&old, &recent, &recent, "newer pong"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			s := &stream{latest: &Message{Host: tasks.HostResult{CollectedAt: test.collected}}, observedAt: test.observed}
+			s := &stream{latest: &Message{Host: domainagent.HostResult{CollectedAt: test.collected}}, observedAt: test.observed}
 			snapshot, err := s.snapshot(context.Background())
 			require.NoError(t, err)
 			require.Equal(t, test.want, snapshot.Host.CollectedAt)
@@ -216,11 +216,11 @@ func TestSnapshotFreshnessHandlesMissingAndOlderTimestamps(t *testing.T) {
 func TestFinalUnsubscribeCancelsCollection(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	collecting, canceled := make(chan struct{}), make(chan struct{})
-	server := NewServer(ServerOptions{Collect: func(ctx context.Context, _ bool) tasks.LocalObservation {
+	server := NewServer(ServerOptions{Collect: func(ctx context.Context, _ bool) domainagent.Observation {
 		close(collecting)
 		<-ctx.Done()
 		close(canceled)
-		return tasks.LocalObservation{}
+		return domainagent.Observation{}
 	}})
 	defer func() { cancel(); server.collectors.Wait() }()
 	_, unsubscribe := server.subscribe(ctx, false)

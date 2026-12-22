@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
-	"panemux/internal/tasks"
 )
 
 func fixedStartTool() *Tool {
@@ -50,7 +50,7 @@ func TestClientReportsUnavailableChannelsAndCollectionErrors(t *testing.T) {
 				if mode == "collection-error" {
 					state.conn = faultConn{Reader: strings.NewReader("")}
 					state.pong = 1
-					state.latest = &Message{Host: tasks.HostResult{Status: tasks.HostError, Error: "collection failed"}}
+					state.latest = &Message{Host: domainagent.HostResult{Status: domainagent.HostError, Error: "collection failed"}}
 				}
 				lane.stream = state
 			}
@@ -101,7 +101,7 @@ func TestLocalAgentUsesValidatedSocket(t *testing.T) {
 	defer client.Close()
 	result, _, err := client.Observe(context.Background(), "", false)
 	require.NoError(t, err)
-	require.Equal(t, tasks.HostOK, result.Status)
+	require.Equal(t, domainagent.HostOK, result.Status)
 }
 
 type trackedCloseConn struct {

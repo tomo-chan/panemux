@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"panemux/internal/tasks"
+	domainagent "panemux/internal/domain/agent"
 )
 
 func observationFixture(t *testing.T) (func(string, bool) *stream, *atomic.Int32) {
@@ -49,7 +49,7 @@ func TestSharedObservationPushesChangesAndIsolatesFullFailure(t *testing.T) {
 	defer stop()
 	first, err := a.observe(callCtx)
 	require.NoError(t, err)
-	require.Equal(t, tasks.HostOK, first.Host.Status)
+	require.Equal(t, domainagent.HostOK, first.Host.Status)
 	second, err := b.observe(callCtx)
 	require.NoError(t, err)
 	require.Equal(t, "beta", second.Host.Name)
@@ -68,8 +68,8 @@ func TestSharedObservationPushesChangesAndIsolatesFullFailure(t *testing.T) {
 	full := connect("beta", true)
 	failed, err := full.observe(callCtx)
 	require.NoError(t, err)
-	require.Equal(t, tasks.HostError, failed.Host.Status)
+	require.Equal(t, domainagent.HostError, failed.Host.Status)
 	live, err := b.observe(callCtx)
 	require.NoError(t, err)
-	require.Equal(t, tasks.HostOK, live.Host.Status)
+	require.Equal(t, domainagent.HostOK, live.Host.Status)
 }

@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
-	"panemux/internal/tasks"
 )
 
 func TestClientDetectsRPCStallAndProtocolMismatch(t *testing.T) {
@@ -89,10 +89,10 @@ func serveSyntheticObservation(conn net.Conn) {
 	}
 	at := time.Now().Add(-time.Hour)
 	started := at.Add(-time.Minute)
-	_ = enc.Encode(Message{Op: "snapshot", Protocol: Protocol, Host: tasks.HostResult{Name: req.Host,
-		Status: tasks.HostOK, CollectedAt: &at, UnreadableStateFiles: []tasks.UnreadableStateFile{{File: "state.json"}}},
+	_ = enc.Encode(Message{Op: "snapshot", Protocol: Protocol, Host: domainagent.HostResult{Name: req.Host,
+		Status: domainagent.HostOK, CollectedAt: &at, UnreadableStateFiles: []domainagent.UnreadableStateFile{{File: "state.json"}}},
 		UnreadableNames: []string{"state-source"},
-		Tasks:           []tasks.Task{{StartedAt: &started}}, Logs: []*tasks.LogVersion{{Size: 99}}})
+		Tasks:           []domainagent.Task{{StartedAt: &started}}, Logs: []*domainagent.LogVersion{{Size: 99}}})
 	for dec.Decode(&req) == nil {
 		if req.Op == opPing {
 			_ = enc.Encode(Message{Op: "pong", Protocol: Protocol, ID: req.ID})

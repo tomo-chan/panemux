@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"panemux/internal/tasks"
+	domainagent "panemux/internal/domain/agent"
 )
 
 type faultConn struct {
@@ -116,7 +116,7 @@ func TestServerRejectsInvalidRequestsAndJoinsFailedConnections(t *testing.T) {
 }
 
 func TestServerObservationMetadataAndEncodeErrors(t *testing.T) {
-	_, err := sendObservation(faultConn{Reader: strings.NewReader("")}, tasks.LocalObservation{}, "", nil)
+	_, err := sendObservation(faultConn{Reader: strings.NewReader("")}, domainagent.Observation{}, "", nil)
 	require.NoError(t, err)
 	file, err := os.CreateTemp(t.TempDir(), "log-*")
 	require.NoError(t, err)
