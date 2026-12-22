@@ -15,11 +15,12 @@ func Registration() ports.AgentRegistration {
 		Task: &ports.TaskProcessRule{
 			Process: IsDevinProgram, Interactive: IsInteractiveDevin, VerifiedWith: devinVerified,
 		},
-		Workdir:       true,
-		Collection:    Driver{},
-		Launch:        Driver{},
-		Resume:        Driver{},
-		SummarySource: Driver{},
-		SummaryRunner: Driver{},
+		Workdir:         true,
+		WorkdirResolver: Driver{},
+		Collection:      Driver{},
+		Launch:          Driver{},
+		Resume:          Driver{},
+		SummarySource:   Driver{},
+		SummaryRunner:   Driver{},
 	}
 }

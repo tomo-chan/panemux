@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/homedir"
+	"panemux/internal/ports"
 
 	"panemux/internal/testcap"
 )
@@ -298,15 +299,6 @@ func TestIsInteractiveAgentCommand(t *testing.T) {
 	assert.False(t, isInteractiveAgentCommand("python worker.py"))
 }
 
-func TestCodexSessionPath(t *testing.T) {
-	path, ok := codexSessionPath([]string{
-		"/tmp/other.log",
-		"/Users/demo/.codex/sessions/2026/05/17/rollout.jsonl",
-	})
-	require.True(t, ok)
-	assert.Equal(t, "/Users/demo/.codex/sessions/2026/05/17/rollout.jsonl", path)
-}
-
 func mustJSONLine(t *testing.T, value any) string {
 	t.Helper()
 
@@ -330,9 +322,9 @@ func codexExecCommandRecord(t *testing.T, cmd, workdir string) string {
 	argsJSON, err := json.Marshal(commandArguments{Cmd: cmd, Workdir: workdir})
 	require.NoError(t, err)
 
-	return mustJSONLine(t, codexSessionRecord{
-		Type: "response_item",
-		Payload: mustRawJSON(t, responseItemPayload{
+	return mustJSONLine(t, map[string]any{
+		"type": "response_item",
+		"payload": mustRawJSON(t, responseItemPayload{
 			Type:      "function_call",
 			Name:      "exec_command",
 			Arguments: string(argsJSON),
@@ -346,272 +338,6 @@ func mustRawJSON(t *testing.T, value any) json.RawMessage {
 	data, err := json.Marshal(value)
 	require.NoError(t, err)
 	return data
-}
-
-func TestReadCodexSessionCWD_PrefersTurnContext(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	content := "" +
-		"{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/repo/main\"}}\n" +
-		"{\"type\":\"turn_context\",\"payload\":{\"cwd\":\"/tmp/worktree-a\"}}\n" +
-		"{\"type\":\"turn_context\",\"payload\":{\"cwd\":\"/tmp/worktree-b\"}}\n"
-	require.NoError(t, os.WriteFile(path, []byte(content), 0600))
-
-	cwd, err := readCodexSessionCWD(path)
-	require.NoError(t, err)
-	assert.Equal(t, "/tmp/worktree-b", cwd)
-}
-
-func TestReadCodexSessionCWD_FallsBackToSessionMeta(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	content := "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/repo/main\"}}\n"
-	require.NoError(t, os.WriteFile(path, []byte(content), 0600))
-
-	cwd, err := readCodexSessionCWD(path)
-	require.NoError(t, err)
-	assert.Equal(t, "/repo/main", cwd)
-}
-
-func TestReadCodexSessionCWD_PrefersLatestExecCommandWorkdir(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	content := "" +
-		"{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/repo/main\"}}\n" +
-		"{\"type\":\"turn_context\",\"payload\":{\"cwd\":\"/repo/main\"}}\n" +
-		codexExecCommandRecord(t, "git status --short --branch", "/tmp/worktree-a") +
-		codexExecCommandRecord(t, "go test ./...", "/tmp/worktree-b")
-	require.NoError(t, os.WriteFile(path, []byte(content), 0600))
-
-	cwd, err := readCodexSessionCWD(path)
-	require.NoError(t, err)
-	assert.Equal(t, "/tmp/worktree-b", cwd)
-}
-
-func TestReadCodexSessionCWD_PrefersExecCommandWorkdirEvenWhenTurnContextAppearsLater(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	content := "" +
-		"{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/repo/main\"}}\n" +
-		codexExecCommandRecord(t, "git status", "/tmp/worktree-from-command") +
-		"{\"type\":\"turn_context\",\"payload\":{\"cwd\":\"/repo/main\"}}\n"
-	require.NoError(t, os.WriteFile(path, []byte(content), 0600))
-
-	cwd, err := readCodexSessionCWD(path)
-	require.NoError(t, err)
-	assert.Equal(t, "/tmp/worktree-from-command", cwd)
-}
-
-func TestParseCodexSessionCWD_LargeExecCommandRecord(t *testing.T) {
-	data := []byte(
-		codexExecCommandRecord(
-			t,
-			"printf '%s' '"+strings.Repeat("x", 70_000)+"'",
-			"/tmp/worktree-from-large-command",
-		),
-	)
-
-	cwd, err := parseCodexSessionCWD(data)
-	require.NoError(t, err)
-	assert.Equal(t, "/tmp/worktree-from-large-command", cwd)
-}
-
-func TestParseClaudeProjectCWD_PrefersLatestTrackedFileBackup(t *testing.T) {
-	worktreeDir := filepath.Join(t.TempDir(), "panemux-worktree")
-	require.NoError(t, os.MkdirAll(worktreeDir, 0755))
-	targetFile := filepath.Join(worktreeDir, "AGENTS.md")
-	require.NoError(t, os.WriteFile(targetFile, []byte("test"), 0600))
-
-	prefix := "{\"type\":\"file-history-snapshot\",\"snapshot\":{\"trackedFileBackups\":"
-	data := []byte(
-		prefix +
-			"{\"/Users/demo/.claude/plans/demo.md\":{},\"" +
-			targetFile +
-			"\":{}}}}\n",
-	)
-
-	cwd, err := parseClaudeProjectCWD(data)
-	require.NoError(t, err)
-	assert.Equal(t, worktreeDir, cwd)
-}
-
-func TestParseClaudeProjectCWD_PrefersLatestTopLevelCWD(t *testing.T) {
-	data := []byte("" +
-		"{\"type\":\"user\",\"cwd\":\"/repo/main\"}\n" +
-		"{\"type\":\"assistant\",\"cwd\":\"/tmp/worktree-a\"," +
-		"\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}\n" +
-		"{\"type\":\"attachment\",\"cwd\":\"/tmp/worktree-b\"}\n" +
-		"{\"type\":\"system\",\"subtype\":\"turn_duration\",\"cwd\":\"/tmp/worktree-c\"}\n")
-
-	cwd, err := parseClaudeProjectCWD(data)
-	require.NoError(t, err)
-	assert.Equal(t, "/tmp/worktree-c", cwd)
-}
-
-func TestParseClaudeProjectCWD_PrefersTopLevelCWDOverToolPaths(t *testing.T) {
-	worktreeDir := filepath.Join(t.TempDir(), "panemux-worktree")
-	require.NoError(t, os.MkdirAll(worktreeDir, 0755))
-	targetFile := filepath.Join(worktreeDir, "AGENTS.md")
-	require.NoError(t, os.WriteFile(targetFile, []byte("test"), 0600))
-
-	data := []byte("" +
-		"{\"type\":\"assistant\",\"cwd\":\"/repo/main\",\"message\":{\"content\":[" +
-		"{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"" + targetFile + "\"}}" +
-		"]}}\n")
-
-	cwd, err := parseClaudeProjectCWD(data)
-	require.NoError(t, err)
-	assert.Equal(t, "/repo/main", cwd)
-}
-
-func TestParseClaudeProjectCWD_FallsBackWhenTopLevelCWDMissing(t *testing.T) {
-	worktreeDir := filepath.Join(t.TempDir(), "panemux-worktree")
-	require.NoError(t, os.MkdirAll(worktreeDir, 0755))
-
-	data := []byte(
-		"{\"type\":\"assistant\",\"message\":{\"content\":[" +
-			"{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"cd " +
-			worktreeDir +
-			" && git status\"}}]}}\n",
-	)
-
-	cwd, err := parseClaudeProjectCWD(data)
-	require.NoError(t, err)
-	assert.Equal(t, worktreeDir, cwd)
-}
-
-func TestParseClaudeProjectCWD_PrefersBashCDWorktree(t *testing.T) {
-	worktreeDir := filepath.Join(t.TempDir(), "panemux-worktree")
-	require.NoError(t, os.MkdirAll(worktreeDir, 0755))
-
-	prefix := "{\"type\":\"assistant\",\"message\":{\"content\":["
-	data := []byte(
-		prefix +
-			"{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"cd " +
-			worktreeDir +
-			" && git status\"}}]}}\n",
-	)
-
-	cwd, err := parseClaudeProjectCWD(data)
-	require.NoError(t, err)
-	assert.Equal(t, worktreeDir, cwd)
-}
-
-// TestParseClaudeProjectCWD_PrefersBashCDWorktreeOverTopLevelCWD encodes a
-// bug reproduced against a real Claude Code transcript: the top-level `cwd`
-// field on every record always reflects the CLI's own launch directory, not
-// wherever a `Bash` tool call's `cd X && ...` actually executed, because the
-// interactive Claude process's own OS-level cwd never changes for its
-// lifetime — only the individual tool call records the real execution
-// directory. If `cwd` is naively preferred whenever present (as it always
-// is in real transcripts), the resolver can never detect a sibling-worktree
-// divergence reached via a plain Bash `cd`, mirroring the same class of
-// problem already solved for Codex (see claudeBashCDPattern and
-// docs/architecture.md's Codex `workdir` precedence).
-func TestParseClaudeProjectCWD_PrefersBashCDWorktreeOverTopLevelCWD(t *testing.T) {
-	worktreeDir := filepath.Join(t.TempDir(), "panemux-worktree")
-	require.NoError(t, os.MkdirAll(worktreeDir, 0755))
-
-	data := []byte(
-		"{\"type\":\"assistant\",\"cwd\":\"/repo/main\",\"message\":{\"content\":[" +
-			"{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"cd " +
-			worktreeDir +
-			" && git status\"}}]}}\n" +
-			"{\"type\":\"assistant\",\"cwd\":\"/repo/main\",\"message\":{\"content\":[" +
-			"{\"type\":\"text\",\"text\":\"done\"}]}}\n",
-	)
-
-	cwd, err := parseClaudeProjectCWD(data)
-	require.NoError(t, err)
-	assert.Equal(t, worktreeDir, cwd)
-}
-
-// TestParseClaudeProjectCWD_BashCDPersistsOverLaterWeakerSignals documents
-// an intentional asymmetry: a Bash `cd` target is a durable "the agent has
-// moved its base of operations here" signal, so once seen it stays
-// authoritative for the rest of the transcript — later top-level `cwd`
-// records and later file-touch paths cannot displace it, since neither is
-// reliable enough evidence that the agent moved back. Only a later Bash
-// `cd` target can replace it. See docs/architecture.md's "Pane Git/PR
-// resolution" section.
-func TestParseClaudeProjectCWD_BashCDPersistsOverLaterWeakerSignals(t *testing.T) {
-	worktreeDir := filepath.Join(t.TempDir(), "panemux-worktree")
-	require.NoError(t, os.MkdirAll(worktreeDir, 0755))
-	unrelatedFile := filepath.Join(t.TempDir(), "unrelated", "notes.md")
-	require.NoError(t, os.MkdirAll(filepath.Dir(unrelatedFile), 0755))
-
-	data := []byte(
-		"{\"type\":\"assistant\",\"cwd\":\"/repo/main\",\"message\":{\"content\":[" +
-			"{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"cd " +
-			worktreeDir +
-			" && git status\"}}]}}\n" +
-			// A later record's top-level cwd is still pinned to the launch
-			// directory, and a later file-touch reads some unrelated file —
-			// neither should displace the earlier Bash cd target.
-			"{\"type\":\"assistant\",\"cwd\":\"/repo/main\",\"message\":{\"content\":[" +
-			"{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"" +
-			unrelatedFile +
-			"\"}}]}}\n",
-	)
-
-	cwd, err := parseClaudeProjectCWD(data)
-	require.NoError(t, err)
-	assert.Equal(t, worktreeDir, cwd)
-}
-
-func TestParseClaudeProjectCWD_LargeTopLevelCWDRecord(t *testing.T) {
-	data := []byte(
-		"{\"type\":\"assistant\",\"cwd\":\"/tmp/worktree-from-large-record\",\"message\":{\"content\":[" +
-			"{\"type\":\"text\",\"text\":\"" + strings.Repeat("x", 70_000) + "\"}" +
-			"]}}\n",
-	)
-
-	cwd, err := parseClaudeProjectCWD(data)
-	require.NoError(t, err)
-	assert.Equal(t, "/tmp/worktree-from-large-record", cwd)
-}
-
-func TestParseClaudeProjectCWD_LargeTopLevelCWDRecord_WithoutTrailingNewline(t *testing.T) {
-	data := []byte(
-		"{\"type\":\"assistant\",\"cwd\":\"/tmp/worktree-without-trailing-newline\",\"message\":{\"content\":[" +
-			"{\"type\":\"text\",\"text\":\"" + strings.Repeat("x", 70_000) + "\"}" +
-			"]}}",
-	)
-
-	cwd, err := parseClaudeProjectCWD(data)
-	require.NoError(t, err)
-	assert.Equal(t, "/tmp/worktree-without-trailing-newline", cwd)
-}
-
-func TestLatestClaudeTrackedPath_IsDeterministic(t *testing.T) {
-	backups := map[string]json.RawMessage{
-		"/tmp/repo-main/AGENTS.md":       {},
-		"/tmp/repo-worktree/README.md":   {},
-		"/Users/demo/.claude/plans/x.md": {},
-	}
-
-	first := latestClaudeTrackedPath(backups)
-	for range 20 {
-		assert.Equal(t, first, latestClaudeTrackedPath(backups))
-	}
-	assert.Equal(t, "/tmp/repo-worktree/README.md", first)
-}
-
-func TestParseClaudeProjectCWD_TrackedBackupTieBreakUsesAlphabeticalLastPath(t *testing.T) {
-	dir := t.TempDir()
-	mainFile := filepath.Join(dir, "repo-main", "AGENTS.md")
-	worktreeFile := filepath.Join(dir, "repo-worktree", "README.md")
-	require.NoError(t, os.MkdirAll(filepath.Dir(mainFile), 0755))
-	require.NoError(t, os.MkdirAll(filepath.Dir(worktreeFile), 0755))
-	require.NoError(t, os.WriteFile(mainFile, []byte("main"), 0600))
-	require.NoError(t, os.WriteFile(worktreeFile, []byte("worktree"), 0600))
-
-	data := []byte(
-		"{\"type\":\"file-history-snapshot\",\"snapshot\":{\"trackedFileBackups\":{" +
-			"\"" + mainFile + "\":{}," +
-			"\"" + worktreeFile + "\":{}" +
-			"}}}\n",
-	)
-
-	cwd, err := parseClaudeProjectCWD(data)
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Dir(worktreeFile), cwd)
 }
 
 func TestGetActiveWorkdir_NoDescendantMatchReturnsEmpty(t *testing.T) {
@@ -805,7 +531,14 @@ func TestGetActiveWorkdir_PrefersCodexExecCommandWorkdir(t *testing.T) {
 	assert.Equal(t, []string{"/tmp/worktree-from-command"}, cwds)
 }
 
-func TestReadCodexSessionCWD_UsesCachedValueWhenFingerprintUnchanged(t *testing.T) {
+func readCachedTestCWD(path string, parse func([]byte) (string, error)) (string, error) {
+	return (localWorkdirHost{}).CachedFileCWD(ports.WorkdirLogRead{
+		Path: ports.AbsoluteWorkdirPath(path), Parse: parse,
+		Namespace: "cache-test", Label: "cache test log",
+	})
+}
+
+func TestCachedFileCWD_UsesCachedValueWhenFingerprintUnchanged(t *testing.T) {
 	originalReadFile := readFileFn
 	originalStatFile := statFileFn
 	t.Cleanup(func() {
@@ -815,7 +548,7 @@ func TestReadCodexSessionCWD_UsesCachedValueWhenFingerprintUnchanged(t *testing.
 	})
 
 	path := filepath.Join(t.TempDir(), "session.jsonl")
-	content := []byte("{\"type\":\"turn_context\",\"payload\":{\"cwd\":\"/tmp/worktree-a\"}}\n")
+	content := []byte("first\n")
 	var readCount int
 	readFileFn = func(name string) ([]byte, error) {
 		readCount++
@@ -826,18 +559,19 @@ func TestReadCodexSessionCWD_UsesCachedValueWhenFingerprintUnchanged(t *testing.
 		assert.Equal(t, path, name)
 		return fakeFileInfo{name: filepath.Base(name), size: int64(len(content)), modTimeUnix: 100}, nil
 	}
+	parse := func(data []byte) (string, error) { return strings.TrimSpace(string(data)), nil }
 
-	cwd, err := readCodexSessionCWD(path)
+	cwd, err := readCachedTestCWD(path, parse)
 	require.NoError(t, err)
-	assert.Equal(t, "/tmp/worktree-a", cwd)
+	assert.Equal(t, "first", cwd)
 
-	cwd, err = readCodexSessionCWD(path)
+	cwd, err = readCachedTestCWD(path, parse)
 	require.NoError(t, err)
-	assert.Equal(t, "/tmp/worktree-a", cwd)
+	assert.Equal(t, "first", cwd)
 	assert.Equal(t, 1, readCount)
 }
 
-func TestReadClaudeProjectCWD_ReReadsWhenFingerprintChanges(t *testing.T) {
+func TestCachedFileCWD_ReReadsWhenFingerprintChanges(t *testing.T) {
 	originalReadFile := readFileFn
 	originalStatFile := statFileFn
 	t.Cleanup(func() {
@@ -847,16 +581,7 @@ func TestReadClaudeProjectCWD_ReReadsWhenFingerprintChanges(t *testing.T) {
 	})
 
 	path := filepath.Join(t.TempDir(), "session.jsonl")
-	contents := [][]byte{
-		[]byte(
-			"{\"type\":\"assistant\",\"cwd\":\"/tmp/worktree-a\"," +
-				"\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\n",
-		),
-		[]byte(
-			"{\"type\":\"assistant\",\"cwd\":\"/tmp/worktree-b\"," +
-				"\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\n",
-		),
-	}
+	contents := [][]byte{[]byte("first\n"), []byte("second\n")}
 	readCount := 0
 	statCall := 0
 	readFileFn = func(name string) ([]byte, error) {
@@ -875,14 +600,15 @@ func TestReadClaudeProjectCWD_ReReadsWhenFingerprintChanges(t *testing.T) {
 		statCall++
 		return info, nil
 	}
+	parse := func(data []byte) (string, error) { return strings.TrimSpace(string(data)), nil }
 
-	cwd, err := readClaudeProjectCWD(path)
+	cwd, err := readCachedTestCWD(path, parse)
 	require.NoError(t, err)
-	assert.Equal(t, "/tmp/worktree-a", cwd)
+	assert.Equal(t, "first", cwd)
 
-	cwd, err = readClaudeProjectCWD(path)
+	cwd, err = readCachedTestCWD(path, parse)
 	require.NoError(t, err)
-	assert.Equal(t, "/tmp/worktree-b", cwd)
+	assert.Equal(t, "second", cwd)
 	assert.Equal(t, 2, readCount)
 }
 

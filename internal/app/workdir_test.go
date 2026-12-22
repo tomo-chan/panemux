@@ -1,13 +1,10 @@
 package app
 
-import (
-	"panemux/internal/agent"
-	"panemux/internal/session"
-)
+import "panemux/internal/ports"
 
-func workdirSession(task Task) session.WorkdirSession {
-	return session.WorkdirSession{
-		Key: agent.SessionKey{Host: task.Host, Agent: agent.ID(task.Agent), SessionID: task.SessionID},
+func workdirSession(task Task) ports.WorkdirSession {
+	return ports.WorkdirSession{
+		Host: task.Host, Agent: task.Agent, SessionID: task.SessionID,
 		PID: task.PID, CWD: task.CWD,
 	}
 }

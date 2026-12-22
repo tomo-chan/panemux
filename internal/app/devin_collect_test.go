@@ -81,8 +81,8 @@ func TestBuildTasks_DevinMatchesALockInTheProcessTree(t *testing.T) {
 			assert.Equal(t, hostNow-30, task.Log.ModTime)
 
 			workdir := workdirSession(task)
-			assert.Equal(t, agent.Devin, workdir.Key.Agent)
-			assert.Equal(t, devinSessionA, workdir.Key.SessionID)
+			assert.Equal(t, string(agent.Devin), workdir.Agent)
+			assert.Equal(t, devinSessionA, workdir.SessionID)
 			assert.Equal(t, 220, workdir.PID)
 			assert.Equal(t, task.CWD, workdir.CWD)
 

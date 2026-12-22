@@ -12,61 +12,17 @@ import (
 
 	"panemux/internal/agent"
 	"panemux/internal/homedir"
+	"panemux/internal/ports"
 )
 
-// TestClaudeProjectDirName_ObservedEncoding is the traceable record issue #119
-// asked for: the mapping panemux relies on, written out as cases rather than
-// left implicit in one regex-free line of string replacement.
-//
-// It is observed behavior of Claude Code's own storage layout, not a
-// documented API, which is why resolveClaudeTranscriptPath below does not
-// depend on it being right forever.
-func TestClaudeProjectDirName_ObservedEncoding(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		cwd  string
-		want string
-	}{
-		{
-			name: "each separator becomes a dash, including the leading one",
-			cwd:  "/workspace/user/project",
-			want: "-workspace-user-project",
-		},
-		{
-			name: "a dot inside a path segment becomes a dash too",
-			cwd:  "/Users/dev.user/development/panemux",
-			want: "-Users-dev-user-development-panemux",
-		},
-		{
-			name: "a dotfile-style directory is not special",
-			cwd:  "/workspace/user/.config/project",
-			want: "-workspace-user--config-project",
-		},
-		{
-			name: "a trailing separator is cleaned away first",
-			cwd:  "/workspace/user/project/",
-			want: "-workspace-user-project",
-		},
-		{
-			name: "a dotted version directory keeps one dash per dot",
-			cwd:  "/opt/tool-1.2.3/work",
-			want: "-opt-tool-1-2-3-work",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, claudeProjectDirName(tc.cwd))
-		})
-	}
-}
-
-// forgetClaudeProjectDirMismatches clears the once-per-session log guard so a
-// test starts from a state where nothing has been reported yet.
-func forgetClaudeProjectDirMismatches(t *testing.T) {
+// forgetHomeSubdirFileMismatches clears the once-per-file log guard so a test
+// starts from a state where nothing has been reported yet.
+func forgetHomeSubdirFileMismatches(t *testing.T) {
 	t.Helper()
 	reset := func() {
-		claudeProjectDirMismatches.mu.Lock()
-		defer claudeProjectDirMismatches.mu.Unlock()
-		claudeProjectDirMismatches.seen = nil
+		homeSubdirFileMismatches.mu.Lock()
+		defer homeSubdirFileMismatches.mu.Unlock()
+		homeSubdirFileMismatches.seen = nil
 	}
 	reset()
 	t.Cleanup(reset)
@@ -87,32 +43,56 @@ func captureLog(t *testing.T) *bytes.Buffer {
 	return &buf
 }
 
-func TestResolveClaudeTranscriptPath_UsesTheDerivedPathWhenItIsThere(t *testing.T) {
-	forgetClaudeProjectDirMismatches(t)
-	projects := t.TempDir()
+func homeSubdirLookup(preferredDir, filename string) ports.HomeSubdirFileLookup {
+	return ports.HomeSubdirFileLookup{
+		Root: ".claude/projects", PreferredDir: preferredDir, Filename: filename,
+		Key: filename[:len(filename)-len(".jsonl")], Label: "claude transcript",
+	}
+}
+
+func resolveHomeSubdirFile(t *testing.T, preferredDir, filename string) string {
+	t.Helper()
+	for dir := range (localWorkdirHost{}).HomeSubdirFileDirs(homeSubdirLookup(preferredDir, filename)) {
+		localDir, err := localWorkdirPath(dir)
+		require.NoError(t, err)
+		return filepath.Join(localDir, filename)
+	}
+	t.Fatal("the host always yields the preferred directory")
+	return ""
+}
+
+func useProjectsHome(t *testing.T) (string, string) {
+	t.Helper()
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	return home, filepath.Join(home, ".claude", "projects")
+}
+
+func TestResolveHomeSubdirFile_UsesTheDerivedPathWhenItIsThere(t *testing.T) {
+	forgetHomeSubdirFileMismatches(t)
+	_, projects := useProjectsHome(t)
 	derived := filepath.Join(projects, "-workspace-user-project", "session-1.jsonl")
 	writeTranscript(t, derived)
 	logged := captureLog(t)
 
-	got := resolveClaudeTranscriptPath(projects, "/workspace/user/project", "session-1")
+	got := resolveHomeSubdirFile(t, "-workspace-user-project", "session-1.jsonl")
 
 	assert.Equal(t, derived, got)
 	assert.Empty(t, logged.String(), "the fast path is the normal case and must stay quiet")
 }
 
-// TestResolveClaudeTranscriptPath_FallsBackWhenClaudeEncodedTheDirDifferently
-// is the resilience half of issue #119: the encoding is observed behavior, so
-// a future Claude release changing it must not silently cost the pane its
-// worktree.
-func TestResolveClaudeTranscriptPath_FallsBackWhenClaudeEncodedTheDirDifferently(t *testing.T) {
-	forgetClaudeProjectDirMismatches(t)
-	projects := t.TempDir()
+// The directory encoding is observed vendor behavior, so a future release
+// changing it must not silently cost the pane its worktree. The host-side
+// fallback is generic: it scans one level for the fixed filename.
+func TestResolveHomeSubdirFile_FallsBackWhenTheDirWasEncodedDifferently(t *testing.T) {
+	forgetHomeSubdirFileMismatches(t)
+	_, projects := useProjectsHome(t)
 	// An encoding panemux does not derive: dots kept as dots.
 	actual := filepath.Join(projects, "-workspace-user-my.project", "session-1.jsonl")
 	writeTranscript(t, actual)
 	logged := captureLog(t)
 
-	got := resolveClaudeTranscriptPath(projects, "/workspace/user/my.project", "session-1")
+	got := resolveHomeSubdirFile(t, "-workspace-user-my-project", "session-1.jsonl")
 
 	assert.Equal(t, actual, got)
 	assert.Contains(t, logged.String(), "session-1")
@@ -120,53 +100,54 @@ func TestResolveClaudeTranscriptPath_FallsBackWhenClaudeEncodedTheDirDifferently
 	assert.Contains(t, logged.String(), "-workspace-user-my.project", "and what was found instead")
 }
 
-func TestResolveClaudeTranscriptPath_LogsOneMismatchPerSessionRatherThanPerLookup(t *testing.T) {
-	forgetClaudeProjectDirMismatches(t)
-	projects := t.TempDir()
+func TestResolveHomeSubdirFile_LogsOneMismatchPerFileRatherThanPerLookup(t *testing.T) {
+	forgetHomeSubdirFileMismatches(t)
+	_, projects := useProjectsHome(t)
 	writeTranscript(t, filepath.Join(projects, "-workspace-user-my.project", "session-1.jsonl"))
 	logged := captureLog(t)
 
 	for range 5 {
-		resolveClaudeTranscriptPath(projects, "/workspace/user/my.project", "session-1")
+		resolveHomeSubdirFile(t, "-workspace-user-my-project", "session-1.jsonl")
 	}
 
 	assert.Equal(t, 1, bytes.Count(logged.Bytes(), []byte("claude transcript")))
 }
 
-func TestResolveClaudeTranscriptPath_NoTranscriptAnywhere_ReturnsTheDerivedPath(t *testing.T) {
-	forgetClaudeProjectDirMismatches(t)
-	projects := t.TempDir()
+func TestResolveHomeSubdirFile_NoFileAnywhere_ReturnsTheDerivedPath(t *testing.T) {
+	forgetHomeSubdirFileMismatches(t)
+	_, projects := useProjectsHome(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(projects, "-other-project"), 0750))
 	logged := captureLog(t)
 
-	got := resolveClaudeTranscriptPath(projects, "/workspace/user/project", "session-1")
+	got := resolveHomeSubdirFile(t, "-workspace-user-project", "session-1.jsonl")
 
 	assert.Equal(t, filepath.Join(projects, "-workspace-user-project", "session-1.jsonl"), got)
-	assert.Empty(t, logged.String(), "a session with no transcript at all is not a mismatch worth reporting")
+	assert.Empty(t, logged.String(), "a session with no file at all is not a mismatch worth reporting")
 }
 
-func TestResolveClaudeTranscriptPath_MissingProjectsDirectory_ReturnsTheDerivedPath(t *testing.T) {
-	forgetClaudeProjectDirMismatches(t)
-	projects := filepath.Join(t.TempDir(), "never-created")
+func TestResolveHomeSubdirFile_MissingRootDirectory_ReturnsTheDerivedPath(t *testing.T) {
+	forgetHomeSubdirFileMismatches(t)
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
 
-	got := resolveClaudeTranscriptPath(projects, "/workspace/user/project", "session-1")
+	got := resolveHomeSubdirFile(t, "-workspace-user-project", "session-1.jsonl")
 
-	assert.Equal(t, filepath.Join(projects, "-workspace-user-project", "session-1.jsonl"), got)
+	assert.Equal(t, filepath.Join(home, ".claude", "projects", "-workspace-user-project", "session-1.jsonl"), got)
 }
 
-// TestResolveClaudeTranscriptPath_ScanIgnoresNonDirectoriesAndOtherSessions
-// pins what "bounded" means: one level down, one candidate per project
-// directory, and only a file named for this session.
-func TestResolveClaudeTranscriptPath_ScanIgnoresNonDirectoriesAndOtherSessions(t *testing.T) {
-	forgetClaudeProjectDirMismatches(t)
-	projects := t.TempDir()
+// This pins what "bounded" means: one level down, one candidate per project
+// directory, and only the fixed filename.
+func TestResolveHomeSubdirFile_ScanIgnoresNonDirectoriesAndOtherFiles(t *testing.T) {
+	forgetHomeSubdirFileMismatches(t)
+	_, projects := useProjectsHome(t)
+	require.NoError(t, os.MkdirAll(projects, 0750))
 	require.NoError(t, os.WriteFile(filepath.Join(projects, "session-1.jsonl"), []byte("{}"), 0600))
 	writeTranscript(t, filepath.Join(projects, "-a-project", "session-2.jsonl"))
 	writeTranscript(t, filepath.Join(projects, "-b-project", "nested", "session-1.jsonl"))
 	wanted := filepath.Join(projects, "-c-project", "session-1.jsonl")
 	writeTranscript(t, wanted)
 
-	got := resolveClaudeTranscriptPath(projects, "/workspace/user/project", "session-1")
+	got := resolveHomeSubdirFile(t, "-workspace-user-project", "session-1.jsonl")
 
 	assert.Equal(t, wanted, got)
 }
@@ -175,7 +156,7 @@ func TestResolveClaudeTranscriptPath_ScanIgnoresNonDirectoriesAndOtherSessions(t
 // acceptance check end to end: the pane still learns its worktree when the
 // derived directory name is wrong.
 func TestClaudeSessionCWDs_ReadsATranscriptFromAnUnexpectedProjectDir(t *testing.T) {
-	forgetClaudeProjectDirMismatches(t)
+	forgetHomeSubdirFileMismatches(t)
 	home := t.TempDir()
 	homedir.SetForTest(t, home)
 

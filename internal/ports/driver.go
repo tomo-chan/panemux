@@ -11,4 +11,5 @@ type AgentDriver interface {
 	ResumeDriver
 	SummarySource
 	SummaryRunner
+	WorkdirResolver
 }

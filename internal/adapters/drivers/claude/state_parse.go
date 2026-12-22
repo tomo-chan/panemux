@@ -3,8 +3,6 @@ package claude
 import (
 	"encoding/json"
 	"errors"
-
-	"panemux/internal/ports"
 )
 
 // ClaudeSessionState is the part of ~/.claude/sessions/<pid>.json panemux
@@ -53,19 +51,6 @@ const statusField = "status"
 func ParseClaudeSessionState(data []byte) (state ClaudeSessionState, problem ClaudeStateProblem, detail string) {
 	state, problem, detail, _ = ParseClaudeState(data)
 	return state, problem, detail
-}
-
-// parseWorkdirState adapts the driver-owned state parser to the port pane
-// working-directory resolution consumes.
-func parseWorkdirState(data []byte) ports.WorkdirState {
-	state, problem, _, mistyped := ParseClaudeState(data)
-	return ports.WorkdirState{
-		SessionID: state.SessionID,
-		CWD:       state.CWD,
-		Problem:   stateFileProblemReason(problem),
-		PID:       state.PID,
-		Mistyped:  mistyped,
-	}
 }
 
 // ParseClaudeState is ParseClaudeSessionState that also reports whether the

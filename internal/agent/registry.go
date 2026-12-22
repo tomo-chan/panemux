@@ -60,6 +60,9 @@ func registrationEntry(registration ports.AgentRegistration) registeredEntry {
 	if (registration.SummarySource == nil) != (registration.SummaryRunner == nil) {
 		panic(fmt.Sprintf("agent registry: driver %q has only half of its summary capability", registration.ID))
 	}
+	if registration.Workdir != (registration.WorkdirResolver != nil) {
+		panic(fmt.Sprintf("agent registry: driver %q has a mismatched workdir declaration and resolver", registration.ID))
+	}
 	d := Definition{
 		ID: ID(registration.ID), DisplayName: registration.DisplayName,
 		Aliases: append([]string(nil), registration.Aliases...),
@@ -102,7 +105,7 @@ func registrationEntry(registration ports.AgentRegistration) registeredEntry {
 // operation for the application to consume.
 func operationalRegistration(registration ports.AgentRegistration) *ports.AgentRegistration {
 	noDriverPort := registration.Collection == nil && registration.Launch == nil && registration.Resume == nil &&
-		registration.SummarySource == nil && registration.SummaryRunner == nil
+		registration.SummarySource == nil && registration.SummaryRunner == nil && registration.WorkdirResolver == nil
 	if noDriverPort {
 		return nil
 	}
