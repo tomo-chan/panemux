@@ -838,8 +838,10 @@ and without the fixture agent.
   `SessionKey`) and the observation values several consumers exchange (`Task`, `Location`,
   `LogVersion`, availability, unreadable-state diagnostics, host results, snapshots and the
   host-agent `Observation`) live in `internal/domain/agent`. They are the meanings and wire
-  values of the model, not a workflow. `Reduce`, the wait signature and label claiming were
-  already pure domain rules and stay there. The task-list derivation stays in `internal/app`
+  values of the model, not a workflow. The reducer's per-session input is renamed
+  `SessionObservation` so `Observation` can name the immutable host-side observation the agent
+  protocol carries. `Reduce`, the wait signature and label claiming were already pure domain
+  rules and stay there. The task-list derivation stays in `internal/app`
   because it interprets a set of `ports.AgentRegistration` collection ports, resolves locations
   from panemux's own process observation, converts host timestamps at collection time, and
   applies cross-agent ordering and caps. Moving that assembly into the domain would make the
@@ -887,14 +889,19 @@ and without the fixture agent.
   rather than constructing hidden adapters. Production composition lives at the API entry.
   Tests compose recording or real ports through small helpers in the package that owns the
   contract being tested; the broad mechanical test rewrite is separate from the behavior-preserving
-  move. `internal/hostagent`, API and server tests no longer rely on the old nil fallback.
+  move. `internal/hostagent`, API and server tests no longer rely on the old nil fallback. The
+  launch/service composition link remains explicit because a resume must read the service's fresh
+  derivation while the service delegates launch and resume; it is a construction-time cycle inside
+  the application composition, not an import cycle or a hidden fallback.
 - **The compatibility shell is deliberately thin but not yet deleted**: it re-exports the domain
   observation names and application errors the API still uses, embeds `*app.Service` so the use
   cases delegate transparently, keeps record-type aliases, adapts the launch response's wire
   field names, and retains only `InspectGitContext` because that method still needs the shared
-  execution pool's current connection. Removing those names and splitting the API handlers is
-  the next stage-5 PR; deleting the shell now would mix that API migration with this use-case
-  move.
+  execution pool's current connection. The unused `Task.WorkdirSession` convenience method did
+  not move: the domain cannot import `internal/session`, while the key, PID and working directory
+  it assembled remain unchanged on `Task`. Removing the shell's names and splitting the API
+  handlers is the next stage-5 PR; deleting the shell now would mix that API migration with
+  this use-case move.
 - **A wider domain extraction was rejected**: task-list derivation, availability and summary
   scheduling could be forced into domain-shaped pure functions only by passing large parts of
   the registration and observer interfaces through new parameter types. That would move type

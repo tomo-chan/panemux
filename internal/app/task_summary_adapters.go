@@ -100,7 +100,6 @@ func (a summaryRunnerPortAdapter) newSummarizer() SummarizeFunc { return a.drive
 // against the registrations they were derived from.
 type summaryPlanned struct {
 	adapters map[domainagent.ID]registeredSummary
-	order    []domainagent.ID
 }
 
 // newSummaryPlan checks regs against registrations: each is registered once,
@@ -127,7 +126,6 @@ func newSummaryPlan(registrations []ports.AgentRegistration, regs []registeredSu
 			return summaryPlanned{}, fmt.Errorf("summary adapter %q has no runner", r.id)
 		}
 		plan.adapters[r.id] = r
-		plan.order = append(plan.order, r.id)
 	}
 	for _, registration := range registrations {
 		id := domainagent.ID(registration.ID)
