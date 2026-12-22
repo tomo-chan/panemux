@@ -196,6 +196,7 @@ func New(opts Options) *Service {
 		taskLauncher:         opts.TaskLauncher,
 		registrations:        append([]ports.AgentRegistration(nil), opts.Registrations...),
 		dismissedWaits:       map[string]bool{},
+		unreadableLogged:     map[string]map[string]UnreadableStateFile{},
 		observationRevisions: map[string]uint64{},
 		summaries:            map[summaryKey]*summaryEntry{},
 		summaryTasks:         map[string]map[summaryKey]summaryTask{},
@@ -345,9 +346,6 @@ func (s *Service) logUnreadableStateFiles(host string, files []UnreadableStateFi
 		current[f.SourceName] = f
 	}
 	s.mu.Lock()
-	if s.unreadableLogged == nil {
-		s.unreadableLogged = map[string]map[string]UnreadableStateFile{}
-	}
 	previous := s.unreadableLogged[host]
 	s.unreadableLogged[host] = current
 	s.mu.Unlock()
