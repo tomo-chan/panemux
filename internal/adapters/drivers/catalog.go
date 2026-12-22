@@ -27,18 +27,20 @@ func shippedRegistrations() []ports.AgentRegistration {
 	return []ports.AgentRegistration{
 		claude.Registration(),
 		codex.Registration(),
-		boardOnly("cursor", "Cursor", "cursor-agent", "cursor-agent-*"),
+		boardOnly("cursor", "Cursor", "cursor", "cursor-agent", "cursor-agent-*"),
 		devin.Registration(),
-		boardOnly("gemini", "Gemini CLI", "gemini", "gemini-*"),
-		boardOnly("grok-build", "Grok Build", "grok", "grok-*"),
-		boardOnly("opencode", "opencode", "opencode", "opencode-*"),
+		boardOnly("gemini", "Gemini CLI", "gemini", "gemini", "gemini-*"),
+		boardOnly("grok-build", "Grok Build", "grok-build", "grok", "grok-*"),
+		boardOnly("opencode", "opencode", "opencode", "opencode", "opencode-*"),
 	}
 }
 
 // boardOnly is an agent Agent Board detects and no driver implements.
-func boardOnly(id, displayName string, patterns ...string) ports.AgentRegistration {
+func boardOnly(id, displayName, agmsgType string, patterns ...string) ports.AgentRegistration {
 	return ports.AgentRegistration{
 		ID: id, DisplayName: displayName,
-		Board: &ports.BoardProcessRule{Patterns: patterns, VerifiedWith: boardDetectionVerified},
+		Board: &ports.BoardProcessRule{
+			Patterns: patterns, VerifiedWith: boardDetectionVerified, AgmsgType: agmsgType,
+		},
 	}
 }

@@ -10,7 +10,7 @@ func Registration() ports.AgentRegistration {
 		ID: AgentID, DisplayName: "Devin CLI",
 		Board: &ports.BoardProcessRule{
 			Patterns: []string{AgentID, AgentID + "-*"}, ExcludeTokens: devinHeadless,
-			VerifiedWith: "interactive process rules checked 2026-08",
+			VerifiedWith: "interactive process rules checked 2026-08", AgmsgType: AgentID,
 		},
 		Task: &ports.TaskProcessRule{
 			Process: IsDevinProgram, Interactive: IsInteractiveDevin, VerifiedWith: devinVerified,

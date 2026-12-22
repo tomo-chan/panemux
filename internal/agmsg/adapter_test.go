@@ -14,13 +14,15 @@ import (
 )
 
 func TestAdapterMapsRegisteredIDsToTransportTypes(t *testing.T) {
+	types, err := boardTypesByID(agent.Registrations())
+	require.NoError(t, err)
 	for id, want := range map[agent.ID]string{
 		agent.Claude: "claude-code", agent.Codex: "codex", agent.Cursor: "cursor",
 		agent.Devin: "devin", agent.Gemini: "gemini", agent.GrokBuild: "grok-build",
 		agent.OpenCode: "opencode",
 	} {
 		t.Run(string(id), func(t *testing.T) {
-			assert.Equal(t, want, boardAdaptersByID[id])
+			assert.Equal(t, want, types[string(id)])
 		})
 	}
 }

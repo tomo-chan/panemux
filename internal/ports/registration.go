@@ -11,6 +11,7 @@ type ProcessMatch func(command, executable string, exactArgv ...[]string) bool
 // interactive mode the rule already knows.
 type BoardProcessRule struct {
 	VerifiedWith  string
+	AgmsgType     string
 	Patterns      []string
 	ExcludeTokens []string
 }
