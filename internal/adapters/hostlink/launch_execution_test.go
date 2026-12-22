@@ -108,3 +108,9 @@ func TestLaunchExecutorPreservesConnectionSetupErrors(t *testing.T) {
 
 	assert.ErrorIs(t, err, hostexec.ErrUnknownHost)
 }
+
+func TestNewLaunchExecutorRequiresAnExecutionPool(t *testing.T) {
+	assert.PanicsWithValue(t, "hostlink: no host execution pool", func() {
+		NewLaunchExecutor(LaunchExecutorOptions{})
+	})
+}

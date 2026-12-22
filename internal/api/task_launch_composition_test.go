@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	"panemux/internal/agent"
 	"panemux/internal/app"
 	"panemux/internal/session"
+	"panemux/internal/tasks"
 )
 
 // The stage-5 move must not change the fixed commands a host executes.
@@ -105,4 +108,26 @@ func hasFixtureLaunchDriver() bool {
 		}
 	}
 	return false
+}
+
+func TestTaskLaunchLinkDelegatesToTheTaskService(t *testing.T) {
+	svc := tasks.New(tasks.Options{RunLocal: func(context.Context, string) ([]byte, error) {
+		return nil, errors.New("collect failed")
+	}})
+	t.Cleanup(svc.Close)
+	link := &taskLaunchLink{service: svc}
+
+	_, found, err := link.FindResumeTarget(context.Background(), "", "claude", "session", "task-session")
+	if err == nil {
+		t.Fatal("FindResumeTarget returned the collection success the service did not have")
+	}
+	if found {
+		t.Fatal("FindResumeTarget found a task in a failed collection")
+	}
+
+	before := svc.ObservationRevision("")
+	link.InvalidateObservation("")
+	if got := svc.ObservationRevision(""); got != before+1 {
+		t.Fatalf("InvalidateObservation revision %d, want %d", got, before+1)
+	}
 }
