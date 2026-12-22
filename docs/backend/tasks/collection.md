@@ -149,7 +149,10 @@ that host. On-demand launch/resume validation remains separate. Live stream prec
 
 Each collection runs one fixed `sh -s` script per host
 ([Task collection security](../../security/tasks.md#task-collection)) reading only agent-written
-files and own-user process tables:
+files and own-user process tables. `internal/adapters/hostlink` composes the script from the
+registered collection ports, executes it, reads the line protocol, and owns CLI-probe caching;
+`internal/tasks` receives the parsed observation through `ports.HostObserver` and decides task
+identity, state, availability, and actions:
 
 | Read | Purpose |
 |---|---|

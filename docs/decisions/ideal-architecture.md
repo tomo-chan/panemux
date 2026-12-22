@@ -712,3 +712,41 @@ manual-edit handling, and treatment of entries the current build cannot serve ar
   decisions across packages. Conversely, letting the adapter import the registry or the summary plan
   would recreate the inward dependency this stage is removing. The injected policy and validation
   callbacks keep those decisions at their owners while the adapter remains replaceable.
+
+## Stage 5, second PR: host observation moves behind ports (2026-12-22)
+
+The second stage-5 PR moves host collection and agent-CLI probing out of `internal/tasks` into
+`internal/adapters/hostlink`. The fixed scripts, line protocol, timeouts, probe TTL, cache scope,
+and host-visible commands are unchanged; script hashes pin the pre-move bytes both with and without
+the fixture-agent build tag. This PR does not split task launching, summaries, application services,
+or the API.
+
+- **The observation port is behavioral, not a script-composition API**: `ports.HostObserver`
+  exposes collection, probe triggers and results, host retention, and close. It does not expose
+  script text, section plans, or parsers. Composition and protocol tests live in `hostlink`; task
+  tests use a recording host through the public observer behavior when they need exact fixtures.
+- **Port values use plain registration IDs**: hostlink must not import `internal/agent`, because the
+  registry imports the driver catalog and would pull composition back into the adapter. `internal/tasks`
+  converts those plain IDs back to registry IDs at its boundary. This mirrors the driver-port rule
+  that registration shape and registered identity are separate questions.
+- **Collection remains driver-extensible**: each driver still owns only its sections, process hints,
+  and typed collection parser. `hostlink` composes those fragments and owns the common sections and
+  wire protocol, so vendor-specific parsing stays in drivers while host execution is shared.
+- **Probe state belongs to the observation adapter**: the asynchronous probe cache, connection
+  identity, stale-result behavior, TTL, close cancellation, and host retention are observation
+  mechanics rather than task meanings. `internal/tasks` reads only the current probe result when it
+  derives availability and actions.
+- **The shared execution pool is not owned by the observer**: entry-side composition creates one
+  pool for all host consumers and injects it into hostlink. `Close` stops only the observer's own
+  probe work; it must not close connections other consumers still use.
+- **Production composition is explicit**: the API and host-agent entry points construct hostlink
+  and inject it into `tasks.Service`. The service's nil-observer fallback remains only as a
+  transitional test assembly because many task, API, server, hostagent, and command tests construct
+  services without an execution pool; removing it in this PR would require a broad mechanical test
+  migration unrelated to observation behavior. It is expected to disappear with the stage-5
+  application-layer split. `internal/hostagent`'s use of `tasks.LocalObservation` is likewise left
+  for stage 5-3 because its protocol and rendering types are still task-core types.
+- **Test ownership follows the boundary**: exact script composition, prefilter escaping, line-protocol
+  parsing, probe parsing, and probe-cache lifecycle tests are in `hostlink`. Registry-wide contract
+  tests and task-state/service integration tests remain in `internal/tasks` because they exercise
+  task meaning across the public boundary rather than hostlink internals.
