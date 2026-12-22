@@ -429,13 +429,6 @@ func TestComposeLaunchValidationTable(t *testing.T) {
 			r[0].Launch = fakeLaunchDriver{command: "{ say 'error too-new'; exit 0; }\nrun='x'"}
 			return r
 		}, want: "does not declare"},
-		{name: "undeclared refusal after a declared one", mutate: func(r []ports.AgentRegistration) []ports.AgentRegistration {
-			r[0].Launch = fakeLaunchDriver{
-				command:  "{ say 'error too-new'; exit 0; }\n{ say 'error unexpected'; exit 0; }\nrun='x'",
-				refusals: map[string]string{"too-new": "m"},
-			}
-			return r
-		}, want: "does not declare"},
 		{name: "invalid refusal code", mutate: func(r []ports.AgentRegistration) []ports.AgentRegistration {
 			r[0].Launch = fakeLaunchDriver{refusals: map[string]string{"Too New": "m"}}
 			return r
@@ -457,6 +450,17 @@ func TestComposeLaunchValidationTable(t *testing.T) {
 	}
 	_, err := ComposeLaunch(valid(), validPath)
 	require.NoError(t, err)
+}
+
+func TestComposeLaunchChecksEveryRefusal(t *testing.T) {
+	registrations := []ports.AgentRegistration{{ID: testAgent, Launch: fakeLaunchDriver{
+		command:  "{ say 'error too-new'; exit 0; }\n{ say 'error unexpected'; exit 0; }\nrun='x'",
+		refusals: map[string]string{"too-new": "m"},
+	}}}
+
+	_, err := ComposeLaunch(registrations, validPath)
+
+	assert.ErrorContains(t, err, "does not declare")
 }
 
 func TestNewTaskLauncherValidation(t *testing.T) {
