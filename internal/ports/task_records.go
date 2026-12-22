@@ -3,10 +3,11 @@ package ports
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	domainagent "panemux/internal/domain/agent"
 )
 
 // ErrInvalidTaskRecord wraps every reason a task record is refused for what
@@ -20,12 +21,10 @@ const (
 	MaxTaskLabelLength = 32
 )
 
-var validAgentID = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
-
 // ValidAgentID reports whether id has the shape of an agent ID. It does not
 // say whether the ID is registered: stored data may name an agent this build
 // does not know.
-func ValidAgentID(id string) bool { return validAgentID.MatchString(id) }
+func ValidAgentID(id string) bool { return domainagent.ValidAgentID(id) }
 
 // TaskRecordKey identifies the task a record belongs to. The same session ID
 // on two hosts, or under two agents, is two tasks.
