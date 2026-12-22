@@ -17,7 +17,6 @@ import (
 	"panemux/internal/hostexec"
 	"panemux/internal/ports"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 )
 
 const versionCommand = "version"
@@ -40,7 +39,7 @@ func RunCommand(version string) int {
 // serveLaunchLink connects the observation service and launch use case in
 // the agent's composition. The agent only serves observations, but keeping
 // the same composition shape avoids a partial service.
-type serveLaunchLink struct{ service *tasks.Service }
+type serveLaunchLink struct{ service *app.Service }
 
 func (l *serveLaunchLink) FindResumeTarget(
 	ctx context.Context, host, agent, sessionID, tmuxSession string,
@@ -96,7 +95,7 @@ func runCommand(version string) error {
 		link := &serveLaunchLink{}
 		launcher, launchErr := app.NewTaskLauncher(app.TaskLauncherOptions{
 			Registrations:      agent.DriverRegistrations(),
-			DefaultAgent:       tasks.AgentClaude,
+			DefaultAgent:       string(agent.Claude),
 			Catalog:            execution,
 			Executor:           hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{Execution: execution}),
 			Observer:           observer,
@@ -107,8 +106,8 @@ func runCommand(version string) error {
 		if launchErr != nil {
 			return fmt.Errorf("compose task launcher: %w", launchErr)
 		}
-		service := tasks.New(tasks.Options{
-			Execution:     execution,
+		service := app.New(app.Options{
+			Execution:     hostlink.NewHostExecution(execution),
 			Observer:      observer,
 			TaskLauncher:  launcher,
 			Registrations: agent.Registrations(),
