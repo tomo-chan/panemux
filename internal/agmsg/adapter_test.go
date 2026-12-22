@@ -16,15 +16,11 @@ import (
 func TestAdapterMapsRegisteredIDsToTransportTypes(t *testing.T) {
 	types, err := boardTypesByID(agent.Registrations())
 	require.NoError(t, err)
-	for id, want := range map[agent.ID]string{
-		agent.Claude: "claude-code", agent.Codex: "codex", agent.Cursor: "cursor",
-		agent.Devin: "devin", agent.Gemini: "gemini", agent.GrokBuild: "grok-build",
-		agent.OpenCode: "opencode",
-	} {
-		t.Run(string(id), func(t *testing.T) {
-			assert.Equal(t, want, types[string(id)])
-		})
-	}
+	assert.Equal(t, map[string]string{
+		string(agent.Claude): "claude-code", string(agent.Codex): "codex", string(agent.Cursor): "cursor",
+		string(agent.Devin): "devin", string(agent.Gemini): "gemini", string(agent.GrokBuild): "grok-build",
+		string(agent.OpenCode): "opencode",
+	}, types)
 }
 
 type participationRunner struct {
