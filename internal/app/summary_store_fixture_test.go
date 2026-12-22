@@ -11,7 +11,7 @@ import (
 // The service persistence tests write and inspect the summary file in its
 // current format. The format itself is owned and pinned by
 // internal/adapters/store's tests; these local declarations keep this file's
-// service-level fixtures explicit without making the task core import the
+// service-level fixtures explicit without making the task application import the
 // adapter in production.
 type storedSummary = ports.TaskSummaryEntry
 type storedLog = ports.TaskSummaryLog

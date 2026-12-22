@@ -4,7 +4,7 @@ import "io"
 
 // LaunchDriver is an agent's part of starting a new session: what the
 // session is known by, and the fixed shell command that starts the agent.
-// The task core composes and runs the command; the driver owns only the
+// The application composes and runs the command; the driver owns only the
 // agent-specific fragment and identity rule.
 type LaunchDriver interface {
 	// NewSession names a new session: the session ID the agent is started

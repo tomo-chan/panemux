@@ -10,8 +10,8 @@ import (
 )
 
 // The ports boundary may depend on the agent domain's evidence vocabulary,
-// but not on the task core or any adapter. Keeping that rule in a test lets
-// the boundary move before the lint rules that will enforce every layer.
+// but not on the application or any adapter. The package-local test fails
+// before the broader depguard rule reports the import.
 func TestProductionFilesImportOnlyTheDomainAndStandardLibrary(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {

@@ -56,8 +56,8 @@ linters:
             - $gostd
             - panemux/internal/domain
         # Application use cases compose ports and domain values only. They do
-        # not know the registry catalog, adapters, the legacy task core, or the
-        # API that assembles them.
+        # not know the registry catalog, adapters, the API compatibility shell,
+        # or the API that assembles them.
         app:
           files:
             - "**/internal/app/**"
