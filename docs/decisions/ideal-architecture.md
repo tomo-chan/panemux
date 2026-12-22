@@ -908,3 +908,43 @@ and without the fixture agent.
   noise rather than vendor knowledge and would make the domain depend on port orchestration in
   all but name. The smaller boundary keeps pure agent meaning in the domain and leaves the
   application replaceable through the existing ports.
+
+## Stage 5, fifth PR: the API splits and the compatibility shell is deleted (2026-12-22)
+
+The fifth and final stage-5 PR removes `internal/tasks` entirely and splits the API handler
+file by resource. Stage 5's completion criteria are now met: the package is gone rather than
+thinned, and the API reaches the layers below it only through the application, with `depguard`
+enforcing the boundary.
+
+- **The shell is deleted, not kept**: everything the shell still carried found a home that
+  matches its responsibility. The re-exported names were already aliases, so the API and the
+  host agent now use `internal/app`, `internal/ports` and `internal/domain/agent` directly.
+  The record-type aliases moved with their consumers, and the launch response's wire field
+  names (`id` where the application reports `task_id`) are translated in the API's launch
+  handler, because the wire contract is a transport concern. The characterization tables moved
+  verbatim into `internal/app`'s public test, so the behavior they pin is unchanged.
+- **`InspectGitContext` is an injected port, not a relocated method**: reading Git metadata over
+  a host's already-open collection connection needs the shared execution pool, an adapter-side
+  concern the application must not know. The API declares the narrow `GitContextInspector`
+  interface it consumes; `internal/adapters/hostlink` implements it, and composition injects
+  it. The API's `TaskApplication` type is the transport entry's boundary — the embedded
+  application service plus that one transport-specific capability — not a new use-case layer.
+- **Composition moved from the API entry to the server**: `internal/server`'s task composition
+  file wires the shared host execution pool, the hostlink observer and Git inspector, the
+  launcher, the record and summary stores, and the registrations, and hands the assembled
+  application to the API. The circular resume/invalidation link documented in the third PR is
+  now tied there. The API no longer constructs the objects it serves, which is what makes the
+  depguard boundary meaningful: a transport that cannot import adapters cannot assemble them.
+- **The API depguard rule names what is not yet separated**: the API may import the
+  application, the domain, the ports, and the HTTP-adjacent packages it still owns composition
+  for (`session`, `config`, `hostexec` and the others listed in `.golangci.yml`); adapters,
+  the registry catalog and any revived `internal/tasks` are forbidden. The list is deliberately
+  permissive about the unseparated packages and strict about the layering that stage 5
+  established; narrowing it further is later-stage work.
+- **The handler split is a move, not a redesign**: the monolithic handler file became
+  per-resource files (`sessions`, `ssh_config`, `ssh_connections`, `preview`, `tasks` and its
+  launch/input/records/summary/attach satellites, `workspaces`, `auth` and the rest), with the
+  route table naming the same routes. No route, response shape, status code, error body or
+  request-guard behavior changed; the API contract fixtures and the characterization tests pass
+  unmodified. Splitting and migrating were deliberately separate commits so the behavioral diff
+  never hides inside the file move.
