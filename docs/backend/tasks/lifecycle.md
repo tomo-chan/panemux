@@ -59,8 +59,8 @@ session on the panemux host or an `ssh_connections` host without creating a pane
   finding exactly one session of that agent there (a sibling pid-only process keeps them pending;
   other agents do not interfere). Dropped on restart, host removal, two sessions there (logged
   ambiguous), or collection `>= 1 min` after start finding none; write failure retries.
-  `ClaimLabels` in `internal/domain/agent` makes each of these decisions; `internal/tasks` holds
-  the labels, writes the record and logs.
+  `ClaimLabels` in `internal/domain/agent` makes each of these decisions; `internal/app` holds
+  the labels and decides the handoff, while the API writes the record and logs.
 - **Working-directory suggestions**: unique collected `cwd`s on the chosen host with newest task's
   agent and time (running dirs labeled `now` ahead of stopped, newest `status_since` first; invalid
   paths excluded; existence checked on start; no separate storage).
