@@ -28,6 +28,20 @@ import (
 	"panemux/internal/testcap"
 )
 
+func TestLogUnreadableStateFilesInitializesTheRememberedFiles(t *testing.T) {
+	var logs []string
+	service := &Service{}
+	service.opts.Logf = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+	file := UnreadableStateFile{File: "7.json", Reason: UnreadableNotJSON, Detail: "bad json", SourceName: "7.json"}
+
+	service.logUnreadableStateFiles("build-box", []UnreadableStateFile{file})
+
+	require.NotNil(t, service.unreadableLogged)
+	assert.Equal(t, file, service.unreadableLogged["build-box"]["7.json"])
+	require.Len(t, logs, 1)
+	assert.Contains(t, logs[0], `state file "7.json" cannot be read`)
+}
+
 // minimalOutput is a complete collection with one busy claude session.
 func minimalOutput(sessionID string) []byte {
 	return fullOutput(

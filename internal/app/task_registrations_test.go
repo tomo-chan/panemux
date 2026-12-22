@@ -128,6 +128,28 @@ func TestNewRequiresExplicitCompositionAndValidRegistrations(t *testing.T) {
 	})
 }
 
+func validRegistrationOptions() Options {
+	return Options{
+		Execution:     registrationExecution{},
+		Observer:      &fakeObserver{},
+		TaskLauncher:  registrationLaunch{},
+		Registrations: []ports.AgentRegistration{{ID: "first"}},
+	}
+}
+
+func TestNewAppliesOnlyTheZeroHostTimeoutDefault(t *testing.T) {
+	opts := validRegistrationOptions()
+	service := New(opts)
+	t.Cleanup(service.Close)
+	assert.Equal(t, defaultHostTimeout, service.opts.HostTimeout)
+
+	opts = validRegistrationOptions()
+	opts.HostTimeout = time.Millisecond
+	service = New(opts)
+	t.Cleanup(service.Close)
+	assert.Equal(t, time.Millisecond, service.opts.HostTimeout)
+}
+
 func TestRegistrationCapabilitiesFollowThePortsInRegistryOrder(t *testing.T) {
 	registration := ports.AgentRegistration{
 		ID:            "first",
