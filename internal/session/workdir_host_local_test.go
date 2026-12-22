@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"panemux/internal/homedir"
 	"panemux/internal/ports"
 )
 
@@ -59,4 +60,17 @@ func TestLocalWorkdirHostFileExists(t *testing.T) {
 	exists, err = (localWorkdirHost{}).FileExists(ports.AbsoluteWorkdirPath(path))
 	require.NoError(t, err)
 	assert.True(t, exists)
+}
+
+func TestLocalWorkdirPathJoinsTheRelativePart(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+
+	rootOnly, err := localWorkdirPath(ports.HomeWorkdirPath(".claude/projects", ""))
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(home, ".claude", "projects"), rootOnly)
+
+	withRelative, err := localWorkdirPath(ports.HomeWorkdirPath(".claude/projects", "encoded/session.jsonl"))
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(home, ".claude", "projects", "encoded", "session.jsonl"), withRelative)
 }

@@ -448,3 +448,22 @@ func TestRemoteWorkdirHost_ListFileNamesLogsAFailedListing(t *testing.T) {
 	assert.Equal(t, []string{"a.jsonl", "b.jsonl"}, names)
 	assert.NotContains(t, logged.String(), "failed")
 }
+
+func TestRemoteWorkdirHostOpenFilesLogsOnlyALookupFailure(t *testing.T) {
+	logged := captureRemoteLog(t)
+	failing := remoteWorkdirHost{logScope: "test", run: func(string) ([]byte, error) {
+		return nil, errors.New("lsof failed")
+	}}
+	_, err := failing.OpenFiles(220)
+	require.Error(t, err)
+	assert.Contains(t, logged.String(), "open files lookup failed")
+
+	logged.Reset()
+	working := remoteWorkdirHost{logScope: "test", run: func(string) ([]byte, error) {
+		return []byte("/home/user/.codex/sessions/session.jsonl\n"), nil
+	}}
+	paths, err := working.OpenFiles(220)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/home/user/.codex/sessions/session.jsonl"}, paths)
+	assert.NotContains(t, logged.String(), "open files lookup failed")
+}
