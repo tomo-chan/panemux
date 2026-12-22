@@ -56,8 +56,8 @@ func (h *Handler) PostTask(w http.ResponseWriter, r *http.Request) {
 	if !decodeStrict(w, r, taskLaunchBodyLimit, &req) {
 		return
 	}
-	if !tasks.CanLaunch(req.Agent) {
-		http.Error(w, "agent must be one of: "+strings.Join(tasks.LaunchAgents(), ", "), http.StatusBadRequest)
+	if !h.tasks.CanLaunch(req.Agent) {
+		http.Error(w, "agent must be one of: "+strings.Join(h.tasks.LaunchAgents(), ", "), http.StatusBadRequest)
 		return
 	}
 	// Labels are checked before anything starts, so a label that would be

@@ -494,6 +494,12 @@ func (s *Service) Resume(ctx context.Context, host, agentName, sessionID string)
 	return Launched{TaskID: launched.TaskID, SessionID: launched.SessionID, TmuxSession: launched.TmuxSession}, nil
 }
 
+// CanLaunch reports whether a new task of the agent can be started.
+func (s *Service) CanLaunch(id string) bool { return s.taskLauncher.CanLaunch(id) }
+
+// LaunchAgents are the agents that can be launched, in registration order.
+func (s *Service) LaunchAgents() []string { return s.taskLauncher.LaunchAgents() }
+
 func (s *Service) launch(ctx context.Context, host string, p launchParams) (Launched, error) {
 	tag, err := newHeredocTag(s.opts.Rand)
 	if err != nil {
