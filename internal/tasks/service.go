@@ -583,13 +583,14 @@ func (s *Service) ForgetHost(name string) {
 // The caller retains ownership of an injected pool shared with Agent Board.
 func (s *Service) Close() {
 	s.summaryCancel()
-	s.observer.Close()
+	s.observer.CancelProbes()
 	s.mu.Lock()
 	s.closed = true
 	s.mu.Unlock()
 	if s.ownsExecution {
 		s.execution.Close()
 	}
+	s.observer.WaitForProbes()
 }
 
 // forgetHostsExcept closes connections to hosts no longer configured.

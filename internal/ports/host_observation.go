@@ -59,7 +59,10 @@ type HostObserver interface {
 	CLIProbe(string) CLIProbeResult
 	// RetainHosts drops probe state for SSH hosts outside names.
 	RetainHosts([]string)
-	// Close stops probe work and waits for probes already started. It does
-	// not close the shared host execution pool.
-	Close()
+	// CancelProbes stops probe work and returns without waiting for probes
+	// already started.
+	CancelProbes()
+	// WaitForProbes waits for probes already started. Neither lifecycle method
+	// closes the shared host execution pool.
+	WaitForProbes()
 }

@@ -722,9 +722,10 @@ the fixture-agent build tag. This PR does not split task launching, summaries, a
 or the API.
 
 - **The observation port is behavioral, not a script-composition API**: `ports.HostObserver`
-  exposes collection, probe triggers and results, host retention, and close. It does not expose
-  script text, section plans, or parsers. Composition and protocol tests live in `hostlink`; task
-  tests use a recording host through the public observer behavior when they need exact fixtures.
+  exposes collection, probe triggers and results, host retention, and probe cancellation and
+  waiting. It does not expose script text, section plans, or parsers. Composition and protocol
+  tests live in `hostlink`; task tests use a recording host through the public observer behavior
+  when they need exact fixtures.
 - **Port values use plain registration IDs**: hostlink must not import `internal/agent`, because the
   registry imports the driver catalog and would pull composition back into the adapter. `internal/tasks`
   converts those plain IDs back to registry IDs at its boundary. This mirrors the driver-port rule
@@ -737,8 +738,10 @@ or the API.
   mechanics rather than task meanings. `internal/tasks` reads only the current probe result when it
   derives availability and actions.
 - **The shared execution pool is not owned by the observer**: entry-side composition creates one
-  pool for all host consumers and injects it into hostlink. `Close` stops only the observer's own
-  probe work; it must not close connections other consumers still use.
+  pool for all host consumers and injects it into hostlink. Probe cancellation and joining are
+  separate port operations so the service can cancel probes, close only a transitional pool it
+  created itself, and then join probe goroutines. Neither operation closes connections other
+  consumers still use; an injected shared pool remains its caller's responsibility.
 - **Production composition is explicit**: the API and host-agent entry points construct hostlink
   and inject it into `tasks.Service`. The service's nil-observer fallback remains only as a
   transitional test assembly because many task, API, server, hostagent, and command tests construct

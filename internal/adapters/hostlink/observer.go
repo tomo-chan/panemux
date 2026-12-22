@@ -271,19 +271,23 @@ func (o *Observer) RetainHosts(names []string) {
 	}
 }
 
-// WaitForProbes waits for probe work already started. It is a lifecycle
-// hook for deterministic integration tests; Close remains the production
-// synchronization point.
-func (o *Observer) WaitForProbes() { o.probeRuns.Wait() }
-
-// Close stops probes in flight and waits for them. Their partial results are
-// not kept. The shared execution pool remains its owner's responsibility.
-func (o *Observer) Close() {
+// CancelProbes stops probes in flight without waiting for them. Their
+// partial results are not kept.
+func (o *Observer) CancelProbes() {
 	o.probeCancel()
 	o.mu.Lock()
 	o.closed = true
 	o.mu.Unlock()
-	o.probeRuns.Wait()
+}
+
+// WaitForProbes waits for probe work already started.
+func (o *Observer) WaitForProbes() { o.probeRuns.Wait() }
+
+// Close stops probes in flight and waits for them. The shared execution pool
+// remains its owner's responsibility.
+func (o *Observer) Close() {
+	o.CancelProbes()
+	o.WaitForProbes()
 }
 
 func hostName(name string) string {
