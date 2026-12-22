@@ -496,7 +496,7 @@ func pendingLabelsSnapshot(snapshot tasks.Snapshot) app.PendingLabelsSnapshot {
 
 // addTaskLabels adds rec's labels to what is already recorded for its task,
 // keeping the rest of the record. It records the labels a task was started
-// with once its agent-chosen session ID is known (tasks.PendingLabels).
+// with once its agent-chosen session ID is known (app.PendingLabels).
 func (h *Handler) addTaskLabels(rec ports.TaskRecord) error {
 	records, err := h.taskRecords.Records()
 	if err != nil {
