@@ -19,7 +19,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"panemux/internal/adapters/hostlink"
+	"panemux/internal/agent"
 	"panemux/internal/homedir"
+	"panemux/internal/hostexec"
 	"panemux/internal/session"
 
 	"panemux/internal/testcap"
@@ -52,14 +55,15 @@ type fakeConn struct {
 	gitErr  error
 	pingErr error
 	// hangOn makes Run block, as hang below does, for that script only.
-	hangOn  string
-	output  []byte
-	cmds    []string
-	stdins  []string
-	gitCWDs []string
-	closed  int
-	pings   int
-	mu      sync.Mutex
+	hangOn      string
+	probeOutput []byte
+	output      []byte
+	cmds        []string
+	stdins      []string
+	gitCWDs     []string
+	closed      int
+	pings       int
+	mu          sync.Mutex
 	// hang makes Run block until its context ends, like a script that
 	// outlasts the collection's time budget on a healthy connection.
 	hang bool
@@ -83,6 +87,9 @@ func (c *fakeConn) Run(ctx context.Context, cmd string, stdin io.Reader) ([]byte
 	c.cmds = append(c.cmds, cmd)
 	if stdin != nil {
 		c.stdins = append(c.stdins, string(data))
+	}
+	if string(data) == probeScript && c.probeOutput != nil {
+		return c.probeOutput, c.runErr
 	}
 	return c.output, c.runErr
 }
@@ -118,6 +125,48 @@ func (c *fakeConn) closeCount() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.closed
+}
+
+// closeReleasedProbeConn keeps a probe open until the connection itself is
+// closed, as a half-open SSH exec channel can when cancellation does not
+// reach the remote command.
+type closeReleasedProbeConn struct {
+	probeStarted chan struct{}
+	closed       chan struct{}
+	output       []byte
+	closeOnce    sync.Once
+}
+
+func newCloseReleasedProbeConn(output []byte) *closeReleasedProbeConn {
+	return &closeReleasedProbeConn{
+		output:       output,
+		probeStarted: make(chan struct{}, 1),
+		closed:       make(chan struct{}),
+	}
+}
+
+func (c *closeReleasedProbeConn) Run(_ context.Context, _ string, stdin io.Reader) ([]byte, error) {
+	data, _ := io.ReadAll(stdin)
+	if string(data) == probeScript {
+		select {
+		case c.probeStarted <- struct{}{}:
+		default:
+		}
+		<-c.closed
+		return nil, errors.New("connection closed")
+	}
+	return c.output, nil
+}
+
+func (c *closeReleasedProbeConn) InspectGitContext(context.Context, string) (session.GitContext, error) {
+	return session.GitContext{}, nil
+}
+
+func (c *closeReleasedProbeConn) Ping(context.Context) error { return nil }
+
+func (c *closeReleasedProbeConn) Close() error {
+	c.closeOnce.Do(func() { close(c.closed) })
+	return nil
 }
 
 type fakeDialer struct {
@@ -468,6 +517,61 @@ func TestReconnect(t *testing.T) {
 	svc.Collect(context.Background())
 	require.NoError(t, svc.Reconnect("build-box"))
 	assert.Equal(t, 1, conn.closeCount())
+}
+
+func TestClose_ClosingTheOwnedPoolReleasesAProbeThatIgnoresCancellation(t *testing.T) {
+	conn := newCloseReleasedProbeConn(minimalOutput("s"))
+	svc := New(Options{
+		Hosts:    func() []string { return []string{"build-box"} },
+		Dial:     func(string) (Conn, error) { return conn, nil },
+		RunLocal: localOutput(minimalOutput("l"), nil),
+	})
+
+	snap := svc.Collect(context.Background())
+	require.Equal(t, HostOK, hostResult(t, snap, "build-box").Status)
+	select {
+	case <-conn.probeStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("probe did not start")
+	}
+
+	closed := make(chan struct{})
+	go func() {
+		svc.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not return with a probe waiting for the connection to close")
+	}
+}
+
+func TestClose_LeavesAnInjectedExecutionPoolOpen(t *testing.T) {
+	conn := &fakeConn{output: minimalOutput("s")}
+	dialer := &fakeDialer{conns: []*fakeConn{conn}}
+	hosts := func() []string { return []string{"build-box"} }
+	runLocalOutput := localOutput(minimalOutput("l"), nil)
+	pool := hostexec.New(hostexec.Options{Hosts: hosts, Dial: dialer.dial, RunLocal: runLocalOutput})
+	defer pool.Close()
+	observer := hostlink.New(hostlink.Options{
+		Registrations: agent.Registrations(),
+		Execution:     pool,
+	})
+	svc := New(Options{
+		Execution: pool,
+		Observer:  observer,
+		Hosts:     hosts,
+		Dial:      dialer.dial,
+		RunLocal:  runLocalOutput,
+	})
+
+	snap := svc.Collect(context.Background())
+	require.Equal(t, HostOK, hostResult(t, snap, "build-box").Status)
+	svc.Close()
+
+	assert.Zero(t, conn.closeCount())
+	assert.Equal(t, conn, pool.Current("build-box"))
 }
 
 func TestClose_ClosesOpenAndInFlightConnections(t *testing.T) {

@@ -80,11 +80,11 @@ every `ssh_connections` host without letting request, config, or host text becom
 
 ## Task agent probe
 
-`probeScript` (`internal/tasks/availability.go`) composes once at startup from Go constants with
+`probeScript` (`internal/adapters/hostlink/probe.go`) composes once at startup from Go constants with
 `[a-z0-9-]` registry IDs for agents declaring `launch` or `resume`, running via `sh -s` under a
 dedicated 5-second context. Lookup checks `command -v "$1"` then `"${SHELL:-/bin/sh}" -lc "command
 -v $1"` with `/dev/null` stdin, accepting only an absolute executable regular file and **never
-executing the CLI**. `parseProbeOutput` skips greeting text before `::panemux-probe v1`, accepts
+executing the CLI**. the probe parser skips greeting text before `::panemux-probe v1`, accepts
 only `cli <id> found`/`missing` once per ID, and requires `::end`. Probe failures do not affect
 collection or drop connections; host detail strings and unknown-format examples/versions are
 sanitized via `boundedText` (120/32 chars, max 3 each) and rendered as text only.

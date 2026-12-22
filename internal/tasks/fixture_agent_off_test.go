@@ -19,7 +19,7 @@ var (
 
 // A shipped build has no fixture agent adapters (issue #377).
 func TestShippedBuild_HasNoFixtureAgentAdapters(t *testing.T) {
-	assert.NotContains(t, collectPlan.prefilter, "panemux-fixture-agent")
+	assert.NotContains(t, collectScript, "panemux-fixture-agent")
 	assert.Equal(t, []string{"claude", "codex", "devin"}, LaunchAgents())
 	assert.False(t, CanLaunch("panemux-fixture-agent"))
 	_, ok := summaryPlan.lookup("panemux-fixture-agent")

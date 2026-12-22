@@ -209,7 +209,7 @@ func TestTaskActions_DevinStoppedTaskResumes(t *testing.T) {
 
 	host.probe = probeAnswer("cli claude found", "cli codex found", "cli devin missing")
 	svc.reprobe("")
-	svc.probeRuns.Wait()
+	waitProbes(svc)
 	got = svc.TaskActions(Task{
 		Agent: AgentDevin, SessionID: devinSessionA, CWD: "/workspace/user/project", State: StateStop,
 	})

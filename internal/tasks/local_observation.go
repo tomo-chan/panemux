@@ -2,8 +2,10 @@ package tasks
 
 import (
 	"context"
-	"panemux/internal/agent"
 	"time"
+
+	"panemux/internal/agent"
+	"panemux/internal/ports"
 )
 
 // LocalObservation retains one local collection for rendering to multiple SSH aliases.
@@ -17,11 +19,11 @@ type LocalObservation struct {
 }
 
 func (s *Service) ReadLocalObservation(ctx context.Context, full bool) LocalObservation {
-	run := collectPlan.live
+	mode := ports.HostCollectionLive
 	if full {
-		run = collectPlan.full
+		mode = ports.HostCollectionFull
 	}
-	result, raw, at, ok := s.collectRaw(ctx, "", run)
+	result, raw, at, ok := s.collectRaw(ctx, "", mode)
 	at = at.Truncate(time.Second)
 	if ok {
 		result.CollectedAt = &at
@@ -40,7 +42,7 @@ func (o LocalObservation) Snapshot(name string) (HostResult, []Task) {
 	}
 	list, unreadable, formats := buildTasksWithDiagnostics(name, o.raw, o.at)
 	result.CollectAvailability = map[agent.ID]Availability{}
-	for _, adapter := range collectPlan.full.adapters {
+	for _, adapter := range collectAdapters() {
 		result.CollectAvailability[adapter.id] = collectAvailabilityOf(adapter.id, formats[adapter.id])
 	}
 	result.UnreadableStateFiles = unreadable

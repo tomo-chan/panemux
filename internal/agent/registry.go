@@ -23,8 +23,9 @@ const (
 // registeredEntry is one registry row: the definition derived from a
 // registration, plus the registration itself when it carries driver ports.
 type registeredEntry struct {
-	driver     *ports.AgentRegistration
-	definition Definition
+	driver       *ports.AgentRegistration
+	definition   Definition
+	registration ports.AgentRegistration
 }
 
 // registered is the whole registry, composed under internal/adapters/drivers
@@ -89,7 +90,11 @@ func registrationEntry(registration ports.AgentRegistration) registeredEntry {
 	if registration.Board != nil {
 		add(Board)
 	}
-	return registeredEntry{definition: d, driver: operationalRegistration(registration)}
+	return registeredEntry{
+		definition:   d,
+		driver:       operationalRegistration(registration),
+		registration: cloneAgentRegistration(registration),
+	}
 }
 
 // operationalRegistration keeps the registration for the task core when it
@@ -125,6 +130,18 @@ func taskRule(rule *ports.TaskProcessRule) *TaskRule {
 		Process: rule.Process, Interactive: rule.Interactive,
 		CaseSensitiveNames: rule.CaseSensitiveNames, VerifiedWith: rule.VerifiedWith, UnknownArgs: Accept,
 	}
+}
+
+// Registrations are every agent registration in registry order, including
+// board-only agents. Observation composition needs the board-only process
+// hints as well as the driver ports; callers that need only operational
+// drivers use DriverRegistrations.
+func Registrations() []ports.AgentRegistration {
+	out := make([]ports.AgentRegistration, 0, len(defaultEntries))
+	for _, entry := range defaultEntries {
+		out = append(out, cloneAgentRegistration(entry.registration))
+	}
+	return out
 }
 
 // DriverRegistrations are the integrated drivers in registry order. The task

@@ -13,7 +13,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"panemux/internal/adapters/hostlink"
 	"panemux/internal/adapters/store"
+	"panemux/internal/agent"
 	"panemux/internal/config"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
@@ -222,6 +224,11 @@ const taskGitLookupTimeout = 5 * time.Second
 func newTaskService(h *Handler) *tasks.Service {
 	options := taskServiceOptions(h)
 	options.Execution = h.execution
+	options.Observer = hostlink.New(hostlink.Options{
+		Registrations: agent.Registrations(),
+		Execution:     h.execution,
+		ListChanged:   options.ListChanged,
+	})
 	options.Observe = h.observeHostAgent
 	return tasks.New(options)
 }

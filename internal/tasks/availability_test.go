@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -16,77 +15,6 @@ import (
 
 	"panemux/internal/agent"
 )
-
-// The probe is its own fixed script: no value of any request is put into
-// it, it is the same on every host, and each agent it asks about is a
-// registry ID of an agent panemux can launch or resume.
-func TestProbeScript_IsFixedAndAsksAboutEveryLaunchableAgent(t *testing.T) {
-	assert.Equal(t, []agent.ID{agent.Claude, agent.Codex, agent.Devin}, probeAgents)
-	assert.True(t, strings.HasPrefix(probeScript, "LC_ALL=C\n"))
-	assert.Contains(t, probeScript, "echo '"+probeHeader+"'\n")
-	assert.Contains(t, probeScript, `bin=$(command -v "$1" 2>/dev/null)`)
-	assert.Contains(t, probeScript, `"${SHELL:-/bin/sh}" -lc "command -v $1" </dev/null`)
-	assert.Contains(t, probeScript, "probe_cli claude\nprobe_cli codex\nprobe_cli devin\n")
-	assert.True(t, strings.HasSuffix(probeScript, "echo '::end'\n"))
-	assert.NotEqual(t, collectScript, probeScript, "the probe is not part of the collection")
-}
-
-func TestComposeProbe_RefusesAnIDTheShellCouldReadAsMoreThanAWord(t *testing.T) {
-	_, err := composeProbe([]agent.ID{"claude; rm"})
-	require.Error(t, err)
-	script, err := composeProbe([]agent.ID{"grok-build"})
-	require.NoError(t, err)
-	assert.Contains(t, script, "probe_cli grok-build\n")
-}
-
-func TestParseProbeOutput(t *testing.T) {
-	agents := []agent.ID{agent.Claude, agent.Codex}
-	ok := "noise from a profile\n" + probeHeader + "\ncli claude found\ncli codex missing\n::end\n"
-	found, err := parseProbeOutput([]byte(ok), agents)
-	require.NoError(t, err)
-	assert.Equal(t, map[agent.ID]bool{agent.Claude: true, agent.Codex: false}, found)
-
-	for name, out := range map[string]string{
-		"no header":         "cli claude found\ncli codex found\n::end\n",
-		"no end":            probeHeader + "\ncli claude found\ncli codex found\n",
-		"an agent missing":  probeHeader + "\ncli claude found\n::end\n",
-		"an unknown answer": probeHeader + "\ncli claude found\ncli codex maybe\n::end\n",
-		"an unknown agent":  probeHeader + "\ncli claude found\ncli codex found\ncli gemini found\n::end\n",
-		"a malformed line":  probeHeader + "\ncli claude found\ncli codex found\nbogus\n::end\n",
-		"an agent twice":    probeHeader + "\ncli claude found\ncli claude missing\ncli codex found\n::end\n",
-	} {
-		_, err := parseProbeOutput([]byte(out), agents)
-		assert.Error(t, err, name)
-	}
-}
-
-// The probe run for real: a CLI on PATH is found with command -v, one only
-// a login shell knows is found through it, and one neither knows is missing.
-func TestRunLocal_ProbeFindsTheCLIOnPathOrThroughALoginShell(t *testing.T) {
-	bin := t.TempDir()
-	hidden := t.TempDir()
-	writeExecutable(t, filepath.Join(bin, "claude"), "#!/bin/sh\nexit 0\n")
-	writeExecutable(t, filepath.Join(hidden, "codex"), "#!/bin/sh\nexit 0\n")
-	// The stand-in login shell answers `-lc "command -v codex"` with the
-	// path only it knows, as a profile that extends PATH would.
-	shell := filepath.Join(t.TempDir(), "login-shell")
-	writeExecutable(t, shell, "#!/bin/sh\ncase \"$2\" in *' codex') echo '"+filepath.Join(hidden, "codex")+"' ;; esac\n")
-
-	run := func(t *testing.T, env ...string) map[agent.ID]bool {
-		t.Helper()
-		cmd := exec.Command("sh", "-s")
-		cmd.Stdin = strings.NewReader(probeScript)
-		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin"}, env...)
-		out, err := cmd.Output()
-		require.NoError(t, err)
-		found, err := parseProbeOutput(out, probeAgents)
-		require.NoError(t, err)
-		return found
-	}
-	assert.Equal(t, map[agent.ID]bool{agent.Claude: true, agent.Codex: true, agent.Devin: false}, run(t, "SHELL="+shell))
-	assert.Equal(t, map[agent.ID]bool{agent.Claude: true, agent.Codex: false, agent.Devin: false},
-		run(t, "SHELL="+filepath.Join(t.TempDir(), "no-such-shell")))
-}
 
 // probeHost answers the collection script with collection and the probe
 // with probe, counting each.
@@ -133,7 +61,7 @@ func (h *probeHost) probeCount() int {
 // collectAndProbe is Collect, then waiting for the probe it started.
 func collectAndProbe(svc *Service) Snapshot {
 	snap := svc.Collect(context.Background())
-	svc.probeRuns.Wait()
+	waitProbes(svc)
 	return snap
 }
 
@@ -411,7 +339,7 @@ func TestAvailability_TheProbeOutlivesTheRequestThatStartedIt(t *testing.T) {
 	svc.Collect(ctx)
 	cancel()
 	close(host.block)
-	svc.probeRuns.Wait()
+	waitProbes(svc)
 	assert.Equal(t, Available, availabilityOf(svc.Availability(""), agent.Claude, agent.Launch).Status)
 }
 
@@ -454,7 +382,7 @@ func TestAvailability_TheProbeDoesNotHoldUpTheCollection(t *testing.T) {
 	assert.Equal(t, ReasonNotProbed, availabilityOf(svc.Availability(""), agent.Claude, agent.Launch).Reason)
 
 	close(host.block)
-	svc.probeRuns.Wait()
+	waitProbes(svc)
 	assert.Equal(t, Available, availabilityOf(svc.Availability(""), agent.Claude, agent.Launch).Status)
 }
 
@@ -476,7 +404,7 @@ func TestAvailability_AStaleResultIsReportedUntilTheNextProbeAnswers(t *testing.
 	assert.Equal(t, Available, availabilityOf(svc.Availability(""), agent.Claude, agent.Launch).Status)
 
 	close(host.block)
-	svc.probeRuns.Wait()
+	waitProbes(svc)
 	assert.Equal(t, Unavailable, availabilityOf(svc.Availability(""), agent.Claude, agent.Launch).Status)
 }
 
@@ -494,9 +422,8 @@ func TestAvailability_AProbeOutOfTimeSaysSoAndKeepsTheConnection(t *testing.T) {
 		}
 		clk := &clock{now: collectedAt}
 		logf := func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
-		svc := New(Options{RunLocal: host.run, Now: clk.Now, Logf: logf})
+		svc := New(Options{RunLocal: host.run, Now: clk.Now, Logf: logf, ProbeTimeout: budget})
 		defer svc.Close()
-		svc.probeTimeout = budget
 
 		collectAndProbe(svc)
 		got := availabilityOf(svc.Availability(""), agent.Claude, agent.Launch)
@@ -516,13 +443,13 @@ func TestAvailability_AProbeOutOfTimeSaysSoAndKeepsTheConnection(t *testing.T) {
 	t.Run("remote", func(t *testing.T) {
 		conn := &fakeConn{output: minimalOutput("s"), hangOn: probeScript}
 		svc := New(Options{
-			Hosts:    func() []string { return []string{"build-box"} },
-			Dial:     (&fakeDialer{conns: []*fakeConn{conn}}).dial,
-			RunLocal: (&probeHost{collection: minimalOutput("l")}).run,
-			Logf:     func(string, ...any) {},
+			Hosts:        func() []string { return []string{"build-box"} },
+			Dial:         (&fakeDialer{conns: []*fakeConn{conn}}).dial,
+			RunLocal:     (&probeHost{collection: minimalOutput("l")}).run,
+			Logf:         func(string, ...any) {},
+			ProbeTimeout: budget,
 		})
 		defer svc.Close()
-		svc.probeTimeout = budget
 
 		start := time.Now()
 		collectAndProbe(svc)
@@ -572,13 +499,13 @@ func TestAvailability_AFinishedProbeIsReported(t *testing.T) {
 	assert.Equal(t, 1, reported)
 
 	svc.reprobe("")
-	svc.probeRuns.Wait()
+	waitProbes(svc)
 	assert.Equal(t, 1, reported, "the same answer again changes nothing")
 
 	host.mu.Lock()
 	host.probe = probeAnswer("cli claude found", "cli codex missing")
 	host.mu.Unlock()
 	svc.reprobe("")
-	svc.probeRuns.Wait()
+	waitProbes(svc)
 	assert.Equal(t, 2, reported)
 }

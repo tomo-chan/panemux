@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -133,19 +132,6 @@ func TestCollectAttention_AllHostsFailing(t *testing.T) {
 	assert.Equal(t, HostError, snap.Hosts[0].Status)
 	assert.NotNil(t, snap.Tasks)
 	assert.Empty(t, snap.Tasks)
-}
-
-// The attention script is the full script without its two searches for
-// stopped sessions: the live part is shared, not copied.
-func TestAttentionScript_IsTheLivePartOfTheCollection(t *testing.T) {
-	for _, stopped := range []string{
-		".claude/projects", ".codex/sessions", "::section claude/transcripts", "::section codex/rollouts", "find ",
-	} {
-		assert.NotContains(t, attentionScript, stopped)
-		assert.Contains(t, collectScript, stopped)
-	}
-	assert.True(t, strings.HasPrefix(collectScript, strings.TrimSuffix(attentionScript, collectEnd)))
-	assert.True(t, strings.HasSuffix(attentionScript, "echo '::end'\nexit 0\n"))
 }
 
 // Run for real, the attention script reports the live state files and no

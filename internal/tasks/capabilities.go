@@ -81,11 +81,8 @@ func (s *Service) resumeAction(task Task, adapter resumeAdapter) *TaskAction {
 	case task.CWD == "":
 		return sessionInfoMissing("the session's working directory is not recorded")
 	}
-	conn := s.currentConn(task.Host)
-	s.mu.Lock()
-	entry, probed := s.probes[task.Host]
-	s.mu.Unlock()
-	a := cliAvailability(id, agent.Resume, entry, probed && entry.conn == conn)
+	probe := s.observer.CLIProbe(task.Host)
+	a := cliAvailability(id, agent.Resume, probe)
 	return &TaskAction{Status: a.Status, Reason: a.Reason, Detail: a.Detail}
 }
 
@@ -96,7 +93,7 @@ func sessionInfoMissing(detail string) *TaskAction {
 // StateNote is what the task's agent says its state means, "" when it says
 // nothing about it.
 func StateNote(task Task) string {
-	for _, r := range collectPlan.full.adapters {
+	for _, r := range collectAdapters() {
 		if string(r.id) == task.Agent {
 			return r.adapter.StateNote(ports.StateNoteInput{
 				State: task.State, Location: task.Location, SessionID: task.SessionID,
