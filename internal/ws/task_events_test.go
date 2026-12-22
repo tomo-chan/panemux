@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/domain/agent"
 	"panemux/internal/taskevents"
 )
 
@@ -29,12 +29,12 @@ type stubTaskSource struct {
 
 func (s *stubTaskSource) Hosts() []string { return nil }
 
-func (s *stubTaskSource) CollectHostLive(context.Context, string) (domainagent.HostResult, []domainagent.Task) {
+func (s *stubTaskSource) CollectHostLive(context.Context, string) (agent.HostResult, []agent.Task) {
 	s.observations.Add(1)
-	return domainagent.HostResult{Status: domainagent.HostOK}, []domainagent.Task{{
+	return agent.HostResult{Status: agent.HostOK}, []agent.Task{{
 		ID: "local:claude:local-sess", Agent: "claude", SessionID: "local-sess", CWD: "/workspace/user/project",
-		State: domainagent.StateWait, WaitingFor: "input needed", WaitSignature: "w1-abc", PID: 7,
-		Location: domainagent.Location{Kind: domainagent.LocationNone},
+		State: agent.StateWait, WaitingFor: "input needed", WaitSignature: "w1-abc", PID: 7,
+		Location: agent.Location{Kind: agent.LocationNone},
 	}}
 }
 
@@ -192,7 +192,7 @@ type churningTaskSource struct {
 
 func (s *churningTaskSource) Hosts() []string { return nil }
 
-func (s *churningTaskSource) CollectHostLive(ctx context.Context, _ string) (domainagent.HostResult, []domainagent.Task) {
+func (s *churningTaskSource) CollectHostLive(ctx context.Context, _ string) (agent.HostResult, []agent.Task) {
 	if s.next != nil {
 		select {
 		case <-s.next:
@@ -200,10 +200,10 @@ func (s *churningTaskSource) CollectHostLive(ctx context.Context, _ string) (dom
 		}
 	}
 	n := s.observations.Add(1)
-	return domainagent.HostResult{Status: domainagent.HostOK}, []domainagent.Task{{
+	return agent.HostResult{Status: agent.HostOK}, []agent.Task{{
 		ID: "local:claude:local-sess", Agent: "claude", SessionID: "local-sess",
 		CWD:   "/workspace/user/project/" + strings.Repeat(string(rune('a'+n%2)), 64<<10),
-		State: domainagent.StateBusy, PID: 7, Location: domainagent.Location{Kind: domainagent.LocationNone},
+		State: agent.StateBusy, PID: 7, Location: agent.Location{Kind: agent.LocationNone},
 	}}
 }
 

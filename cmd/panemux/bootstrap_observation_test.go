@@ -29,10 +29,13 @@ func TestBoardProjectionUsesHostSnapshotWithoutPaneDetection(t *testing.T) {
 					return &fakeParticipation{present: true}
 				},
 			})
-			watcher.ObserveHost(domainagent.HostResult{Name: "dev", Status: domainagent.HostOK, BoardAgents: []domainagent.BoardAgent{
-				{Agent: agent.Gemini, PID: 10, Location: location},
-				{Agent: agent.OpenCode, PID: 20, Location: location},
-			}})
+			watcher.ObserveHost(domainagent.HostResult{
+				Name: "dev", Status: domainagent.HostOK,
+				BoardAgents: []domainagent.BoardAgent{
+					{Agent: agent.Gemini, PID: 10, Location: location},
+					{Agent: agent.OpenCode, PID: 20, Location: location},
+				},
+			})
 			watcher.pollOnce(context.Background())
 			require.Equal(t, "opencode", cache.ParticipationSnapshot()["pane"].AgentType)
 			assert.Empty(t, sess.writes)

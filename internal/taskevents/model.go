@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/domain/agent"
 )
 
 // This file is what the stream publishes, and the model it is derived from:
@@ -22,7 +22,7 @@ import (
 
 // HostPending is a host whose observation has started and that has not
 // answered yet. Only the task event stream uses it.
-const HostPending domainagent.HostStatus = "pending"
+const HostPending agent.HostStatus = "pending"
 
 // FrameType is a task event frame's `type`.
 type FrameType string
@@ -64,23 +64,23 @@ const (
 type TaskView struct {
 	// StatusSince is carried as of the change and never compared: it is
 	// converted from the host's clock on every collection.
-	StatusSince *time.Time           `json:"status_since,omitempty"`
-	ID          string               `json:"id"`
-	Host        string               `json:"host"`
-	Agent       string               `json:"agent"`
-	SessionID   string               `json:"session_id,omitempty"`
-	CWD         string               `json:"cwd,omitempty"`
-	State       domainagent.State    `json:"state"`
-	WaitingFor  string               `json:"waiting_for,omitempty"`
-	WaitID      string               `json:"wait_id,omitempty"`
-	Location    domainagent.Location `json:"location"`
+	StatusSince *time.Time     `json:"status_since,omitempty"`
+	ID          string         `json:"id"`
+	Host        string         `json:"host"`
+	Agent       string         `json:"agent"`
+	SessionID   string         `json:"session_id,omitempty"`
+	CWD         string         `json:"cwd,omitempty"`
+	State       agent.State    `json:"state"`
+	WaitingFor  string         `json:"waiting_for,omitempty"`
+	WaitID      string         `json:"wait_id,omitempty"`
+	Location    agent.Location `json:"location"`
 }
 
 // HostView is what the stream publishes about one host.
 type HostView struct {
-	Name   string                 `json:"name"`
-	Status domainagent.HostStatus `json:"status"`
-	Error  string                 `json:"error,omitempty"`
+	Name   string           `json:"name"`
+	Status agent.HostStatus `json:"status"`
+	Error  string           `json:"error,omitempty"`
 }
 
 // Frame is one frame of the task event stream.
@@ -91,7 +91,7 @@ type Frame struct {
 	Type      FrameType
 	Epoch     string
 	Op        FrameOp
-	PrevState domainagent.State
+	PrevState agent.State
 	// Topic is a touch frame's.
 	Topic Topic
 	// Hosts and Tasks are a snapshot's.
@@ -116,13 +116,13 @@ type touchFrameJSON struct {
 }
 
 type changeFrameJSON struct {
-	Task      *TaskView         `json:"task,omitempty"`
-	Host      *HostView         `json:"host,omitempty"`
-	Type      FrameType         `json:"type"`
-	Epoch     string            `json:"epoch"`
-	Op        FrameOp           `json:"op"`
-	PrevState domainagent.State `json:"prev_state,omitempty"`
-	Seq       uint64            `json:"seq"`
+	Task      *TaskView   `json:"task,omitempty"`
+	Host      *HostView   `json:"host,omitempty"`
+	Type      FrameType   `json:"type"`
+	Epoch     string      `json:"epoch"`
+	Op        FrameOp     `json:"op"`
+	PrevState agent.State `json:"prev_state,omitempty"`
+	Seq       uint64      `json:"seq"`
 }
 
 // MarshalJSON writes the fields of the frame's type only.
@@ -183,7 +183,7 @@ func (m *eventModel) hostFrame(op FrameOp, view HostView) Frame {
 	return m.next(Frame{Type: FrameHost, Op: op, Host: &view})
 }
 
-func (m *eventModel) taskFrame(op FrameOp, prev domainagent.State, view TaskView) Frame {
+func (m *eventModel) taskFrame(op FrameOp, prev agent.State, view TaskView) Frame {
 	return m.next(Frame{Type: FrameTask, Op: op, PrevState: prev, Task: &view})
 }
 
@@ -237,7 +237,7 @@ func (m *eventModel) markPending() []Frame {
 // applyHost records one observation of a host. A host that did not answer
 // publishes its status only and keeps its tasks as last observed; one that
 // did publishes the difference from them.
-func (m *eventModel) applyHost(name string, result domainagent.HostResult, observed []domainagent.Task) []Frame {
+func (m *eventModel) applyHost(name string, result agent.HostResult, observed []agent.Task) []Frame {
 	h, ok := m.hosts[name]
 	if !ok {
 		return nil
@@ -248,13 +248,13 @@ func (m *eventModel) applyHost(name string, result domainagent.HostResult, obser
 		h.view = view
 		frames = append(frames, m.hostFrame(OpChanged, view))
 	}
-	if result.Status != domainagent.HostOK {
+	if result.Status != agent.HostOK {
 		return frames
 	}
 
-	current := make(map[string]domainagent.Task, len(observed))
+	current := make(map[string]agent.Task, len(observed))
 	for _, task := range observed {
-		if task.State == domainagent.StateStop {
+		if task.State == agent.StateStop {
 			continue
 		}
 		if _, dup := current[task.ID]; !dup {
@@ -305,7 +305,7 @@ func unsignedWaitID(epoch string, seq uint64) string {
 
 // view reduces an observed task to its view. prev is the task's previous
 // view when known.
-func (m *eventModel) view(task domainagent.Task, prev TaskView, known bool) TaskView {
+func (m *eventModel) view(task agent.Task, prev TaskView, known bool) TaskView {
 	v := TaskView{
 		StatusSince: task.StatusSince,
 		ID:          task.ID,
@@ -316,14 +316,14 @@ func (m *eventModel) view(task domainagent.Task, prev TaskView, known bool) Task
 		State:       task.State,
 		Location:    task.Location,
 	}
-	if task.State != domainagent.StateWait {
+	if task.State != agent.StateWait {
 		return v
 	}
 	v.WaitingFor = task.WaitingFor
 	switch {
 	case task.WaitSignature != "":
 		v.WaitID = task.WaitSignature
-	case known && prev.State == domainagent.StateWait && prev.WaitingFor == task.WaitingFor && isUnsignedWaitID(prev.WaitID):
+	case known && prev.State == agent.StateWait && prev.WaitingFor == task.WaitingFor && isUnsignedWaitID(prev.WaitID):
 		v.WaitID = prev.WaitID
 	default:
 		v.WaitID = pendingWaitID

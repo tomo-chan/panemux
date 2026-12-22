@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/domain/agent"
 )
 
 type deferredTestSource struct {
@@ -16,7 +16,7 @@ type deferredTestSource struct {
 
 func (s *deferredTestSource) CollectHostLiveDeferred(
 	ctx context.Context, name string,
-) (domainagent.HostResult, []domainagent.Task, func()) {
+) (agent.HostResult, []agent.Task, func()) {
 	result, list := s.CollectHostLive(ctx, name)
 	return result, list, func() { s.accepted <- name }
 }

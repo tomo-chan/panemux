@@ -4,7 +4,7 @@ import (
 	"context"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/domain/agent"
 	"sync"
 	"testing"
 	"time"
@@ -25,7 +25,7 @@ func (s *collectionModeSource) BoardHosts() []string {
 	defer s.mu.Unlock()
 	return append([]string{}, s.board...)
 }
-func (s *collectionModeSource) CollectHostLive(_ context.Context, name string) (domainagent.HostResult, []domainagent.Task) {
+func (s *collectionModeSource) CollectHostLive(_ context.Context, name string) (agent.HostResult, []agent.Task) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.live[name]++
@@ -33,11 +33,11 @@ func (s *collectionModeSource) CollectHostLive(_ context.Context, name string) (
 }
 func (s *collectionModeSource) CollectHostSnapshotDeferred(
 	_ context.Context, name string,
-) (domainagent.HostResult, []domainagent.Task, func()) {
+) (agent.HostResult, []agent.Task, func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.full[name]++
-	return okHost(name), []domainagent.Task{{ID: name + ":stopped", Host: name, State: domainagent.StateStop}}, nil
+	return okHost(name), []agent.Task{{ID: name + ":stopped", Host: name, State: agent.StateStop}}, nil
 }
 func (s *collectionModeSource) counts(name string) (int, int) {
 	s.mu.Lock()
@@ -127,7 +127,7 @@ type fullRevisionSource struct{ *revisionSource }
 
 func (s fullRevisionSource) CollectHostSnapshotDeferred(
 	ctx context.Context, name string,
-) (domainagent.HostResult, []domainagent.Task, func()) {
+) (agent.HostResult, []agent.Task, func()) {
 	result, list := s.CollectHostLive(ctx, name)
 	return result, list, nil
 }
@@ -142,8 +142,8 @@ func TestFullRequestCoalescesWithRevisionWakeAndInFlightLiveCollection(t *testin
 	cancel()
 	requestSnapshot(ctx, t, p)
 	assert.Equal(t, 1, src.callCount(""), "full collection must wait for the running live script")
-	src.answerChan("") <- hostAnswer{result: okHost(""), tasks: []domainagent.Task{{ID: "old"}}}
-	src.answer(t, "", okHost(""), domainagent.Task{ID: "fresh", State: domainagent.StateStop})
+	src.answerChan("") <- hostAnswer{result: okHost(""), tasks: []agent.Task{{ID: "old"}}}
+	src.answer(t, "", okHost(""), agent.Task{ID: "fresh", State: agent.StateStop})
 	snapshot := requestSnapshot(context.Background(), t, p)
 	require.Len(t, snapshot.Tasks, 1)
 	assert.Equal(t, "fresh", snapshot.Tasks[0].ID)

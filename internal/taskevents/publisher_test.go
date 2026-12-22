@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/domain/agent"
 )
 
 // fakeSource answers each host's collection only when the test hands
@@ -27,8 +27,8 @@ type fakeSource struct {
 }
 
 type hostAnswer struct {
-	result domainagent.HostResult
-	tasks  []domainagent.Task
+	result agent.HostResult
+	tasks  []agent.Task
 }
 
 func newFakeSource(hosts ...string) *fakeSource {
@@ -63,7 +63,7 @@ func (f *fakeSource) answerChan(name string) chan hostAnswer {
 	return ch
 }
 
-func (f *fakeSource) CollectHostLive(ctx context.Context, name string) (domainagent.HostResult, []domainagent.Task) {
+func (f *fakeSource) CollectHostLive(ctx context.Context, name string) (agent.HostResult, []agent.Task) {
 	ch := f.answerChan(name)
 	f.mu.Lock()
 	f.calls[name]++
@@ -81,7 +81,7 @@ func (f *fakeSource) callCount(name string) int {
 }
 
 // answer waits for an observation of name to begin and finishes it.
-func (f *fakeSource) answer(t *testing.T, name string, result domainagent.HostResult, observed ...domainagent.Task) {
+func (f *fakeSource) answer(t *testing.T, name string, result agent.HostResult, observed ...agent.Task) {
 	t.Helper()
 	f.awaitStart(t, name)
 	f.answerChan(name) <- hostAnswer{result: result, tasks: observed}
@@ -145,10 +145,10 @@ func TestPublisher_FirstSubscriberStartsObservationWithPendingHosts(t *testing.T
 	assert.Equal(t, []HostView{{Name: "", Status: HostPending}, {Name: "gpu-box", Status: HostPending}}, snap.Hosts)
 	assert.Empty(t, snap.Tasks)
 
-	src.answer(t, "gpu-box", okHost("gpu-box"), liveTask("gpu-box", "ssh:gpu-box:claude:a", domainagent.StateBusy))
+	src.answer(t, "gpu-box", okHost("gpu-box"), liveTask("gpu-box", "ssh:gpu-box:claude:a", agent.StateBusy))
 	f := nextFrame(t, frames)
 	assert.Equal(t, snap.Seq+1, f.Seq, "the first frame after a snapshot is seq + 1")
-	assert.Equal(t, &HostView{Name: "gpu-box", Status: domainagent.HostOK}, f.Host)
+	assert.Equal(t, &HostView{Name: "gpu-box", Status: agent.HostOK}, f.Host)
 	f = nextFrame(t, frames)
 	assert.Equal(t, OpAdded, f.Op)
 	assert.Equal(t, snap.Epoch, f.Epoch)
@@ -183,13 +183,13 @@ func TestPublisher_SlowHostDoesNotHoldUpOthers(t *testing.T) {
 	src.awaitStart(t, "slow")
 	src.answer(t, "", okHost(""))
 	assert.Equal(t, "", nextFrame(t, frames).Host.Name)
-	src.answer(t, "", okHost(""), liveTask("", "local:claude:a", domainagent.StateBusy))
+	src.answer(t, "", okHost(""), liveTask("", "local:claude:a", agent.StateBusy))
 	assert.Equal(t, "local:claude:a", nextFrame(t, frames).Task.ID)
 
 	// The slow host finally answers, with a failure.
-	src.answerChan("slow") <- hostAnswer{result: domainagent.HostResult{Name: "slow", Status: domainagent.HostError, Error: "timeout"}}
+	src.answerChan("slow") <- hostAnswer{result: agent.HostResult{Name: "slow", Status: agent.HostError, Error: "timeout"}}
 	f := nextFrame(t, frames)
-	assert.Equal(t, &HostView{Name: "slow", Status: domainagent.HostError, Error: "timeout"}, f.Host)
+	assert.Equal(t, &HostView{Name: "slow", Status: agent.HostError, Error: "timeout"}, f.Host)
 }
 
 func TestPublisher_LastSubscriberLeavingStopsWithoutInterruptingAndKeepsModel(t *testing.T) {
@@ -212,7 +212,7 @@ func TestPublisher_LastSubscriberLeavingStopsWithoutInterruptingAndKeepsModel(t 
 	src.mu.Unlock()
 	assert.NoError(t, inFlight.Err(), "stopping does not interrupt an observation in flight")
 	src.answerChan("") <- hostAnswer{
-		result: okHost(""), tasks: []domainagent.Task{liveTask("", "local:claude:a", domainagent.StateBusy)},
+		result: okHost(""), tasks: []agent.Task{liveTask("", "local:claude:a", agent.StateBusy)},
 	}
 	time.Sleep(20 * time.Millisecond)
 	assert.Equal(t, 2, src.callCount(""), "no observation starts without a subscriber")
@@ -227,7 +227,7 @@ func TestPublisher_LastSubscriberLeavingStopsWithoutInterruptingAndKeepsModel(t 
 	assert.Equal(t, waitID, snap.Tasks[0].WaitID)
 
 	src.answer(t, "", okHost(""), waitTask("", "local:claude:a", "input needed", ""))
-	assert.Equal(t, domainagent.HostOK, nextFrame(t, frames).Host.Status)
+	assert.Equal(t, agent.HostOK, nextFrame(t, frames).Host.Status)
 	assertNoFrame(t, frames)
 }
 
@@ -236,7 +236,7 @@ func TestPublisher_HostsAddedAndRemovedFromConfigArePickedUp(t *testing.T) {
 	p := newTestPublisher(t, src)
 	_, frames, cancel := p.Subscribe()
 	defer cancel()
-	src.answer(t, "old", okHost("old"), liveTask("old", "ssh:old:claude:a", domainagent.StateBusy))
+	src.answer(t, "old", okHost("old"), liveTask("old", "ssh:old:claude:a", agent.StateBusy))
 	nextFrame(t, frames)
 	nextFrame(t, frames)
 
@@ -249,12 +249,12 @@ func TestPublisher_HostsAddedAndRemovedFromConfigArePickedUp(t *testing.T) {
 	assert.Equal(t, OpRemoved, got[0].Op)
 	assert.Equal(t, "ssh:old:claude:a", got[0].Task.ID)
 	assert.Equal(t, Frame{Type: FrameHost, Epoch: got[0].Epoch, Seq: got[0].Seq + 1, Op: OpRemoved,
-		Host: &HostView{Name: "old", Status: domainagent.HostOK}}, got[1])
+		Host: &HostView{Name: "old", Status: agent.HostOK}}, got[1])
 	assert.Equal(t, &HostView{Name: "new", Status: HostPending}, got[2].Host)
 	assert.Equal(t, OpAdded, got[2].Op)
 
 	src.answer(t, "new", okHost("new"))
-	assert.Equal(t, &HostView{Name: "new", Status: domainagent.HostOK}, nextFrame(t, frames).Host)
+	assert.Equal(t, &HostView{Name: "new", Status: agent.HostOK}, nextFrame(t, frames).Host)
 }
 
 func TestPublisher_SubscriberThatCannotKeepUpIsClosedNotStalled(t *testing.T) {
@@ -267,14 +267,14 @@ func TestPublisher_SubscriberThatCannotKeepUpIsClosedNotStalled(t *testing.T) {
 	defer cancelFast()
 
 	src.answer(t, "", okHost(""),
-		liveTask("", "local:claude:a", domainagent.StateBusy), liveTask("", "local:claude:b", domainagent.StateBusy))
+		liveTask("", "local:claude:a", agent.StateBusy), liveTask("", "local:claude:b", agent.StateBusy))
 	for i := 0; i < 3; i++ {
 		nextFrame(t, fast)
 	}
 	src.answer(t, "", okHost(""),
-		liveTask("", "local:claude:a", domainagent.StateIdle), liveTask("", "local:claude:b", domainagent.StateIdle))
+		liveTask("", "local:claude:a", agent.StateIdle), liveTask("", "local:claude:b", agent.StateIdle))
 	for i := 0; i < 2; i++ {
-		assert.Equal(t, domainagent.StateIdle, nextFrame(t, fast).Task.State, "the subscriber keeping up is not held back")
+		assert.Equal(t, agent.StateIdle, nextFrame(t, fast).Task.State, "the subscriber keeping up is not held back")
 	}
 
 	for i := 0; i < 3; i++ {
@@ -313,7 +313,7 @@ func TestPublisher_DroppingTheLastSubscriberStopsObservation(t *testing.T) {
 	_, frames, cancel := p.Subscribe()
 	defer cancel()
 
-	src.answer(t, "", okHost(""), liveTask("", "local:claude:a", domainagent.StateBusy))
+	src.answer(t, "", okHost(""), liveTask("", "local:claude:a", agent.StateBusy))
 
 	time.Sleep(20 * time.Millisecond)
 	assert.Equal(t, 1, src.callCount(""), "nobody is left to observe for")
@@ -328,9 +328,9 @@ func TestFrame_MarshalJSONWritesOnlyItsTypesFields(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"type":"snapshot","epoch":"`+testEpoch+`","seq":0,"hosts":[],"tasks":[]}`, string(snap))
 
-	task, err := json.Marshal(Frame{Type: FrameTask, Epoch: testEpoch, Seq: 5, Op: OpChanged, PrevState: domainagent.StateBusy,
-		Task: &TaskView{ID: "local:claude:a", Agent: "claude", State: domainagent.StateWait, WaitingFor: "input needed",
-			WaitID: "w1-x", StatusSince: &since, Location: domainagent.Location{Kind: domainagent.LocationOutside, PaneID: "pane-1"}}})
+	task, err := json.Marshal(Frame{Type: FrameTask, Epoch: testEpoch, Seq: 5, Op: OpChanged, PrevState: agent.StateBusy,
+		Task: &TaskView{ID: "local:claude:a", Agent: "claude", State: agent.StateWait, WaitingFor: "input needed",
+			WaitID: "w1-x", StatusSince: &since, Location: agent.Location{Kind: agent.LocationOutside, PaneID: "pane-1"}}})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"type":"task","epoch":"`+testEpoch+`","seq":5,"op":"changed","prev_state":"busy",
 		"task":{"id":"local:claude:a","host":"","agent":"claude","state":"wait","waiting_for":"input needed",
@@ -361,7 +361,7 @@ func TestPublisher_SubscriberReturningBeforeAnObservationEndsTakesItOver(t *test
 	src := newFakeSource()
 	p := newTestPublisher(t, src)
 	_, frames, cancel := p.Subscribe()
-	src.answer(t, "", okHost(""), liveTask("", "local:claude:a", domainagent.StateBusy))
+	src.answer(t, "", okHost(""), liveTask("", "local:claude:a", agent.StateBusy))
 	nextFrame(t, frames)
 	nextFrame(t, frames)
 
@@ -375,10 +375,10 @@ func TestPublisher_SubscriberReturningBeforeAnObservationEndsTakesItOver(t *test
 	assert.Equal(t, 2, src.callCount(""), "no second observation overlaps the one in flight")
 
 	src.answerChan("") <- hostAnswer{
-		result: okHost(""), tasks: []domainagent.Task{liveTask("", "local:claude:a", domainagent.StateIdle)},
+		result: okHost(""), tasks: []agent.Task{liveTask("", "local:claude:a", agent.StateIdle)},
 	}
 	assert.Equal(t, FrameHost, nextFrame(t, frames).Type)
-	assert.Equal(t, domainagent.StateIdle, nextFrame(t, frames).Task.State,
+	assert.Equal(t, agent.StateIdle, nextFrame(t, frames).Task.State,
 		"the observation in flight serves the returning subscriber")
 	src.awaitStart(t, "")
 	assert.Equal(t, 3, src.callCount(""), "its loop goes on observing")
