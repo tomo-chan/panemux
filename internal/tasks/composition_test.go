@@ -80,3 +80,15 @@ func TestNewConvertsAfterCollectionHost(t *testing.T) {
 	service.Collect(context.Background())
 	require.Equal(t, []host.Host{""}, observed)
 }
+
+func TestInspectGitContextRequiresAnOpenConnection(t *testing.T) {
+	service := newCharacterizationService(
+		answerScript(nil),
+		func() time.Time { return charCollectedAt },
+		func(string, ...any) {},
+	)
+	t.Cleanup(service.Close)
+
+	_, err := service.InspectGitContext(context.Background(), "dev", "/repo")
+	require.EqualError(t, err, "no connection to dev")
+}

@@ -131,6 +131,7 @@ func runCommand(version string) error {
 		err = stopAgent(stopCtx)
 	case serveCommand:
 		service, serviceErr := newObservationService()
+		//coverage:exempt the integrated launch registrations are contract-tested; this guard only reports inconsistency
 		if serviceErr != nil {
 			return serviceErr
 		}

@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,10 +41,10 @@ func (registrationSummaryRunner) NewSummarizer() ports.SummarizeFunc {
 	return func(context.Context, string) (ports.Summary, error) { return ports.Summary{}, nil }
 }
 
-type registrationExecution struct{}
+type registrationExecution struct{ err error }
 
-func (registrationExecution) Run(context.Context, string, string, ...string) ([]byte, error) {
-	return nil, nil
+func (e registrationExecution) Run(context.Context, string, string, ...string) ([]byte, error) {
+	return nil, e.err
 }
 func (registrationExecution) ValidateHost(string) error { return nil }
 func (registrationExecution) Reconnect(string) error    { return nil }
@@ -165,4 +167,33 @@ func TestDefaultSummaryAgentIsTheFirstSummaryRegistration(t *testing.T) {
 	}}
 	assert.Equal(t, "first", service.defaultSummaryAgent())
 	assert.Empty(t, (&Service{}).defaultSummaryAgent())
+}
+
+func TestRunHostScriptShapesExecutionErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{
+			name: "timeout",
+			err:  &ports.HostRunError{Err: context.DeadlineExceeded, TimedOut: true},
+			want: "conversation log read on build-box did not finish within 30ms",
+		},
+		{
+			name: "remote command failure",
+			err:  &ports.HostRunError{Err: errors.New("exit status 1")},
+			want: "run conversation log read on build-box: exit status 1",
+		},
+		{name: "connection setup", err: errors.New("dial refused"), want: "dial refused"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			service := &Service{
+				execution: registrationExecution{err: tt.err},
+				opts:      Options{HostTimeout: 30 * time.Millisecond},
+			}
+			_, err := service.runHostScript(context.Background(), "build-box", "script", "conversation log read")
+			require.EqualError(t, err, tt.want)
+		})
+	}
 }

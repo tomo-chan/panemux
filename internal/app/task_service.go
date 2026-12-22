@@ -171,8 +171,7 @@ func New(opts Options) *Service {
 		panic("app: " + err.Error())
 	}
 	plan, err := newSummaryPlan(opts.Registrations, summaryAdapters(opts.Registrations))
-	//coverage:exempt runs only when validateRegistrationSet misses inconsistent
-	//registrations, which registration tests cover
+	//coverage:exempt registration validation covers inconsistent registrations before this guard
 	if err != nil {
 		panic("app: " + err.Error())
 	}
