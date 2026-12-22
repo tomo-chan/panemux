@@ -328,3 +328,15 @@ func TestParseCollectOutput_KeepsOnlyPaneIDsOfTheShapeAPaneIsGiven(t *testing.T)
 		})
 	}
 }
+
+func TestParseCollectOutputRequiresAClock(t *testing.T) {
+	plans := protocolPlans(t)
+	lines := []string{collectHeader}
+	for _, name := range plans.full.sections {
+		lines = append(lines, "::section "+name)
+	}
+	lines = append(lines, "::end")
+	_, err := parseCollectOutput(joinLines(lines...), plans.full)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no clock")
+}

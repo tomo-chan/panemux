@@ -291,3 +291,17 @@ func TestObserverProbeFailureTextIsBoundedAndPrintable(t *testing.T) {
 	assert.LessOrEqual(t, len([]rune(err.Error())), 200)
 	assert.Contains(t, fmt.Sprint(err), "agent probe printed")
 }
+
+func TestNewRequiresAnExecutionPool(t *testing.T) {
+	assert.Panics(t, func() {
+		New(Options{Registrations: agent.Registrations()})
+	})
+}
+
+func TestNewRequiresAgentRegistrations(t *testing.T) {
+	pool := hostexec.New(hostexec.Options{})
+	defer pool.Close()
+	assert.Panics(t, func() {
+		New(Options{Execution: pool})
+	})
+}
