@@ -688,6 +688,7 @@ func TestTaskLauncher_ResumeWaitingCanBeCanceled(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("the first resume did not finish")
 	}
+	assert.Empty(t, launcher.resumeLocks, "the finished and canceled resumes both released the lock")
 }
 
 func TestNewHeredocTag(t *testing.T) {
@@ -701,4 +702,79 @@ func TestNewHeredocTag(t *testing.T) {
 
 func TestNormalizePrompt(t *testing.T) {
 	assert.Equal(t, "one\ntwo", normalizePrompt(" \r\none\r\ntwo\r\n"))
+}
+
+func TestComposeLaunchSkipsARegistrationWithoutLaunchOrResume(t *testing.T) {
+	registrations := append(testRegistrations(), ports.AgentRegistration{ID: "neither"})
+
+	composer, err := ComposeLaunch(registrations, validPath)
+
+	require.NoError(t, err)
+	assert.NotContains(t, composer.script, "neither:")
+	_, known := composer.messages["no-neither"]
+	assert.False(t, known)
+}
+
+func TestComposeLaunchValidatesResumeFragments(t *testing.T) {
+	registrations := testRegistrations()
+	registrations[0].Resume = fakeResumeDriver{command: `exec "$2" -- "$3"`}
+
+	_, err := ComposeLaunch(registrations, validPath)
+
+	assert.ErrorContains(t, err, "does not set resume")
+}
+
+func TestLaunchComposer_PromptSizeAndHandoverBoundaries(t *testing.T) {
+	composer, err := ComposeLaunch(testRegistrations(), validPath)
+	require.NoError(t, err)
+	base := LaunchParams{
+		Agent: testAgent, Mode: LaunchNew, SessionID: testSession, TmuxSession: testTmuxSession,
+		CWD: "/workspace/user/project", Tag: testHeredocTag,
+	}
+	base.Prompt = strings.Repeat("a", MaxPromptBytes)
+	script, err := composer.BuildScript(base)
+	require.NoError(t, err, "exactly the byte limit is accepted")
+	assert.Contains(t, script, "[ \"$i\" -ge 50 ]")
+
+	base.HandoverTenths = -1
+	script, err = composer.BuildScript(base)
+	require.NoError(t, err)
+	assert.Contains(t, script, "[ \"$i\" -ge 50 ]", "nonpositive values use the production wait")
+}
+
+func TestTaskLauncher_LaunchWithoutASessionIDHasNoTaskIDYet(t *testing.T) {
+	registrations := testRegistrations()
+	registrations[0].Launch = fakeLaunchDriver{sessionID: "", tmux: testTmuxSession}
+	executor := &fakeExecutor{out: []byte("::panemux-launch ok\n")}
+	opts := testLauncherOptions(executor, nil)
+	opts.Registrations = registrations
+	launcher, err := NewTaskLauncher(opts)
+	require.NoError(t, err)
+
+	got, err := launcher.Launch(context.Background(), LaunchRequest{CWD: "/w", Prompt: "go"})
+
+	require.NoError(t, err)
+	assert.Equal(t, Launched{TmuxSession: testTmuxSession}, got)
+}
+
+func TestTaskLauncher_LaunchAgentsReturnsACopy(t *testing.T) {
+	launcher := newTestLauncher(t, nil, nil)
+
+	ids := launcher.LaunchAgents()
+	ids[0] = "changed"
+
+	assert.Equal(t, testAgent, launcher.LaunchAgents()[0])
+}
+
+func TestTaskLauncher_DefaultRandomness(t *testing.T) {
+	executor := &fakeExecutor{out: []byte("::panemux-launch ok\n")}
+	opts := testLauncherOptions(executor, nil)
+	opts.Rand = nil
+	launcher, err := NewTaskLauncher(opts)
+	require.NoError(t, err)
+
+	_, err = launcher.Launch(context.Background(), LaunchRequest{CWD: "/w", Prompt: "go"})
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, executor.count())
 }
