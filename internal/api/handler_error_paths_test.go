@@ -814,6 +814,25 @@ func TestListRemoteDirectories_WrapsLookupFailure(t *testing.T) {
 	assert.Equal(t, directoryBrowserResponse{}, resp)
 }
 
+// The wire mapping the SSH-dependent wrapper delegates to: every entry keeps
+// its name, path and child flag in order, and an empty listing is an empty
+// array rather than null.
+func TestRemoteDirectoryResponse_MapsEveryEntryInOrder(t *testing.T) {
+	resp := remoteDirectoryResponse("/srv", []session.DirectoryEntry{
+		{Name: "a", Path: "/srv/a", HasChildren: true},
+		{Name: "b", Path: "/srv/b"},
+	})
+
+	assert.Equal(t, "/srv", resp.Path)
+	require.Len(t, resp.Entries, 2)
+	assert.Equal(t, directoryEntryResponse{Name: "a", Path: "/srv/a", HasChildren: true}, resp.Entries[0])
+	assert.Equal(t, directoryEntryResponse{Name: "b", Path: "/srv/b"}, resp.Entries[1])
+
+	empty := remoteDirectoryResponse("/empty", nil)
+	assert.NotNil(t, empty.Entries, "the browser expects an array, not null")
+	assert.Empty(t, empty.Entries)
+}
+
 // runGit runs one git command in dir and fails the test if it does not succeed.
 func runGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
@@ -960,6 +979,29 @@ func TestInspectLocalGitContext_RelativeCWD_ReportsInvalidCWD(t *testing.T) {
 	assert.Equal(t, "local", ctxErr.Transport)
 	assert.Equal(t, "validate local working directory", ctxErr.Operation)
 	assert.Equal(t, "relative/path", ctxErr.CWD)
+}
+
+// The toplevel lookup succeeding is no proof the worktree stays readable:
+// the common-dir query is a second round trip and its failure must surface as
+// the lookup's own error rather than a silently empty CommonDir. The stub git
+// answers the first query and fails every other, so the test cannot pass by
+// git being broken outright.
+func TestInspectLocalGitContext_CommonDirFailure_ReturnsTheLookupError(t *testing.T) {
+	stubGitOnPath(t, `if [ "$*" = "rev-parse --show-toplevel" ]; then
+	printf '/tmp/stubbed-repo\n'
+	exit 0
+fi
+exit 1
+`)
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
+
+	ctx, err := h.inspectLocalGitContext(t.TempDir())
+
+	require.Error(t, err)
+	assert.Equal(t, session.GitContext{}, ctx)
+	var ctxErr *session.GitContextError
+	require.ErrorAs(t, err, &ctxErr)
+	assert.Equal(t, "git rev-parse --path-format=absolute --git-common-dir", ctxErr.Operation)
 }
 
 func TestInspectLocalGitContext_GitNotInstalled_IsNamedAsTheCause(t *testing.T) {

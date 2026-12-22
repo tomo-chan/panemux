@@ -598,6 +598,7 @@ func (h *Handler) resolveSSHConfigHostAlias(host string) string {
 			if candidate.Hostname != "" {
 				return candidate.Hostname
 			}
+			//coverage:exempt ParseHosts defaults an empty Hostname to the alias name, so this arm cannot execute
 			return host
 		}
 	}

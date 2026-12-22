@@ -129,8 +129,9 @@ func (h *Handler) findVSCode() (string, error) {
 		return p, nil
 	}
 	// macOS fallback: bundled binary inside the .app
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" { //coverage:exempt darwin-only fallback; the coverage profile is built on Linux
 		const appBin = "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
+		//coverage:exempt darwin-only fallback; the coverage profile is built on Linux
 		if p, err := exec.LookPath(appBin); err == nil {
 			return p, nil
 		}

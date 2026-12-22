@@ -157,6 +157,13 @@ func listRemoteDirectories(cfg session.SSHConfig, path string, showHidden bool) 
 	if err != nil {
 		return directoryBrowserResponse{}, fmt.Errorf("listing remote directories: %w", err)
 	}
+	//coverage:exempt a listing needs a reachable SSH server, which the coverage-measured suite has none of
+	return remoteDirectoryResponse(resolvedPath, entries), nil
+}
+
+// remoteDirectoryResponse is the wire shape of one remote listing, mapped
+// here rather than inline so the mapping itself is testable without a host.
+func remoteDirectoryResponse(resolvedPath string, entries []session.DirectoryEntry) directoryBrowserResponse {
 	resp := directoryBrowserResponse{
 		Path:    resolvedPath,
 		Entries: make([]directoryEntryResponse, 0, len(entries)),
@@ -168,7 +175,7 @@ func listRemoteDirectories(cfg session.SSHConfig, path string, showHidden bool) 
 			HasChildren: entry.HasChildren,
 		})
 	}
-	return resp, nil
+	return resp
 }
 
 func resolveLocalDirectoryBrowsePath(path string) (string, error) {
@@ -193,7 +200,7 @@ func resolveLocalDirectoryBrowsePath(path string) (string, error) {
 	}
 
 	absPath, err := filepath.Abs(path)
-	if err != nil {
+	if err != nil { //coverage:exempt filepath.Abs fails only when the process working directory cannot be read
 		return "", fmt.Errorf("resolving absolute path: %w", err)
 	}
 	return filepath.Clean(absPath), nil

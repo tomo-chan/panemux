@@ -174,3 +174,16 @@ func TestTaskServiceOptions_FinishedSummaryTouchesTasks(t *testing.T) {
 
 	assert.Equal(t, []taskevents.Topic{taskevents.TopicTasks}, got)
 }
+
+// The composition's invalidation callback is this one method: when the
+// observer or the launcher reports a change, the tasks topic is what the
+// stream's subscribers must hear.
+func TestTouchTasks_PublishesTheTasksTopic(t *testing.T) {
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
+	var got []taskevents.Topic
+	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
+
+	h.TouchTasks()
+
+	assert.Equal(t, []taskevents.Topic{taskevents.TopicTasks}, got)
+}

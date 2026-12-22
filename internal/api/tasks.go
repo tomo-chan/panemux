@@ -657,11 +657,6 @@ func (h *Handler) HostExecution() *hostexec.Pool { return h.execution }
 // TaskHostNames is the host list the composed task application collects from.
 func (h *Handler) TaskHostNames() []string { return h.taskHostNames() }
 
-// DialTaskHost opens the shared command connection for a dashboard host.
-func (h *Handler) DialTaskHost(name string) (hostexec.Conn, error) {
-	return h.dialTaskHost(name) //nolint:wrapcheck // exported composition seam
-}
-
 // TouchTasks publishes that the task list changed.
 func (h *Handler) TouchTasks() { h.touched(taskevents.TopicTasks) }
 
