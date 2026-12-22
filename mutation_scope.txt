@@ -18,6 +18,8 @@ internal/session/local.go
 internal/session/tmux_local.go
 internal/session/tmux_ssh.go
 internal/session/ssh.go
+internal/session/workdir_host_local.go
+internal/session/workdir_host_remote.go
 internal/session/browseropen.go
 internal/session/loopback.go
 

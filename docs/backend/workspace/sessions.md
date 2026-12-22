@@ -156,9 +156,10 @@ Frontend persistence rules live in
   a sibling Git worktree of the same repository, panemux prefers that worktree over the pane base
   directory. Non-interactive runs excluded by those Task rules never override metadata (for
   example `claude -p`, `codex exec`, `devin -p`, or Devin's non-interactive subcommands).
-- Resolution runs per session (`internal/session`'s `Workdir` capability: `locate` then `workdirs`,
-  including subagents), falling back to the newest differing descendant process CWD only when the
-  session resolver yields nothing.
+- Resolution runs per session through the registered driver's `ports.WorkdirResolver` (`Locate`
+  then `Workdirs`, including subagents where the agent records them), over `internal/session`'s
+  vendor-neutral host-reading implementation. Panemux falls back to the newest differing descendant
+  process CWD only when the session resolver yields nothing.
 - **Codex log order**: newest `exec_command` `response_item.payload.arguments.workdir`, then
   `turn_context.cwd`, then `session_meta.cwd` (compare all three before changing order in future
   Codex releases).
@@ -170,9 +171,8 @@ Frontend persistence rules live in
   `sqlite3 -readonly` (locally without a shell; over SSH through the fixed remote script). A missing
   database, missing `sqlite3`, or missing row yields no session-derived worktree. Devin has no
   separate subagent transcript expansion.
-- **Claude session & transcript resolution**: reads `~/.claude/sessions/<pid>.json` through the
-  driver-owned exact-case parser exposed to workdir resolution by the registration
-  ([Unreadable state files](../tasks/collection.md#unreadable-state-files)); the
+- **Claude session & transcript resolution**: reads `~/.claude/sessions/<pid>.json` through the driver-owned exact-case parser inside Claude's
+  workdir resolver ([Unreadable state files](../tasks/collection.md#unreadable-state-files)); the
   first matching `pid` decides (wrong-typed `cwd`/`sessionId` is skipped; invalid `sessionId` or
   missing `cwd` falls back). Project directory keys replace path separators and dots with `-`
   (`/workspace/user/my.project` → `-workspace-user-my-project`, pinned by

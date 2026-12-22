@@ -89,8 +89,7 @@ registry list.
 `scripts/vendorlint/allowlist.txt` is the generated, audited inventory of identifier exceptions.
 Each non-comment line names one existing production Go file, one exact identifier spelling, its
 exact occurrence count, and the reason that exception is allowed: a stable public ID or
-compatibility alias, wire vocabulary, the separate Codex hook or agmsg feature, or the session
-working-directory boundary that remains later work. Do not list driver files: their vendor
+compatibility alias, wire vocabulary, the separate Codex hook or agmsg feature, or an explicitly reviewed compatibility boundary. Do not list driver files: their vendor
 identifiers are outside the identifier rule, and cross-vendor driver imports are hard failures
 rather than inventory exceptions. Do not list test files, directories, or ordinary identifier
 symbols with no vendor-name word. Driver imports are never inventory entries. An identifier outside

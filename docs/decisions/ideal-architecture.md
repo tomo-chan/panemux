@@ -948,3 +948,72 @@ enforcing the boundary.
   request-guard behavior changed; the API contract fixtures and the characterization tests pass
   unmodified. Splitting and migrating were deliberately separate commits so the behavioral diff
   never hides inside the file move.
+
+## Pane working-directory resolution moves behind driver ports (2026-12-22)
+
+After stage 5, pane working-directory resolution was the remaining vendor-specific pipeline in
+`internal/session`: the package knew Claude's state files and transcript layout, Codex's rollout
+records, and Devin CLI's lock/database lookup, with vendorlint inventorying those names as
+exceptions. That shape also assumed the evidence looked like one of those three vendors. A driver
+whose session identity is found through open files and whose working directory lives in a different
+database could not fit without adding another vendor branch to `internal/session`.
+
+Resolution now follows the same registration boundary as collection, launch, resume and summary.
+A driver that declares `workdir` registers a `ports.WorkdirResolver`: `Locate` finds the session a
+PID belongs to, and `Workdirs` returns the session's working directories in the driver's priority
+order. `internal/session` keeps only host access and dispatch. It implements `ports.WorkdirHost`
+for local and SSH hosts and passes that port to the resolver; the registration carries plain host
+and agent identity strings so neither side imports the registry.
+
+- **The host port is generic, not vendor-shaped**: it reads process-state files, lists files,
+  scans lazily for a file one level below a home-relative root, reads cached logs through a
+  fingerprint, lists open files and process edges, reads single files, checks existence, and runs
+  a read-only SQLite scalar. It does not know what an agent, transcript, rollout, lock, session ID,
+  or working directory is. Drivers own all byte formats and path meanings. This is the narrowest
+  boundary that supports the existing three drivers while leaving room for an agent whose evidence
+  is held in a different file or database shape.
+- **Paths are opaque values**: `ports.WorkdirPath` is absolute or home-relative and offers only
+  slash-semantics joining. The host implementation owns local path joining and remote shell
+  quoting. Drivers therefore cannot accidentally concatenate unquoted remote paths, while the port
+  still avoids exposing home-directory expansion or transport details.
+- **Caching stays with the host**: log fingerprinting and positive/negative remote probe caching
+  are properties of the transport and filesystem, not of a vendor parser. `ports.WorkdirLogRead`
+  carries a driver-owned parse function and cache namespace; parse code never becomes executable
+  text sent to a host. Keeping cache keys beneath the generic host implementation preserves the
+  previous cache behavior without letting one driver's entries collide with another's.
+- **The home-subdirectory scan is lazy**: Claude's missing-transcript fallback may require an
+  expensive scan or remote probe, but a driver must be able to try the derived directory first.
+  `HomeSubdirFileDirs` therefore yields candidates rather than returning a precomputed list. The
+  host can avoid the probe when the first candidate answers, preserving both the old scan order and
+  the negative-answer cache.
+- **SQLite is a scalar read, not a database schema port**: `SQLiteScalar` is enough for the local
+  Devin lookup and remains small enough for another fixed read-only lookup. The query is fixed
+  driver-owned SQL passed as one argument, never a shell fragment composed by the host. The port
+  does not expose general SQL execution or rows, because pane metadata needs one scalar and a wider
+  database interface would invite arbitrary queries.
+- **One escape hatch is deliberate**: the remote Devin lookup walks the process tree, scans lock
+  files, reads the matching lock, and queries SQLite in one fixed script. Decomposing it into the
+  generic operations would multiply SSH round trips, change the host-visible command, and make the
+  answer less atomic. `ports.WorkdirScriptRunner` is therefore separate from `WorkdirHost` and is
+  implemented only by the remote host. Drivers may pass only fixed read-only scripts after reducing
+  variable input to validated or numeric values. The local host does not implement it, so portable
+  resolution still uses the decomposed generic operations there.
+- **Registrations are the compatibility contract**: `ports.AgentRegistration` carries both the
+  `workdir` declaration and the optional resolver. Registry construction panics when one exists
+  without the other, and the fixture-agent contract test keeps the declaration in step with every
+  shipped driver. `internal/session` no longer contains vendor identifiers, so the session entries
+  left the vendorlint inventory instead of gaining a more precise exception.
+- **A broad host-execution port was rejected**: exposing arbitrary file paths plus arbitrary shell
+  execution as the primary interface would have made every driver a remote-command author and moved
+  shell-injection review into every vendor package. The generic operations keep command construction
+  in `internal/session`, where the existing path validation and quoting are already owned.
+- **A Claude-shaped parser port was rejected as insufficient**: the prior optional state parser
+  helped only when the first step was parsing `~/.claude/sessions`. It could not express Codex's
+  open-file lookup, Devin CLI's process-descendant lock matching, or a future database-first agent
+  without extra vendor branches. Moving the whole resolver behind the driver boundary is larger,
+  but it is the smallest shape that does not encode one vendor's evidence model in the port.
+- **Host-visible behavior is pinned rather than redesigned**: remote command templates, their
+  quoting, scan order, cache lifetimes, error propagation, local SQLite argv, and result ordering
+  remain the same. Tests compare the command strings before and after the move and exercise real
+  driver resolvers against a generic fake host; the refactor is a relocation of ownership, not a
+  change to pane metadata behavior.
