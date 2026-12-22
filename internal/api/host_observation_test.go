@@ -54,9 +54,9 @@ func TestAcceptHostResultOrdersOutcomesByCollectionStart(t *testing.T) {
 func TestHostObserverReceivesAcceptedResultsAndConnectionInvalidation(t *testing.T) {
 	h := NewHandler(defaultTestConfig(), session.NewManager())
 	t.Cleanup(h.Close)
-	h.SetTaskService(tasks.New(tasks.Options{RunLocal: func(context.Context, string) ([]byte, error) {
+	h.SetTaskService(composedTaskService(tasks.Options{}, nil, func(context.Context, string) ([]byte, error) {
 		return taskCollection("sample", ""), nil
-	}}))
+	}, nil))
 	observed := make(chan tasks.HostResult, 2)
 	h.SetHostObserver(func(result tasks.HostResult) { observed <- result })
 	source := h.TaskEventSource().(taskevents.DeferredSource)

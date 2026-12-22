@@ -61,7 +61,7 @@ func TestReduce_DecidesTheStateByTheOrderOfTrust(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Reduce(Observation{Key: key, Evidence: tt.evidence})
+			got := Reduce(SessionObservation{Key: key, Evidence: tt.evidence})
 			got.Evidence = nil
 			want := *tt.want
 			want.Key = key
@@ -75,7 +75,7 @@ func TestReduce_LaterEvidenceOfASourceReplacesTheEarlier(t *testing.T) {
 	idle.Observed = 20
 	stale := file(ReadingBusy, 3)
 	stale.Observed = 5
-	got := Reduce(Observation{Key: key, Evidence: []Evidence{running(), idle, stale}})
+	got := Reduce(SessionObservation{Key: key, Evidence: []Evidence{running(), idle, stale}})
 	assert.Equal(t, StateIdle, got.State, "evidence observed before another of its source does not hold")
 	assert.Equal(t, int64(8), got.Since)
 }
@@ -88,7 +88,7 @@ func TestReduce_AnExitObservedWithARunWins(t *testing.T) {
 		{running(), exited, file(ReadingBusy, 3)},
 		{exited, running(), file(ReadingBusy, 3)},
 	} {
-		got := Reduce(Observation{Key: key, Evidence: evidence})
+		got := Reduce(SessionObservation{Key: key, Evidence: evidence})
 		assert.Equal(t, StateStop, got.State)
 		assert.Equal(t, int64(9), got.Since)
 	}
@@ -117,14 +117,14 @@ func TestReduce_OrderAndRepetitionWithinAnObservationDoNotMatter(t *testing.T) {
 		for i := range all {
 			all[i] = random()
 		}
-		want := Reduce(Observation{Key: key, Evidence: all})
+		want := Reduce(SessionObservation{Key: key, Evidence: all})
 
 		shuffled := append([]Evidence(nil), all...)
 		for _, i := range rng.Perm(len(all))[:rng.IntN(len(all)+1)] {
 			shuffled = append(shuffled, all[i])
 		}
 		rng.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
-		require.Equal(t, want, Reduce(Observation{Key: key, Evidence: shuffled}), "evidence %+v", all)
+		require.Equal(t, want, Reduce(SessionObservation{Key: key, Evidence: shuffled}), "evidence %+v", all)
 	}
 }
 
@@ -142,16 +142,16 @@ func TestReduce_AnAnsweredHookWaitNoLongerWaits(t *testing.T) {
 	answered := map[string]bool{WaitSignature(key, 7, "permission"): true, WaitSignature(key, 4, "ask"): true}
 
 	busy := file(ReadingBusy, 3)
-	got := Reduce(Observation{Key: key, Answered: answered, Evidence: []Evidence{running(), busy, permission}})
+	got := Reduce(SessionObservation{Key: key, Answered: answered, Evidence: []Evidence{running(), busy, permission}})
 	assert.Equal(t, StateBusy, got.State)
 	assert.Equal(t, int64(3), got.Since)
 	assert.Empty(t, got.WaitID)
 
 	newer := permission
 	newer.WaitStart, newer.Since = 9, 9
-	got = Reduce(Observation{Key: key, Answered: answered, Evidence: []Evidence{running(), busy, newer}})
+	got = Reduce(SessionObservation{Key: key, Answered: answered, Evidence: []Evidence{running(), busy, newer}})
 	assert.Equal(t, StateWait, got.State, "a later request of the turn waits again")
 
-	got = Reduce(Observation{Key: key, Answered: answered, Evidence: []Evidence{running(), question}})
+	got = Reduce(SessionObservation{Key: key, Answered: answered, Evidence: []Evidence{running(), question}})
 	assert.Equal(t, StateWait, got.State, "a state file's wait ends when the vendor writes its next status")
 }

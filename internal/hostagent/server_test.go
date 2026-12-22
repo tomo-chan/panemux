@@ -8,17 +8,17 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"panemux/internal/tasks"
+	domainagent "panemux/internal/domain/agent"
 )
 
 func TestProtocolPingAndIdleExit(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	svc := tasks.New(tasks.Options{RunLocal: func(context.Context, string) ([]byte, error) {
+	svc := newObservationTestService(func(context.Context, string) ([]byte, error) {
 		return nil, context.DeadlineExceeded
-	}})
+	}, nil)
 	defer svc.Close()
-	server := NewServer(ServerOptions{Collect: svc.ReadLocalObservation,
+	server := NewServer(ServerOptions{Collect: observeLocal(svc),
 		IdleTimeout: 40 * time.Millisecond, Interval: time.Hour})
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(context.Background(), listener) }()
@@ -32,7 +32,7 @@ func TestProtocolPingAndIdleExit(t *testing.T) {
 	require.NoError(t, dec.Decode(&msg))
 	require.Equal(t, "snapshot", msg.Op)
 	require.Equal(t, "remote", msg.Host.Name)
-	require.Equal(t, tasks.HostError, msg.Host.Status)
+	require.Equal(t, domainagent.HostError, msg.Host.Status)
 	require.NoError(t, enc.Encode(Request{Op: "ping", ID: 7}))
 	require.NoError(t, dec.Decode(&msg))
 	require.Equal(t, "pong", msg.Op)

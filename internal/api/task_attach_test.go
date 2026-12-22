@@ -118,11 +118,12 @@ func newAttachEnv(t *testing.T, runLocal func(context.Context, string) ([]byte, 
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}
 	e := &attachEnv{timers: &fakeAttachTimers{}, created: map[string]*mockSession{}}
 	h := NewHandler(cfg, session.NewManager())
-	h.SetTaskService(tasks.New(tasks.Options{
-		Hosts:    h.taskHostNames,
-		Dial:     func(string) (tasks.Conn, error) { return nil, errors.New("i/o timeout") },
-		RunLocal: runLocal,
-	}))
+	h.SetTaskService(composedTaskService(
+		tasks.Options{Hosts: h.taskHostNames},
+		func(string) (tasks.Conn, error) { return nil, errors.New("i/o timeout") },
+		runLocal,
+		nil,
+	))
 	h.boardAttaches.afterFunc = e.timers.afterFunc
 	h.createTmuxAttach = func(
 		id, title, connection, tmuxSession string, _ map[string]config.SSHConnection,
@@ -309,13 +310,9 @@ func TestPostTaskAttach_Refusals(t *testing.T) {
 
 func TestPostTaskAttach_AnSSHTaskAttachesOnItsConnection(t *testing.T) {
 	e := newAttachEnv(t, attachLocal())
-	e.h.SetTaskService(tasks.New(tasks.Options{
-		Hosts: e.h.taskHostNames,
-		Dial: func(string) (tasks.Conn, error) {
-			return &attachConn{out: attachCollection()}, nil
-		},
-		RunLocal: func(context.Context, string) ([]byte, error) { return nil, errors.New("must not run") },
-	}))
+	e.h.SetTaskService(composedTaskService(tasks.Options{Hosts: e.h.taskHostNames}, func(string) (tasks.Conn, error) {
+		return &attachConn{out: attachCollection()}, nil
+	}, func(context.Context, string) ([]byte, error) { return nil, errors.New("must not run") }, nil))
 
 	rec := e.post(t, "ssh:dev-server:claude:in-tmux")
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())

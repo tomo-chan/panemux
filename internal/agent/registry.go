@@ -97,9 +97,9 @@ func registrationEntry(registration ports.AgentRegistration) registeredEntry {
 	}
 }
 
-// operationalRegistration keeps the registration for the task core when it
-// carries a driver port. A Board-only registration has no driver operation
-// for the task core to consume.
+// operationalRegistration keeps the registration for the task application
+// when it carries a driver port. A Board-only registration has no driver
+// operation for the application to consume.
 func operationalRegistration(registration ports.AgentRegistration) *ports.AgentRegistration {
 	noDriverPort := registration.Collection == nil && registration.Launch == nil && registration.Resume == nil &&
 		registration.SummarySource == nil && registration.SummaryRunner == nil
@@ -145,7 +145,7 @@ func Registrations() []ports.AgentRegistration {
 }
 
 // DriverRegistrations are the integrated drivers in registry order. The task
-// core receives these ports rather than enumerating vendor packages itself.
+// application receives these ports rather than enumerating vendor packages itself.
 func DriverRegistrations() []ports.AgentRegistration {
 	var out []ports.AgentRegistration
 	for _, entry := range defaultEntries {
@@ -180,7 +180,8 @@ type registry struct {
 // defaultEntries and defaultRegistry are built when the package loads, so an
 // invalid registration stops panemux at startup and fails every test that
 // imports this package. Keeping the entries also keeps one driver instance
-// behind both the registry declarations and the ports the task core receives.
+// behind both the registry declarations and the ports the task application
+// receives.
 var (
 	defaultEntries  = registeredEntries()
 	defaultRegistry = newRegistry(definitionsOf(defaultEntries))

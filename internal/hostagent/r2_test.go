@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
 	"panemux/internal/hosttools"
-	"panemux/internal/tasks"
 )
 
 func TestCheckRecoversAnExternallyInstalledAgent(t *testing.T) {
@@ -46,7 +46,7 @@ func TestPongFreshnessBelongsToTheDeliveredState(t *testing.T) {
 	second := taskObservationAt(t, time.Now().Add(time.Hour), "changed")
 	require.True(t, second.CollectedAt().After(*first.CollectedAt()))
 	require.NotEqual(t, observationMessage(first, "remote").Tasks, observationMessage(second, "remote").Tasks)
-	server := NewServer(ServerOptions{Collect: func(context.Context, bool) tasks.LocalObservation { return first },
+	server := NewServer(ServerOptions{Collect: func(context.Context, bool) domainagent.Observation { return first },
 		Interval: time.Hour})
 	local, peer := net.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())

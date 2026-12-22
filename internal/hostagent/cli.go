@@ -12,8 +12,11 @@ import (
 
 	"panemux/internal/adapters/hostlink"
 	"panemux/internal/agent"
+	"panemux/internal/app"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/hostexec"
-	"panemux/internal/tasks"
+	"panemux/internal/ports"
+	"panemux/internal/session"
 )
 
 const versionCommand = "version"
@@ -33,11 +36,70 @@ func RunCommand(version string) int {
 	return 0
 }
 
+// serveLaunchLink connects the observation service and launch use case in
+// the agent's composition. The agent only serves observations, but keeping
+// the same composition shape avoids a partial service.
+type serveLaunchLink struct{ service *app.Service }
+
+func (l *serveLaunchLink) FindResumeTarget(
+	ctx context.Context, host, agent, sessionID, tmuxSession string,
+) (ports.ResumeTarget, bool, error) {
+	target, found, err := l.service.FindResumeTarget(ctx, host, agent, sessionID, tmuxSession)
+	return target, found, err //nolint:wrapcheck // transparent composition link
+}
+
+func (l *serveLaunchLink) InvalidateObservation(host string) {
+	l.service.InvalidateObservation(host)
+}
+
 func exitCode(err error) int {
 	if errors.Is(err, ErrAlreadyRunning) {
 		return AlreadyRunningExitCode
 	}
 	return 1
+}
+
+// newObservationService composes the application service whose local
+// observation the agent serves. The launch use case is part of the service's
+// composition but is not routed through the agent protocol.
+func newObservationService() (*app.Service, error) {
+	execution := hostexec.New(hostexec.Options{})
+	observer := hostlink.New(hostlink.Options{
+		Registrations: agent.Registrations(),
+		Execution:     execution,
+	})
+	link := &serveLaunchLink{}
+	launcher, err := app.NewTaskLauncher(app.TaskLauncherOptions{
+		Registrations: agent.DriverRegistrations(),
+		// The agent only serves observations; launches are not routed here.
+		DefaultAgent:       "",
+		Catalog:            execution,
+		Executor:           hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{Execution: execution}),
+		Observer:           observer,
+		ResumeLookup:       link,
+		Invalidator:        link,
+		ValidateRemotePath: session.ValidateRemotePath,
+	})
+	//coverage:exempt runs only if the integrated drivers disagree with the launch ports, which application tests forbid
+	if err != nil {
+		return nil, fmt.Errorf("compose task launcher: %w", err)
+	}
+	service := app.New(app.Options{
+		Execution:     hostlink.NewHostExecution(execution),
+		Observer:      observer,
+		TaskLauncher:  launcher,
+		Registrations: agent.Registrations(),
+	})
+	link.service = service
+	return service, nil
+}
+
+// observeApplication adapts the application's concrete local observation to
+// the domain observation the agent protocol serves.
+func observeApplication(service *app.Service) func(context.Context, bool) domainagent.Observation {
+	return func(ctx context.Context, full bool) domainagent.Observation {
+		return service.ReadLocalObservation(ctx, full)
+	}
 }
 
 func runCommand(version string) error {
@@ -68,16 +130,13 @@ func runCommand(version string) error {
 		defer stop()
 		err = stopAgent(stopCtx)
 	case serveCommand:
-		execution := hostexec.New(hostexec.Options{})
-		service := tasks.New(tasks.Options{
-			Execution: execution,
-			Observer: hostlink.New(hostlink.Options{
-				Registrations: agent.Registrations(),
-				Execution:     execution,
-			}),
-		})
+		service, serviceErr := newObservationService()
+		//coverage:exempt the integrated launch registrations are contract-tested; this guard only reports inconsistency
+		if serviceErr != nil {
+			return serviceErr
+		}
 		defer service.Close()
-		err = ServeLocal(ctx, NewServer(ServerOptions{Collect: service.ReadLocalObservation}))
+		err = ServeLocal(ctx, NewServer(ServerOptions{Collect: observeApplication(service)}))
 	default:
 		return errors.New("unknown agent operation")
 	}

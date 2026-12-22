@@ -22,10 +22,12 @@ func TestPublisherRestReadForgetsRemovedHostSummaryTasks(t *testing.T) {
 	h := NewHandler(cfg, session.NewManager())
 	useTaskRecords(t, h)
 	t.Cleanup(h.Close)
-	h.SetTaskService(tasks.New(tasks.Options{Hosts: h.taskHostNames,
-		RunLocal: func(context.Context, string) ([]byte, error) { return taskCollection("local", ""), nil },
-		Dial:     func(string) (tasks.Conn, error) { return &stubTaskConn{output: summaryCollection()}, nil },
-	}))
+	h.SetTaskService(composedTaskService(
+		tasks.Options{Hosts: h.taskHostNames},
+		func(string) (tasks.Conn, error) { return &stubTaskConn{output: summaryCollection()}, nil },
+		func(context.Context, string) ([]byte, error) { return taskCollection("local", ""), nil },
+		nil,
+	))
 	require.Eventually(t, func() bool {
 		result, _ := h.tasks.CollectHostSnapshot(context.Background(), "removed")
 		return result.Status == tasks.HostOK
@@ -61,11 +63,11 @@ func TestTaskRefreshInvalidatesConfiguredHostObservations(t *testing.T) {
 func TestTaskEventSourceUsesLightweightScript(t *testing.T) {
 	h := NewHandler(defaultTestConfig(), session.NewManager())
 	defer h.Close()
-	h.SetTaskService(tasks.New(tasks.Options{RunLocal: func(_ context.Context, script string) ([]byte, error) {
+	h.SetTaskService(composedTaskService(tasks.Options{}, nil, func(_ context.Context, script string) ([]byte, error) {
 		assert.NotContains(t, script, "::section claude/transcripts")
 		assert.NotContains(t, script, "::section codex/rollouts")
 		return liveTaskCollection(taskCollection("live", "")), nil
-	}}))
+	}, nil))
 	result, list := h.TaskEventSource().CollectHostLive(context.Background(), "")
 	assert.Equal(t, tasks.HostOK, result.Status)
 	require.Len(t, list, 1)

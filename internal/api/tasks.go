@@ -250,16 +250,17 @@ func newTaskService(h *Handler) *tasks.Service {
 		panic("api: " + err.Error())
 	}
 	options.TaskLauncher = launcher
+	options.Registrations = agent.Registrations()
 	svc := tasks.New(options)
 	link.service = svc
 	return svc
 }
 
-// taskLaunchLink is the circular composition seam between the legacy task
-// core and the launch application service: the application needs a fresh
-// collection and observation invalidation, while the core delegates the use
-// case back to the application. The link is filled before the service can
-// serve a request.
+// taskLaunchLink is the circular composition seam between the task
+// application service and its launch use case: the launcher needs a fresh
+// collection and observation invalidation, while the service delegates the
+// use case to the launcher. The link is filled before the service can serve
+// a request.
 type taskLaunchLink struct{ service *tasks.Service }
 
 func (l *taskLaunchLink) FindResumeTarget(
@@ -273,29 +274,31 @@ func (l *taskLaunchLink) InvalidateObservation(host string) {
 	l.service.InvalidateObservation(host)
 }
 
-// taskServiceOptions is the production collector's configuration: the
-// ssh_connections hosts, dialed with the pane dialer.
+// taskServiceOptions is the production collector's configuration. The shared
+// execution pool's pane-style dialer is dialTaskHost below.
 func taskServiceOptions(h *Handler) tasks.Options {
 	return tasks.Options{
-		Hosts: h.taskHostNames,
-		Dial: func(name string) (tasks.Conn, error) {
-			// A name-only entry with no ~/.ssh/config Host block of the same
-			// name has no host to dial, and is reported here.
-			cfg, err := session.ResolveSSHConfig(name, h.sshConnections(), h.sshConfigPath)
-			if err != nil {
-				return nil, fmt.Errorf("resolve ssh connection: %w", err)
-			}
-			conn, err := session.DialCommandConn(cfg)
-			if err != nil {
-				return nil, fmt.Errorf("dial: %w", err)
-			}
-			//coverage:exempt a connection needs a reachable SSH server; internal/session tests CommandConn against one
-			return conn, nil
-		},
+		Hosts:           h.taskHostNames,
 		SummaryStore:    store.NewSummaryStore(""),
 		AfterCollection: func(target host.Host) { h.hostTools.AfterCollection(target) },
 		ListChanged:     func() { h.touched(taskevents.TopicTasks) },
 	}
+}
+
+// dialTaskHost opens the shared command connection for a dashboard host.
+func (h *Handler) dialTaskHost(name string) (tasks.Conn, error) {
+	// A name-only entry with no ~/.ssh/config Host block of the same
+	// name has no host to dial, and is reported here.
+	cfg, err := session.ResolveSSHConfig(name, h.sshConnections(), h.sshConfigPath)
+	if err != nil {
+		return nil, fmt.Errorf("resolve ssh connection: %w", err)
+	}
+	conn, err := session.DialCommandConn(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("dial: %w", err)
+	}
+	//coverage:exempt a connection needs a reachable SSH server; internal/session tests CommandConn against one
+	return conn, nil
 }
 
 // taskHostNames is the hosts the dashboard collects from besides the
@@ -472,7 +475,7 @@ func (h *Handler) GetTasks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
-// pendingLabelsSnapshot adapts the task core's collected state to the launch
+// pendingLabelsSnapshot adapts the collected task state to the launch
 // application's narrow label-claiming input.
 func pendingLabelsSnapshot(snapshot tasks.Snapshot) app.PendingLabelsSnapshot {
 	out := app.PendingLabelsSnapshot{

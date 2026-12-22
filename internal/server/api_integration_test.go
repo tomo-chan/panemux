@@ -599,15 +599,16 @@ var apiCases = map[string]apiCase{
 		assert.Equal(t, http.StatusConflict, rr.Code, "summaries are off by default: %s", rr.Body.String())
 
 		e.cfg.TaskDashboard.Summary.Enabled = true
-		e.srv.api.SetTaskService(tasks.New(tasks.Options{
-			RunLocal: func(_ context.Context, script string) ([]byte, error) {
-				if strings.Contains(script, "sid='55f0c2b8'") {
-					return fixtureTranscript("Release service-b", "Released."), nil
-				}
-				return []byte(fixtureLocalTaskCollection), nil
-			},
+		options := tasks.Options{
 			Summarizers: map[agent.ID]tasks.SummarizeFunc{agent.Claude: fixtureSummarize},
-		}))
+		}
+		runLocal := func(_ context.Context, script string) ([]byte, error) {
+			if strings.Contains(script, "sid='55f0c2b8'") {
+				return fixtureTranscript("Release service-b", "Released."), nil
+			}
+			return []byte(fixtureLocalTaskCollection), nil
+		}
+		e.srv.api.SetTaskService(composedTaskService(options, nil, runLocal, nil))
 		rr = e.do(t, http.MethodGet, "/api/tasks", "")
 		require.Equal(t, http.StatusOK, rr.Code)
 		rr = e.do(t, http.MethodPost, "/api/tasks/summary", `{"host":"","session_id":"55f0c2b8"}`)

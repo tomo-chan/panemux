@@ -32,9 +32,8 @@ type ResumeTarget struct {
 }
 
 // TaskResumeLookup finds the stopped task a resume names in a fresh host
-// collection. It is the launch use case's narrow read of task state; the
-// general derivation of task state remains outside the launch application
-// service until that responsibility moves in the next stage-5 change.
+// collection. It is the launch use case's narrow read of the task-board
+// application's current derivation.
 type TaskResumeLookup interface {
 	FindResumeTarget(ctx context.Context, host, agent, sessionID, tmuxSession string) (ResumeTarget, bool, error)
 }

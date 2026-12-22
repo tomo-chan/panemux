@@ -21,7 +21,7 @@ import "slices"
 //     asks: the state file still says the turn runs while it waits. A
 //     hook's wait the operator marked answered (obs.Answered) does not.
 //   - Without a state file the session is unknown.
-func Reduce(obs Observation) Agent {
+func Reduce(obs SessionObservation) Agent {
 	var evidence []Evidence
 	for _, e := range obs.Evidence {
 		i := slices.IndexFunc(evidence, func(old Evidence) bool { return old.Source == e.Source })
@@ -38,8 +38,8 @@ func Reduce(obs Observation) Agent {
 	return a
 }
 
-// Observation is evidence about one session.
-type Observation struct {
+// SessionObservation is evidence about one session.
+type SessionObservation struct {
 	// Answered are the waits the operator marked answered ("Input given",
 	// issue #384), by wait ID. Only a hook's wait is ended this way: a
 	// vendor's state file says when its own wait ends, but the record a

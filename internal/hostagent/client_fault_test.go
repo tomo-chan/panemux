@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
-	"panemux/internal/tasks"
 )
 
 func fixedStartTool() *Tool {
@@ -50,7 +50,7 @@ func TestClientReportsUnavailableChannelsAndCollectionErrors(t *testing.T) {
 				if mode == "collection-error" {
 					state.conn = faultConn{Reader: strings.NewReader("")}
 					state.pong = 1
-					state.latest = &Message{Host: tasks.HostResult{Status: tasks.HostError, Error: "collection failed"}}
+					state.latest = &Message{Host: domainagent.HostResult{Status: domainagent.HostError, Error: "collection failed"}}
 				}
 				lane.stream = state
 			}
@@ -82,14 +82,13 @@ func TestLocalAgentUsesValidatedSocket(t *testing.T) {
 	path := isolatedRuntime(t)
 	listener, err := listen(path)
 	require.NoError(t, err)
-	service := tasks.New(tasks.Options{RunLocal: func(_ context.Context, script string) ([]byte,
-		error) {
+	service := newObservationTestService(func(_ context.Context, script string) ([]byte, error) {
 		return syntheticCollection(script), nil
-	}})
+	}, nil)
 	defer service.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- NewServer(ServerOptions{Collect: service.ReadLocalObservation}).Serve(ctx, listener) }()
+	go func() { done <- NewServer(ServerOptions{Collect: observeLocal(service)}).Serve(ctx, listener) }()
 	defer func() { cancel(); require.NoError(t, <-done) }()
 	tool := NewTool(inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
 		data, _ := json.Marshal(struct {
@@ -101,7 +100,7 @@ func TestLocalAgentUsesValidatedSocket(t *testing.T) {
 	defer client.Close()
 	result, _, err := client.Observe(context.Background(), "", false)
 	require.NoError(t, err)
-	require.Equal(t, tasks.HostOK, result.Status)
+	require.Equal(t, domainagent.HostOK, result.Status)
 }
 
 type trackedCloseConn struct {

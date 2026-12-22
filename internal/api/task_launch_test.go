@@ -90,12 +90,12 @@ func newLaunchHandler(t *testing.T, host *launchHost) (*Handler, string) {
 	cfg := defaultTestConfig()
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}
 	h := NewHandler(cfg, session.NewManager())
-	h.SetTaskService(tasks.New(tasks.Options{
-		Hosts:    h.taskHostNames,
-		Dial:     func(string) (tasks.Conn, error) { return nil, errors.New("i/o timeout") },
-		RunLocal: host.run,
-		Rand:     launchRand(),
-	}))
+	h.SetTaskService(composedTaskService(
+		tasks.Options{Hosts: h.taskHostNames},
+		func(string) (tasks.Conn, error) { return nil, errors.New("i/o timeout") },
+		host.run,
+		launchRand(),
+	))
 	t.Cleanup(h.Close)
 	return h, useTaskRecords(t, h)
 }

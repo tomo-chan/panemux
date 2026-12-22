@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
-	"panemux/internal/tasks"
 )
 
 var ErrSnapshotPending = errors.New("agent snapshot is not ready")
@@ -227,22 +227,24 @@ func (c *Client) lane(key clientKey) (*clientLane, error) {
 	return lane, nil
 }
 
-func (c *Client) Observe(ctx context.Context, name string, full bool) (tasks.HostResult, []tasks.Task, error) {
+func (c *Client) Observe(
+	ctx context.Context, name string, full bool,
+) (domainagent.HostResult, []domainagent.Task, error) {
 	lane, err := c.lane(clientKey{host.Host(name), full})
 	if err != nil {
-		return tasks.HostResult{}, nil, err
+		return domainagent.HostResult{}, nil, err
 	}
 	lane.mu.Lock()
 	defer lane.mu.Unlock()
 	if lane.stream == nil && time.Now().Before(lane.retryAt) {
-		return tasks.HostResult{}, nil, lane.err
+		return domainagent.HostResult{}, nil, lane.err
 	}
 	msg, err := c.observe(ctx, lane, host.Host(name), full)
 	if err != nil {
 		if errors.Is(err, ErrSnapshotPending) {
 			lane.usedAt = time.Now()
 			c.tool.observationFallback(host.Host(name), full, err)
-			return tasks.HostResult{}, nil, err
+			return domainagent.HostResult{}, nil, err
 		}
 		if lane.stream != nil {
 			lane.stream.close()
@@ -251,13 +253,13 @@ func (c *Client) Observe(ctx context.Context, name string, full bool) (tasks.Hos
 		lane.err = err
 		lane.retryAt = time.Now().Add(time.Minute)
 		c.tool.observationFallback(host.Host(name), full, err)
-		return tasks.HostResult{}, nil, err
+		return domainagent.HostResult{}, nil, err
 	}
 	lane.usedAt = time.Now()
-	if msg.Host.Status != tasks.HostOK {
+	if msg.Host.Status != domainagent.HostOK {
 		err = fmt.Errorf("agent collection failed: %s", msg.Host.Error)
 		c.tool.observationFallback(host.Host(name), full, err)
-		return tasks.HostResult{}, nil, err
+		return domainagent.HostResult{}, nil, err
 	}
 	c.tool.observationFallback(host.Host(name), full, nil)
 	for i, name := range msg.UnreadableNames {

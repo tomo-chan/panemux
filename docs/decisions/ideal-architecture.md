@@ -822,3 +822,89 @@ builds and in the fixture-agent build.
   same PR would remove the temporary lookup and invalidation ports, but it would combine two
   behavior-critical ownership moves and exceed the reviewable size of this one. Keeping those ports
   narrow records the intended end state while leaving the next move small.
+
+## Stage 5, fourth PR: the remaining task use cases move into the application (2026-12-22)
+
+The fourth stage-5 PR moves the rest of the task-board use cases out of `internal/tasks`:
+host-collection coordination, task identity/state/location derivation, unreadable-state
+diagnostics, availability and per-task actions, `Input given` dismissal, task lookup, summary
+planning/scheduling and persistence orchestration, and the host-agent observation rendering.
+`internal/tasks` is now only the API-facing compatibility shell. Host-visible collection,
+launch/resume, summary-log and tmux command strings are unchanged; the launch hashes from the
+previous PR remain pinned, and summary log scripts now have pre-move hashes of their own, with
+and without the fixture agent.
+
+- **Values are domain, orchestration is application**: agent identity (`ID`, capabilities and
+  `SessionKey`) and the observation values several consumers exchange (`Task`, `Location`,
+  `LogVersion`, availability, unreadable-state diagnostics, host results, snapshots and the
+  host-agent `Observation`) live in `internal/domain/agent`. They are the meanings and wire
+  values of the model, not a workflow. The reducer's per-session input is renamed
+  `SessionObservation` so `Observation` can name the immutable host-side observation the agent
+  protocol carries. `Reduce`, the wait signature and label claiming were already pure domain
+  rules and stay there. The task-list derivation stays in `internal/app`
+  because it interprets a set of `ports.AgentRegistration` collection ports, resolves locations
+  from panemux's own process observation, converts host timestamps at collection time, and
+  applies cross-agent ordering and caps. Moving that assembly into the domain would make the
+  domain know registrations and port-shaped vendor evidence; moving the reducer out of the
+  domain would duplicate the one state-deciding rule. The boundary therefore follows the data
+  flow: drivers read vendor formats into ports values, the domain decides agent meaning, and
+  the application assembles one host's tasks.
+- **Host execution is one behavioral port**: `ports.HostExecution` exposes running a fixed
+  script, validating host membership, reconnecting, forgetting or retaining hosts, and closing.
+  It does not expose connections, script composition, SSH configuration or host types.
+  `internal/adapters/hostlink` adapts the shared `hostexec.Pool` to it, translating only the
+  host-name representation. The port also carries the shared connecting/unknown-host and
+  timed-run error shapes so the application does not import `hostexec`. Launch execution remains
+  the narrower opaque-script port from the previous PR; summary transcript reads use the same
+  generic host execution port as other fixed scripts rather than growing a summary-specific
+  transport interface.
+- **Registration matching is a ports helper only where it is consumed**: `ports.MatchBoard`
+  decides Board process identity from registration values, preserving first-match and
+  exclude-token semantics without importing the registry. A corresponding task matcher was
+  deliberately dropped: vendor collection drivers already own interactive-process
+  classification, so the extra helper had no production consumer and would have been a second
+  place for vendor task rules.
+- **Summary ownership is split the same way as collection**: each driver still owns its session
+  ID rule, fixed log-reading script, excerpt builder, runner argv and versions behind
+  `ports.SummarySource` and `ports.SummaryRunner`. The application owns registration matching,
+  scheduling, cache keys, excerpt-hash reuse, concurrency, timeouts, persistence generations,
+  retention and `tasks[].actions.summary`; `internal/adapters/store` continues to own only file
+  mechanics. No host-visible script or summarizer version changed, so persisted summaries keep
+  their prior identity.
+- **`Input given` remains application state, not evidence mutation**: the application remembers
+  answered wait signatures in memory and passes them as `Observation.Answered` to the domain
+  reducer. It does not edit the host's collected permission records. Dismissal invalidates only
+  the host the request names, with the legacy all-host invalidation retained when no host is
+  supplied, because the event stream rather than the reducer owns publication.
+- **The host agent consumes domain observations**: `internal/hostagent` no longer renders or
+  encodes `tasks.LocalObservation`. Its server protocol carries `domain/agent` observations, and
+  entry composition supplies a collector function. `app.LocalObservation` is only the immutable
+  result of collecting once and rendering host-qualified snapshots without repeating shell
+  execution; it retains the collection timestamp so the host-agent protocol reports truthful
+  freshness. The resident agent still composes the same application service shape as the server,
+  including a launcher it does not serve, rather than growing a second partial application
+  assembly.
+- **Composition is explicit and the fallback is gone**: `tasks.New` now requires the execution
+  pool, host observer, launch use case and registrations, and panics on missing composition
+  rather than constructing hidden adapters. Production composition lives at the API entry.
+  Tests compose recording or real ports through small helpers in the package that owns the
+  contract being tested; the broad mechanical test rewrite is separate from the behavior-preserving
+  move. `internal/hostagent`, API and server tests no longer rely on the old nil fallback. The
+  launch/service composition link remains explicit because a resume must read the service's fresh
+  derivation while the service delegates launch and resume; it is a construction-time cycle inside
+  the application composition, not an import cycle or a hidden fallback.
+- **The compatibility shell is deliberately thin but not yet deleted**: it re-exports the domain
+  observation names and application errors the API still uses, embeds `*app.Service` so the use
+  cases delegate transparently, keeps record-type aliases, adapts the launch response's wire
+  field names, and retains only `InspectGitContext` because that method still needs the shared
+  execution pool's current connection. The unused `Task.WorkdirSession` convenience method did
+  not move: the domain cannot import `internal/session`, while the key, PID and working directory
+  it assembled remain unchanged on `Task`. Removing the shell's names and splitting the API
+  handlers is the next stage-5 PR; deleting the shell now would mix that API migration with
+  this use-case move.
+- **A wider domain extraction was rejected**: task-list derivation, availability and summary
+  scheduling could be forced into domain-shaped pure functions only by passing large parts of
+  the registration and observer interfaces through new parameter types. That would move type
+  noise rather than vendor knowledge and would make the domain depend on port orchestration in
+  all but name. The smaller boundary keeps pure agent meaning in the domain and leaves the
+  application replaceable through the existing ports.

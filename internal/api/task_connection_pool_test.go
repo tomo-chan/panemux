@@ -29,15 +29,12 @@ func sshEnvWithWarmTaskPool(t *testing.T) (*sshConnectionsEnv, *atomic.Int32, *t
 	t.Cleanup(e.h.Close)
 	old := &trackedTaskPoolConn{stubTaskConn: stubTaskConn{output: taskCollection("old-target", "")}}
 	dials := &atomic.Int32{}
-	e.h.SetTaskService(tasks.New(tasks.Options{
-		Hosts: e.h.taskHostNames,
-		Dial: func(string) (tasks.Conn, error) {
-			if dials.Add(1) == 1 {
-				return old, nil
-			}
-			return &stubTaskConn{output: []byte("new target cannot report tasks")}, nil
-		},
-	}))
+	e.h.SetTaskService(composedTaskService(tasks.Options{Hosts: e.h.taskHostNames}, func(string) (tasks.Conn, error) {
+		if dials.Add(1) == 1 {
+			return old, nil
+		}
+		return &stubTaskConn{output: []byte("new target cannot report tasks")}, nil
+	}, nil, nil))
 	result, _ := e.h.TaskEventSource().CollectHostLive(context.Background(), "secret")
 	require.Equal(t, tasks.HostOK, result.Status)
 	require.Equal(t, int32(1), dials.Load())

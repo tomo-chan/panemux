@@ -216,7 +216,7 @@ func NewHandler(
 	}
 	h.taskGitSemaphore()
 	options := taskServiceOptions(h)
-	h.execution = hostexec.New(hostexec.Options{Hosts: options.Hosts, Dial: options.Dial})
+	h.execution = hostexec.New(hostexec.Options{Hosts: options.Hosts, Dial: h.dialTaskHost})
 	agentTool := hostagent.NewTool(h.execution, hostagent.Source{})
 	h.hostAgent = hostagent.NewClient(agentTool, h.dialHostAgent)
 	h.hostTools = hosttools.New(hosttools.Options{

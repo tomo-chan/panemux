@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"panemux/internal/homedir"
 	"panemux/internal/host"
+	"panemux/internal/ports"
 	"panemux/internal/session"
 	"sort"
 	"strings"
@@ -30,8 +31,8 @@ type Conn interface {
 	Close() error
 }
 
-var ErrConnecting = errors.New("connecting")
-var ErrUnknownHost = errors.New("unknown host")
+var ErrConnecting = ports.ErrConnecting
+var ErrUnknownHost = ports.ErrUnknownHost
 
 const pingTimeout = 5 * time.Second
 const localWaitDelay = time.Second
@@ -361,10 +362,4 @@ func isExitError(err error) bool {
 }
 
 // RunError distinguishes an exec failure from connection setup errors.
-type RunError struct {
-	Err      error
-	TimedOut bool
-}
-
-func (e *RunError) Error() string { return e.Err.Error() }
-func (e *RunError) Unwrap() error { return e.Err }
+type RunError = ports.HostRunError

@@ -23,6 +23,7 @@ import (
 
 	"panemux/internal/config"
 	"panemux/internal/homedir"
+	"panemux/internal/hostexec"
 	"panemux/internal/session"
 	"panemux/internal/tasks"
 )
@@ -76,24 +77,19 @@ func (c *stubTaskConn) Ping(context.Context) error { return nil }
 // useTaskService swaps the handler's collector for one whose local output
 // and remote connections the test controls.
 func useTaskService(h *Handler, local []byte, conns map[string]tasks.Conn) {
-	h.tasks = tasks.New(tasks.Options{
-		Hosts: h.taskHostNames,
-		Dial: func(name string) (tasks.Conn, error) {
-			if conn, ok := conns[name]; ok {
-				return conn, nil
-			}
-			return nil, errors.New("i/o timeout")
-		},
-		RunLocal: func(context.Context, string) ([]byte, error) { return local, nil },
-	})
+	h.tasks = composedTaskService(tasks.Options{Hosts: h.taskHostNames}, func(name string) (tasks.Conn, error) {
+		if conn, ok := conns[name]; ok {
+			return conn, nil
+		}
+		return nil, errors.New("i/o timeout")
+	}, func(context.Context, string) ([]byte, error) { return local, nil }, nil)
 }
 
 // newTaskServiceWithLocal is the production collector — the real hosts and
 // the real dialer — with only the panemux host's own collection canned.
 func newTaskServiceWithLocal(h *Handler, local []byte) *tasks.Service {
-	opts := taskServiceOptions(h)
-	opts.RunLocal = func(context.Context, string) ([]byte, error) { return local, nil }
-	return tasks.New(opts)
+	return composedTaskService(taskServiceOptions(h), h.dialTaskHost,
+		func(context.Context, string) ([]byte, error) { return local, nil }, nil)
 }
 
 func getTasks(t *testing.T, h *Handler) tasksResponse {
@@ -654,7 +650,15 @@ func TestHandlerClose_ClosesTaskConnections(t *testing.T) {
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}
 	h := NewHandler(cfg, session.NewManager())
 	conn := &closeCountingConn{stubTaskConn: stubTaskConn{output: taskCollection("s", "")}}
-	useTaskService(h, taskCollection("l", ""), map[string]tasks.Conn{"dev-server": conn})
+	h.execution.Close()
+	h.execution = hostexec.New(hostexec.Options{
+		Hosts: h.taskHostNames,
+		Dial:  func(string) (tasks.Conn, error) { return conn, nil },
+		RunLocal: func(context.Context, string) ([]byte, error) {
+			return taskCollection("l", ""), nil
+		},
+	})
+	h.SetTaskService(newTaskService(h))
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo { return nil }
 
 	getTasks(t, h)
@@ -672,19 +676,16 @@ func (c *closeCountingConn) Close() error {
 	return nil
 }
 
-func TestSetTaskService_ClosesTheOneItReplaces(t *testing.T) {
-	cfg := defaultTestConfig()
-	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}
-	h := NewHandler(cfg, session.NewManager())
-	conn := &closeCountingConn{stubTaskConn: stubTaskConn{output: taskCollection("s", "")}}
-	useTaskService(h, taskCollection("l", ""), map[string]tasks.Conn{"dev-server": conn})
+func TestSetTaskService_ReplacesTheCollector(t *testing.T) {
+	h := NewHandler(defaultTestConfig(), session.NewManager())
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo { return nil }
-	getTasks(t, h)
 
-	h.SetTaskService(tasks.New(tasks.Options{
-		RunLocal: func(context.Context, string) ([]byte, error) { return taskCollection("replaced", ""), nil },
-	}))
-	assert.Equal(t, 1, conn.closed)
+	h.SetTaskService(composedTaskService(
+		tasks.Options{},
+		nil,
+		func(context.Context, string) ([]byte, error) { return taskCollection("replaced", ""), nil },
+		nil,
+	))
 	assert.Equal(t, "local:claude:replaced", getTasks(t, h).Tasks[0].ID)
 }
 
@@ -744,11 +745,12 @@ func TestTaskRoutes_RefuseCrossSiteRequests(t *testing.T) {
 			h := NewHandler(cfg, session.NewManager())
 			recordsPath := useTaskRecords(t, h)
 			collections := 0
-			h.SetTaskService(tasks.New(tasks.Options{
-				Hosts:    h.taskHostNames,
-				Dial:     func(string) (tasks.Conn, error) { return nil, errors.New("unreachable") },
-				RunLocal: countingCollections(&collections),
-			}))
+			h.SetTaskService(composedTaskService(
+				tasks.Options{Hosts: h.taskHostNames},
+				func(string) (tasks.Conn, error) { return nil, errors.New("unreachable") },
+				countingCollections(&collections),
+				nil,
+			))
 			r := setupRouterWithHandler(h)
 
 			for _, req := range taskRouteRequests() {
@@ -906,10 +908,12 @@ func TestGetTasks_ACachedLookupWithoutAPRIsNotEnoughForARunningTask(t *testing.T
 	h.nowFn = func() time.Time { return now }
 	// The agent probe reads it too, beside the collection.
 	var local atomic.Pointer[[]byte]
-	h.tasks = tasks.New(tasks.Options{
-		Hosts:    h.taskHostNames,
-		RunLocal: func(context.Context, string) ([]byte, error) { return *local.Load(), nil },
-	})
+	h.tasks = composedTaskService(
+		tasks.Options{Hosts: h.taskHostNames},
+		nil,
+		func(context.Context, string) ([]byte, error) { return *local.Load(), nil },
+		nil,
+	)
 	var lookups []bool
 	var mu sync.Mutex
 	h.taskGitLookup = func(_ context.Context, _, _ string, pr bool) *taskGitInfo {
@@ -1102,10 +1106,12 @@ func TestTaskEventSource_ObservesTheCurrentCollector(t *testing.T) {
 	defer h.Close()
 	src := h.TaskEventSource()
 
-	h.SetTaskService(tasks.New(tasks.Options{
-		Hosts:    h.taskHostNames,
-		RunLocal: func(context.Context, string) ([]byte, error) { return taskCollection("replaced", ""), nil },
-	}))
+	h.SetTaskService(composedTaskService(
+		tasks.Options{Hosts: h.taskHostNames},
+		nil,
+		func(context.Context, string) ([]byte, error) { return taskCollection("replaced", ""), nil },
+		nil,
+	))
 
 	assert.Equal(t, []string{"gpu-box"}, src.Hosts())
 	result, live := src.CollectHostLive(context.Background(), "")
@@ -1155,16 +1161,17 @@ func withAllSections(out []byte) []byte {
 func TestGetTasks_CarriesAgentsAvailabilityAndTaskActions(t *testing.T) {
 	h := NewHandler(defaultTestConfig(), session.NewManager())
 	collection := taskCollection("s", "/workspace/user/project")
-	h.tasks = tasks.New(tasks.Options{
-		Hosts: h.taskHostNames,
-		Dial:  func(string) (tasks.Conn, error) { return nil, errors.New("i/o timeout") },
-		RunLocal: func(_ context.Context, script string) ([]byte, error) {
+	h.tasks = composedTaskService(
+		tasks.Options{Hosts: h.taskHostNames},
+		func(string) (tasks.Conn, error) { return nil, errors.New("i/o timeout") },
+		func(_ context.Context, script string) ([]byte, error) {
 			if strings.Contains(script, "::panemux-probe v1") {
 				return []byte("::panemux-probe v1\ncli claude found\ncli codex missing\ncli devin found\n::end\n"), nil
 			}
 			return collection, nil
 		},
-	})
+		nil,
+	)
 
 	var resp tasksResponse
 	require.Eventually(t, func() bool {
@@ -1232,7 +1239,7 @@ func TestReplacingTaskServicePreservesHandlerHostExecution(t *testing.T) {
 	h := NewHandler(defaultTestConfig(), session.NewManager())
 	defer h.Close()
 	shared := h.HostExecution()
-	h.SetTaskService(tasks.New(tasks.Options{}))
+	h.SetTaskService(composedTaskService(tasks.Options{}, nil, nil, nil))
 	require.Same(t, shared, h.HostExecution(), "the handler owns execution independently of its task consumer")
 }
 

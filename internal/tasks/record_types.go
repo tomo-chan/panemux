@@ -3,8 +3,8 @@ package tasks
 import "panemux/internal/ports"
 
 // The task record values and label rules are persistence-boundary values in
-// internal/ports. These aliases remain while the task core is split; new
-// callers use the ports names directly.
+// internal/ports. These aliases remain while the API compatibility shell does;
+// new callers use the ports names directly.
 
 type Record = ports.TaskRecord
 type RecordKey = ports.TaskRecordKey
