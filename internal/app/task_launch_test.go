@@ -232,6 +232,11 @@ func launchTableCases() []launchTableCase {
 			wantScript: true,
 		},
 		{
+			name: "a probe without the agent is optimistic", req: LaunchRequest{CWD: "/w", Prompt: "go"},
+			probe:      ports.CLIProbeResult{Current: true, Found: map[string]bool{testOtherAgent: false}},
+			wantScript: true,
+		},
+		{
 			name: "failed probe is optimistic", req: LaunchRequest{CWD: "/w", Prompt: "go"},
 			probe: ports.CLIProbeResult{
 				Current: true, Error: "probe failed", Found: map[string]bool{testAgent: false},
@@ -731,7 +736,8 @@ func TestLaunchComposer_PromptSizeAndHandoverBoundaries(t *testing.T) {
 		Agent: testAgent, Mode: LaunchNew, SessionID: testSession, TmuxSession: testTmuxSession,
 		CWD: "/workspace/user/project", Tag: testHeredocTag,
 	}
-	base.Prompt = strings.Repeat("a", MaxPromptBytes)
+	assert.Equal(t, 32768, MaxPromptBytes)
+	base.Prompt = strings.Repeat("a", 32768)
 	script, err := composer.BuildScript(base)
 	require.NoError(t, err, "exactly the byte limit is accepted")
 	assert.Contains(t, script, "[ \"$i\" -ge 50 ]")
@@ -777,4 +783,41 @@ func TestTaskLauncher_DefaultRandomness(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, executor.count())
+}
+
+func TestComposeLaunchRefusalCodeOwnership(t *testing.T) {
+	for _, code := range []string{RefusedUnsupported, "no-" + testAgent} {
+		t.Run(code, func(t *testing.T) {
+			registrations := testRegistrations()
+			registrations[0].Launch = fakeLaunchDriver{refusals: map[string]string{code: "mine"}}
+			_, err := ComposeLaunch(registrations, validPath)
+			assert.ErrorContains(t, err, "launch script's own")
+		})
+	}
+}
+
+func TestComposeLaunchAllowsAFragmentToPrintItsOwnNoAgentCode(t *testing.T) {
+	registrations := testRegistrations()
+	registrations[0].Launch = fakeLaunchDriver{
+		command: "say 'error no-" + testAgent + "'\nrun='exec \"$2\" -- \"$1\"'",
+	}
+
+	_, err := ComposeLaunch(registrations, validPath)
+
+	require.NoError(t, err)
+}
+
+func TestComposeLaunchAcceptsAResumeOnlyRegistration(t *testing.T) {
+	registrations := []ports.AgentRegistration{{ID: testAgent, Resume: fakeResumeDriver{}}}
+
+	composer, err := ComposeLaunch(registrations, validPath)
+
+	require.NoError(t, err)
+	assert.False(t, composer.CanLaunch(testAgent))
+	assert.Contains(t, composer.script, testAgent+":resume)")
+}
+
+func TestPendingHostName(t *testing.T) {
+	assert.Equal(t, "the panemux host", pendingHostName(""))
+	assert.Equal(t, "build-box", pendingHostName("build-box"))
 }

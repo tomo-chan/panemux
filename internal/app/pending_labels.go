@@ -90,9 +90,6 @@ type PendingLabelsSnapshot struct {
 func (p *PendingLabels) Apply(snap PendingLabelsSnapshot, put func(ports.TaskRecord) error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.entries) == 0 {
-		return
-	}
 	hosts := make(map[string]bool, len(snap.Hosts))
 	for _, h := range snap.Hosts {
 		hosts[h.Name] = h.Collected
