@@ -24,6 +24,7 @@ import (
 
 	"panemux/internal/adapters/hostlink"
 	"panemux/internal/agent"
+	"panemux/internal/app"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
 	"panemux/internal/ports"
@@ -82,6 +83,10 @@ type Options struct {
 	// hostlink adapter from the legacy adapter options; production composition
 	// injects it explicitly.
 	Observer ports.HostObserver
+	// TaskLauncher runs the launch and resume use cases. Nil constructs the
+	// application service from the other options; production composition
+	// injects it explicitly.
+	TaskLauncher TaskLauncher
 	// Hosts returns the ssh_connections keys to collect from, read on every
 	// collection so a connection added or removed in the config is picked up.
 	Hosts func() []string
@@ -138,9 +143,20 @@ var errConnecting = hostexec.ErrConnecting
 // ErrUnknownHost is returned for a host name that is not an ssh_connections key.
 var ErrUnknownHost = hostexec.ErrUnknownHost
 
+// TaskLauncher is the application use case the service delegates launching
+// and resuming to.
+type TaskLauncher interface {
+	Launch(context.Context, app.LaunchRequest) (app.Launched, error)
+	Resume(context.Context, string, string, string) (app.Launched, error)
+	CanLaunch(string) bool
+	LaunchAgents() []string
+}
+
 // Service collects tasks through the shared host execution pool.
 type Service struct {
 	execution *hostexec.Pool
+	// taskLauncher runs the launch and resume application use cases.
+	taskLauncher TaskLauncher
 	// resumeLocks makes each (host, session) resume's collection and launch
 	// one step; see Service.Resume.
 	resumeLocks map[string]*resumeLock
@@ -235,7 +251,7 @@ func New(opts Options) *Service {
 	if opts.Observer == nil {
 		opts.Observer = legacyObserver(opts)
 	}
-	return &Service{
+	svc := &Service{
 		observer:             opts.Observer,
 		opts:                 opts,
 		execution:            opts.Execution,
@@ -251,6 +267,35 @@ func New(opts Options) *Service {
 		summaryCtx:           summaryCtx,
 		summaryCancel:        summaryCancel,
 	}
+	if opts.TaskLauncher != nil {
+		svc.taskLauncher = opts.TaskLauncher
+	} else {
+		svc.taskLauncher = mustTaskLauncher(opts, svc)
+	}
+	return svc
+}
+
+// mustTaskLauncher is the transitional test assembly used when composition
+// did not inject the application service. Production wiring constructs it
+// explicitly. The launcher reads task state through svc only once requests
+// arrive, after construction has finished.
+func mustTaskLauncher(opts Options, svc *Service) TaskLauncher {
+	launcher, err := app.NewTaskLauncher(app.TaskLauncherOptions{
+		Registrations:      agent.DriverRegistrations(),
+		DefaultAgent:       AgentClaude,
+		Catalog:            opts.Execution,
+		Executor:           hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{Execution: opts.Execution, HostTimeout: opts.HostTimeout}),
+		Observer:           opts.Observer,
+		ResumeLookup:       svc,
+		Invalidator:        svc,
+		ValidateRemotePath: session.ValidateRemotePath,
+		Rand:               opts.Rand,
+	})
+	//coverage:exempt runs only if the integrated drivers disagree with the launch ports, which application tests forbid
+	if err != nil {
+		panic("tasks: " + err.Error())
+	}
+	return launcher
 }
 
 // legacyObserver is the transitional test assembly used when composition did

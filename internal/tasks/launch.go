@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"panemux/internal/agent"
+	"panemux/internal/app"
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/session"
 )
@@ -31,18 +32,16 @@ import (
 // random tag. See docs/security/tasks.md.
 
 // ErrInvalidLaunch is a launch or resume refused before anything ran.
-var ErrInvalidLaunch = errors.New("invalid task launch")
+var ErrInvalidLaunch = app.ErrInvalidLaunch
 
 // ErrNoStoppedTask is a resume whose session is not a stopped task of that
 // agent on the host.
-var ErrNoStoppedTask = errors.New("no stopped task of that agent with that session ID")
+var ErrNoStoppedTask = app.ErrNoStoppedTask
 
 // LaunchError is a launch the host itself refused. Code is one of the words
 // the launch script prints; the message is fixed per code, so nothing the
 // host prints reaches the operator's screen.
-type LaunchError struct {
-	Code string
-}
+type LaunchError = app.LaunchError
 
 // The words the launch script refuses with, one per way a host can refuse.
 // An adapter's fragment may add its own (launchAdapter.refusals).
@@ -77,13 +76,6 @@ var launchErrorMessages = map[string]string{
 	RefusedPromptFile:      "the prompt could not be written to a temporary file on the host",
 	RefusedShellNoHandover: shellNoHandoverMsg,
 	RefusedUnsupported:     "panemux cannot start the agent that way",
-}
-
-func (e *LaunchError) Error() string {
-	if msg, ok := launchPlan.messages[e.Code]; ok {
-		return msg
-	}
-	return fmt.Sprintf("the host refused the launch (%q)", e.Code)
 }
 
 // maxPromptBytes bounds a task's first instruction. It becomes one argument
@@ -477,77 +469,29 @@ func newHeredocTag(r io.Reader) (string, error) {
 }
 
 // Launch starts a new task of an agent that declares launch on a host.
+// The service is the transitional facade; internal/app owns the use case.
 func (s *Service) Launch(ctx context.Context, req LaunchRequest) (Launched, error) {
-	id := req.Agent
-	if id == "" {
-		id = AgentClaude
-	}
-	adapter, ok := launchPlan.launch[agent.ID(id)]
-	if !ok {
-		return Launched{}, fmt.Errorf("%w: agent %q cannot be launched", ErrInvalidLaunch, id)
-	}
-	if err := s.checkHost(req.Host); err != nil {
-		return Launched{}, err
-	}
-	if err := s.refuseMissingCLI(req.Host, agent.ID(id)); err != nil {
-		return Launched{}, err
-	}
-	p := launchParams{agent: id, mode: launchNew, cwd: req.CWD, prompt: normalizePrompt(req.Prompt)}
-	var err error
-	p.sessionID, p.tmuxSession, err = adapter.newSession(s.opts.Rand)
+	launched, err := s.taskLauncher.Launch(ctx, app.LaunchRequest{
+		Host: req.Host, Agent: req.Agent, CWD: req.CWD, Prompt: req.Prompt,
+	})
 	if err != nil {
 		return Launched{}, err
 	}
-	return s.launch(ctx, req.Host, p)
+	return Launched{TaskID: launched.TaskID, SessionID: launched.SessionID, TmuxSession: launched.TmuxSession}, nil
 }
 
 // Resume reopens a stopped task of an agent that declares resume — `claude
 // --resume`, `codex resume`, `devin --resume` — in the working directory its
-// conversation record carries. The session
-// must be listed as a stopped task of that agent on the host right now: the
-// host is collected again first, so an ID the dashboard did not list is
-// never passed to the agent.
+// conversation record carries. The session must be listed as a stopped task
+// of that agent on the host right now: the application service collects the
+// host again first, so an ID the dashboard did not list is never passed to
+// the agent.
 func (s *Service) Resume(ctx context.Context, host, agentName, sessionID string) (Launched, error) {
-	adapter, ok := launchPlan.resume[agent.ID(agentName)]
-	if !ok {
-		return Launched{}, fmt.Errorf("%w: agent %q cannot be resumed", ErrInvalidLaunch, agentName)
-	}
-	if !adapter.validSessionID(sessionID) {
-		return Launched{}, fmt.Errorf("%w: session ID %q is not one %s resumes", ErrInvalidLaunch, sessionID, agentName)
-	}
-	if err := s.checkHost(host); err != nil {
-		return Launched{}, err
-	}
-	if err := s.refuseMissingCLI(host, agent.ID(agentName)); err != nil {
-		return Launched{}, err
-	}
-	// Whether the task's tmux session may be reused is decided from this
-	// collection, so a second resume of the same session must not collect
-	// until the first has launched: both would find the session free and
-	// start the agent twice on one conversation.
-	unlock, err := s.lockResume(ctx, host, agentName+"\x00"+sessionID)
+	launched, err := s.taskLauncher.Resume(ctx, host, agentName, sessionID)
 	if err != nil {
 		return Launched{}, err
 	}
-	defer unlock()
-	result, list := s.collectHost(ctx, host)
-	if result.Status != HostOK {
-		return Launched{}, fmt.Errorf("collect %s before resuming: %s", hostName(host), resultError(result))
-	}
-	for _, task := range list {
-		if task.Agent != agentName || task.SessionID != sessionID || task.State != StateStop {
-			continue
-		}
-		if task.CWD == "" {
-			return Launched{}, fmt.Errorf("%w: the session's working directory is not recorded", ErrInvalidLaunch)
-		}
-		name := adapter.tmuxSessionFor(sessionID)
-		return s.launch(ctx, host, launchParams{
-			agent: agentName, mode: launchResume, sessionID: sessionID, cwd: task.CWD, tmuxSession: name,
-			reuseSession: !agentRunsInTmuxSession(list, name),
-		})
-	}
-	return Launched{}, ErrNoStoppedTask
+	return Launched{TaskID: launched.TaskID, SessionID: launched.SessionID, TmuxSession: launched.TmuxSession}, nil
 }
 
 func (s *Service) launch(ctx context.Context, host string, p launchParams) (Launched, error) {

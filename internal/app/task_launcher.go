@@ -208,7 +208,8 @@ func (l *TaskLauncher) execute(ctx context.Context, params LaunchParams, host st
 // the agent itself answers on the host when missing.
 func (l *TaskLauncher) refuseMissingCLI(host, agentID string) error {
 	probe := l.observer.CLIProbe(host)
-	if !probe.Current || probe.Found[agentID] {
+	found, asked := probe.Found[agentID]
+	if !probe.Current || probe.Error != "" || !asked || found {
 		return nil
 	}
 	l.observer.Reprobe(host)
