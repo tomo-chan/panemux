@@ -274,8 +274,8 @@ func (l *taskLaunchLink) InvalidateObservation(host string) {
 	l.service.InvalidateObservation(host)
 }
 
-// taskServiceOptions is the production collector's configuration: the
-// ssh_connections hosts, dialed with the pane dialer.
+// taskServiceOptions is the production collector's configuration. The shared
+// execution pool's pane-style dialer is dialTaskHost below.
 func taskServiceOptions(h *Handler) tasks.Options {
 	return tasks.Options{
 		Hosts:           h.taskHostNames,

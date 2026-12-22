@@ -54,8 +54,9 @@ const (
 // AvailabilityReason is why a capability is not simply available.
 type AvailabilityReason string
 
-// Availability reasons. ReasonAuthMissing and ReasonSessionInfoMissing are
-// defined for the stages that report them (#348); nothing reports them yet.
+// Availability reasons. Task actions report ReasonSessionInfoMissing when a
+// collected task lacks the identity an action needs; ReasonAuthMissing is
+// defined for the authentication stage (#348) and nothing reports it yet.
 const (
 	// ReasonCLIMissing: the agent's CLI is on neither PATH nor a login
 	// shell's PATH, so it cannot be launched or resumed.

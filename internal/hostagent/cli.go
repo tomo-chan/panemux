@@ -80,6 +80,7 @@ func newObservationService() (*app.Service, error) {
 		Invalidator:        link,
 		ValidateRemotePath: session.ValidateRemotePath,
 	})
+	//coverage:exempt runs only if the integrated drivers disagree with the launch ports, which application tests forbid
 	if err != nil {
 		return nil, fmt.Errorf("compose task launcher: %w", err)
 	}
@@ -91,6 +92,14 @@ func newObservationService() (*app.Service, error) {
 	})
 	link.service = service
 	return service, nil
+}
+
+// observeApplication adapts the application's concrete local observation to
+// the domain observation the agent protocol serves.
+func observeApplication(service *app.Service) func(context.Context, bool) domainagent.Observation {
+	return func(ctx context.Context, full bool) domainagent.Observation {
+		return service.ReadLocalObservation(ctx, full)
+	}
 }
 
 func runCommand(version string) error {
@@ -126,10 +135,7 @@ func runCommand(version string) error {
 			return serviceErr
 		}
 		defer service.Close()
-		collect := func(ctx context.Context, full bool) domainagent.Observation {
-			return service.ReadLocalObservation(ctx, full)
-		}
-		err = ServeLocal(ctx, NewServer(ServerOptions{Collect: collect}))
+		err = ServeLocal(ctx, NewServer(ServerOptions{Collect: observeApplication(service)}))
 	default:
 		return errors.New("unknown agent operation")
 	}
