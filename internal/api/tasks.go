@@ -16,6 +16,7 @@ import (
 	"panemux/internal/adapters/hostlink"
 	"panemux/internal/adapters/store"
 	"panemux/internal/agent"
+	"panemux/internal/app"
 	"panemux/internal/config"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
@@ -224,13 +225,50 @@ const taskGitLookupTimeout = 5 * time.Second
 func newTaskService(h *Handler) *tasks.Service {
 	options := taskServiceOptions(h)
 	options.Execution = h.execution
-	options.Observer = hostlink.New(hostlink.Options{
+	observer := hostlink.New(hostlink.Options{
 		Registrations: agent.Registrations(),
 		Execution:     h.execution,
 		ListChanged:   options.ListChanged,
 	})
+	options.Observer = observer
 	options.Observe = h.observeHostAgent
-	return tasks.New(options)
+
+	link := &taskLaunchLink{}
+	launcher, err := app.NewTaskLauncher(app.TaskLauncherOptions{
+		Registrations:      agent.DriverRegistrations(),
+		DefaultAgent:       tasks.AgentClaude,
+		Catalog:            h.execution,
+		Executor:           hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{Execution: h.execution}),
+		Observer:           observer,
+		ResumeLookup:       link,
+		Invalidator:        link,
+		ValidateRemotePath: session.ValidateRemotePath,
+	})
+	//coverage:exempt runs only if the integrated drivers disagree with the launch ports, which application tests forbid
+	if err != nil {
+		panic("api: " + err.Error())
+	}
+	options.TaskLauncher = launcher
+	svc := tasks.New(options)
+	link.service = svc
+	return svc
+}
+
+// taskLaunchLink is the circular composition seam between the legacy task
+// core and the launch application service: the application needs a fresh
+// collection and observation invalidation, while the core delegates the use
+// case back to the application. The link is filled before the service can
+// serve a request.
+type taskLaunchLink struct{ service *tasks.Service }
+
+func (l *taskLaunchLink) FindResumeTarget(
+	ctx context.Context, host, agent, sessionID, tmuxSession string,
+) (ports.ResumeTarget, bool, error) {
+	return l.service.FindResumeTarget(ctx, host, agent, sessionID, tmuxSession) //nolint:wrapcheck // transparent composition link
+}
+
+func (l *taskLaunchLink) InvalidateObservation(host string) {
+	l.service.InvalidateObservation(host)
 }
 
 // taskServiceOptions is the production collector's configuration: the
