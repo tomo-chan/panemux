@@ -59,6 +59,40 @@ func exitCode(err error) int {
 	return 1
 }
 
+// newObservationService composes the application service whose local
+// observation the agent serves. The launch use case is part of the service's
+// composition but is not routed through the agent protocol.
+func newObservationService() (*app.Service, error) {
+	execution := hostexec.New(hostexec.Options{})
+	observer := hostlink.New(hostlink.Options{
+		Registrations: agent.Registrations(),
+		Execution:     execution,
+	})
+	link := &serveLaunchLink{}
+	launcher, err := app.NewTaskLauncher(app.TaskLauncherOptions{
+		Registrations: agent.DriverRegistrations(),
+		// The agent only serves observations; launches are not routed here.
+		DefaultAgent:       "",
+		Catalog:            execution,
+		Executor:           hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{Execution: execution}),
+		Observer:           observer,
+		ResumeLookup:       link,
+		Invalidator:        link,
+		ValidateRemotePath: session.ValidateRemotePath,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("compose task launcher: %w", err)
+	}
+	service := app.New(app.Options{
+		Execution:     hostlink.NewHostExecution(execution),
+		Observer:      observer,
+		TaskLauncher:  launcher,
+		Registrations: agent.Registrations(),
+	})
+	link.service = service
+	return service, nil
+}
+
 func runCommand(version string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -87,33 +121,10 @@ func runCommand(version string) error {
 		defer stop()
 		err = stopAgent(stopCtx)
 	case serveCommand:
-		execution := hostexec.New(hostexec.Options{})
-		observer := hostlink.New(hostlink.Options{
-			Registrations: agent.Registrations(),
-			Execution:     execution,
-		})
-		link := &serveLaunchLink{}
-		launcher, launchErr := app.NewTaskLauncher(app.TaskLauncherOptions{
-			Registrations: agent.DriverRegistrations(),
-			// The agent only serves observations; launches are not routed here.
-			DefaultAgent:       "",
-			Catalog:            execution,
-			Executor:           hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{Execution: execution}),
-			Observer:           observer,
-			ResumeLookup:       link,
-			Invalidator:        link,
-			ValidateRemotePath: session.ValidateRemotePath,
-		})
-		if launchErr != nil {
-			return fmt.Errorf("compose task launcher: %w", launchErr)
+		service, serviceErr := newObservationService()
+		if serviceErr != nil {
+			return serviceErr
 		}
-		service := app.New(app.Options{
-			Execution:     hostlink.NewHostExecution(execution),
-			Observer:      observer,
-			TaskLauncher:  launcher,
-			Registrations: agent.Registrations(),
-		})
-		link.service = service
 		defer service.Close()
 		collect := func(ctx context.Context, full bool) domainagent.Observation {
 			return service.ReadLocalObservation(ctx, full)

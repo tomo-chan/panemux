@@ -127,48 +127,6 @@ func (c *fakeConn) closeCount() int {
 	return c.closed
 }
 
-// closeReleasedProbeConn keeps a probe open until the connection itself is
-// closed, as a half-open SSH exec channel can when cancellation does not
-// reach the remote command.
-type closeReleasedProbeConn struct {
-	probeStarted chan struct{}
-	closed       chan struct{}
-	output       []byte
-	closeOnce    sync.Once
-}
-
-func newCloseReleasedProbeConn(output []byte) *closeReleasedProbeConn {
-	return &closeReleasedProbeConn{
-		output:       output,
-		probeStarted: make(chan struct{}, 1),
-		closed:       make(chan struct{}),
-	}
-}
-
-func (c *closeReleasedProbeConn) Run(_ context.Context, _ string, stdin io.Reader) ([]byte, error) {
-	data, _ := io.ReadAll(stdin)
-	if string(data) == probeScript {
-		select {
-		case c.probeStarted <- struct{}{}:
-		default:
-		}
-		<-c.closed
-		return nil, errors.New("connection closed")
-	}
-	return c.output, nil
-}
-
-func (c *closeReleasedProbeConn) InspectGitContext(context.Context, string) (session.GitContext, error) {
-	return session.GitContext{}, nil
-}
-
-func (c *closeReleasedProbeConn) Ping(context.Context) error { return nil }
-
-func (c *closeReleasedProbeConn) Close() error {
-	c.closeOnce.Do(func() { close(c.closed) })
-	return nil
-}
-
 type fakeDialer struct {
 	gate  chan struct{}
 	conns []*fakeConn

@@ -47,7 +47,11 @@ func fakeCodex(t *testing.T, action string) string {
 }
 
 func TestSummaries_CodexRoutingStatesAndAgentIsolation(t *testing.T) {
-	for _, state := range []State{domainagent.StateWait, domainagent.StateIdle, domainagent.StateBusy, domainagent.StateStop, domainagent.StateUnknown} {
+	states := []State{
+		domainagent.StateWait, domainagent.StateIdle, domainagent.StateBusy,
+		domainagent.StateStop, domainagent.StateUnknown,
+	}
+	for _, state := range states {
 		t.Run(string(state), func(t *testing.T) {
 			claude, codex := &fakeSummarizer{result: Summary{Text: "Claude"}}, &fakeSummarizer{result: Summary{Text: "Codex"}}
 			s := newTestService(testOptions{RunLocal: func(_ context.Context, script string) ([]byte, error) {
@@ -121,7 +125,11 @@ func TestBuildTasks_CodexLogSelection(t *testing.T) {
 func TestSummaries_CodexFIFOReleasesSlots(t *testing.T) {
 	fakeCodex(t, `printf x > "$answer"; rm "$answer"; mkfifo "$answer"`)
 	runner := codexdriver.Driver{}.NewSummarizer()
-	s := newTestService(testOptions{RunLocal: codexTestTranscriptForScript, Summarizers: codexOnly(runner), SummaryTimeout: fifoTimeout})
+	s := newTestService(testOptions{
+		RunLocal:       codexTestTranscriptForScript,
+		Summarizers:    codexOnly(runner),
+		SummaryTimeout: fifoTimeout,
+	})
 	t.Cleanup(func() {
 		s.Close()
 		s.waitSummaries()

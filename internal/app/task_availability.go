@@ -9,10 +9,14 @@ import (
 	"panemux/internal/ports"
 )
 
-// Availability types are domain observation values; these aliases keep the
-// task API's existing names.
+// AvailabilityStatus is the domain's availability state, kept under the task
+// API's existing name.
 type AvailabilityStatus = domainagent.AvailabilityStatus
+
+// AvailabilityReason is why the domain reports an availability state.
 type AvailabilityReason = domainagent.AvailabilityReason
+
+// Availability is the domain's availability assessment.
 type Availability = domainagent.Availability
 
 const (

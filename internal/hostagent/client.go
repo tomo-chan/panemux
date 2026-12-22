@@ -227,7 +227,9 @@ func (c *Client) lane(key clientKey) (*clientLane, error) {
 	return lane, nil
 }
 
-func (c *Client) Observe(ctx context.Context, name string, full bool) (domainagent.HostResult, []domainagent.Task, error) {
+func (c *Client) Observe(
+	ctx context.Context, name string, full bool,
+) (domainagent.HostResult, []domainagent.Task, error) {
 	lane, err := c.lane(clientKey{host.Host(name), full})
 	if err != nil {
 		return domainagent.HostResult{}, nil, err

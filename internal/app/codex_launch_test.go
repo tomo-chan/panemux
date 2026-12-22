@@ -311,7 +311,11 @@ func TestResume_CodexRefusals(t *testing.T) {
 		{name: "unknown agent", agent: "aider", sid: codexSessionA, wantIs: ErrInvalidLaunch},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			svc := newTestService(testOptions{Now: func() time.Time { return time.Unix(1000, 0) }, RunLocal: collection(t), Rand: launchRand()})
+			svc := newTestService(testOptions{
+				Now:      func() time.Time { return time.Unix(1000, 0) },
+				RunLocal: collection(t),
+				Rand:     launchRand(),
+			})
 			defer svc.Close()
 			_, err := svc.Resume(context.Background(), "", tt.agent, tt.sid)
 			assert.ErrorIs(t, err, tt.wantIs)

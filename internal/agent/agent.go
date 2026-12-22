@@ -19,11 +19,14 @@ import (
 	domainagent "panemux/internal/domain/agent"
 )
 
-// The agent identity and capability vocabulary lives in the domain so the
-// registry, use cases and observation transports share one type. These
-// aliases keep the registry's existing public names.
+// ID is the domain's agent identity type, kept under the registry's existing
+// public name.
 type ID = domainagent.ID
+
+// Capability is one agent capability the registry declares.
 type Capability = domainagent.Capability
+
+// SessionKey identifies one agent session across observation transports.
 type SessionKey = domainagent.SessionKey
 
 const (

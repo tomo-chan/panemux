@@ -13,8 +13,8 @@ import (
 type LocalObservation struct {
 	at     time.Time
 	result HostResult
-	raw    rawSnapshot
 	regs   []ports.AgentRegistration
+	raw    rawSnapshot
 	full   bool
 	ok     bool
 }

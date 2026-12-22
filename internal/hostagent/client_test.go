@@ -90,7 +90,9 @@ func serveSyntheticObservation(conn net.Conn) {
 	at := time.Now().Add(-time.Hour)
 	started := at.Add(-time.Minute)
 	_ = enc.Encode(Message{Op: "snapshot", Protocol: Protocol, Host: domainagent.HostResult{Name: req.Host,
-		Status: domainagent.HostOK, CollectedAt: &at, UnreadableStateFiles: []domainagent.UnreadableStateFile{{File: "state.json"}}},
+		Status: domainagent.HostOK, CollectedAt: &at,
+		UnreadableStateFiles: []domainagent.UnreadableStateFile{{File: "state.json"}},
+	},
 		UnreadableNames: []string{"state-source"},
 		Tasks:           []domainagent.Task{{StartedAt: &started}}, Logs: []*domainagent.LogVersion{{Size: 99}}})
 	for dec.Decode(&req) == nil {

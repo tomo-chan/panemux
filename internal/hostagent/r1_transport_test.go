@@ -98,7 +98,10 @@ func TestClockCorrectionDoesNotIncludeSnapshotAge(t *testing.T) {
 	now := time.Now()
 	collected := now.Add(-time.Hour - 10*time.Second)
 	started := now.Add(-time.Hour - time.Minute)
-	message := Message{Host: domainagent.HostResult{CollectedAt: &collected}, Tasks: []domainagent.Task{{StartedAt: &started}}}
+	message := Message{
+		Host:  domainagent.HostResult{CollectedAt: &collected},
+		Tasks: []domainagent.Task{{StartedAt: &started}},
+	}
 	adjustObservationClock(&message, time.Hour)
 	require.WithinDuration(t, now.Add(-time.Minute), *message.Tasks[0].StartedAt, time.Millisecond)
 	require.WithinDuration(t, now.Add(-10*time.Second), *message.Host.CollectedAt, time.Millisecond)

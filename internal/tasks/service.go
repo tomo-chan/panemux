@@ -23,19 +23,19 @@ type Conn = hostexec.Conn
 // Options configures the application service. Execution, Observer,
 // TaskLauncher and Registrations are required; composition owns them.
 type Options struct {
-	Observe       func(context.Context, string, bool) (HostResult, []Task, error)
-	Execution     *hostexec.Pool
-	Observer      ports.HostObserver
-	TaskLauncher  app.LaunchUseCase
-	Registrations []ports.AgentRegistration
-	Hosts         func() []string
-	Now           func() time.Time
-	Summarizers   map[agent.ID]SummarizeFunc
-	Logf          func(format string, args ...any)
-	SummaryStore  ports.TaskSummaryStore
-	ListChanged   func()
+	SummaryStore ports.TaskSummaryStore
+	Observer     ports.HostObserver
+	TaskLauncher app.LaunchUseCase
 	// AfterCollection receives a successful collection; consumers own background work.
 	AfterCollection func(host.Host)
+	Now             func() time.Time
+	Hosts           func() []string
+	Logf            func(format string, args ...any)
+	Summarizers     map[agent.ID]SummarizeFunc
+	Execution       *hostexec.Pool
+	Observe         func(context.Context, string, bool) (HostResult, []Task, error)
+	ListChanged     func()
+	Registrations   []ports.AgentRegistration
 	HostTimeout     time.Duration
 	// SummaryTimeout bounds one summarizer call.
 	SummaryTimeout time.Duration

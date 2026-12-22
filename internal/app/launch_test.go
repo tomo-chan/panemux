@@ -447,7 +447,7 @@ func TestLaunch_LocalRunsTheScriptOnThePanemuxHost(t *testing.T) {
 func TestLaunch_RemoteRunsTheScriptOverTheHostConnection(t *testing.T) {
 	conn := &fakeConn{output: []byte("::panemux-launch ok\n")}
 	dialer := &fakeDialer{conns: []*fakeConn{conn}}
-	svc := newTestService(testOptions{Rand: launchRand(), Hosts: func() []string { return []string{"build-box"} }, Dial: dialer.dial})
+	svc := newTestService(remoteLaunchTestOptions(dialer.dial))
 	defer svc.Close()
 
 	got, err := svc.Launch(context.Background(), LaunchRequest{Host: "build-box", CWD: "/remote/home/demo", Prompt: "go"})
@@ -459,65 +459,70 @@ func TestLaunch_RemoteRunsTheScriptOverTheHostConnection(t *testing.T) {
 	assert.Contains(t, conn.stdins[0], "cwd=$(cat <<'PANEMUX_CWD_")
 }
 
+func remoteLaunchTestOptions(dial func(string) (Conn, error)) testOptions {
+	return testOptions{
+		Rand:  launchRand(),
+		Hosts: func() []string { return []string{"build-box"} },
+		Dial:  dial,
+	}
+}
+
+func launchError(opts testOptions, host, cwd string) error {
+	svc := newTestService(opts)
+	defer svc.Close()
+	_, err := svc.Launch(context.Background(), LaunchRequest{Host: host, CWD: cwd, Prompt: "go"})
+	return err
+}
+
 func TestLaunch_Errors(t *testing.T) {
 	t.Run("unknown host", func(t *testing.T) {
-		svc := newTestService(testOptions{Rand: launchRand(), Hosts: func() []string { return []string{"build-box"} }})
-		defer svc.Close()
-		_, err := svc.Launch(context.Background(), LaunchRequest{Host: "other", CWD: "/w", Prompt: "go"})
+		err := launchError(testOptions{
+			Rand:  launchRand(),
+			Hosts: func() []string { return []string{"build-box"} },
+		}, "other", "/w")
 		assert.ErrorIs(t, err, ErrUnknownHost)
 	})
 	t.Run("invalid input runs nothing", func(t *testing.T) {
 		ran := false
-		svc := newTestService(testOptions{Rand: launchRand(), RunLocal: func(context.Context, string) ([]byte, error) {
+		err := launchError(testOptions{Rand: launchRand(), RunLocal: func(context.Context, string) ([]byte, error) {
 			ran = true
 			return nil, nil
-		}})
-		defer svc.Close()
-		_, err := svc.Launch(context.Background(), LaunchRequest{CWD: "relative", Prompt: "go"})
+		}}, "", "relative")
 		assert.ErrorIs(t, err, ErrInvalidLaunch)
 		assert.False(t, ran)
 	})
 	t.Run("random source fails", func(t *testing.T) {
-		svc := newTestService(testOptions{Rand: bytes.NewReader(nil)})
-		defer svc.Close()
-		_, err := svc.Launch(context.Background(), LaunchRequest{CWD: "/w", Prompt: "go"})
+		err := launchError(testOptions{Rand: bytes.NewReader(nil)}, "", "/w")
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, ErrInvalidLaunch)
 	})
 	t.Run("random source fails on the tag", func(t *testing.T) {
-		svc := newTestService(testOptions{Rand: bytes.NewReader(make([]byte, 16))})
-		defer svc.Close()
-		_, err := svc.Launch(context.Background(), LaunchRequest{CWD: "/w", Prompt: "go"})
+		err := launchError(testOptions{Rand: bytes.NewReader(make([]byte, 16))}, "", "/w")
 		require.Error(t, err)
 	})
 	t.Run("host refusal", func(t *testing.T) {
-		svc := newTestService(testOptions{Rand: launchRand(), RunLocal: localOutput([]byte("::panemux-launch error tmux-exists\n"), nil)})
-		defer svc.Close()
-		_, err := svc.Launch(context.Background(), LaunchRequest{CWD: "/w", Prompt: "go"})
+		err := launchError(testOptions{
+			Rand:     launchRand(),
+			RunLocal: localOutput([]byte("::panemux-launch error tmux-exists\n"), nil),
+		}, "", "/w")
 		var launchErr *LaunchError
 		require.ErrorAs(t, err, &launchErr)
 		assert.Equal(t, RefusedTmuxExists, launchErr.Code)
 	})
 	t.Run("local run fails", func(t *testing.T) {
-		svc := newTestService(testOptions{Rand: launchRand(), RunLocal: localOutput(nil, errors.New("boom"))})
-		defer svc.Close()
-		_, err := svc.Launch(context.Background(), LaunchRequest{CWD: "/w", Prompt: "go"})
+		err := launchError(testOptions{Rand: launchRand(), RunLocal: localOutput(nil, errors.New("boom"))}, "", "/w")
 		assert.ErrorContains(t, err, "boom")
 	})
 	t.Run("a transport failure drops the connection", func(t *testing.T) {
 		conn := &fakeConn{runErr: errors.New("connection reset")}
 		dialer := &fakeDialer{conns: []*fakeConn{conn}}
-		svc := newTestService(testOptions{Rand: launchRand(), Hosts: func() []string { return []string{"build-box"} }, Dial: dialer.dial})
-		defer svc.Close()
-		_, err := svc.Launch(context.Background(), LaunchRequest{Host: "build-box", CWD: "/w", Prompt: "go"})
+		err := launchError(remoteLaunchTestOptions(dialer.dial), "build-box", "/w")
 		assert.ErrorContains(t, err, "task launch on build-box")
 		assert.Equal(t, 1, conn.closeCount())
 	})
 	t.Run("a dial failure", func(t *testing.T) {
 		dialer := &fakeDialer{errs: []error{errors.New("no route")}}
-		svc := newTestService(testOptions{Rand: launchRand(), Hosts: func() []string { return []string{"build-box"} }, Dial: dialer.dial})
-		defer svc.Close()
-		_, err := svc.Launch(context.Background(), LaunchRequest{Host: "build-box", CWD: "/w", Prompt: "go"})
+		err := launchError(remoteLaunchTestOptions(dialer.dial), "build-box", "/w")
 		assert.ErrorContains(t, err, "no route")
 	})
 }

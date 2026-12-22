@@ -380,7 +380,12 @@ func TestWSIntegration_TerminalRoute_ReportsFinalStateWhenThePaneExits(t *testin
 // panemux-host collection, so the stream does not read the machine running
 // the suite.
 func (e *wsEnv) useLocalTaskCollection(out string) {
-	e.srv.api.SetTaskService(composedTaskService(tasks.Options{}, nil, func(context.Context, string) ([]byte, error) { return []byte(out), nil }, nil))
+	e.srv.api.SetTaskService(composedTaskService(
+		tasks.Options{},
+		nil,
+		func(context.Context, string) ([]byte, error) { return []byte(out), nil },
+		nil,
+	))
 }
 
 // The stream is reachable through the real router and starts with a

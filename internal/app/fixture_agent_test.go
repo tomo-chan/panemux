@@ -131,7 +131,10 @@ func TestFixtureAgent_CollectListsItsRunningSessions(t *testing.T) {
 
 	mystery := findTask(t, tasks, "ssh:build-box:panemux-fixture-agent:"+fixtureMystery)
 	assert.Empty(t, mystery.WaitSignature, "an unknown status is not guessed to be a wait")
-	assert.Equal(t, "The fixture agent reported a status the dashboard does not recognize.", StateNote(agent.Registrations(), mystery))
+	assert.Equal(t,
+		"The fixture agent reported a status the dashboard does not recognize.",
+		StateNote(agent.Registrations(), mystery),
+	)
 	assert.Empty(t, StateNote(agent.Registrations(), busy))
 }
 

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 
 	domainagent "panemux/internal/domain/agent"
@@ -56,7 +57,7 @@ func registrationByID(registrations []ports.AgentRegistration, id domainagent.ID
 
 func validateRegistrationSet(registrations []ports.AgentRegistration) error {
 	if len(registrations) == 0 {
-		return fmt.Errorf("no agent registrations")
+		return errors.New("no agent registrations")
 	}
 	seen := map[string]bool{}
 	for _, registration := range registrations {

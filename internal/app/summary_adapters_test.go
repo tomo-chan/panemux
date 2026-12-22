@@ -96,7 +96,8 @@ var thirdRegistration = registeredSummary{id: thirdAgent, source: thirdSummarySo
 
 func thirdSummaryPlan(t *testing.T) *summaryPlanned {
 	t.Helper()
-	plan, err := newSummaryPlan(thirdTestRegistrations(), append(summaryAdapters(agent.Registrations()), thirdRegistration))
+	registrations := append(summaryAdapters(agent.Registrations()), thirdRegistration)
+	plan, err := newSummaryPlan(thirdTestRegistrations(), registrations)
 	require.NoError(t, err)
 	return &plan
 }
@@ -256,8 +257,14 @@ type summaryContractSample struct {
 //
 //efficacy:exempt pins hashes the adapter refactoring must leave unchanged
 func TestSummarizerVersion_KeepsClaudeAndCodexHashes(t *testing.T) {
-	assert.Equal(t, "aef5808a03ed7ecc08a7ec4251e2bc2c671113475f53b711896bba9efd0cfa5e", summaryPlan.summarizerVersion(AgentClaude))
-	assert.Equal(t, "de0cf733e38c4773f59761a8a3aee578971ee0e5ccb5a082e319dfd7a82ed056", summaryPlan.summarizerVersion(AgentCodex))
+	assert.Equal(t,
+		"aef5808a03ed7ecc08a7ec4251e2bc2c671113475f53b711896bba9efd0cfa5e",
+		summaryPlan.summarizerVersion(AgentClaude),
+	)
+	assert.Equal(t,
+		"de0cf733e38c4773f59761a8a3aee578971ee0e5ccb5a082e319dfd7a82ed056",
+		summaryPlan.summarizerVersion(AgentCodex),
+	)
 }
 
 // A source's or runner's version is part of the summarizer's identity: a
@@ -313,7 +320,10 @@ func TestSummaries_AThirdAgentIsSummarizedThroughItsAdapter(t *testing.T) {
 	summarizer := &fakeSummarizer{result: Summary{Text: "Third summary", Remaining: []string{"docs"}}}
 	svc := newThirdSummaryService(t, host, summarizer)
 	log := LogVersion{Size: 18}
-	third := Task{ID: "local:third:t-1", Agent: string(thirdAgent), SessionID: "t-1", State: domainagent.StateStop, Log: &log}
+	third := Task{
+		ID: "local:third:t-1", Agent: string(thirdAgent), SessionID: "t-1",
+		State: domainagent.StateStop, Log: &log,
+	}
 	claude := Task{ID: "local:claude:t-1", Agent: AgentClaude, SessionID: "t-1", State: domainagent.StateStop, Log: &log}
 	svc.rememberSummaryTasks("", []Task{third, claude})
 

@@ -39,7 +39,10 @@ func TestSummaryLogScriptsMatchThePreMoveHashes(t *testing.T) {
 			continue
 		}
 		if hash := fmt.Sprintf("%x", sha256.Sum256([]byte(script))); hash != want[registration.ID] {
-			t.Errorf("%s script hash %s, want the pre-move %s (length %d)", registration.ID, hash, want[registration.ID], len(script))
+			t.Errorf(
+				"%s script hash %s, want the pre-move %s (length %d)",
+				registration.ID, hash, want[registration.ID], len(script),
+			)
 		}
 		seen++
 	}

@@ -2,6 +2,7 @@
 // observations into tasks, explicit refreshes and reconnects, answered input
 // waits, and the lifecycle of summary work. Transport and command assembly
 // stay behind ports.
+
 package app
 
 import (
@@ -18,11 +19,17 @@ import (
 	"panemux/internal/ports"
 )
 
-// Host collection results are domain observation values; these aliases keep
-// the task service's API concise.
+// HostStatus is the domain's host collection status, kept under the task
+// service's concise API name.
 type HostStatus = domainagent.HostStatus
+
+// HostResult is one host's collection outcome.
 type HostResult = domainagent.HostResult
+
+// BoardAgent is one agent detected on the host's process board.
 type BoardAgent = domainagent.BoardAgent
+
+// Snapshot is one task-board collection.
 type Snapshot = domainagent.Snapshot
 
 const (
@@ -34,39 +41,39 @@ const (
 // Options configures a Service. Execution, Observer, TaskLauncher and
 // Registrations are required; composition owns their construction.
 type Options struct {
-	// Observe supplies optional host-agent observations; errors transparently use exec.
-	Observe func(context.Context, string, bool) (HostResult, []Task, error)
+	// SummaryStore keeps the summaries across restarts. Without one they
+	// are kept in memory only.
+	SummaryStore ports.TaskSummaryStore
 	// Execution is the shared host execution port.
 	Execution ports.HostExecution
 	// Observer supplies host collection and CLI probing.
 	Observer ports.HostObserver
 	// TaskLauncher runs the launch and resume use cases.
 	TaskLauncher LaunchUseCase
-	// Registrations are the integrated agent registrations, in registry order.
-	Registrations []ports.AgentRegistration
-	// Hosts returns the ssh_connections keys to collect from, read on every
-	// collection so a connection added or removed in the config is picked up.
-	Hosts func() []string
-	Now   func() time.Time
 	// Summarizers make a task's summary from its conversation excerpt, by
 	// the task's agent. An agent missing from it uses its summary adapter's
 	// own runner on the panemux host; no agent's summarizer stands in for
 	// another's.
 	Summarizers map[domainagent.ID]SummarizeFunc
-	// Logf writes a server log line. It defaults to log.Printf.
-	Logf func(format string, args ...any)
-	// SummaryStore keeps the summaries across restarts. Without one they
-	// are kept in memory only.
-	SummaryStore ports.TaskSummaryStore
+	// Hosts returns the ssh_connections keys to collect from, read on every
+	// collection so a connection added or removed in the config is picked up.
+	Hosts func() []string
 	// ListChanged runs, outside any lock, after background work changes what
 	// the task list shows: a summary run ending, or a host's availability
 	// probe finishing.
 	ListChanged func()
+	Now         func() time.Time
+	// Observe supplies optional host-agent observations; errors transparently use exec.
+	Observe func(context.Context, string, bool) (HostResult, []Task, error)
+	// Logf writes a server log line. It defaults to log.Printf.
+	Logf func(format string, args ...any)
 	// AfterCollection receives a successful collection's host; consumers own background work.
 	AfterCollection func(string)
 	// summaryPlan replaces the summary adapters; tests use it to register an
 	// agent of their own.
 	summaryPlan *summaryPlanned
+	// Registrations are the integrated agent registrations, in registry order.
+	Registrations []ports.AgentRegistration
 	// HostTimeout bounds one host's collection, including waiting for its
 	// connection to come up. A connection still coming up when it expires
 	// keeps dialing and serves the next collection.
@@ -164,7 +171,8 @@ func New(opts Options) *Service {
 		panic("app: " + err.Error())
 	}
 	plan, err := newSummaryPlan(opts.Registrations, summaryAdapters(opts.Registrations))
-	//coverage:exempt runs only when validateRegistrationSet misses inconsistent registrations, which registration tests cover
+	//coverage:exempt runs only when validateRegistrationSet misses inconsistent
+	//registrations, which registration tests cover
 	if err != nil {
 		panic("app: " + err.Error())
 	}

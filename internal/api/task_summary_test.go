@@ -69,12 +69,18 @@ func (c *countingSummarizer) count() int {
 // summarizer.
 func useSummaryTaskService(t *testing.T, h *Handler, summarizer *countingSummarizer) {
 	t.Helper()
-	h.SetTaskService(composedTaskService(tasks.Options{Hosts: h.taskHostNames, Summarizers: map[agent.ID]tasks.SummarizeFunc{agent.Claude: summarizer.summarize}}, func(string) (tasks.Conn, error) { return nil, errors.New("unreachable") }, func(_ context.Context, script string) ([]byte, error) {
+	options := tasks.Options{
+		Hosts:       h.taskHostNames,
+		Summarizers: map[agent.ID]tasks.SummarizeFunc{agent.Claude: summarizer.summarize},
+	}
+	dial := func(string) (tasks.Conn, error) { return nil, errors.New("unreachable") }
+	runLocal := func(_ context.Context, script string) ([]byte, error) {
 		if strings.Contains(script, "::panemux-transcript") {
 			return summaryLog(), nil
 		}
 		return summaryCollection(), nil
-	}, nil))
+	}
+	h.SetTaskService(composedTaskService(options, dial, runLocal, nil))
 	t.Cleanup(h.Close)
 }
 
@@ -186,13 +192,22 @@ func TestPostTaskSummary_CodexIdentityAndRouting(t *testing.T) {
 	body := `{"type":"session_meta","payload":{"id":"` + sid + `"}}` + "\n" +
 		`{"type":"response_item","payload":{"type":"message","role":"user","content":[` +
 		`{"type":"input_text","text":"request"}]}}` + "\n"
-	h.SetTaskService(composedTaskService(tasks.Options{Hosts: h.taskHostNames, Summarizers: map[agent.ID]tasks.SummarizeFunc{agent.Claude: claude.summarize, agent.Codex: codex.summarize}}, nil, func(_ context.Context, script string) ([]byte, error) {
+	options := tasks.Options{
+		Hosts: h.taskHostNames,
+		Summarizers: map[agent.ID]tasks.SummarizeFunc{
+			agent.Claude: claude.summarize,
+			agent.Codex:  codex.summarize,
+		},
+	}
+	runLocal := func(_ context.Context, script string) ([]byte, error) {
 		if strings.Contains(script, "::panemux-transcript") {
 			return []byte("::panemux-transcript v1 " + strconv.Itoa(len(body)) + "\n" + body + "\n::end\n"), nil
 		}
-		return withAllSections([]byte("::panemux-tasks v2\n::now 1000\n::section codex/rollouts\n" +
-			"999\t120\trollout-2026-10-08T01-00-00-" + sid + ".jsonl\t\t\"originator\":\"codex-tui\"\n::end\n")), nil
-	}, nil))
+		collection := "::panemux-tasks v2\n::now 1000\n::section codex/rollouts\n" +
+			"999\t120\trollout-2026-10-08T01-00-00-" + sid + ".jsonl\t\t\"originator\":\"codex-tui\"\n::end\n"
+		return withAllSections([]byte(collection)), nil
+	}
+	h.SetTaskService(composedTaskService(options, nil, runLocal, nil))
 	getTasks(t, h)
 	rec := postTaskSummary(t, h, `{"host":"","agent":"codex","session_id":"`+sid+`"}`)
 	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
@@ -212,15 +227,23 @@ func TestPostTaskSummary_DevinIdentityAndRouting(t *testing.T) {
 	h, _ := summaryHandler(t, true)
 	devin, claude, codex := &countingSummarizer{}, &countingSummarizer{}, &countingSummarizer{}
 	body := `{"role":"user","content":"request","metadata":{"is_user_input":true}}` + "\n"
-	h.SetTaskService(composedTaskService(tasks.Options{Hosts: h.taskHostNames, Summarizers: map[agent.ID]tasks.SummarizeFunc{
-		agent.Claude: claude.summarize, agent.Codex: codex.summarize, agent.Devin: devin.summarize,
-	}}, nil, func(_ context.Context, script string) ([]byte, error) {
+	options := tasks.Options{
+		Hosts: h.taskHostNames,
+		Summarizers: map[agent.ID]tasks.SummarizeFunc{
+			agent.Claude: claude.summarize,
+			agent.Codex:  codex.summarize,
+			agent.Devin:  devin.summarize,
+		},
+	}
+	runLocal := func(_ context.Context, script string) ([]byte, error) {
 		if strings.Contains(script, "panemux-devin-transcript") {
 			return []byte("::panemux-transcript v1 " + strconv.Itoa(len(body)) + "\n" + body + "\n::end\n"), nil
 		}
-		return withAllSections([]byte("::panemux-tasks v2\n::now 1000\n::section devin/sessions\n" +
-			"999\t" + sid + "\t900\t0\t0\t0\t/workspace/user/project\n::end\n")), nil
-	}, nil))
+		collection := "::panemux-tasks v2\n::now 1000\n::section devin/sessions\n" +
+			"999\t" + sid + "\t900\t0\t0\t0\t/workspace/user/project\n::end\n"
+		return withAllSections([]byte(collection)), nil
+	}
+	h.SetTaskService(composedTaskService(options, nil, runLocal, nil))
 	getTasks(t, h)
 	rec := postTaskSummary(t, h, `{"host":"","agent":"devin","session_id":"`+sid+`"}`)
 	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
@@ -308,7 +331,15 @@ func TestGetTasks_ReportsWhySummariesAreNotSaved(t *testing.T) {
 			h, summarizer := summaryHandler(t, enabled)
 			// A directory where the file should be cannot be read.
 			path := t.TempDir()
-			h.SetTaskService(composedTaskService(tasks.Options{Hosts: h.taskHostNames, Summarizers: map[agent.ID]tasks.SummarizeFunc{agent.Claude: summarizer.summarize}, SummaryStore: store.NewSummaryStore(path), Logf: func(string, ...any) {}}, func(string) (tasks.Conn, error) { return nil, errors.New("unreachable") }, func(context.Context, string) ([]byte, error) { return summaryCollection(), nil }, nil))
+			options := tasks.Options{
+				Hosts:        h.taskHostNames,
+				Summarizers:  map[agent.ID]tasks.SummarizeFunc{agent.Claude: summarizer.summarize},
+				SummaryStore: store.NewSummaryStore(path),
+				Logf:         func(string, ...any) {},
+			}
+			dial := func(string) (tasks.Conn, error) { return nil, errors.New("unreachable") }
+			runLocal := func(context.Context, string) ([]byte, error) { return summaryCollection(), nil }
+			h.SetTaskService(composedTaskService(options, dial, runLocal, nil))
 			resp := getTasks(t, h)
 			if enabled {
 				assert.Contains(t, resp.SummariesError, "task summary file")

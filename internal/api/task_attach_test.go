@@ -118,7 +118,12 @@ func newAttachEnv(t *testing.T, runLocal func(context.Context, string) ([]byte, 
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev-server": {Host: "dev.invalid"}}
 	e := &attachEnv{timers: &fakeAttachTimers{}, created: map[string]*mockSession{}}
 	h := NewHandler(cfg, session.NewManager())
-	h.SetTaskService(composedTaskService(tasks.Options{Hosts: h.taskHostNames}, func(string) (tasks.Conn, error) { return nil, errors.New("i/o timeout") }, runLocal, nil))
+	h.SetTaskService(composedTaskService(
+		tasks.Options{Hosts: h.taskHostNames},
+		func(string) (tasks.Conn, error) { return nil, errors.New("i/o timeout") },
+		runLocal,
+		nil,
+	))
 	h.boardAttaches.afterFunc = e.timers.afterFunc
 	h.createTmuxAttach = func(
 		id, title, connection, tmuxSession string, _ map[string]config.SSHConnection,

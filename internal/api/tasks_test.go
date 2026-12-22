@@ -680,7 +680,12 @@ func TestSetTaskService_ReplacesTheCollector(t *testing.T) {
 	h := NewHandler(defaultTestConfig(), session.NewManager())
 	h.taskGitLookup = func(context.Context, string, string, bool) *taskGitInfo { return nil }
 
-	h.SetTaskService(composedTaskService(tasks.Options{}, nil, func(context.Context, string) ([]byte, error) { return taskCollection("replaced", ""), nil }, nil))
+	h.SetTaskService(composedTaskService(
+		tasks.Options{},
+		nil,
+		func(context.Context, string) ([]byte, error) { return taskCollection("replaced", ""), nil },
+		nil,
+	))
 	assert.Equal(t, "local:claude:replaced", getTasks(t, h).Tasks[0].ID)
 }
 
@@ -740,7 +745,12 @@ func TestTaskRoutes_RefuseCrossSiteRequests(t *testing.T) {
 			h := NewHandler(cfg, session.NewManager())
 			recordsPath := useTaskRecords(t, h)
 			collections := 0
-			h.SetTaskService(composedTaskService(tasks.Options{Hosts: h.taskHostNames}, func(string) (tasks.Conn, error) { return nil, errors.New("unreachable") }, countingCollections(&collections), nil))
+			h.SetTaskService(composedTaskService(
+				tasks.Options{Hosts: h.taskHostNames},
+				func(string) (tasks.Conn, error) { return nil, errors.New("unreachable") },
+				countingCollections(&collections),
+				nil,
+			))
 			r := setupRouterWithHandler(h)
 
 			for _, req := range taskRouteRequests() {
@@ -898,7 +908,12 @@ func TestGetTasks_ACachedLookupWithoutAPRIsNotEnoughForARunningTask(t *testing.T
 	h.nowFn = func() time.Time { return now }
 	// The agent probe reads it too, beside the collection.
 	var local atomic.Pointer[[]byte]
-	h.tasks = composedTaskService(tasks.Options{Hosts: h.taskHostNames}, nil, func(context.Context, string) ([]byte, error) { return *local.Load(), nil }, nil)
+	h.tasks = composedTaskService(
+		tasks.Options{Hosts: h.taskHostNames},
+		nil,
+		func(context.Context, string) ([]byte, error) { return *local.Load(), nil },
+		nil,
+	)
 	var lookups []bool
 	var mu sync.Mutex
 	h.taskGitLookup = func(_ context.Context, _, _ string, pr bool) *taskGitInfo {
@@ -1091,7 +1106,12 @@ func TestTaskEventSource_ObservesTheCurrentCollector(t *testing.T) {
 	defer h.Close()
 	src := h.TaskEventSource()
 
-	h.SetTaskService(composedTaskService(tasks.Options{Hosts: h.taskHostNames}, nil, func(context.Context, string) ([]byte, error) { return taskCollection("replaced", ""), nil }, nil))
+	h.SetTaskService(composedTaskService(
+		tasks.Options{Hosts: h.taskHostNames},
+		nil,
+		func(context.Context, string) ([]byte, error) { return taskCollection("replaced", ""), nil },
+		nil,
+	))
 
 	assert.Equal(t, []string{"gpu-box"}, src.Hosts())
 	result, live := src.CollectHostLive(context.Background(), "")
@@ -1141,12 +1161,17 @@ func withAllSections(out []byte) []byte {
 func TestGetTasks_CarriesAgentsAvailabilityAndTaskActions(t *testing.T) {
 	h := NewHandler(defaultTestConfig(), session.NewManager())
 	collection := taskCollection("s", "/workspace/user/project")
-	h.tasks = composedTaskService(tasks.Options{Hosts: h.taskHostNames}, func(string) (tasks.Conn, error) { return nil, errors.New("i/o timeout") }, func(_ context.Context, script string) ([]byte, error) {
-		if strings.Contains(script, "::panemux-probe v1") {
-			return []byte("::panemux-probe v1\ncli claude found\ncli codex missing\ncli devin found\n::end\n"), nil
-		}
-		return collection, nil
-	}, nil)
+	h.tasks = composedTaskService(
+		tasks.Options{Hosts: h.taskHostNames},
+		func(string) (tasks.Conn, error) { return nil, errors.New("i/o timeout") },
+		func(_ context.Context, script string) ([]byte, error) {
+			if strings.Contains(script, "::panemux-probe v1") {
+				return []byte("::panemux-probe v1\ncli claude found\ncli codex missing\ncli devin found\n::end\n"), nil
+			}
+			return collection, nil
+		},
+		nil,
+	)
 
 	var resp tasksResponse
 	require.Eventually(t, func() bool {

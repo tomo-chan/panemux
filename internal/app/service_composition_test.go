@@ -40,7 +40,9 @@ func buildTasks(host string, raw rawSnapshot, at time.Time) []Task {
 	return deriveTasks(agent.Registrations(), host, raw, at)
 }
 
-func buildTasksWithDiagnostics(host string, raw rawSnapshot, at time.Time) ([]Task, []UnreadableStateFile, map[domainagent.ID]formatReport) {
+func buildTasksWithDiagnostics(
+	host string, raw rawSnapshot, at time.Time,
+) ([]Task, []UnreadableStateFile, map[domainagent.ID]formatReport) {
 	return deriveTasksWithDiagnostics(agent.Registrations(), host, raw, at)
 }
 
@@ -66,22 +68,22 @@ func (s *Service) openConn(name string) Conn {
 // helper composes real ports around them; production New has no such
 // fallback. Tests can still substitute every port explicitly.
 type testOptions struct {
-	Observe         func(context.Context, string, bool) (HostResult, []Task, error)
-	Execution       *hostexec.Pool
+	Rand            io.Reader
+	SummaryStore    ports.TaskSummaryStore
 	Observer        ports.HostObserver
 	TaskLauncher    LaunchUseCase
-	Registrations   []ports.AgentRegistration
-	Hosts           func() []string
+	Summarizers     map[agent.ID]SummarizeFunc
+	Logf            func(format string, args ...any)
 	Dial            func(name string) (Conn, error)
 	RunLocal        func(ctx context.Context, script string) ([]byte, error)
 	Now             func() time.Time
-	Rand            io.Reader
-	Summarizers     map[agent.ID]SummarizeFunc
-	Logf            func(format string, args ...any)
-	SummaryStore    ports.TaskSummaryStore
+	summaryPlan     *summaryPlanned
+	Observe         func(context.Context, string, bool) (HostResult, []Task, error)
+	Hosts           func() []string
+	Execution       *hostexec.Pool
 	ListChanged     func()
 	AfterCollection func(host.Host)
-	summaryPlan     *summaryPlanned
+	Registrations   []ports.AgentRegistration
 	HostTimeout     time.Duration
 	RetryAfter      time.Duration
 	SummaryTimeout  time.Duration
@@ -101,48 +103,66 @@ func (l *testServiceLaunchLink) InvalidateObservation(host string) {
 	l.service.InvalidateObservation(host)
 }
 
-func newTestService(opts testOptions) *Service {
-	execution := opts.Execution
-	if execution == nil {
-		execution = hostexec.New(hostexec.Options{
-			Hosts: opts.Hosts, Dial: opts.Dial, RunLocal: opts.RunLocal, Now: opts.Now, RetryAfter: opts.RetryAfter,
-		})
+func newTestExecution(opts testOptions) *hostexec.Pool {
+	if opts.Execution != nil {
+		return opts.Execution
 	}
+	return hostexec.New(hostexec.Options{
+		Hosts: opts.Hosts, Dial: opts.Dial, RunLocal: opts.RunLocal, Now: opts.Now, RetryAfter: opts.RetryAfter,
+	})
+}
+
+func newTestObserver(
+	opts testOptions, execution *hostexec.Pool, registrations []ports.AgentRegistration,
+) ports.HostObserver {
+	if opts.Observer != nil {
+		return opts.Observer
+	}
+	return hostlink.New(hostlink.Options{
+		Registrations: registrations,
+		Execution:     execution,
+		Now:           opts.Now,
+		Logf:          opts.Logf,
+		ListChanged:   opts.ListChanged,
+		HostTimeout:   opts.HostTimeout,
+		ProbeTimeout:  opts.ProbeTimeout,
+	})
+}
+
+func newTestServiceLauncher(
+	opts testOptions, execution *hostexec.Pool, observer ports.HostObserver, link *testServiceLaunchLink,
+) LaunchUseCase {
+	if opts.TaskLauncher != nil {
+		return opts.TaskLauncher
+	}
+	composed, err := NewTaskLauncher(TaskLauncherOptions{
+		Registrations: agent.DriverRegistrations(),
+		DefaultAgent:  string(agent.Claude),
+		Catalog:       execution,
+		Executor: hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{
+			Execution: execution, HostTimeout: opts.HostTimeout,
+		}),
+		Observer:           observer,
+		ResumeLookup:       link,
+		Invalidator:        link,
+		ValidateRemotePath: session.ValidateRemotePath,
+		Rand:               opts.Rand,
+	})
+	if err != nil {
+		panic(err)
+	}
+	return composed
+}
+
+func newTestService(opts testOptions) *Service {
+	execution := newTestExecution(opts)
 	registrations := opts.Registrations
 	if len(registrations) == 0 {
 		registrations = agent.Registrations()
 	}
-	observer := opts.Observer
-	if observer == nil {
-		observer = hostlink.New(hostlink.Options{
-			Registrations: registrations,
-			Execution:     execution,
-			Now:           opts.Now,
-			Logf:          opts.Logf,
-			ListChanged:   opts.ListChanged,
-			HostTimeout:   opts.HostTimeout,
-			ProbeTimeout:  opts.ProbeTimeout,
-		})
-	}
-	launcher := opts.TaskLauncher
+	observer := newTestObserver(opts, execution, registrations)
 	link := &testServiceLaunchLink{}
-	if launcher == nil {
-		composed, err := NewTaskLauncher(TaskLauncherOptions{
-			Registrations:      agent.DriverRegistrations(),
-			DefaultAgent:       string(agent.Claude),
-			Catalog:            execution,
-			Executor:           hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{Execution: execution, HostTimeout: opts.HostTimeout}),
-			Observer:           observer,
-			ResumeLookup:       link,
-			Invalidator:        link,
-			ValidateRemotePath: session.ValidateRemotePath,
-			Rand:               opts.Rand,
-		})
-		if err != nil {
-			panic(err)
-		}
-		launcher = composed
-	}
+	launcher := newTestServiceLauncher(opts, execution, observer, link)
 	var after func(string)
 	if opts.AfterCollection != nil {
 		after = func(name string) { opts.AfterCollection(host.Host(name)) }

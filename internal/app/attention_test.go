@@ -124,7 +124,10 @@ func TestCollectAttention_FailuresStayPerHost(t *testing.T) {
 
 // With every host failing the answer still lists the hosts, and no tasks.
 func TestCollectAttention_AllHostsFailing(t *testing.T) {
-	svc := newTestService(testOptions{RunLocal: localOutput([]byte("not the protocol"), nil), Now: (&clock{now: collectedAt}).Now})
+	svc := newTestService(testOptions{
+		RunLocal: localOutput([]byte("not the protocol"), nil),
+		Now:      (&clock{now: collectedAt}).Now,
+	})
 	defer svc.Close()
 
 	snap := svc.CollectAttention(context.Background())

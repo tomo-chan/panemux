@@ -22,7 +22,12 @@ func TestPublisherRestReadForgetsRemovedHostSummaryTasks(t *testing.T) {
 	h := NewHandler(cfg, session.NewManager())
 	useTaskRecords(t, h)
 	t.Cleanup(h.Close)
-	h.SetTaskService(composedTaskService(tasks.Options{Hosts: h.taskHostNames}, func(string) (tasks.Conn, error) { return &stubTaskConn{output: summaryCollection()}, nil }, func(context.Context, string) ([]byte, error) { return taskCollection("local", ""), nil }, nil))
+	h.SetTaskService(composedTaskService(
+		tasks.Options{Hosts: h.taskHostNames},
+		func(string) (tasks.Conn, error) { return &stubTaskConn{output: summaryCollection()}, nil },
+		func(context.Context, string) ([]byte, error) { return taskCollection("local", ""), nil },
+		nil,
+	))
 	require.Eventually(t, func() bool {
 		result, _ := h.tasks.CollectHostSnapshot(context.Background(), "removed")
 		return result.Status == tasks.HostOK

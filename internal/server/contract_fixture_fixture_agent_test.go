@@ -54,7 +54,10 @@ const fixtureAgentCollection = `::panemux-tasks v2
 // without a resume. The same production code as the tasks capture reads it.
 func captureTasksWithFixtureAgent(t *testing.T) ([]byte, map[string]string) {
 	e := newAPIEnv(t)
-	e.srv.api.SetTaskService(composedTaskService(tasks.Options{Summarizers: map[agent.ID]tasks.SummarizeFunc{agent.FixtureAgent: fixtureSummarize}}, nil, func(_ context.Context, script string) ([]byte, error) {
+	options := tasks.Options{
+		Summarizers: map[agent.ID]tasks.SummarizeFunc{agent.FixtureAgent: fixtureSummarize},
+	}
+	runLocal := func(_ context.Context, script string) ([]byte, error) {
 		switch {
 		case strings.Contains(script, fixtureProbeHeader):
 			return []byte(fixtureProbeHeader +
@@ -63,7 +66,8 @@ func captureTasksWithFixtureAgent(t *testing.T) ([]byte, map[string]string) {
 			return []byte(`{"text":"Add the fixture agent"}` + "\n" + `{"text":"The adapters are in."}` + "\n"), nil
 		}
 		return []byte(fixtureAgentCollection), nil
-	}, nil))
+	}
+	e.srv.api.SetTaskService(composedTaskService(options, nil, runLocal, nil))
 	e.cfg.TaskDashboard.Summary.Enabled = true
 
 	var rr = e.do(t, http.MethodGet, "/api/tasks", "")

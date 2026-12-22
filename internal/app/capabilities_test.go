@@ -119,20 +119,25 @@ func resumeActionCases() []taskActionCase {
 		},
 		{
 			name: "a running task is not resumed", probe: probeAnswer("cli claude found", "cli codex found"),
-			task: Task{Agent: AgentClaude, SessionID: actionSessionID, CWD: "/workspace/user/project", State: domainagent.StateBusy,
-				Log: &LogVersion{ModTime: 990, Size: 17}},
+			task: Task{
+				Agent: AgentClaude, SessionID: actionSessionID, CWD: "/workspace/user/project",
+				State: domainagent.StateBusy, Log: &LogVersion{ModTime: 990, Size: 17},
+			},
 			want: TaskActions{Summary: availableAction},
 		},
 		{
 			name:  "a running devin task summarizes",
 			probe: probeAnswer("cli claude found", "cli codex found", "cli devin found"),
-			task: Task{Agent: AgentDevin, SessionID: "persistent-boursin", CWD: "/workspace/user/project", State: domainagent.StateBusy,
-				Log: &LogVersion{ModTime: 990}},
+			task: Task{
+				Agent: AgentDevin, SessionID: "persistent-boursin", CWD: "/workspace/user/project",
+				State: domainagent.StateBusy, Log: &LogVersion{ModTime: 990}},
 			want: TaskActions{Summary: availableAction},
 		},
 		{
 			name: "no conversation log yet", probe: probeAnswer("cli claude found", "cli codex found"),
-			task: Task{Agent: AgentClaude, SessionID: actionSessionID, CWD: "/workspace/user/project", State: domainagent.StateBusy},
+			task: Task{
+				Agent: AgentClaude, SessionID: actionSessionID, CWD: "/workspace/user/project", State: domainagent.StateBusy,
+			},
 			want: TaskActions{Summary: sessionInfoMissingAction("the conversation log has not been found")},
 		},
 		{
@@ -192,7 +197,9 @@ func TestStateNote(t *testing.T) {
 			want: "Neither codex's thread history nor the end of its session log"},
 		{name: "a running claude process", task: Task{Agent: AgentClaude, State: domainagent.StateRun},
 			want: "claude reports no detailed state"},
-		{name: "a claude status outside the known set", task: Task{Agent: AgentClaude, SessionID: "s", State: domainagent.StateUnknown},
+		{
+			name: "a claude status outside the known set",
+			task: Task{Agent: AgentClaude, SessionID: "s", State: domainagent.StateUnknown},
 			want: "Claude Code reported a status the dashboard does not recognize."},
 		{name: "an unreadable claude state file", task: Task{Agent: AgentClaude, State: domainagent.StateUnknown},
 			want: "The session state file under ~/.claude/sessions could not be read"},

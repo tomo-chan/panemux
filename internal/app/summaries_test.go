@@ -499,7 +499,10 @@ func TestSummaries_CloseStopsRunningSummaries(t *testing.T) {
 	host := &summaryHost{}
 	host.set(hostCollection(100, "idle"), conversationLog("a"))
 	summarizer := &fakeSummarizer{gate: make(chan struct{})}
-	svc := newTestService(testOptions{RunLocal: host.run, Summarizers: map[agent.ID]SummarizeFunc{agent.Claude: summarizer.summarize}})
+	svc := newTestService(testOptions{
+		RunLocal:    host.run,
+		Summarizers: map[agent.ID]SummarizeFunc{agent.Claude: summarizer.summarize},
+	})
 	snap := svc.Collect(context.Background())
 	svc.Summaries(snap.Tasks)
 	require.Eventually(t, func() bool { return summarizer.calls() == 1 }, 5*time.Second, 10*time.Millisecond)
@@ -649,7 +652,10 @@ func TestSummaries_NothingStartsAfterClose(t *testing.T) {
 	host := &summaryHost{}
 	host.set(hostCollection(100, "idle"), conversationLog("a"))
 	summarizer := &fakeSummarizer{}
-	svc := newTestService(testOptions{RunLocal: host.run, Summarizers: map[agent.ID]SummarizeFunc{agent.Claude: summarizer.summarize}})
+	svc := newTestService(testOptions{
+		RunLocal:    host.run,
+		Summarizers: map[agent.ID]SummarizeFunc{agent.Claude: summarizer.summarize},
+	})
 	snap := svc.Collect(context.Background())
 	svc.Close()
 

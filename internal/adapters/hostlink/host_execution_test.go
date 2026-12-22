@@ -52,5 +52,8 @@ func TestHostExecutionAdapterConvertsHostNamesAndDelegatesControl(t *testing.T) 
 	execution.Forget("build-box")
 	execution.Retain([]string{"build-box"})
 	execution.Close()
-	assert.Equal(t, []string{"validate:build-box", "reconnect:build-box", "forget:build-box", "retain:build-box", "close"}, backend.calls)
+	assert.Equal(t,
+		[]string{"validate:build-box", "reconnect:build-box", "forget:build-box", "retain:build-box", "close"},
+		backend.calls,
+	)
 }

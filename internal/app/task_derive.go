@@ -98,7 +98,9 @@ func deriveTasksWithDiagnostics(
 // deriveLiveTasks is deriveTasks without the stopped sessions and their log
 // versions: the running tasks alone, as the attention collection lists them.
 // A Devin lock's own metadata already carries the live session's activity.
-func deriveLiveTasks(registrations []ports.AgentRegistration, host string, raw rawSnapshot, collectedAt time.Time) []Task {
+func deriveLiveTasks(
+	registrations []ports.AgentRegistration, host string, raw rawSnapshot, collectedAt time.Time,
+) []Task {
 	return newTaskBuilder(registrations, host, raw, collectedAt).liveTasks()
 }
 
@@ -154,7 +156,9 @@ type builderAgent struct {
 	id        domainagent.ID
 }
 
-func newTaskBuilder(registrations []ports.AgentRegistration, host string, raw rawSnapshot, collectedAt time.Time) *taskBuilder {
+func newTaskBuilder(
+	registrations []ports.AgentRegistration, host string, raw rawSnapshot, collectedAt time.Time,
+) *taskBuilder {
 	b := &taskBuilder{
 		host:          host,
 		raw:           raw,

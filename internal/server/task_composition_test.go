@@ -44,10 +44,12 @@ func composedTaskService(
 	})
 	link := &serverTaskLaunchLink{}
 	launcher, err := app.NewTaskLauncher(app.TaskLauncherOptions{
-		Registrations:      agent.DriverRegistrations(),
-		DefaultAgent:       tasks.AgentClaude,
-		Catalog:            execution,
-		Executor:           hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{Execution: execution, HostTimeout: opts.HostTimeout}),
+		Registrations: agent.DriverRegistrations(),
+		DefaultAgent:  tasks.AgentClaude,
+		Catalog:       execution,
+		Executor: hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{
+			Execution: execution, HostTimeout: opts.HostTimeout,
+		}),
 		Observer:           observer,
 		ResumeLookup:       link,
 		Invalidator:        link,

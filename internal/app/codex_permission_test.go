@@ -166,7 +166,9 @@ func TestBuildTasks_CodexWaitsOnAPermissionRequestOfItsTurn(t *testing.T) {
 		"a leftover turn":   {turn: leftover, records: record, want: domainagent.StateIdle},
 		"no record":         {turn: inTurnA, want: domainagent.StateBusy},
 		"another session": {
-			turn: inTurnA, records: map[string]codexPermission{codexSessionB: record[codexSessionA]}, want: domainagent.StateBusy,
+			turn:    inTurnA,
+			records: map[string]codexPermission{codexSessionB: record[codexSessionA]},
+			want:    domainagent.StateBusy,
 		},
 		"a turn with neither ID nor start": {
 			turn: codexTurn{DBStatus: "inProgress"}, records: record, want: domainagent.StateBusy,

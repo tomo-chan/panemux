@@ -111,10 +111,14 @@ type HostObservation struct {
 	Now          int64
 }
 
-// LocationKind, Location and LogVersion are domain observation values; the
-// aliases keep the collection port's existing names.
+// LocationKind is the domain's session-location kind, kept under the
+// collection port's existing name.
 type LocationKind = domainagent.LocationKind
+
+// Location is where the domain places an observed session.
 type Location = domainagent.Location
+
+// LogVersion is the domain's conversation-log version.
 type LogVersion = domainagent.LogVersion
 
 const (

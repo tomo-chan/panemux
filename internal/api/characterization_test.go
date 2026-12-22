@@ -100,7 +100,15 @@ func newCharacterizedRouter(t *testing.T) *chi.Mux {
 		},
 	}}
 	h := api.NewHandler(cfg, session.NewManager())
-	h.SetTaskService(composedTaskService(tasks.Options{Hosts: func() []string { return []string{"build-box"} }, Logf: func(string, ...any) {}}, func(string) (tasks.Conn, error) { return nil, errors.New("no network in this test") }, codexWaitingHost, nil))
+	h.SetTaskService(composedTaskService(
+		tasks.Options{
+			Hosts: func() []string { return []string{"build-box"} },
+			Logf:  func(string, ...any) {},
+		},
+		func(string) (tasks.Conn, error) { return nil, errors.New("no network in this test") },
+		codexWaitingHost,
+		nil,
+	))
 	t.Cleanup(h.Close)
 	r := chi.NewRouter()
 	h.Mount(r)

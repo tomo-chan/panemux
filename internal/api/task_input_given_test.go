@@ -41,7 +41,12 @@ func inputGivenHandler(t *testing.T) *Handler {
 		inputGivenSession + " " + inputGivenTurn + " 1789999960",
 		"::end",
 	}, "\n") + "\n"
-	h.SetTaskService(composedTaskService(tasks.Options{Hosts: h.taskHostNames}, func(string) (tasks.Conn, error) { return nil, errors.New("unreachable") }, func(context.Context, string) ([]byte, error) { return withAllSections([]byte(out)), nil }, nil))
+	h.SetTaskService(composedTaskService(
+		tasks.Options{Hosts: h.taskHostNames},
+		func(string) (tasks.Conn, error) { return nil, errors.New("unreachable") },
+		func(context.Context, string) ([]byte, error) { return withAllSections([]byte(out)), nil },
+		nil,
+	))
 	t.Cleanup(h.Close)
 	return h
 }
