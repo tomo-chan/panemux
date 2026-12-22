@@ -429,6 +429,13 @@ func TestComposeLaunchValidationTable(t *testing.T) {
 			r[0].Launch = fakeLaunchDriver{command: "{ say 'error too-new'; exit 0; }\nrun='x'"}
 			return r
 		}, want: "does not declare"},
+		{name: "undeclared refusal after a declared one", mutate: func(r []ports.AgentRegistration) []ports.AgentRegistration {
+			r[0].Launch = fakeLaunchDriver{
+				command:  "{ say 'error too-new'; exit 0; }\n{ say 'error unexpected'; exit 0; }\nrun='x'",
+				refusals: map[string]string{"too-new": "m"},
+			}
+			return r
+		}, want: "does not declare"},
 		{name: "invalid refusal code", mutate: func(r []ports.AgentRegistration) []ports.AgentRegistration {
 			r[0].Launch = fakeLaunchDriver{refusals: map[string]string{"Too New": "m"}}
 			return r
@@ -686,6 +693,7 @@ func TestTaskLauncher_ResumeWaitingCanBeCanceled(t *testing.T) {
 
 	require.ErrorContains(t, err, "wait for another resume of the session")
 	assert.Equal(t, 1, lookup.calls, "the second resume never read task state")
+	assert.Len(t, launcher.resumeLocks, 1, "the first resume still holds the serialized session")
 	close(executor.release)
 	select {
 	case err := <-firstDone:
