@@ -25,11 +25,15 @@ type AgentNotes struct {
 func Agents() []AgentInfo {
 	all := agent.All()
 	list := make([]AgentInfo, 0, len(all))
+	notes := map[agent.ID]string{}
+	for _, registration := range agent.DriverRegistrations() {
+		if registration.Launch != nil {
+			notes[agent.ID(registration.ID)] = registration.Launch.LaunchNote()
+		}
+	}
 	for _, d := range all {
 		info := AgentInfo{ID: d.ID, DisplayName: d.DisplayName, Capabilities: d.Capabilities}
-		if a, ok := launchPlan.launch[d.ID]; ok {
-			info.Notes.Launch = a.note()
-		}
+		info.Notes.Launch = notes[d.ID]
 		list = append(list, info)
 	}
 	return list
@@ -56,8 +60,8 @@ type TaskActions struct {
 func (s *Service) TaskActions(task Task) TaskActions {
 	var actions TaskActions
 	id := agent.ID(task.Agent)
-	if adapter, ok := launchPlan.resume[id]; ok && task.State == StateStop {
-		actions.Resume = s.resumeAction(task, adapter)
+	if driver := resumeDriverFor(id); driver != nil && task.State == StateStop {
+		actions.Resume = s.resumeAction(task, driver)
 	}
 	if adapter, ok := s.summaryPlan.lookup(task.Agent); ok {
 		action := &TaskAction{Status: Available}
@@ -73,10 +77,10 @@ func (s *Service) TaskActions(task Task) TaskActions {
 	return actions
 }
 
-func (s *Service) resumeAction(task Task, adapter resumeAdapter) *TaskAction {
+func (s *Service) resumeAction(task Task, driver ports.ResumeDriver) *TaskAction {
 	id := agent.ID(task.Agent)
 	switch {
-	case !adapter.validSessionID(task.SessionID):
+	case !driver.ValidResumeSessionID(task.SessionID):
 		return sessionInfoMissing("the session ID is not one " + task.Agent + " resumes")
 	case task.CWD == "":
 		return sessionInfoMissing("the session's working directory is not recorded")
@@ -84,6 +88,15 @@ func (s *Service) resumeAction(task Task, adapter resumeAdapter) *TaskAction {
 	probe := s.observer.CLIProbe(task.Host)
 	a := cliAvailability(id, agent.Resume, probe)
 	return &TaskAction{Status: a.Status, Reason: a.Reason, Detail: a.Detail}
+}
+
+func resumeDriverFor(id agent.ID) ports.ResumeDriver {
+	for _, registration := range agent.DriverRegistrations() {
+		if registration.ID == string(id) {
+			return registration.Resume
+		}
+	}
+	return nil
 }
 
 func sessionInfoMissing(detail string) *TaskAction {

@@ -280,3 +280,17 @@ func TestForgetRemovedHostDiscardsReadyOrPendingConnection(t *testing.T) {
 		})
 	}
 }
+
+func TestPoolValidateHost(t *testing.T) {
+	hosts := []string{"dev"}
+	pool := New(Options{Hosts: func() []string { return hosts }})
+	defer pool.Close()
+
+	require.NoError(t, pool.ValidateHost(""))
+	require.NoError(t, pool.ValidateHost("dev"))
+	require.ErrorIs(t, pool.ValidateHost("missing"), ErrUnknownHost)
+
+	hosts[0] = "other"
+	require.ErrorIs(t, pool.ValidateHost("dev"), ErrUnknownHost, "membership is read when validated")
+	require.NoError(t, pool.ValidateHost("other"))
+}

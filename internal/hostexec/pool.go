@@ -199,6 +199,16 @@ func (s *Pool) known(name string) bool {
 	}
 	return false
 }
+
+// ValidateHost accepts the panemux host and every current ssh_connections
+// key. Membership is read when validated so a config edit applies to the
+// next request.
+func (s *Pool) ValidateHost(name string) error {
+	if name == "" || s.known(name) {
+		return nil
+	}
+	return fmt.Errorf("%w: %q", ErrUnknownHost, name)
+}
 func (s *Pool) Connect(ctx context.Context, name string) (Conn, error) {
 	return s.connect(ctx, name, true)
 }

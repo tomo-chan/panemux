@@ -27,7 +27,7 @@ type taskLaunchRequest struct {
 // it; RecordsError is why they could not be, in which case the task was
 // still started. PendingLabels are the labels of a task whose agent picks
 // its session ID itself (Codex or Devin CLI), held until a collection finds
-// its session (tasks.PendingLabels).
+// its session (app.PendingLabels).
 type taskLaunchResponse struct {
 	tasks.Launched
 	RecordsError  string   `json:"records_error,omitempty"`
@@ -56,8 +56,8 @@ func (h *Handler) PostTask(w http.ResponseWriter, r *http.Request) {
 	if !decodeStrict(w, r, taskLaunchBodyLimit, &req) {
 		return
 	}
-	if !tasks.CanLaunch(req.Agent) {
-		http.Error(w, "agent must be one of: "+strings.Join(tasks.LaunchAgents(), ", "), http.StatusBadRequest)
+	if !h.tasks.CanLaunch(req.Agent) {
+		http.Error(w, "agent must be one of: "+strings.Join(h.tasks.LaunchAgents(), ", "), http.StatusBadRequest)
 		return
 	}
 	// Labels are checked before anything starts, so a label that would be

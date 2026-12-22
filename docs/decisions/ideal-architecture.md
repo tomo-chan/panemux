@@ -753,3 +753,72 @@ or the API.
   parsing, probe parsing, and probe-cache lifecycle tests are in `hostlink`. Registry-wide contract
   tests and task-state/service integration tests remain in `internal/tasks` because they exercise
   task meaning across the public boundary rather than hostlink internals.
+
+## Stage 5, third PR: task launch and resume move into application use cases (2026-12-22)
+
+The third stage-5 PR creates `internal/app` and moves the task launch and resume use cases there:
+request validation, session and tmux-name validation, fixed-script composition, launch refusal
+semantics, resume serialization, CLI-probe refusal, observation invalidation, and the deferred-label
+handoff. `internal/tasks` keeps task-state derivation, availability, actions, summaries, and the
+transitional compatibility facade. Host-visible tmux and agent command strings, tmux session names,
+prompt transport, refusal codes and messages, resume preconditions, and error handling are unchanged.
+Exact-script hashes pin the pre-move bytes for every integrated launch and resume, both in ordinary
+builds and in the fixture-agent build.
+
+- **Application composition owns the whole security boundary**: `LaunchComposer` validates the
+  registered driver fragments once, composes one fixed script in registration order, validates every
+  placeholder each time it fills that script, and reads only the script's fixed answer. The task
+  core no longer owns a package-global launch plan or adapter translation layer. Because registry
+  capabilities are already derived from the presence of driver ports, the composer validates the
+  registrations themselves rather than comparing a second declaration list that cannot disagree.
+- **Driver ports stay vendor-shaped and small**: `ports.LaunchDriver` and `ports.ResumeDriver`
+  continue to own only agent-specific identity rules and fixed shell fragments. They do not know
+  host execution, HTTP requests, tmux occupation, labels, or collection. This keeps vendor-specific
+  command text in `internal/adapters/drivers` while `internal/app` remains vendor-neutral; vendorlint
+  and the new depguard rule enforce both sides of that boundary.
+- **Execution receives an opaque script**: `ports.LaunchExecutor` accepts the composed script and
+  host name rather than structured launch parameters. Script construction is the application's
+  security invariant; the adapter's narrower job is transport, timeout, fixed `sh -s` invocation,
+  and transport error shape. `internal/adapters/hostlink` implements that port over the shared
+  `internal/hostexec` pool without inspecting or altering script bytes.
+- **Host membership is a port, not config knowledge**: `ports.HostCatalog` exposes only
+  `ValidateHost`. `hostexec.Pool` implements it from the same membership callback used for command
+  connections, so the use case does not import SSH configuration or learn how hosts are dialed.
+  Reading membership at request time preserves the existing behavior of picking up configuration
+  edits without caching a second host list in the application.
+- **Resume state uses a deliberately narrow read**: `ports.TaskResumeLookup` returns only the
+  stopped task's working directory and whether the target tmux session is occupied. The application
+  must recollect fresh state before trusting a session ID, but general task-state derivation has not
+  moved yet. Widening the port to `tasks.Task` or `tasks.Snapshot` would couple the new application
+  layer to the legacy core it is meant to replace; narrowing it makes the remaining dependency
+  explicit and small enough to move in the next stage-5 PR.
+- **Observation mutation is separate from observation reads**: a successful launch invalidates the
+  host's previously published observation through `ports.ObservationInvalidator`. The application
+  does not manipulate revision counters or the event publisher. The probe result and reprobe trigger
+  stay in `ports.HostObserver`, preserving the rule that only a current, error-free probe that
+  answered `missing` refuses locally; failed or stale probes remain optimistic and leave the host's
+  own script to decide.
+- **The temporary circular seam is composition-only**: production wiring constructs the task core
+  and launcher at the API entry and connects them through a small link because the unmoved state
+  derivation still lives in the core while the core's compatibility facade delegates launch back to
+  the application. The link is filled before requests are served and carries only the two narrow
+  ports. It is not a new runtime dependency of `internal/app` on `internal/tasks`; the application
+  still sees only `internal/ports` interfaces.
+- **Launch errors carry messages with their composer**: refusal messages are fixed per code, but
+  they are now read from the composing instance instead of a package-global plan. This keeps the
+  use case instance-scoped and testable with independent driver sets while preserving the exact
+  operator-visible messages. Unknown host output still cannot become an error message.
+- **Pending labels consume a narrow snapshot**: `app.PendingLabels` receives host collection status
+  and `domain/agent.Placement` values rather than `tasks.Snapshot` and `tasks.Task`. The domain's
+  `ClaimLabels` remains the sole claiming rule; the API translates the legacy snapshot at the
+  boundary until state derivation moves. This keeps label lifecycle ownership in the application
+  without importing the task core or duplicating vendor-specific session rules.
+- **The import direction is linted**: depguard now restricts non-test `internal/ports` files to the
+  standard library and `internal/domain`, and non-test `internal/app` files to those plus
+  `internal/ports`. The rule is broader than this PR's immediate import graph but states the stage-5
+  invariant directly, so a later use case cannot accidentally depend on adapters, the registry,
+  `internal/tasks`, or the API.
+- **A larger extraction was rejected**: moving resume-state derivation or the event publisher in the
+  same PR would remove the temporary lookup and invalidation ports, but it would combine two
+  behavior-critical ownership moves and exceed the reviewable size of this one. Keeping those ports
+  narrow records the intended end state while leaving the next move small.

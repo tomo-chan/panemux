@@ -16,7 +16,9 @@ import (
 	"panemux/internal/adapters/hostlink"
 	"panemux/internal/adapters/store"
 	"panemux/internal/agent"
+	"panemux/internal/app"
 	"panemux/internal/config"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
 	"panemux/internal/ports"
@@ -224,13 +226,51 @@ const taskGitLookupTimeout = 5 * time.Second
 func newTaskService(h *Handler) *tasks.Service {
 	options := taskServiceOptions(h)
 	options.Execution = h.execution
-	options.Observer = hostlink.New(hostlink.Options{
+	observer := hostlink.New(hostlink.Options{
 		Registrations: agent.Registrations(),
 		Execution:     h.execution,
 		ListChanged:   options.ListChanged,
 	})
+	options.Observer = observer
 	options.Observe = h.observeHostAgent
-	return tasks.New(options)
+
+	link := &taskLaunchLink{}
+	launcher, err := app.NewTaskLauncher(app.TaskLauncherOptions{
+		Registrations:      agent.DriverRegistrations(),
+		DefaultAgent:       tasks.AgentClaude,
+		Catalog:            h.execution,
+		Executor:           hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{Execution: h.execution}),
+		Observer:           observer,
+		ResumeLookup:       link,
+		Invalidator:        link,
+		ValidateRemotePath: session.ValidateRemotePath,
+	})
+	//coverage:exempt runs only if the integrated drivers disagree with the launch ports, which application tests forbid
+	if err != nil {
+		panic("api: " + err.Error())
+	}
+	options.TaskLauncher = launcher
+	svc := tasks.New(options)
+	link.service = svc
+	return svc
+}
+
+// taskLaunchLink is the circular composition seam between the legacy task
+// core and the launch application service: the application needs a fresh
+// collection and observation invalidation, while the core delegates the use
+// case back to the application. The link is filled before the service can
+// serve a request.
+type taskLaunchLink struct{ service *tasks.Service }
+
+func (l *taskLaunchLink) FindResumeTarget(
+	ctx context.Context, host, agent, sessionID, tmuxSession string,
+) (ports.ResumeTarget, bool, error) {
+	target, found, err := l.service.FindResumeTarget(ctx, host, agent, sessionID, tmuxSession)
+	return target, found, err //nolint:wrapcheck // transparent composition link
+}
+
+func (l *taskLaunchLink) InvalidateObservation(host string) {
+	l.service.InvalidateObservation(host)
 }
 
 // taskServiceOptions is the production collector's configuration: the
@@ -388,7 +428,7 @@ func (h *Handler) GetTasks(w http.ResponseWriter, r *http.Request) {
 		h.tasks.RefreshObservations()
 	}
 	snapshot := h.collectTaskSnapshot(r.Context())
-	h.pendingTaskLabels.Apply(snapshot, h.addTaskLabels)
+	h.pendingTaskLabels.Apply(pendingLabelsSnapshot(snapshot), h.addTaskLabels)
 
 	collected := make(map[string]bool, len(snapshot.Hosts))
 	for _, host := range snapshot.Hosts {
@@ -432,9 +472,31 @@ func (h *Handler) GetTasks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
+// pendingLabelsSnapshot adapts the task core's collected state to the launch
+// application's narrow label-claiming input.
+func pendingLabelsSnapshot(snapshot tasks.Snapshot) app.PendingLabelsSnapshot {
+	out := app.PendingLabelsSnapshot{
+		Hosts: make([]app.PendingLabelsHost, 0, len(snapshot.Hosts)),
+		Tasks: make([]domainagent.Placement, 0, len(snapshot.Tasks)),
+	}
+	for _, host := range snapshot.Hosts {
+		out.Hosts = append(out.Hosts, app.PendingLabelsHost{Name: host.Name, Collected: host.Status == tasks.HostOK})
+	}
+	for _, task := range snapshot.Tasks {
+		place := domainagent.Placement{
+			Key: domainagent.Key{Host: task.Host, Vendor: task.Agent, SessionID: task.SessionID},
+		}
+		if task.Location.Kind == tasks.LocationTmux {
+			place.TmuxSession = task.Location.TmuxSession
+		}
+		out.Tasks = append(out.Tasks, place)
+	}
+	return out
+}
+
 // addTaskLabels adds rec's labels to what is already recorded for its task,
 // keeping the rest of the record. It records the labels a task was started
-// with once its agent-chosen session ID is known (tasks.PendingLabels).
+// with once its agent-chosen session ID is known (app.PendingLabels).
 func (h *Handler) addTaskLabels(rec ports.TaskRecord) error {
 	records, err := h.taskRecords.Records()
 	if err != nil {

@@ -1,4 +1,4 @@
-package tasks
+package app
 
 import (
 	"sync"
@@ -9,9 +9,9 @@ import (
 )
 
 // PendingLabels holds the labels a new task was started with until its
-// session ID is known (issue #264): the lifecycle of every agent whose launch
-// adapter leaves the ID to the agent (launchAdapter.newSession): the session
-// ID appears only once the agent has been given its first instruction, after
+// session ID is known (issue #264). This is the lifecycle of every agent
+// whose launch driver leaves the ID to the agent: the session ID appears only
+// once the agent has been given its first instruction, after
 // any start-up screen it stops at. The labels are kept by (host, agent, tmux
 // session); internal/domain/agent's ClaimLabels decides, at each collection,
 // whether a session there gets them, they keep waiting or they are dropped.
@@ -67,38 +67,42 @@ func (p *PendingLabels) Len() int {
 	return len(p.entries)
 }
 
+// PendingLabelsHost is one host in a collection snapshot. Collected means
+// the host's task list can be trusted for label claiming; a host present
+// without Collected keeps its pending labels unchanged.
+type PendingLabelsHost struct {
+	Name      string
+	Collected bool
+}
+
+// PendingLabelsSnapshot is the launch use case's narrow read of a task
+// collection: which hosts were collected, and where each collected agent
+// session runs. The task core owns how those placements are derived.
+type PendingLabelsSnapshot struct {
+	Hosts []PendingLabelsHost
+	Tasks []domainagent.Placement
+}
+
 // Apply records, through put, the labels of every task snap shows the
 // session of in its tmux session, and drops the labels that can no longer be
 // recorded (see PendingLabels). A host that was not collected keeps its
 // labels as they are. A failed put keeps the labels for the next collection.
-func (p *PendingLabels) Apply(snap Snapshot, put func(ports.TaskRecord) error) {
+func (p *PendingLabels) Apply(snap PendingLabelsSnapshot, put func(ports.TaskRecord) error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.entries) == 0 {
-		return
-	}
-	hosts := make(map[string]HostStatus, len(snap.Hosts))
+	hosts := make(map[string]bool, len(snap.Hosts))
 	for _, h := range snap.Hosts {
-		hosts[h.Name] = h.Status
+		hosts[h.Name] = h.Collected
 	}
 	now := p.now()
-	sessions := make([]domainagent.Placement, 0, len(snap.Tasks))
-	for _, task := range snap.Tasks {
-		place := domainagent.Placement{
-			Key: domainagent.Key{Host: task.Host, Vendor: task.Agent, SessionID: task.SessionID},
-		}
-		if task.Location.Kind == LocationTmux {
-			place.TmuxSession = task.Location.TmuxSession
-		}
-		sessions = append(sessions, place)
-	}
+	sessions := append([]domainagent.Placement(nil), snap.Tasks...)
 	for key, entry := range p.entries {
-		status, known := hosts[key.host]
+		collected, known := hosts[key.host]
 		if !known {
 			delete(p.entries, key)
 			continue
 		}
-		if status != HostOK {
+		if !collected {
 			continue
 		}
 		target := domainagent.Placement{
@@ -107,7 +111,7 @@ func (p *PendingLabels) Apply(snap Snapshot, put func(ports.TaskRecord) error) {
 		switch claim, ids := domainagent.ClaimLabels(target, now.Sub(entry.since), sessions); claim {
 		case domainagent.ClaimAmbiguous:
 			p.logf("task labels for tmux session %s on %s dropped: %d %s sessions run there",
-				key.tmuxSession, hostName(key.host), len(ids), key.agent)
+				key.tmuxSession, pendingHostName(key.host), len(ids), key.agent)
 			delete(p.entries, key)
 		case domainagent.ClaimRecord:
 			if put(ports.TaskRecord{Host: key.host, Agent: key.agent, SessionID: ids[0], Labels: entry.labels}) == nil {
@@ -118,4 +122,11 @@ func (p *PendingLabels) Apply(snap Snapshot, put func(ports.TaskRecord) error) {
 		case domainagent.ClaimWait:
 		}
 	}
+}
+
+func pendingHostName(host string) string {
+	if host == "" {
+		return "the panemux host"
+	}
+	return host
 }

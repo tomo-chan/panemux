@@ -3,7 +3,6 @@ package tasks
 import (
 	"context"
 	"errors"
-	"io"
 	"strings"
 	"testing"
 	"time"
@@ -12,150 +11,26 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agent"
+	"panemux/internal/app"
+	"panemux/internal/session"
 )
 
-// Every agent the registry says launches has a launch adapter registered
-// under its ID, every agent that resumes has a resume adapter, and no other
-// agent has either.
+// Every agent the registry says launches has a launch port registered under
+// its ID, every agent that resumes has a resume port, and the application
+// accepts the real composition.
 func TestLaunchAdapters_MatchTheRegistry(t *testing.T) {
-	require.NoError(t, validateLaunchAdapters(agent.All(), launchAdapters(), resumeAdapters()))
+	_, err := app.ComposeLaunch(agent.DriverRegistrations(), session.ValidateRemotePath)
+	require.NoError(t, err)
 
 	launches, resumes := map[agent.ID]bool{}, map[agent.ID]bool{}
-	for _, r := range launchAdapters() {
-		launches[r.id] = true
-	}
-	for _, r := range resumeAdapters() {
-		resumes[r.id] = true
+	for _, registration := range agent.DriverRegistrations() {
+		launches[agent.ID(registration.ID)] = registration.Launch != nil
+		resumes[agent.ID(registration.ID)] = registration.Resume != nil
 	}
 	for _, d := range agent.All() {
 		assert.Equal(t, d.Has(agent.Launch), launches[d.ID], "launch: %s", d.ID)
 		assert.Equal(t, d.Has(agent.Resume), resumes[d.ID], "resume: %s", d.ID)
 	}
-}
-
-type fakeLaunch struct {
-	refused map[string]string
-	command string
-}
-
-func (f fakeLaunch) newSession(io.Reader) (string, string, error) { return "", "task-0a1b2c3d", nil }
-func (f fakeLaunch) validNewSessionID(id string) bool             { return id == "" }
-func (f fakeLaunch) newCommand() string                           { return f.command }
-func (f fakeLaunch) note() string                                 { return "" }
-func (f fakeLaunch) validSessionID(id string) bool                { return validUUID.MatchString(id) }
-func (f fakeLaunch) tmuxSessionFor(id string) string              { return tmuxSessionForTask(id) }
-func (f fakeLaunch) resumeCommand() string                        { return f.command }
-func (f fakeLaunch) refusals() map[string]string                  { return f.refused }
-
-// launchRegs is a registration under test: the launch and resume lists.
-type launchRegs struct {
-	l []registeredLaunch
-	r []registeredResume
-}
-
-var (
-	fakeRun    = fakeLaunch{command: `run='exec "$2" -- "$p"'`}
-	fakeResume = fakeLaunch{command: `resume='exec "$2" "$3"'`}
-)
-
-func validLaunchRegs() *launchRegs {
-	return &launchRegs{
-		l: []registeredLaunch{{id: "third", adapter: fakeRun}, {id: "fourth", adapter: fakeRun}},
-		r: []registeredResume{{id: "third", adapter: fakeResume}},
-	}
-}
-
-func refusing(refused map[string]string) fakeLaunch {
-	return fakeLaunch{command: "run='x'", refused: refused}
-}
-
-var launchRegMismatches = []struct {
-	mutate func(g *launchRegs)
-	name   string
-	want   string
-}{
-	{func(g *launchRegs) { g.l = append(g.l, registeredLaunch{id: "sixth", adapter: fakeRun}) },
-		"unregistered agent", `launch adapter "sixth" is not registered in the agent registry`},
-	{func(g *launchRegs) { g.l = append(g.l, registeredLaunch{id: "fifth", adapter: fakeRun}) },
-		"launch not declared", `launch adapter "fifth" does not declare launch in the agent registry`},
-	{func(g *launchRegs) { g.r = append(g.r, registeredResume{id: "fourth", adapter: fakeResume}) },
-		"resume not declared", `resume adapter "fourth" does not declare resume in the agent registry`},
-	{func(g *launchRegs) { g.l = append(g.l, g.l[0]) },
-		"launch twice", `launch adapter "third" is registered twice`},
-	{func(g *launchRegs) { g.l = g.l[:1] },
-		"declared launch without adapter", `agent "fourth" declares launch but has no launch adapter`},
-	{func(g *launchRegs) { g.r = nil },
-		"declared resume without adapter", `agent "third" declares resume but has no resume adapter`},
-	{func(g *launchRegs) { g.l[0].adapter = fakeLaunch{command: `exec "$2"`} },
-		"new command does not set run", `launch adapter "third": its command does not set run`},
-	{func(g *launchRegs) { g.r[0].adapter = fakeLaunch{command: `run='exec "$2"'`} },
-		"resume command does not set resume", `resume adapter "third": its command does not set resume`},
-	{func(g *launchRegs) { g.l[0].adapter = fakeLaunch{command: `run='exec "$2" {{PROMPT}}'`} },
-		"command holds a placeholder", `launch adapter "third": its command holds "{{"`},
-	{func(g *launchRegs) { g.r[0].adapter = fakeLaunch{command: "resume='x' ;;\nesac"} },
-		"command closes the case", `resume adapter "third": its command holds ";;"`},
-	{func(g *launchRegs) { g.l[0].adapter = fakeLaunch{command: "{ say 'error too-new'; exit 0; }\nrun='x'"} },
-		"command refuses with an undeclared code",
-		`launch adapter "third": its command refuses with "too-new", which it does not declare`},
-	{func(g *launchRegs) {
-		g.l[0].adapter = fakeLaunch{
-			command: "{ say 'error too-old'; exit 0; }\n{ say 'error too-new'; exit 0; }\nrun='x'",
-			refused: map[string]string{"too-old": "m"},
-		}
-	}, "a later refusal with an undeclared code",
-		`launch adapter "third": its command refuses with "too-new", which it does not declare`},
-	{func(g *launchRegs) { g.l[0].adapter = refusing(map[string]string{"Too New": "m"}) },
-		"refusal code not a word", `launch adapter "third": invalid refusal code "Too New"`},
-	{func(g *launchRegs) { g.l[0].adapter = refusing(map[string]string{RefusedNoTmux: "m"}) },
-		"refusal code taken by the script", `launch adapter "third": refusal code "no-tmux" is the launch script's own`},
-	{func(g *launchRegs) { g.l[0].adapter = refusing(map[string]string{"too-new": ""}) },
-		"refusal without message", `launch adapter "third": refusal code "too-new" has no message`},
-}
-
-func TestValidateLaunchAdapters_RejectsAMismatchedRegistration(t *testing.T) {
-	defs := []agent.Definition{
-		{ID: "third", Capabilities: []agent.Capability{agent.Detect, agent.Launch, agent.Resume}},
-		{ID: "fourth", Capabilities: []agent.Capability{agent.Detect, agent.Launch}},
-		{ID: "fifth", Capabilities: []agent.Capability{agent.Detect}},
-	}
-	g := validLaunchRegs()
-	require.NoError(t, validateLaunchAdapters(defs, g.l, g.r), "a launch without a resume is a valid registration")
-	g.l[0].adapter = fakeLaunch{command: "{ say 'error no-third'; exit 0; }\nrun='x'"}
-	require.NoError(t, validateLaunchAdapters(defs, g.l, g.r), "an adapter may refuse with its own no-<agent>")
-	_, err := composeLaunch(defs, g.l[:1], g.r)
-	require.EqualError(t, err, `agent "fourth" declares launch but has no launch adapter`, "nothing is composed")
-
-	for _, tt := range launchRegMismatches {
-		t.Run(tt.name, func(t *testing.T) {
-			g := validLaunchRegs()
-			tt.mutate(g)
-			assert.EqualError(t, validateLaunchAdapters(defs, g.l, g.r), tt.want)
-		})
-	}
-}
-
-// The launch script is one fixed script: each adapter's command sits in the
-// case of its agent and mode, and a pair no adapter has refuses.
-func TestLaunchScript_ComposesEachAdapterUnderItsAgentAndMode(t *testing.T) {
-	script := launchPlan.script
-	assert.Contains(t, script, "case $agent:$mode in\n")
-	for _, c := range []string{
-		"claude:new)", "claude:resume)", "codex:new)", "codex:resume)", "devin:new)", "devin:resume)",
-	} {
-		assert.Equal(t, 1, strings.Count(script, "\n"+c+"\n"), c)
-	}
-	assert.Contains(t, script, "*) say 'error unsupported'; exit 0 ;;\nesac\n")
-}
-
-// A refusal an adapter declares has its fixed message; the script's own
-// no-<agent> is worded from the agent's ID.
-func TestLaunchError_AdapterAndAgentRefusals(t *testing.T) {
-	assert.Equal(t, "codex on the host is too old: it has no --no-daemon option",
-		(&LaunchError{Code: refusedCodexTooOld}).Error())
-	assert.Equal(t, "claude was not found on the host", (&LaunchError{Code: refusedNoAgent(agent.Claude)}).Error())
-	assert.Equal(t, "devin was not found on the host", (&LaunchError{Code: RefusedNoDevin}).Error())
-	assert.Equal(t, `the host refused the launch ("no-cursor")`, (&LaunchError{Code: "no-cursor"}).Error(),
-		"an agent that cannot be launched has no message of its own")
 }
 
 // An agent the registry knows but that declares neither launch nor resume
@@ -176,12 +51,18 @@ func TestLaunchAndResume_AnAgentWithoutTheCapabilityRunsNothing(t *testing.T) {
 }
 
 func TestCanLaunch(t *testing.T) {
-	assert.True(t, CanLaunch(AgentClaude))
-	assert.True(t, CanLaunch(AgentCodex))
-	assert.True(t, CanLaunch(AgentDevin))
-	assert.False(t, CanLaunch(string(agent.Cursor)))
-	assert.False(t, CanLaunch(""))
-	assert.Equal(t, []string{AgentClaude, AgentCodex, AgentDevin}, LaunchAgents())
+	svc := New(Options{})
+	defer svc.Close()
+	assert.True(t, svc.CanLaunch(AgentClaude))
+	assert.True(t, svc.CanLaunch(AgentCodex))
+	assert.True(t, svc.CanLaunch(AgentDevin))
+	assert.False(t, svc.CanLaunch(string(agent.Cursor)))
+	assert.False(t, svc.CanLaunch(""))
+	want := []string{AgentClaude, AgentCodex, AgentDevin}
+	if _, ok := agent.Lookup(agent.ID("panemux-fixture-agent")); ok {
+		want = append(want, "panemux-fixture-agent")
+	}
+	assert.Equal(t, want, svc.LaunchAgents())
 }
 
 // probedLaunchHost is a panemux host whose collection, probe and launch

@@ -92,14 +92,14 @@ sanitized via `boundedText` (120/32 chars, max 3 each) and rendered as text only
 ## Task launch and resume
 
 `POST /api/tasks` and `POST /api/tasks/resume` ([behavior](../backend/tasks/lifecycle.md#starting-and-resuming-tasks)) compose
-constant `launchScriptTemplate` + adapter fragments (validated to set only their variable, stay in
-`case`, and use declared refusal codes) and execute via literal `sh -s`:
+the launch application's constant script template + driver fragments (validated to set only their
+variable, stay in `case`, and use declared refusal codes) and execute via literal `sh -s`:
 
 | Placeholder | Source and check (refuse rather than escape) |
 |---|---|
-| agent | Registered ID with requested launch/resume adapter (no quotes) |
+| agent | Registered ID with requested launch/resume driver (no quotes) |
 | mode | Constant `new` or `resume` |
-| session ID | `crypto/rand` UUID (new Claude), empty (new Codex or Devin CLI), or request ID revalidated by the resuming agent's adapter (UUID for Claude/Codex, `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin CLI) |
+| session ID | `crypto/rand` UUID (new Claude), empty (new Codex or Devin CLI), or request ID revalidated by the resuming agent's driver (UUID for Claude/Codex, `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin CLI) |
 | tmux name | `task-` + 8 ID/random hex chars, or `task-` + first 8 hex digits of the Devin CLI session ID's SHA-256 on its resume; must pass `validTmuxSessionName` |
 | heredoc tag | 32 `crypto/rand` hex chars (`^[0-9a-f]{32}$`) |
 | working directory | Must pass `session.ValidateRemotePath` ([SSH path guard](process-and-ssh.md#remote-path-arguments-ssh-working-directory)) |
@@ -134,11 +134,11 @@ and double-quoted variables; session IDs and tmux names are single-quoted.
   - Resume Devin CLI: `devin --resume=<id>` (allowlisted slug, `=` form prevents the ID from being
     parsed as an option or subcommand)
 - Codex verifies `--no-daemon` in `"$bin" --help` before launch (`codex-too-old`); Devin CLI has no
-  adapter preflight. Resumes recollect
+  driver preflight. Resumes recollect
   the host, allow only stopped tasks using their own log's guarded CWD, serialize per `(host,
-  session)` (`Service.lockResume`), and use `tmux new-window -t "=<name>:" --` only when no running
+  session)` (the launch application's lock), and use `tmux new-window -t "=<name>:" --` only when no running
   task exists there. Only `::panemux-launch` with fixed refusal codes declared by the template or
-  adapters is read; label validation and normalization run before launch.
+  drivers is read; label validation and normalization run before launch.
 
 ## Task summaries
 

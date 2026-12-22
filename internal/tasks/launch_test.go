@@ -405,23 +405,9 @@ func TestLaunchError_MessagesAreFixedPerCode(t *testing.T) {
 		RefusedShellNoHandover: "shell rc did not hand over to the agent (skip exec/exit if PANEMUX_TASK_LAUNCH is set)",
 		"other":                `the host refused the launch ("other")`,
 	} {
-		assert.Equal(t, want, (&LaunchError{Code: code}).Error(), code)
+		err := parseLaunchOutput([]byte("::panemux-launch error " + code + "\n"))
+		assert.Equal(t, want, err.Error(), code)
 	}
-}
-
-func TestTmuxSessionForTask(t *testing.T) {
-	assert.Equal(t, "task-0f0e0d0c", tmuxSessionForTask(testSessionID))
-	assert.Regexp(t, validTmuxSessionName, tmuxSessionForTask(testSessionID))
-}
-
-func TestNewSessionID_IsAVersion4UUID(t *testing.T) {
-	id, err := newSessionID(bytes.NewReader(bytes.Repeat([]byte{0xff}, 16)))
-	require.NoError(t, err)
-	assert.Equal(t, "ffffffff-ffff-4fff-bfff-ffffffffffff", id)
-	assert.Regexp(t, validUUID, id)
-
-	_, err = newSessionID(bytes.NewReader(nil))
-	assert.Error(t, err)
 }
 
 // launchRand is a random source for the service: 16 bytes of session ID,
@@ -985,7 +971,4 @@ func TestResume_GivesUpWaitingForAnotherResumeWhenItsRequestEnds(t *testing.T) {
 	close(release)
 	require.NoError(t, <-done)
 	require.NoError(t, <-done)
-	svc.mu.Lock()
-	assert.Empty(t, svc.resumeLocks, "a lock nobody holds or waits for is dropped")
-	svc.mu.Unlock()
 }

@@ -107,17 +107,6 @@ func (s *Service) cliMissing(host string, id agent.ID) bool {
 	return asked && !found
 }
 
-// refuseMissingCLI refuses, as the launch script would, a launch or resume
-// of an agent whose CLI the host's probe did not find, and probes the host
-// again.
-func (s *Service) refuseMissingCLI(host string, id agent.ID) error {
-	if !s.cliMissing(host, id) {
-		return nil
-	}
-	s.reprobe(host)
-	return &LaunchError{Code: refusedNoAgent(id)}
-}
-
 func notProbed(id agent.ID, c agent.Capability) Availability {
 	return Availability{Agent: id, Capability: c, Status: AvailabilityUnknown, Reason: ReasonNotProbed}
 }

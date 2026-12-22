@@ -131,9 +131,9 @@ Consumers implement declared capabilities and validate their registration maps a
 contract tests—any declaration without an adapter, or adapter without a declaration, fails startup.
 Every integrated driver's collection, launch, resume and summary implementations live in its own
 package under `internal/adapters/drivers/` behind the `internal/ports` capability interfaces, and
-its process-detection predicates live beside them. The task core receives the ports through
-`agent.DriverRegistrations()`—registry order, fixtures included—and translates them into its
-method contracts; it neither imports nor enumerates the vendor packages. Pane workdir resolution
+its process-detection predicates live beside them. The task core and application services receive
+the ports through `agent.DriverRegistrations()`—registry order, fixtures included—and translate
+them into their method contracts; neither imports nor enumerates the vendor packages. Pane workdir resolution
 reads the optional workdir state parser through the same registrations and consumes only its
 `ports` result.
 
@@ -141,13 +141,13 @@ reads the optional workdir state parser through the same registrations and consu
   `ports.CollectionDriver`, declares `<agent ID>/<name>` collection script sections, converts rows
   into plain sessions and evidence for the task core to assemble into tasks, and supplies fixed
   `stateNote` (`state_note`).
-- **Launch and resume (`launchAdapters` / `resumeAdapters` in `internal/tasks/launch_adapters.go`)**:
-  separate so an agent can launch without resuming. Launch adapters name new session/tmux IDs (or
-  none when the agent picks its own, holding labels until exactly one session appears in that tmux
-  session; see [Starting a task](tasks/lifecycle.md#starting-a-task)), supply fixed `notes.launch`,
-  and emit a fixed shell fragment taking no request values and refusing only declared codes. Resume
-  adapters validate session IDs and name target tmux sessions. Undeclared agents or hosts with
-  probed `cli_missing` are refused.
+- **Launch and resume (`internal/app`'s launch composer)**: separate driver ports so an agent can
+  launch without resuming. Launch drivers name new session/tmux IDs (or none when the agent picks
+  its own, holding labels until exactly one session appears in that tmux session; see
+  [Starting a task](tasks/lifecycle.md#starting-a-task)), supply fixed `notes.launch`, and emit a
+  fixed shell fragment taking no request values and refusing only declared codes. Resume drivers
+  validate session IDs and name target tmux sessions. The application composes and validates the
+  whole script; undeclared agents or hosts with probed `cli_missing` are refused.
 - **Working directories (`workdirAdapters` in `internal/session/workdir.go`)**: operates per session
   (`locate` → `WorkdirSession{SessionKey, PID, cwd, log}`, `workdirs` → all session and subagent
   directories) over a host fetch abstraction. Panes match agents via `agent.MatchInteractiveSession`;
@@ -200,8 +200,8 @@ branch on agent name:
 |---|---|---|---|---|
 | `detect` | `Detection` (Task rule, Board `ProcessRule`) in `internal/agent/agent.go` | `Registration()` in the driver's package | `TestRegisteredDefinitionsAreValid` | `agents[].capabilities`; processes recognized |
 | `collect` | `ports.CollectionDriver` (`internal/ports`) | the registration's `Collection` port, received by `collectAdapters` | `TestCollectAdapters_MatchTheRegistry`, `TestCollectPrefilter_CoversEveryTaskRule` | Tasks listed; `hosts[].availability` (`collect`); Mark done & labels |
-| `launch` | `launchAdapter` (`internal/tasks/launch_adapters.go`); drivers implement `ports.LaunchDriver` | the registration's `Launch` port, received by `launchAdapters` | `TestLaunchAdapters_MatchTheRegistry` | `hosts[].availability` (`launch`); New task dialog; `POST /api/tasks` |
-| `resume` | `resumeAdapter` (`internal/tasks/launch_adapters.go`); drivers implement `ports.ResumeDriver` | the registration's `Resume` port, received by `resumeAdapters` | `TestLaunchAdapters_MatchTheRegistry` | `tasks[].actions.resume`; Resume button; `POST /api/tasks/resume` |
+| `launch` | `ports.LaunchDriver`, composed by `internal/app` | the registration's `Launch` port | `TestLaunchAdapters_MatchTheRegistry` | `hosts[].availability` (`launch`); New task dialog; `POST /api/tasks` |
+| `resume` | `ports.ResumeDriver`, composed by `internal/app` | the registration's `Resume` port | `TestLaunchAdapters_MatchTheRegistry` | `tasks[].actions.resume`; Resume button; `POST /api/tasks/resume` |
 | `summary` | `summarySource` & `summaryRunner` (`internal/tasks/summary_adapters.go`); drivers implement `ports.SummarySource` & `ports.SummaryRunner` | the registration's `SummarySource` and `SummaryRunner` ports, received by `summaryAdapters` | `TestSummaryAdapters_MatchTheRegistry`, `TestSummaryAdapters_Contract` | `tasks[].actions.summary`, `tasks[].summary`; Work & Summarize |
 | `workdir` | `workdirAdapter` (`internal/session/workdir.go`) | `workdirAdapters`; an agent state-file parser may arrive through the registration's `WorkdirStateParser` port | `TestWorkdirAdaptersMatchDeclarations` | Pane header working directory and log follow agent session |
 | `board` | `MessageClient` / `Participation` (`internal/board`), implemented by `internal/agmsg` | `internal/agmsg/agent_adapters.go` | `TestBoardAdapters_MatchTheRegistry` | Detected for Agent Board display (detection never joins) |
