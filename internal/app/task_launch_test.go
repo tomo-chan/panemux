@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -157,15 +158,14 @@ type fakeInvalidator struct{ hosts []string }
 
 func (i *fakeInvalidator) InvalidateObservation(host string) { i.hosts = append(i.hosts, host) }
 
-func newTestLauncher(t *testing.T, executor *fakeExecutor, lookup *fakeResumeLookup) *TaskLauncher {
-	t.Helper()
+func testLauncherOptions(executor *fakeExecutor, lookup *fakeResumeLookup) TaskLauncherOptions {
 	if executor == nil {
 		executor = &fakeExecutor{out: []byte("::panemux-launch ok\n")}
 	}
 	if lookup == nil {
 		lookup = &fakeResumeLookup{found: true, target: ports.ResumeTarget{CWD: "/workspace/user/project"}}
 	}
-	launcher, err := NewTaskLauncher(TaskLauncherOptions{
+	return TaskLauncherOptions{
 		Registrations: testRegistrations(),
 		DefaultAgent:  testAgent,
 		Catalog:       fakeCatalog{},
@@ -177,7 +177,12 @@ func newTestLauncher(t *testing.T, executor *fakeExecutor, lookup *fakeResumeLoo
 		Invalidator:        &fakeInvalidator{},
 		ValidateRemotePath: validPath,
 		Rand:               bytes.NewReader(bytes.Repeat([]byte{0xab}, 32)),
-	})
+	}
+}
+
+func newTestLauncher(t *testing.T, executor *fakeExecutor, lookup *fakeResumeLookup) *TaskLauncher {
+	t.Helper()
+	launcher, err := NewTaskLauncher(testLauncherOptions(executor, lookup))
 	require.NoError(t, err)
 	return launcher
 }
@@ -220,6 +225,18 @@ func launchTableCases() []launchTableCase {
 			probe:       ports.CLIProbeResult{Current: true, Found: map[string]bool{testAgent: false}},
 			wantCode:    "no-" + testAgent,
 			wantReprobe: true,
+		},
+		{
+			name: "stale probe is optimistic", req: LaunchRequest{CWD: "/w", Prompt: "go"},
+			probe:      ports.CLIProbeResult{Found: map[string]bool{testAgent: false}},
+			wantScript: true,
+		},
+		{
+			name: "failed probe is optimistic", req: LaunchRequest{CWD: "/w", Prompt: "go"},
+			probe: ports.CLIProbeResult{
+				Current: true, Error: "probe failed", Found: map[string]bool{testAgent: false},
+			},
+			wantScript: true,
 		},
 		{
 			name: "host refusal", req: LaunchRequest{CWD: "/w", Prompt: "go"},
@@ -318,9 +335,9 @@ func TestTaskLauncher_ResumeTable(t *testing.T) {
 		lookupErr  error
 		wantErr    error
 		name       string
+		host       string
 		agent      string
 		sessionID  string
-		wantCode   string
 		wantReuse  string
 		target     ports.ResumeTarget
 		found      bool
@@ -334,6 +351,7 @@ func TestTaskLauncher_ResumeTable(t *testing.T) {
 			target:     ports.ResumeTarget{CWD: "/workspace/user/project"},
 			wantScript: true, wantReuse: "reuse='yes'"},
 		{name: "unknown agent", agent: "missing", sessionID: testSession, wantErr: ErrInvalidLaunch},
+		{name: "unknown host", host: "missing", agent: testAgent, sessionID: testSession, wantErr: errUnknownTestHost},
 		{name: "invalid session", agent: testAgent, sessionID: "not-a-session", wantErr: ErrInvalidLaunch},
 		{name: "no stopped task", agent: testAgent, sessionID: testSession, wantErr: ErrNoStoppedTask},
 		{name: "missing cwd", agent: testAgent, sessionID: testSession, found: true, wantErr: ErrInvalidLaunch},
@@ -345,7 +363,7 @@ func TestTaskLauncher_ResumeTable(t *testing.T) {
 			lookup := &fakeResumeLookup{target: tt.target, found: tt.found, err: tt.lookupErr}
 			launcher := newTestLauncher(t, executor, lookup)
 
-			got, err := launcher.Resume(context.Background(), "", tt.agent, tt.sessionID)
+			got, err := launcher.Resume(context.Background(), tt.host, tt.agent, tt.sessionID)
 
 			if tt.wantErr != nil {
 				assert.ErrorIs(t, err, tt.wantErr)
@@ -427,4 +445,260 @@ func TestComposeLaunchValidationTable(t *testing.T) {
 	}
 	_, err := ComposeLaunch(valid(), validPath)
 	require.NoError(t, err)
+}
+
+func TestNewTaskLauncherValidation(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*TaskLauncherOptions)
+		want   string
+	}{
+		{name: "no path validator", want: "no remote path validator", mutate: func(o *TaskLauncherOptions) {
+			o.ValidateRemotePath = nil
+		}},
+		{name: "no catalog", want: "no host catalog", mutate: func(o *TaskLauncherOptions) { o.Catalog = nil }},
+		{name: "no executor", want: "no launch executor", mutate: func(o *TaskLauncherOptions) { o.Executor = nil }},
+		{name: "no observer", want: "no host observer", mutate: func(o *TaskLauncherOptions) { o.Observer = nil }},
+		{name: "no resume lookup", want: "no task resume lookup", mutate: func(o *TaskLauncherOptions) {
+			o.ResumeLookup = nil
+		}},
+		{name: "no invalidator", want: "no observation invalidator", mutate: func(o *TaskLauncherOptions) {
+			o.Invalidator = nil
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := testLauncherOptions(nil, nil)
+			tt.mutate(&opts)
+			_, err := NewTaskLauncher(opts)
+			assert.ErrorContains(t, err, tt.want)
+		})
+	}
+}
+
+func TestTaskLauncherCapabilities(t *testing.T) {
+	launcher := newTestLauncher(t, nil, nil)
+
+	assert.True(t, launcher.CanLaunch(testAgent))
+	assert.True(t, launcher.CanLaunch(testOtherAgent))
+	assert.False(t, launcher.CanLaunch("missing"))
+	assert.Equal(t, []string{testAgent, testOtherAgent}, launcher.LaunchAgents())
+}
+
+type launchScriptValidationCase struct {
+	name   string
+	mutate func(*LaunchParams)
+	want   string
+}
+
+func launchScriptValidationCases() []launchScriptValidationCase {
+	return []launchScriptValidationCase{
+		{name: "unknown launch agent", want: `agent "missing" cannot be launched`, mutate: func(p *LaunchParams) {
+			p.Agent = "missing"
+		}},
+		{name: "bad new session", want: "is not one a new", mutate: func(p *LaunchParams) {
+			p.SessionID = "bad"
+		}},
+		{name: "unknown resume agent", want: `agent "missing" cannot be resumed`, mutate: func(p *LaunchParams) {
+			p.Agent, p.Mode, p.SessionID = "missing", LaunchResume, testSession
+		}},
+		{name: "bad resume session", want: "is not one " + testAgent + " resumes", mutate: func(p *LaunchParams) {
+			p.Mode, p.SessionID = LaunchResume, "bad"
+		}},
+		{name: "bad tmux name", want: "tmux session name", mutate: func(p *LaunchParams) {
+			p.TmuxSession = "bad'name"
+		}},
+		{name: "bad tag", want: "heredoc tag", mutate: func(p *LaunchParams) { p.Tag = "bad" }},
+		{name: "bad cwd", want: "path is empty", mutate: func(p *LaunchParams) { p.CWD = "" }},
+		{name: "empty prompt", want: "prompt is empty", mutate: func(p *LaunchParams) { p.Prompt = " " }},
+		{name: "long prompt", want: "longer than", mutate: func(p *LaunchParams) {
+			p.Prompt = strings.Repeat("a", MaxPromptBytes+1)
+		}},
+		{name: "NUL prompt", want: "NUL", mutate: func(p *LaunchParams) { p.Prompt = "a\x00b" }},
+		{name: "own terminator", want: "its own terminator", mutate: func(p *LaunchParams) {
+			p.Prompt = "ok\nPANEMUX_PROMPT_" + testHeredocTag
+		}},
+	}
+}
+
+func TestLaunchComposerBuildScriptValidationTable(t *testing.T) {
+	composer, err := ComposeLaunch(testRegistrations(), validPath)
+	require.NoError(t, err)
+	base := func() LaunchParams {
+		return LaunchParams{
+			Agent: testAgent, Mode: LaunchNew, SessionID: testSession, TmuxSession: testTmuxSession,
+			CWD: "/workspace/user/project", Prompt: "go", Tag: testHeredocTag,
+		}
+	}
+	for _, tt := range launchScriptValidationCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			params := base()
+			tt.mutate(&params)
+			_, err := composer.BuildScript(params)
+			assert.ErrorIs(t, err, ErrInvalidLaunch)
+			assert.ErrorContains(t, err, tt.want)
+		})
+	}
+}
+
+func TestLaunchComposerBuildScriptSuccessDetails(t *testing.T) {
+	composer, err := ComposeLaunch(testRegistrations(), validPath)
+	require.NoError(t, err)
+	params := LaunchParams{
+		Agent: testAgent, Mode: LaunchResume, SessionID: testSession, TmuxSession: testTmuxSession,
+		CWD: "/workspace/user/project", Tag: testHeredocTag, ReuseSession: true, HandoverTenths: 3,
+	}
+
+	script, err := composer.BuildScript(params)
+
+	require.NoError(t, err)
+	assert.Contains(t, script, "mode='resume'")
+	assert.Contains(t, script, "reuse='yes'")
+	assert.Contains(t, script, "[ \"$i\" -ge 3 ]")
+}
+
+func TestLaunchComposerParseOutput(t *testing.T) {
+	composer, err := ComposeLaunch(testRegistrations(), validPath)
+	require.NoError(t, err)
+
+	require.NoError(t, composer.ParseOutput([]byte("banner\n::panemux-launch ok\n")))
+	err = composer.ParseOutput([]byte("::panemux-launch error no-tmux\n"))
+	assert.EqualError(t, err, "tmux is not installed on the host")
+	err = composer.ParseOutput([]byte("::panemux-launch error unddeclared\n"))
+	assert.EqualError(t, err, `the host refused the launch ("unddeclared")`)
+	err = composer.ParseOutput([]byte("banner without an answer\n"))
+	assert.EqualError(t, err, "the host did not answer the launch")
+}
+
+func TestTaskLauncherInvalidatesOnlyAfterASuccessfulAnswer(t *testing.T) {
+	tests := []struct {
+		execErr   error
+		name      string
+		out       []byte
+		wantHost  bool
+		wantError bool
+	}{
+		{name: "success", out: []byte("::panemux-launch ok\n"), wantHost: true},
+		{name: "execution failure", execErr: errors.New("dial failed"), wantError: true},
+		{name: "host refusal", out: []byte("::panemux-launch error no-tmux\n"), wantError: true},
+		{name: "no answer", out: []byte("noise\n"), wantError: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			executor := &fakeExecutor{out: tt.out, err: tt.execErr}
+			opts := testLauncherOptions(executor, nil)
+			invalidator := &fakeInvalidator{}
+			opts.Invalidator = invalidator
+			launcher, err := NewTaskLauncher(opts)
+			require.NoError(t, err)
+
+			_, err = launcher.Launch(context.Background(), LaunchRequest{
+				Host: "build-box", CWD: "/workspace/user/project", Prompt: "go",
+			})
+
+			assert.Equal(t, tt.wantError, err != nil)
+			if tt.wantHost {
+				assert.Equal(t, []string{"build-box"}, invalidator.hosts)
+			} else {
+				assert.Empty(t, invalidator.hosts)
+			}
+		})
+	}
+}
+
+func TestTaskLauncher_DriverSessionErrorRunsNothing(t *testing.T) {
+	newSessionErr := errors.New("no randomness")
+	registrations := testRegistrations()
+	registrations[0].Launch = fakeLaunchDriver{
+		sessionID: testSession, tmux: testTmuxSession, newErr: newSessionErr,
+	}
+	executor := &fakeExecutor{out: []byte("::panemux-launch ok\n")}
+	opts := testLauncherOptions(executor, nil)
+	opts.Registrations = registrations
+	launcher, err := NewTaskLauncher(opts)
+	require.NoError(t, err)
+
+	_, err = launcher.Launch(context.Background(), LaunchRequest{CWD: "/w", Prompt: "go"})
+
+	assert.ErrorIs(t, err, newSessionErr)
+	assert.Equal(t, 0, executor.count())
+}
+
+func TestTaskLauncher_ResumeRefusesAMissingCLIBeforeLookup(t *testing.T) {
+	lookup := &fakeResumeLookup{found: true, target: ports.ResumeTarget{CWD: "/w"}}
+	observer := &fakeObserver{probe: ports.CLIProbeResult{
+		Current: true, Found: map[string]bool{testAgent: false},
+	}}
+	executor := &fakeExecutor{out: []byte("::panemux-launch ok\n")}
+	opts := testLauncherOptions(executor, lookup)
+	opts.Observer = observer
+	launcher, err := NewTaskLauncher(opts)
+	require.NoError(t, err)
+
+	_, err = launcher.Resume(context.Background(), "", testAgent, testSession)
+
+	var launchErr *LaunchError
+	require.ErrorAs(t, err, &launchErr)
+	assert.Equal(t, "no-"+testAgent, launchErr.Code)
+	assert.Equal(t, 0, lookup.calls)
+	assert.Equal(t, 0, executor.count())
+	assert.Equal(t, []string{""}, observer.reprobes)
+}
+
+type blockingLaunchExecutor struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (e *blockingLaunchExecutor) RunLaunch(context.Context, string, string) ([]byte, error) {
+	e.once.Do(func() { close(e.started) })
+	<-e.release
+	return []byte("::panemux-launch ok\n"), nil
+}
+
+func TestTaskLauncher_ResumeWaitingCanBeCanceled(t *testing.T) {
+	executor := &blockingLaunchExecutor{started: make(chan struct{}), release: make(chan struct{})}
+	lookup := &fakeResumeLookup{found: true, target: ports.ResumeTarget{CWD: "/w"}}
+	opts := testLauncherOptions(nil, lookup)
+	opts.Executor = executor
+	launcher, err := NewTaskLauncher(opts)
+	require.NoError(t, err)
+	firstDone := make(chan error, 1)
+	go func() {
+		_, resumeErr := launcher.Resume(context.Background(), "", testAgent, testSession)
+		firstDone <- resumeErr
+	}()
+	select {
+	case <-executor.started:
+	case <-time.After(time.Second):
+		t.Fatal("the first resume did not reach execution")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err = launcher.Resume(ctx, "", testAgent, testSession)
+
+	require.ErrorContains(t, err, "wait for another resume of the session")
+	assert.Equal(t, 1, lookup.calls, "the second resume never read task state")
+	close(executor.release)
+	select {
+	case err := <-firstDone:
+		require.NoError(t, err)
+	case <-time.After(time.Second):
+		t.Fatal("the first resume did not finish")
+	}
+}
+
+func TestNewHeredocTag(t *testing.T) {
+	tag, err := newHeredocTag(bytes.NewReader(bytes.Repeat([]byte{0xab}, 16)))
+	require.NoError(t, err)
+	assert.Equal(t, "abababababababababababababababab", tag)
+
+	_, err = newHeredocTag(bytes.NewReader(nil))
+	assert.ErrorContains(t, err, "generate heredoc tag")
+}
+
+func TestNormalizePrompt(t *testing.T) {
+	assert.Equal(t, "one\ntwo", normalizePrompt(" \r\none\r\ntwo\r\n"))
 }
