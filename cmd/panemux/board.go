@@ -28,7 +28,8 @@ func setupBoard(
 	cfg *config.Config, manager *session.Manager, execution *hostexec.Pool, tools *hosttools.Service,
 	readers ...func(func(*config.Config)),
 ) (*board.BoardCache, *board.Relay, *bootstrapWatcher) {
-	if err := agmsg.ValidateBoardTypes(agent.Registrations()); err != nil { //coverage:exempt contract tests reject invalid registrations before composition
+	//coverage:exempt contract tests reject invalid registrations before composition
+	if err := agmsg.ValidateBoardTypes(agent.Registrations()); err != nil {
 		panic("agent board registrations: " + err.Error())
 	}
 	cache := board.NewBoardCache()

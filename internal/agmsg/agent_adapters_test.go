@@ -45,8 +45,14 @@ func TestValidateBoardTypesRefusesMissingInvalidAndDuplicateNames(t *testing.T) 
 		wantErr string
 	}{
 		{name: "missing", first: "", second: "two", wantErr: `board registration "one" has invalid agmsg type ""`},
-		{name: "uppercase", first: "UPPER", second: "two", wantErr: `board registration "one" has invalid agmsg type "UPPER"`},
-		{name: "space", first: "bad name", second: "two", wantErr: `board registration "one" has invalid agmsg type "bad name"`},
+		{
+			name: "uppercase", first: "UPPER", second: "two",
+			wantErr: `board registration "one" has invalid agmsg type "UPPER"`,
+		},
+		{
+			name: "space", first: "bad name", second: "two",
+			wantErr: `board registration "one" has invalid agmsg type "bad name"`,
+		},
 		{
 			name:    "duplicate",
 			first:   "same",
