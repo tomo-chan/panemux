@@ -226,6 +226,6 @@ func (localWorkdirHost) SQLiteScalar(path ports.WorkdirPath, query string) (stri
 	if err != nil {
 		return "", err
 	}
-	line := strings.TrimSuffix(string(out), "\n")
+	line, _, _ := strings.Cut(string(out), "\n")
 	return strings.TrimSuffix(line, "\r"), nil
 }

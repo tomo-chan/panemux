@@ -449,6 +449,22 @@ func TestRemoteWorkdirHost_ListFileNamesLogsAFailedListing(t *testing.T) {
 	assert.NotContains(t, logged.String(), "failed")
 }
 
+func TestRemoteWorkdirHostSQLiteScalarPipesThroughHead(t *testing.T) {
+	var command string
+	host := remoteWorkdirHost{logScope: "test", run: func(cmd string) ([]byte, error) {
+		command = cmd
+		return []byte("first\r\n"), nil
+	}}
+
+	got, err := host.SQLiteScalar(ports.AbsoluteWorkdirPath("/remote/home/demo/sessions.db"), "SELECT 1")
+	require.NoError(t, err)
+	assert.Equal(t, "first", got)
+	assert.Equal(t,
+		"sqlite3 -readonly '/remote/home/demo/sessions.db' 'SELECT 1' </dev/null 2>/dev/null | head -n 1",
+		command,
+	)
+}
+
 func TestRemoteWorkdirHostOpenFilesLogsOnlyALookupFailure(t *testing.T) {
 	logged := captureRemoteLog(t)
 	failing := remoteWorkdirHost{logScope: "test", run: func(string) ([]byte, error) {
