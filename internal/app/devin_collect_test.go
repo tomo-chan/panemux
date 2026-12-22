@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 )
 
 const (
@@ -72,7 +73,7 @@ func TestBuildTasks_DevinMatchesALockInTheProcessTree(t *testing.T) {
 			assert.Equal(t, devinSessionA, task.SessionID)
 			assert.Equal(t, "/workspace/user/project", task.CWD, "the database's working directory wins over the process's")
 			assert.Equal(t, 220, task.PID)
-			assert.Equal(t, StateRun, task.State)
+			assert.Equal(t, domainagent.StateRun, task.State)
 			assert.Equal(t, hostAgo(30), task.StatusSince)
 			assert.Equal(t, hostAgo(3600), task.StartedAt)
 			assert.Equal(t, Location{Kind: LocationTmux, TmuxSession: "task-c810dc23", Attachable: true}, task.Location)
@@ -209,7 +210,7 @@ func TestBuildTasks_DevinProcessWithoutAMatchingLockIsUnexplained(t *testing.T) 
 			assert.Empty(t, task.SessionID)
 			assert.Equal(t, "/workspace/user/process-cwd", task.CWD)
 			assert.Equal(t, 220, task.PID)
-			assert.Equal(t, StateRun, task.State)
+			assert.Equal(t, domainagent.StateRun, task.State)
 			assert.Nil(t, task.StartedAt)
 			assert.Nil(t, task.StatusSince)
 			assert.Nil(t, task.Log)
@@ -275,7 +276,7 @@ func TestBuildTasks_DevinStoppedSessions(t *testing.T) {
 	assert.Zero(t, tasks[0].Log.Size, "a row without message_nodes has no transcript progress")
 	assert.Equal(t, "local:devin:"+devinSessionB, tasks[1].ID)
 	assert.Equal(t, hostAgo(20), tasks[1].StatusSince)
-	assert.Equal(t, StateStop, tasks[0].State)
+	assert.Equal(t, domainagent.StateStop, tasks[0].State)
 	assert.Equal(t, Location{Kind: LocationNone}, tasks[0].Location)
 }
 
@@ -298,9 +299,9 @@ func TestBuildTasks_DevinStoppedSessionsSkipLiveAndClaimedRows(t *testing.T) {
 		tasks := buildTasks("", f.snapshot(), collectedAt)
 		require.Len(t, tasks, 2)
 		assert.Equal(t, devinSessionA, tasks[0].SessionID)
-		assert.Equal(t, StateRun, tasks[0].State)
+		assert.Equal(t, domainagent.StateRun, tasks[0].State)
 		assert.Equal(t, devinSessionB, tasks[1].SessionID)
-		assert.Equal(t, StateStop, tasks[1].State)
+		assert.Equal(t, domainagent.StateStop, tasks[1].State)
 	})
 
 	t.Run("the newest row of an unexplained process's directory", func(t *testing.T) {
@@ -334,7 +335,7 @@ func TestBuildTasks_DevinConnectAndWorkerAreNotTasks(t *testing.T) {
 			tasks := buildTasks("", f.snapshot(), collectedAt)
 			require.Len(t, tasks, 1)
 			assert.Equal(t, "local:devin:"+devinSessionA, tasks[0].ID)
-			assert.Equal(t, StateStop, tasks[0].State)
+			assert.Equal(t, domainagent.StateStop, tasks[0].State)
 			assert.NotEqual(t, "local:devin:pid-220", tasks[0].ID)
 		})
 	}

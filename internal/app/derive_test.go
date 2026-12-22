@@ -103,11 +103,11 @@ func TestBuildTasks_LiveClaudeStatusMapsToState(t *testing.T) {
 		status string
 		want   State
 	}{
-		{"busy", StateBusy},
-		{"waiting", StateWait},
-		{"idle", StateIdle},
-		{"", StateUnknown},
-		{"something-new", StateUnknown},
+		{"busy", domainagent.StateBusy},
+		{"waiting", domainagent.StateWait},
+		{"idle", domainagent.StateIdle},
+		{"", domainagent.StateUnknown},
+		{"something-new", domainagent.StateUnknown},
 	}
 	for _, tc := range cases {
 		t.Run(tc.status, func(t *testing.T) {
@@ -179,7 +179,7 @@ func TestBuildTasks_StateFileNeedsALiveClaudeProcess(t *testing.T) {
 			tasks := buildTasks("", raw, collectedAt)
 			if tc.live {
 				require.Len(t, tasks, 1)
-				assert.Equal(t, StateBusy, tasks[0].State)
+				assert.Equal(t, domainagent.StateBusy, tasks[0].State)
 			} else {
 				assert.Empty(t, tasks)
 			}
@@ -214,7 +214,7 @@ func TestBuildTasks_UnreadableStateFileLeavesItsProcessAsAPidTask(t *testing.T) 
 			tasks := buildTasks("build-box", raw, collectedAt)
 			require.Len(t, tasks, 1)
 			task := tasks[0]
-			assert.Equal(t, StateUnknown, task.State)
+			assert.Equal(t, domainagent.StateUnknown, task.State)
 			assert.Equal(t, "ssh:build-box:claude:pid-5", task.ID)
 			assert.Equal(t, "build-box", task.Host)
 			assert.Empty(t, task.SessionID)
@@ -239,7 +239,7 @@ func TestBuildTasks_AFieldOfAnUnexpectedTypeIsReadAsAbsent(t *testing.T) {
 	assert.Empty(t, unreadable)
 	require.Len(t, tasks, 1)
 	assert.Equal(t, "local:claude:sess-a", tasks[0].ID)
-	assert.Equal(t, StateUnknown, tasks[0].State)
+	assert.Equal(t, domainagent.StateUnknown, tasks[0].State)
 	assert.Empty(t, tasks[0].CWD)
 	assert.Nil(t, tasks[0].StatusSince)
 }
@@ -474,11 +474,11 @@ func TestBuildTasks_ResumeSwitchesTheTaskInPlace(t *testing.T) {
 	require.Len(t, tasks, 2)
 
 	resumed := findTask(t, tasks, "local:claude:resumed")
-	assert.Equal(t, StateIdle, resumed.State)
+	assert.Equal(t, domainagent.StateIdle, resumed.State)
 	assert.Equal(t, 48471, resumed.PID)
 	assert.Equal(t, Location{Kind: LocationTmux, TmuxSession: "work", Attachable: true}, resumed.Location)
 
-	assert.Equal(t, StateStop, findTask(t, tasks, "local:claude:started-with").State)
+	assert.Equal(t, domainagent.StateStop, findTask(t, tasks, "local:claude:started-with").State)
 }
 
 func TestBuildTasks_TwoLiveFilesForOneSessionKeepTheNewest(t *testing.T) {
@@ -497,7 +497,7 @@ func TestBuildTasks_TwoLiveFilesForOneSessionKeepTheNewest(t *testing.T) {
 			tasks := buildTasks("", raw, collectedAt)
 			require.Len(t, tasks, 1)
 			assert.Equal(t, 11, tasks[0].PID)
-			assert.Equal(t, StateBusy, tasks[0].State)
+			assert.Equal(t, domainagent.StateBusy, tasks[0].State)
 		})
 	}
 }
@@ -761,7 +761,7 @@ func TestBuildTasks_CodexProcessesAreRunningTasks(t *testing.T) {
 	task := tasks[0]
 	assert.Equal(t, "local:codex:pid-31", task.ID)
 	assert.Equal(t, AgentCodex, task.Agent)
-	assert.Equal(t, StateRun, task.State)
+	assert.Equal(t, domainagent.StateRun, task.State)
 	assert.Equal(t, 31, task.PID)
 	assert.Empty(t, task.SessionID)
 	assert.Equal(t, "/workspace/user/sample-api", task.CWD)
@@ -781,10 +781,10 @@ func TestBuildTasks_TranscriptsWithoutALiveProcessAreStopped(t *testing.T) {
 	}.snapshot()
 	tasks := buildTasks("gpu-box", raw, collectedAt)
 	require.Len(t, tasks, 2, "a live session is not listed twice")
-	assert.Equal(t, StateBusy, findTask(t, tasks, "ssh:gpu-box:claude:live").State)
+	assert.Equal(t, domainagent.StateBusy, findTask(t, tasks, "ssh:gpu-box:claude:live").State)
 
 	stopped := findTask(t, tasks, "ssh:gpu-box:claude:stopped")
-	assert.Equal(t, StateStop, stopped.State)
+	assert.Equal(t, domainagent.StateStop, stopped.State)
 	assert.Equal(t, "stopped", stopped.SessionID)
 	assert.Equal(t, "/workspace/user/other", stopped.CWD)
 	assert.Zero(t, stopped.PID)

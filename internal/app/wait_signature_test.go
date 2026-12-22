@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	domainagent "panemux/internal/domain/agent"
 )
 
 // claudeWaitRaw is one live claude session in the given state whose state
@@ -93,7 +94,7 @@ func TestBuildTasks_UnreadableStateFileHasNoWaitSignature(t *testing.T) {
 		Processes:  []process{claudeProc(41, 1)},
 	}.snapshot()
 	task := buildTasks("", raw, collectedAt)[0]
-	assert.Equal(t, StateUnknown, task.State)
+	assert.Equal(t, domainagent.StateUnknown, task.State)
 	assert.Empty(t, task.WaitSignature)
 }
 
@@ -117,7 +118,7 @@ func codexSignature(t *testing.T, raw rawSnapshot, at time.Time) Task {
 func TestBuildTasks_CodexWaitSignature(t *testing.T) {
 	askedAt := (hostNow - 45) * 1000
 	base := codexSignature(t, codexRaw(openRollout(31, codexSessionA, 45, codexWaitTurn(askedAt))), collectedAt)
-	require.Equal(t, StateWait, base.State)
+	require.Equal(t, domainagent.StateWait, base.State)
 	require.NotEmpty(t, base.WaitSignature)
 
 	touched := codexRaw(openRollout(31, codexSessionA, 2, codexWaitTurn(askedAt)))
@@ -138,7 +139,7 @@ func TestBuildTasks_CodexWaitSignature(t *testing.T) {
 // codex task that is not waiting has no signature.
 func TestBuildTasks_CodexWaitSignatureNeedsTheQuestionsOwnTime(t *testing.T) {
 	unsigned := codexSignature(t, codexRaw(openRollout(31, codexSessionA, 45, codexWaitTurn(0))), collectedAt)
-	assert.Equal(t, StateWait, unsigned.State)
+	assert.Equal(t, domainagent.StateWait, unsigned.State)
 	assert.Empty(t, unsigned.WaitSignature)
 
 	busy := codexWaitTurn((hostNow - 45) * 1000)
@@ -148,6 +149,6 @@ func TestBuildTasks_CodexWaitSignatureNeedsTheQuestionsOwnTime(t *testing.T) {
 	leftover := codexWaitTurn((hostNow - 45) * 1000)
 	leftover.DBStartedAt = hostNow - codexProcElapsed - 60
 	task := codexSignature(t, codexRaw(openRollout(31, codexSessionA, 45, leftover)), collectedAt)
-	assert.Equal(t, StateIdle, task.State)
+	assert.Equal(t, domainagent.StateIdle, task.State)
 	assert.Empty(t, task.WaitSignature)
 }

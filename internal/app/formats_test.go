@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/homedir"
 	"panemux/internal/testcap"
 )
@@ -50,7 +51,7 @@ func TestFormats_ClaudeStateFiles(t *testing.T) {
 
 	for _, task := range tasks {
 		if task.SessionID == "s6" {
-			assert.Equal(t, StateUnknown, task.State)
+			assert.Equal(t, domainagent.StateUnknown, task.State)
 			assert.Empty(t, task.WaitSignature, "nothing is notified from an unknown status")
 		}
 	}
@@ -105,7 +106,7 @@ func TestFormats_CodexUnknownStatusesAndEvents(t *testing.T) {
 		`e.g. status "paused" | event "turn_started"; versions 0.160.1, 0.150.0`, got.detail())
 	assert.Equal(t, "0.160.1", got.newestVersion())
 	require.NotEmpty(t, tasks)
-	assert.Equal(t, StateUnknown, tasks[0].State)
+	assert.Equal(t, domainagent.StateUnknown, tasks[0].State)
 }
 
 // The script run for real reads the cli_version of each listed rollout.
@@ -174,7 +175,7 @@ func TestFormats_CodexAnUnreadableOpenRowMakesItsProcessUnknown(t *testing.T) {
 
 	tasks, _, formats := buildTasksWithDiagnostics("", raw, collectedAt)
 	require.Len(t, tasks, 1)
-	assert.Equal(t, StateUnknown, tasks[0].State)
+	assert.Equal(t, domainagent.StateUnknown, tasks[0].State)
 	assert.Equal(t, 31, tasks[0].PID)
 	assert.Equal(t, map[string]int{"malformed_row": 1}, formats[agent.Codex].counts)
 }

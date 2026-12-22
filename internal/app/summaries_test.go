@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 )
 
 // summaryHost is a fake panemux host for summary tests: its collection lists
@@ -159,8 +160,8 @@ func collectAndSummarize(svc *Service) (Snapshot, map[string]*SummaryView) {
 
 func TestSummarizedUnasked(t *testing.T) {
 	for state, want := range map[State]bool{
-		StateBusy: false, StateWait: true, StateIdle: true,
-		StateRun: false, StateUnknown: false, StateStop: false,
+		domainagent.StateBusy: false, domainagent.StateWait: true, domainagent.StateIdle: true,
+		domainagent.StateRun: false, domainagent.StateUnknown: false, domainagent.StateStop: false,
 	} {
 		assert.Equal(t, want, summarizedUnasked(state), state)
 	}
@@ -662,7 +663,7 @@ func TestSummaries_NothingStartsAfterClose(t *testing.T) {
 func asBusy(tasks []Task) []Task {
 	busy := append([]Task(nil), tasks...)
 	for i := range busy {
-		busy[i].State = StateBusy
+		busy[i].State = domainagent.StateBusy
 	}
 	return busy
 }
@@ -679,7 +680,7 @@ func TestSummaries_AnUnknownTaskIsSummarizedOnlyWhenAsked(t *testing.T) {
 		// "compacting" stands for a status this release does not know.
 		host.set(hostCollection(100*i, "compacting"), conversationLog("a"))
 		snap, views := collectAndSummarize(svc)
-		require.Equal(t, StateUnknown, snap.Tasks[0].State)
+		require.Equal(t, domainagent.StateUnknown, snap.Tasks[0].State)
 		assert.Nil(t, views["local:claude:s10"])
 	}
 	assert.Zero(t, summarizer.calls())

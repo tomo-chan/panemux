@@ -10,18 +10,8 @@ import (
 )
 
 // State is a task's column on the dashboard; internal/domain/agent decides
-// it, and these names are that package's.
+// it, and this name is that package's.
 type State = domainagent.State
-
-// The states; see internal/domain/agent.
-const (
-	StateBusy    = domainagent.StateBusy
-	StateWait    = domainagent.StateWait
-	StateIdle    = domainagent.StateIdle
-	StateRun     = domainagent.StateRun
-	StateUnknown = domainagent.StateUnknown
-	StateStop    = domainagent.StateStop
-)
 
 // LocationKind and Location are domain observation values; the task API
 // keeps using the same types through these aliases.

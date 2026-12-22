@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	domainagent "panemux/internal/domain/agent"
 )
 
 // Task summaries (issue #258): what a task is doing and what is left, made
@@ -124,7 +126,9 @@ type summaryTask struct {
 // summarizedUnasked reports whether a running task in state is summarized
 // without being asked. A task in the run or unknown state is not: it may be
 // working, its log changing at every poll, as a busy one's does.
-func summarizedUnasked(state State) bool { return state == StateWait || state == StateIdle }
+func summarizedUnasked(state State) bool {
+	return state == domainagent.StateWait || state == domainagent.StateIdle
+}
 
 // rememberSummaryTasks records the tasks a host's collection listed with a
 // log, which RequestSummary may summarize. The summaries of tasks no longer

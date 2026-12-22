@@ -12,6 +12,7 @@ import (
 
 	devindriver "panemux/internal/adapters/drivers/devin"
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 )
 
 // stubDevin records its arguments and working directory, as the claude and
@@ -202,7 +203,7 @@ func TestTaskActions_DevinStoppedTaskResumes(t *testing.T) {
 	collectAndProbe(svc)
 
 	got := svc.TaskActions(Task{
-		Agent: AgentDevin, SessionID: devinSessionA, CWD: "/workspace/user/project", State: StateStop,
+		Agent: AgentDevin, SessionID: devinSessionA, CWD: "/workspace/user/project", State: domainagent.StateStop,
 	})
 	assert.Equal(t, availableAction, got.Resume)
 	assert.Equal(t, sessionInfoMissingAction("the conversation log has not been found"), got.Summary)
@@ -211,7 +212,7 @@ func TestTaskActions_DevinStoppedTaskResumes(t *testing.T) {
 	svc.reprobe("")
 	waitProbes(svc)
 	got = svc.TaskActions(Task{
-		Agent: AgentDevin, SessionID: devinSessionA, CWD: "/workspace/user/project", State: StateStop,
+		Agent: AgentDevin, SessionID: devinSessionA, CWD: "/workspace/user/project", State: domainagent.StateStop,
 	})
 	require.NotNil(t, got.Resume)
 	assert.Equal(t, Unavailable, got.Resume.Status)

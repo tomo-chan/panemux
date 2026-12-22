@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/ports"
 )
 
@@ -113,7 +114,7 @@ func TestFixtureAgent_CollectListsItsRunningSessions(t *testing.T) {
 		states[task.SessionID] = task.State
 	}
 	assert.Equal(t, map[string]State{
-		fixtureBusy: StateBusy, fixtureWaiting: StateWait, fixtureMystery: StateUnknown,
+		fixtureBusy: domainagent.StateBusy, fixtureWaiting: domainagent.StateWait, fixtureMystery: domainagent.StateUnknown,
 	}, states, "a gone or one-shot process, and a file the fake CLI never writes, are no session")
 
 	busy := findTask(t, tasks, "ssh:build-box:panemux-fixture-agent:"+fixtureBusy)
@@ -226,11 +227,11 @@ func TestFixtureAgent_TaskActions(t *testing.T) {
 	collectAndProbe(svc)
 
 	running := Task{
-		Agent: fixtureAgentName, SessionID: fixtureBusy, State: StateBusy, Log: &LogVersion{ModTime: 1, Size: 2},
+		Agent: fixtureAgentName, SessionID: fixtureBusy, State: domainagent.StateBusy, Log: &LogVersion{ModTime: 1, Size: 2},
 	}
 	assert.Equal(t, TaskActions{Summary: availableAction}, svc.TaskActions(running), "summary, and no resume")
 
-	noSession := Task{Agent: fixtureAgentName, State: StateBusy}
+	noSession := Task{Agent: fixtureAgentName, State: domainagent.StateBusy}
 	got := svc.TaskActions(noSession)
 	assert.Nil(t, got.Resume)
 	require.NotNil(t, got.Summary)

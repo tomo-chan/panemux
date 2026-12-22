@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/homedir"
 )
 
@@ -44,11 +45,11 @@ func TestBuildTasks_ExecutablePathsWithSpacesDecideTheAgent(t *testing.T) {
 		ids[task.ID] = task.State
 	}
 	assert.Equal(t, map[string]State{
-		"local:claude:desktop-session": StateIdle,
-		"local:claude:pid-504":         StateUnknown,
-		"local:claude:pid-505":         StateUnknown,
-		"local:codex:pid-513":          StateRun,
-		"local:codex:pid-514":          StateRun,
+		"local:claude:desktop-session": domainagent.StateIdle,
+		"local:claude:pid-504":         domainagent.StateUnknown,
+		"local:claude:pid-505":         domainagent.StateUnknown,
+		"local:codex:pid-513":          domainagent.StateRun,
+		"local:codex:pid-514":          domainagent.StateRun,
 	}, ids, "desktop application internals are no tasks, while CLIs below paths with spaces are")
 	assert.Equal(t, "/workspace/user/project", findTask(t, tasks, "local:claude:desktop-session").CWD)
 	assert.Equal(t, "/workspace/user/spaced claude", findTask(t, tasks, "local:claude:pid-504").CWD)

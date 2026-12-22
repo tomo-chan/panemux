@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 )
 
 func TestAgents_ListsTheRegistryWithItsCapabilitiesAndNotes(t *testing.T) {
@@ -66,7 +67,7 @@ type taskActionCase struct {
 const actionSessionID = "019a1f2e-7c21-7e0a-8b3d-55f0c2b8e41a"
 
 func stoppedTask(agentName, sessionID, cwd string) Task {
-	return Task{Agent: agentName, SessionID: sessionID, CWD: cwd, State: StateStop,
+	return Task{Agent: agentName, SessionID: sessionID, CWD: cwd, State: domainagent.StateStop,
 		Log: &LogVersion{ModTime: 990, Size: 17}}
 }
 
@@ -80,7 +81,7 @@ func taskActionCases() []taskActionCase {
 	return append(resumeActionCases(), []taskActionCase{
 		{
 			name: "no session ID", probe: probeAnswer("cli claude found", "cli codex found"),
-			task: Task{Agent: AgentCodex, State: StateRun},
+			task: Task{Agent: AgentCodex, State: domainagent.StateRun},
 			want: TaskActions{Summary: sessionInfoMissingAction("the task has no session ID yet")},
 		},
 		{
@@ -118,20 +119,20 @@ func resumeActionCases() []taskActionCase {
 		},
 		{
 			name: "a running task is not resumed", probe: probeAnswer("cli claude found", "cli codex found"),
-			task: Task{Agent: AgentClaude, SessionID: actionSessionID, CWD: "/workspace/user/project", State: StateBusy,
+			task: Task{Agent: AgentClaude, SessionID: actionSessionID, CWD: "/workspace/user/project", State: domainagent.StateBusy,
 				Log: &LogVersion{ModTime: 990, Size: 17}},
 			want: TaskActions{Summary: availableAction},
 		},
 		{
 			name:  "a running devin task summarizes",
 			probe: probeAnswer("cli claude found", "cli codex found", "cli devin found"),
-			task: Task{Agent: AgentDevin, SessionID: "persistent-boursin", CWD: "/workspace/user/project", State: StateBusy,
+			task: Task{Agent: AgentDevin, SessionID: "persistent-boursin", CWD: "/workspace/user/project", State: domainagent.StateBusy,
 				Log: &LogVersion{ModTime: 990}},
 			want: TaskActions{Summary: availableAction},
 		},
 		{
 			name: "no conversation log yet", probe: probeAnswer("cli claude found", "cli codex found"),
-			task: Task{Agent: AgentClaude, SessionID: actionSessionID, CWD: "/workspace/user/project", State: StateBusy},
+			task: Task{Agent: AgentClaude, SessionID: actionSessionID, CWD: "/workspace/user/project", State: domainagent.StateBusy},
 			want: TaskActions{Summary: sessionInfoMissingAction("the conversation log has not been found")},
 		},
 		{
@@ -166,7 +167,7 @@ func TestTaskActions_BeforeTheHostIsProbedResumeIsUnknown(t *testing.T) {
 	svc := newTestService(testOptions{RunLocal: (&probeHost{}).run})
 	defer svc.Close()
 	got := svc.TaskActions(Task{Agent: AgentClaude, SessionID: "019a1f2e-7c21-7e0a-8b3d-55f0c2b8e41a",
-		CWD: "/workspace/user/project", State: StateStop})
+		CWD: "/workspace/user/project", State: domainagent.StateStop})
 	assert.Equal(t, &TaskAction{Status: AvailabilityUnknown, Reason: ReasonNotProbed}, got.Resume)
 }
 
@@ -181,19 +182,19 @@ func TestStateNote(t *testing.T) {
 		task Task
 	}{
 		{name: "a codex task in the shared daemon",
-			task: Task{Agent: AgentCodex, State: StateBusy, Location: Location{Kind: LocationDaemon}},
+			task: Task{Agent: AgentCodex, State: domainagent.StateBusy, Location: Location{Kind: LocationDaemon}},
 			want: "This session runs in codex's shared daemon"},
-		{name: "a codex process without a session", task: Task{Agent: AgentCodex, State: StateRun},
+		{name: "a codex process without a session", task: Task{Agent: AgentCodex, State: domainagent.StateRun},
 			want: "Codex has no session of its own yet"},
-		{name: "a busy codex task", task: Task{Agent: AgentCodex, State: StateBusy},
+		{name: "a busy codex task", task: Task{Agent: AgentCodex, State: domainagent.StateBusy},
 			want: "a command waiting for approval also shows as working"},
-		{name: "a codex task in an unknown state", task: Task{Agent: AgentCodex, State: StateUnknown},
+		{name: "a codex task in an unknown state", task: Task{Agent: AgentCodex, State: domainagent.StateUnknown},
 			want: "Neither codex's thread history nor the end of its session log"},
-		{name: "a running claude process", task: Task{Agent: AgentClaude, State: StateRun},
+		{name: "a running claude process", task: Task{Agent: AgentClaude, State: domainagent.StateRun},
 			want: "claude reports no detailed state"},
-		{name: "a claude status outside the known set", task: Task{Agent: AgentClaude, SessionID: "s", State: StateUnknown},
+		{name: "a claude status outside the known set", task: Task{Agent: AgentClaude, SessionID: "s", State: domainagent.StateUnknown},
 			want: "Claude Code reported a status the dashboard does not recognize."},
-		{name: "an unreadable claude state file", task: Task{Agent: AgentClaude, State: StateUnknown},
+		{name: "an unreadable claude state file", task: Task{Agent: AgentClaude, State: domainagent.StateUnknown},
 			want: "The session state file under ~/.claude/sessions could not be read"},
 	}
 	for _, tt := range tests {
@@ -202,10 +203,10 @@ func TestStateNote(t *testing.T) {
 		})
 	}
 	for _, task := range []Task{
-		{Agent: AgentClaude, SessionID: "s", State: StateBusy},
-		{Agent: AgentClaude, SessionID: "s", State: StateStop},
-		{Agent: AgentCodex, SessionID: "s", State: StateWait},
-		{Agent: "unknown-agent", State: StateRun},
+		{Agent: AgentClaude, SessionID: "s", State: domainagent.StateBusy},
+		{Agent: AgentClaude, SessionID: "s", State: domainagent.StateStop},
+		{Agent: AgentCodex, SessionID: "s", State: domainagent.StateWait},
+		{Agent: "unknown-agent", State: domainagent.StateRun},
 	} {
 		assert.Empty(t, StateNote(agent.Registrations(), task), "%+v", task)
 	}

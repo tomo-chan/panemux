@@ -62,7 +62,7 @@ type TaskActions struct {
 func (s *Service) TaskActions(task Task) TaskActions {
 	var actions TaskActions
 	id := domainagent.ID(task.Agent)
-	if driver := s.resumeDriverFor(id); driver != nil && task.State == StateStop {
+	if driver := s.resumeDriverFor(id); driver != nil && task.State == domainagent.StateStop {
 		actions.Resume = s.resumeAction(task, driver)
 	}
 	if adapter, ok := s.summaryPlan.lookup(task.Agent); ok {

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 )
 
 // probeHost answers the collection script with collection and the probe
@@ -273,7 +274,7 @@ func TestAvailability_AnUnknownFormatDegradesCollectAndIsLoggedOnChange(t *testi
 
 	snap := collectAndProbe(svc)
 	require.Len(t, snap.Tasks, 1)
-	assert.Equal(t, StateUnknown, snap.Tasks[0].State, "listed, its state not guessed")
+	assert.Equal(t, domainagent.StateUnknown, snap.Tasks[0].State, "listed, its state not guessed")
 	got := availabilityOf(svc.Availability(""), agent.Claude, agent.Collect)
 	assert.Equal(t, Availability{
 		Agent: agent.Claude, Capability: agent.Collect, Status: Degraded, Reason: ReasonUnknownFormat,

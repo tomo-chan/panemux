@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/ports"
 )
 
@@ -20,7 +21,7 @@ func (s *Service) FindResumeTarget(
 		return ports.ResumeTarget{}, false, fmt.Errorf("collect %s before resuming: %s", hostName(host), resultError(result))
 	}
 	for _, task := range list {
-		if task.Agent != agentName || task.SessionID != sessionID || task.State != StateStop {
+		if task.Agent != agentName || task.SessionID != sessionID || task.State != domainagent.StateStop {
 			continue
 		}
 		return ports.ResumeTarget{

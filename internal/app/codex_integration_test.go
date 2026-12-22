@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	codexdriver "panemux/internal/adapters/drivers/codex"
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 )
 
 func codexMessage(id, role, text string) string {
@@ -46,7 +47,7 @@ func fakeCodex(t *testing.T, action string) string {
 }
 
 func TestSummaries_CodexRoutingStatesAndAgentIsolation(t *testing.T) {
-	for _, state := range []State{StateWait, StateIdle, StateBusy, StateStop, StateUnknown} {
+	for _, state := range []State{domainagent.StateWait, domainagent.StateIdle, domainagent.StateBusy, domainagent.StateStop, domainagent.StateUnknown} {
 		t.Run(string(state), func(t *testing.T) {
 			claude, codex := &fakeSummarizer{result: Summary{Text: "Claude"}}, &fakeSummarizer{result: Summary{Text: "Codex"}}
 			s := newTestService(testOptions{RunLocal: func(_ context.Context, script string) ([]byte, error) {
@@ -60,12 +61,12 @@ func TestSummaries_CodexRoutingStatesAndAgentIsolation(t *testing.T) {
 				{ID: "claude", Agent: AgentClaude, SessionID: summarySessionID,
 					State: state, Log: &LogVersion{ModTime: 1, Size: 2}},
 				{ID: "codex", Agent: AgentCodex, SessionID: summarySessionID, State: state, Log: &LogVersion{ModTime: 1, Size: 2}},
-				{ID: "pid", Agent: AgentCodex, State: StateIdle},
+				{ID: "pid", Agent: AgentCodex, State: domainagent.StateIdle},
 			}
 			s.rememberSummaryTasks("", list)
 			s.Summaries(list)
 			s.waitSummaries()
-			if state == StateIdle || state == StateWait {
+			if state == domainagent.StateIdle || state == domainagent.StateWait {
 				assert.Len(t, s.Summaries(list), 2)
 			} else {
 				assert.Empty(t, s.Summaries(list))
@@ -84,7 +85,7 @@ func TestSummaries_CodexRoutingStatesAndAgentIsolation(t *testing.T) {
 			list[1].Log = &LogVersion{ModTime: 2, Size: 2}
 			views = s.Summaries(list)
 			s.waitSummaries()
-			if state == StateBusy || state == StateStop || state == StateUnknown {
+			if state == domainagent.StateBusy || state == domainagent.StateStop || state == domainagent.StateUnknown {
 				assert.True(t, views["codex"].Outdated)
 			}
 			_, err = s.RequestAgentSummary("", "other", summarySessionID)
@@ -127,7 +128,7 @@ func TestSummaries_CodexFIFOReleasesSlots(t *testing.T) {
 	})
 	var list []Task
 	for i := range summaryConcurrency + 1 {
-		list = append(list, Task{ID: strconv.Itoa(i), Agent: AgentCodex, State: StateIdle,
+		list = append(list, Task{ID: strconv.Itoa(i), Agent: AgentCodex, State: domainagent.StateIdle,
 			SessionID: "12345678-1234-1234-1234-123456789ab" + strconv.Itoa(i),
 			Log:       &LogVersion{ModTime: 1, Size: 2}})
 	}

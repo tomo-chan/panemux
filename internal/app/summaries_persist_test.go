@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/fileops"
 
 	"github.com/stretchr/testify/assert"
@@ -493,7 +494,7 @@ func TestPersistedSummaries_CodexIsStoredAndReused(t *testing.T) {
 		t.Cleanup(s.Close)
 		return s
 	}
-	list := []Task{{ID: "codex", Agent: AgentCodex, SessionID: summarySessionID, State: StateIdle,
+	list := []Task{{ID: "codex", Agent: AgentCodex, SessionID: summarySessionID, State: domainagent.StateIdle,
 		Log: &LogVersion{File: codexRolloutName, ModTime: 1, Size: 2}}}
 	first := start()
 	first.rememberSummaryTasks("", list)

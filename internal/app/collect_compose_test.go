@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 )
 
 // Every agent the registry says collects has an adapter registered under
@@ -207,7 +208,7 @@ func TestLiveTasks_AreTheSameInTheFullAndTheAttentionCollection(t *testing.T) {
 	var fullLive []Task
 	for _, task := range full {
 		if task.Location.Kind == LocationNone {
-			assert.Equal(t, StateStop, task.State, task.ID)
+			assert.Equal(t, domainagent.StateStop, task.State, task.ID)
 			continue
 		}
 		if task.Agent == AgentClaude {
@@ -221,16 +222,16 @@ func TestLiveTasks_AreTheSameInTheFullAndTheAttentionCollection(t *testing.T) {
 	states := map[string]State{}
 	for _, task := range attention {
 		states[task.ID] = task.State
-		if task.State != StateWait {
+		if task.State != domainagent.StateWait {
 			assert.Empty(t, task.WaitSignature, "%s: no wait is guessed", task.ID)
 		}
 	}
 	assert.Equal(t, map[string]State{
-		"ssh:build-box:claude:5d0b91c2":                            StateWait,
-		"ssh:build-box:claude:77aa":                                StateUnknown,
-		"ssh:build-box:claude:pid-123":                             StateUnknown,
-		"ssh:build-box:codex:01a0e2b9-d054-7cc2-9278-000000000001": StateWait,
-		"ssh:build-box:codex:pid-132":                              StateRun,
+		"ssh:build-box:claude:5d0b91c2":                            domainagent.StateWait,
+		"ssh:build-box:claude:77aa":                                domainagent.StateUnknown,
+		"ssh:build-box:claude:pid-123":                             domainagent.StateUnknown,
+		"ssh:build-box:codex:01a0e2b9-d054-7cc2-9278-000000000001": domainagent.StateWait,
+		"ssh:build-box:codex:pid-132":                              domainagent.StateRun,
 	}, states)
 }
 
@@ -282,5 +283,5 @@ func TestBuildTasks_AnAdapterWithoutAPartReportsNothing(t *testing.T) {
 	tasks := buildTasks("", raw, collectedAt)
 	require.Len(t, tasks, 1)
 	assert.Equal(t, "local:claude:pid-121", tasks[0].ID)
-	assert.Equal(t, StateUnknown, tasks[0].State)
+	assert.Equal(t, domainagent.StateUnknown, tasks[0].State)
 }

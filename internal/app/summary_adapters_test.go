@@ -17,6 +17,7 @@ import (
 	codexdriver "panemux/internal/adapters/drivers/codex"
 	devindriver "panemux/internal/adapters/drivers/devin"
 	"panemux/internal/agent"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/ports"
 )
 
@@ -312,8 +313,8 @@ func TestSummaries_AThirdAgentIsSummarizedThroughItsAdapter(t *testing.T) {
 	summarizer := &fakeSummarizer{result: Summary{Text: "Third summary", Remaining: []string{"docs"}}}
 	svc := newThirdSummaryService(t, host, summarizer)
 	log := LogVersion{Size: 18}
-	third := Task{ID: "local:third:t-1", Agent: string(thirdAgent), SessionID: "t-1", State: StateStop, Log: &log}
-	claude := Task{ID: "local:claude:t-1", Agent: AgentClaude, SessionID: "t-1", State: StateStop, Log: &log}
+	third := Task{ID: "local:third:t-1", Agent: string(thirdAgent), SessionID: "t-1", State: domainagent.StateStop, Log: &log}
+	claude := Task{ID: "local:claude:t-1", Agent: AgentClaude, SessionID: "t-1", State: domainagent.StateStop, Log: &log}
 	svc.rememberSummaryTasks("", []Task{third, claude})
 
 	assert.Equal(t, &TaskAction{Status: Available}, svc.TaskActions(third).Summary)
@@ -341,7 +342,7 @@ func TestSummaries_AThirdAgentIsSummarizedThroughItsAdapter(t *testing.T) {
 func TestSummaries_AThirdAgentsSessionRuleRefusesOthers(t *testing.T) {
 	svc := newThirdSummaryService(t, &summaryHost{}, &fakeSummarizer{})
 	log := LogVersion{Size: 1}
-	bad := Task{Agent: string(thirdAgent), SessionID: "x-1", State: StateStop, Log: &log}
+	bad := Task{Agent: string(thirdAgent), SessionID: "x-1", State: domainagent.StateStop, Log: &log}
 	svc.rememberSummaryTasks("", []Task{bad})
 
 	action := svc.TaskActions(bad).Summary
@@ -370,7 +371,7 @@ func TestSummaries_AThirdAgentsFailuresAreKeptApart(t *testing.T) {
 			summarizer := &fakeSummarizer{err: tt.err, result: Summary{Text: "x"}}
 			svc := newThirdSummaryService(t, &summaryHost{log: []byte(tt.log)}, summarizer)
 			log := LogVersion{Size: 4}
-			task := Task{ID: "t", Agent: string(thirdAgent), SessionID: "t-1", State: StateStop, Log: &log}
+			task := Task{ID: "t", Agent: string(thirdAgent), SessionID: "t-1", State: domainagent.StateStop, Log: &log}
 			svc.rememberSummaryTasks("", []Task{task})
 			_, err := svc.RequestAgentSummary("", string(thirdAgent), "t-1")
 			require.NoError(t, err)
@@ -396,7 +397,7 @@ func TestSummaries_UseTheAgentsOwnRunnerWithoutAnOverride(t *testing.T) {
 	})
 	t.Cleanup(svc.Close)
 	log := LogVersion{Size: 4}
-	task := Task{ID: "t", Agent: string(thirdAgent), SessionID: "t-1", State: StateStop, Log: &log}
+	task := Task{ID: "t", Agent: string(thirdAgent), SessionID: "t-1", State: domainagent.StateStop, Log: &log}
 	svc.rememberSummaryTasks("", []Task{task})
 	_, err := svc.RequestAgentSummary("", string(thirdAgent), "t-1")
 	require.NoError(t, err)

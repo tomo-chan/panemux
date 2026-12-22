@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/homedir"
 )
 
@@ -133,7 +134,7 @@ func TestBuildTasks_CodexWaitsOnAPermissionRequestOfItsTurn(t *testing.T) {
 	record := map[string]codexPermission{codexSessionA: {TurnID: codexTurnA, At: (hostNow - 40) * 1000}}
 
 	task := buildTasks("", permissionRaw(inTurnA, record), collectedAt)[0]
-	assert.Equal(t, StateWait, task.State)
+	assert.Equal(t, domainagent.StateWait, task.State)
 	assert.Equal(t, codexWaitingForPermission, task.WaitingFor)
 	assert.Equal(t, hostAgo(40), task.StatusSince)
 	assert.NotEmpty(t, task.WaitSignature)
@@ -146,9 +147,9 @@ func TestBuildTasks_CodexWaitsOnAPermissionRequestOfItsTurn(t *testing.T) {
 	// A turn whose task_started is out of the rollout's tail has no ID: a
 	// record made since the turn started is taken as the turn's.
 	noID := codexTurn{DBStatus: "inProgress", DBStartedAt: hostNow - 120}
-	assert.Equal(t, StateWait, buildTasks("", permissionRaw(noID, record), collectedAt)[0].State)
+	assert.Equal(t, domainagent.StateWait, buildTasks("", permissionRaw(noID, record), collectedAt)[0].State)
 	noID.DBStartedAt = hostNow - 40
-	assert.Equal(t, StateWait, buildTasks("", permissionRaw(noID, record), collectedAt)[0].State,
+	assert.Equal(t, domainagent.StateWait, buildTasks("", permissionRaw(noID, record), collectedAt)[0].State,
 		"a record made in the second the turn started")
 
 	inTurnB := inTurnA
@@ -160,19 +161,19 @@ func TestBuildTasks_CodexWaitsOnAPermissionRequestOfItsTurn(t *testing.T) {
 		want    State
 		turn    codexTurn
 	}{
-		"another turn":      {turn: inTurnB, records: record, want: StateBusy},
-		"the turn finished": {turn: finished, records: record, want: StateIdle},
-		"a leftover turn":   {turn: leftover, records: record, want: StateIdle},
-		"no record":         {turn: inTurnA, want: StateBusy},
+		"another turn":      {turn: inTurnB, records: record, want: domainagent.StateBusy},
+		"the turn finished": {turn: finished, records: record, want: domainagent.StateIdle},
+		"a leftover turn":   {turn: leftover, records: record, want: domainagent.StateIdle},
+		"no record":         {turn: inTurnA, want: domainagent.StateBusy},
 		"another session": {
-			turn: inTurnA, records: map[string]codexPermission{codexSessionB: record[codexSessionA]}, want: StateBusy,
+			turn: inTurnA, records: map[string]codexPermission{codexSessionB: record[codexSessionA]}, want: domainagent.StateBusy,
 		},
 		"a turn with neither ID nor start": {
-			turn: codexTurn{DBStatus: "inProgress"}, records: record, want: StateBusy,
+			turn: codexTurn{DBStatus: "inProgress"}, records: record, want: domainagent.StateBusy,
 		},
 		"a turn with no ID, and a record from before it started": {
 			turn:    codexTurn{DBStatus: "inProgress", DBStartedAt: hostNow - 30},
-			records: record, want: StateBusy,
+			records: record, want: domainagent.StateBusy,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -237,29 +238,29 @@ func TestService_SSHHostCodexPermissionWaitsAndClearsLikeLocal(t *testing.T) {
 	snapshot := svc.CollectAttention(context.Background())
 	remote := findTask(t, snapshot.Tasks, "ssh:build-box:codex:"+codexSessionA)
 	local := findTask(t, snapshot.Tasks, "local:codex:"+codexSessionA)
-	require.Equal(t, StateWait, remote.State)
+	require.Equal(t, domainagent.StateWait, remote.State)
 	assert.Equal(t, codexWaitingForPermission, remote.WaitingFor)
 	assert.Equal(t, "build-box", remote.Host)
-	require.Equal(t, StateWait, local.State)
+	require.Equal(t, domainagent.StateWait, local.State)
 	assert.NotEqual(t, local.WaitSignature, remote.WaitSignature, "the same record on another host is another wait")
 	assert.Equal(t, []string{"sh -s"}, conn.cmds, "the host runs the collection over its connection")
 	assert.Contains(t, conn.stdins[0], "::section codex/permission")
 
 	require.NoError(t, svc.DismissWait(remote.WaitSignature))
 	for _, snapshot := range []Snapshot{svc.CollectAttention(context.Background()), collectAndProbe(svc)} {
-		assert.Equal(t, StateBusy, findTask(t, snapshot.Tasks, "ssh:build-box:codex:"+codexSessionA).State)
-		assert.Equal(t, StateWait, findTask(t, snapshot.Tasks, "local:codex:"+codexSessionA).State,
+		assert.Equal(t, domainagent.StateBusy, findTask(t, snapshot.Tasks, "ssh:build-box:codex:"+codexSessionA).State)
+		assert.Equal(t, domainagent.StateWait, findTask(t, snapshot.Tasks, "local:codex:"+codexSessionA).State,
 			"Input given on the host's task is not the local task's")
 	}
 
 	at = hostNow - 5
 	conn.output = output()
 	again := findTask(t, svc.CollectAttention(context.Background()).Tasks, "ssh:build-box:codex:"+codexSessionA)
-	require.Equal(t, StateWait, again.State, "the host's next request in the same turn waits again")
+	require.Equal(t, domainagent.StateWait, again.State, "the host's next request in the same turn waits again")
 
 	finished = true
 	conn.output = output()
 	ended := findTask(t, svc.CollectAttention(context.Background()).Tasks, "ssh:build-box:codex:"+codexSessionA)
-	assert.Equal(t, StateIdle, ended.State, "the turn ending clears the host's wait")
+	assert.Equal(t, domainagent.StateIdle, ended.State, "the turn ending clears the host's wait")
 	assert.Empty(t, ended.WaitingFor)
 }

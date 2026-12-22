@@ -27,9 +27,9 @@ import (
 const domainPath = "panemux/internal/domain/agent"
 
 // reexportFile is the one file outside this package that may declare
-// constants of type State: internal/tasks's names for the states, kept until
-// the task core is replaced.
-const reexportFile = "internal/tasks/derive.go"
+// constants of type State: the API compatibility shell's names for the states,
+// kept until the API is split.
+const reexportFile = "internal/tasks/types.go"
 
 // Outside this package, non-test code may use a value of type State that it
 // did not read from somewhere else only to compare with it (==, != or a

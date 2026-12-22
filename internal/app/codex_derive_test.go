@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	domainagent "panemux/internal/domain/agent"
 )
 
 // codexProcElapsed is how long the codex process in these tests has run:
@@ -57,10 +58,10 @@ func TestBuildTasks_CodexStateFromThreadTurns(t *testing.T) {
 		status    string
 		want      State
 	}{
-		{status: "inProgress", want: StateBusy, wantSince: hostAgo(120)},
-		{status: "completed", want: StateIdle, wantSince: hostAgo(30)},
-		{status: "interrupted", want: StateIdle, wantSince: hostAgo(30)},
-		{status: "failed", want: StateIdle, wantSince: hostAgo(30)},
+		{status: "inProgress", want: domainagent.StateBusy, wantSince: hostAgo(120)},
+		{status: "completed", want: domainagent.StateIdle, wantSince: hostAgo(30)},
+		{status: "interrupted", want: domainagent.StateIdle, wantSince: hostAgo(30)},
+		{status: "failed", want: domainagent.StateIdle, wantSince: hostAgo(30)},
 	}
 	for _, tt := range cases {
 		t.Run(tt.status, func(t *testing.T) {
@@ -94,28 +95,28 @@ func TestBuildTasks_CodexStateFromTheRolloutWhenTheDatabaseHasNothing(t *testing
 		want State
 		turn codexTurn
 	}{
-		{name: "turn started", turn: codexTurn{Event: "task_started", EventAt: startedAt}, want: StateBusy},
-		{name: "turn complete", turn: codexTurn{Event: "task_complete", EventAt: startedAt}, want: StateIdle},
-		{name: "turn aborted", turn: codexTurn{Event: "turn_aborted", EventAt: startedAt}, want: StateIdle},
-		{name: "no turn event in the tail", turn: codexTurn{LastItem: "message"}, want: StateUnknown},
+		{name: "turn started", turn: codexTurn{Event: "task_started", EventAt: startedAt}, want: domainagent.StateBusy},
+		{name: "turn complete", turn: codexTurn{Event: "task_complete", EventAt: startedAt}, want: domainagent.StateIdle},
+		{name: "turn aborted", turn: codexTurn{Event: "turn_aborted", EventAt: startedAt}, want: domainagent.StateIdle},
+		{name: "no turn event in the tail", turn: codexTurn{LastItem: "message"}, want: domainagent.StateUnknown},
 		{
 			// An unknown format is not guessed past (issue #373): the
 			// rollout's older event does not stand in for the database.
 			name: "a thread_turns status this build does not know is unknown",
 			turn: codexTurn{DBStatus: "paused", DBStartedAt: hostNow - 90, Event: "task_complete", EventAt: startedAt},
-			want: StateUnknown,
+			want: domainagent.StateUnknown,
 		},
 		{
 			name: "a turn event this build does not know is unknown",
 			turn: codexTurn{UnknownEvent: "turn_started", EventAt: startedAt},
-			want: StateUnknown,
+			want: domainagent.StateUnknown,
 		},
 		{
 			name: "a known thread_turns status still decides past an unknown event",
 			turn: codexTurn{DBStatus: "completed", UnknownEvent: "turn_started"},
-			want: StateIdle,
+			want: domainagent.StateIdle,
 		},
-		{name: "an unknown status and no event", turn: codexTurn{DBStatus: "paused"}, want: StateUnknown},
+		{name: "an unknown status and no event", turn: codexTurn{DBStatus: "paused"}, want: domainagent.StateUnknown},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -140,7 +141,7 @@ func TestBuildTasks_CodexWaitsOnRequestUserInput(t *testing.T) {
 		LastItem: "function_call", LastItemName: "request_user_input",
 	}
 	task := buildTasks("", codexRaw(openRollout(31, codexSessionA, 45, turn)), collectedAt)[0]
-	assert.Equal(t, StateWait, task.State)
+	assert.Equal(t, domainagent.StateWait, task.State)
 	assert.Equal(t, codexWaitingForQuestion, task.WaitingFor)
 	assert.Equal(t, hostAgo(45), task.StatusSince, "waiting since the call was written")
 
@@ -153,7 +154,7 @@ func TestBuildTasks_CodexWaitsOnRequestUserInput(t *testing.T) {
 		{DBStatus: "completed", DBStartedAt: hostNow - 120, LastItem: "function_call", LastItemName: "request_user_input"},
 	} {
 		task := buildTasks("", codexRaw(openRollout(31, codexSessionA, 45, other)), collectedAt)[0]
-		assert.NotEqual(t, StateWait, task.State, "%+v", other)
+		assert.NotEqual(t, domainagent.StateWait, task.State, "%+v", other)
 		assert.Empty(t, task.WaitingFor)
 	}
 }
@@ -168,14 +169,14 @@ func TestBuildTasks_CodexTurnOlderThanItsProcessIsALeftover(t *testing.T) {
 		want State
 		turn codexTurn
 	}{
-		{name: "db turn well before the process", turn: inProgressAt(procStart - 60), want: StateIdle},
-		{name: "db turn three seconds before", turn: inProgressAt(procStart - 3), want: StateIdle},
-		{name: "db turn within the two-second margin", turn: inProgressAt(procStart - 2), want: StateBusy},
-		{name: "db turn after the process started", turn: inProgressAt(procStart + 1), want: StateBusy},
+		{name: "db turn well before the process", turn: inProgressAt(procStart - 60), want: domainagent.StateIdle},
+		{name: "db turn three seconds before", turn: inProgressAt(procStart - 3), want: domainagent.StateIdle},
+		{name: "db turn within the two-second margin", turn: inProgressAt(procStart - 2), want: domainagent.StateBusy},
+		{name: "db turn after the process started", turn: inProgressAt(procStart + 1), want: domainagent.StateBusy},
 		{
 			name: "rollout turn before the process",
 			turn: codexTurn{Event: "task_started", EventAt: (procStart - 60) * 1000},
-			want: StateIdle,
+			want: domainagent.StateIdle,
 		},
 		{
 			name: "a leftover waiting on a question is not waiting either",
@@ -183,7 +184,7 @@ func TestBuildTasks_CodexTurnOlderThanItsProcessIsALeftover(t *testing.T) {
 				DBStatus: "inProgress", DBStartedAt: procStart - 60,
 				LastItem: "function_call", LastItemName: "request_user_input",
 			},
-			want: StateIdle,
+			want: domainagent.StateIdle,
 		},
 	}
 	for _, tt := range cases {
@@ -196,7 +197,7 @@ func TestBuildTasks_CodexTurnOlderThanItsProcessIsALeftover(t *testing.T) {
 	unknownAge := openRollout(31, codexSessionA, 30, codexTurn{DBStatus: "inProgress", DBStartedAt: procStart - 60})
 	unknownAge.Elapsed = -1
 	task := buildTasks("", codexRaw(unknownAge), collectedAt)[0]
-	assert.Equal(t, StateBusy, task.State, "without the process's age a turn cannot be told to be a leftover")
+	assert.Equal(t, domainagent.StateBusy, task.State, "without the process's age a turn cannot be told to be a leftover")
 	assert.Nil(t, task.StartedAt)
 }
 
@@ -218,7 +219,7 @@ func TestBuildTasks_CodexProcessWithTwoRolloutsIsInTheNewestOne(t *testing.T) {
 		tasks := buildTasks("", raw, collectedAt)
 		require.Len(t, tasks, 1, "the session switched away from is not listed as stopped: %+v", tasks)
 		assert.Equal(t, codexSessionB, tasks[0].SessionID)
-		assert.Equal(t, StateBusy, tasks[0].State)
+		assert.Equal(t, domainagent.StateBusy, tasks[0].State)
 	}
 }
 
@@ -245,7 +246,7 @@ func TestBuildTasks_CodexProcessStartedThisSecond(t *testing.T) {
 	justStarted.Elapsed = 0
 	task := buildTasks("", codexRaw(justStarted), collectedAt)[0]
 	assert.Equal(t, hostAgo(0), task.StartedAt)
-	assert.Equal(t, StateBusy, task.State)
+	assert.Equal(t, domainagent.StateBusy, task.State)
 }
 
 func TestBuildTasks_CodexWithoutARolloutIsARunningProcess(t *testing.T) {
@@ -253,7 +254,7 @@ func TestBuildTasks_CodexWithoutARolloutIsARunningProcess(t *testing.T) {
 	require.Len(t, tasks, 1)
 	task := tasks[0]
 	assert.Equal(t, "local:codex:pid-31", task.ID)
-	assert.Equal(t, StateRun, task.State)
+	assert.Equal(t, domainagent.StateRun, task.State)
 	assert.Empty(t, task.SessionID)
 	assert.Equal(t, "/workspace/user/process-cwd", task.CWD)
 	assert.Equal(t, hostAgo(codexProcElapsed), task.StartedAt)
@@ -279,7 +280,7 @@ func TestBuildTasks_RolloutOfAProcessThatIsGoneIsStopped(t *testing.T) {
 	}
 	tasks := buildTasks("", raw, collectedAt)
 	require.Len(t, tasks, 2)
-	assert.Equal(t, StateStop, findTask(t, tasks, "local:codex:"+codexSessionA).State)
+	assert.Equal(t, domainagent.StateStop, findTask(t, tasks, "local:codex:"+codexSessionA).State)
 }
 
 func TestBuildTasks_TwoProcessesInOneCodexSessionAreListedOnce(t *testing.T) {
@@ -311,7 +312,7 @@ func TestBuildTasks_StoppedCodexSessions(t *testing.T) {
 	task := tasks[0]
 	assert.Equal(t, "ssh:build-box:codex:"+codexSessionA, task.ID)
 	assert.Equal(t, AgentCodex, task.Agent)
-	assert.Equal(t, StateStop, task.State)
+	assert.Equal(t, domainagent.StateStop, task.State)
 	assert.Equal(t, "/workspace/user/api", task.CWD)
 	assert.Equal(t, hostAgo(3600), task.StatusSince)
 	assert.Equal(t, Location{Kind: LocationNone}, task.Location)
@@ -352,13 +353,13 @@ func TestBuildTasks_ASessionTheCodexDaemonHoldsIsATaskOfItsOwn(t *testing.T) {
 	require.Len(t, tasks, 2,
 		"the TUI, and the daemon's TUI session; nothing is stopped while the daemon holds it: %+v", tasks)
 	session := findTask(t, tasks, "local:codex:"+codexSessionA)
-	assert.Equal(t, StateBusy, session.State)
+	assert.Equal(t, domainagent.StateBusy, session.State)
 	assert.Equal(t, 50, session.PID)
 	assert.Equal(t, Location{Kind: LocationDaemon}, session.Location,
 		"not the tmux pane of the TUI that started the daemon")
 	assert.Equal(t, hostAgo(900), session.StartedAt)
 	tui := findTask(t, tasks, "local:codex:pid-31")
-	assert.Equal(t, StateRun, tui.State)
+	assert.Equal(t, domainagent.StateRun, tui.State)
 }
 
 // A session the TUI holds itself is that TUI's task, even should the daemon
