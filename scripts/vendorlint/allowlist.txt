@@ -5,9 +5,6 @@
 internal/agent/registry.go	Claude	1	Public stable agent ID constants carried by records, task IDs and the API; the registrations behind them live in the driver composition.
 internal/agent/registry.go	Codex	1	Public stable agent ID constants carried by records, task IDs and the API; the registrations behind them live in the driver composition.
 internal/agent/registry.go	Devin	1	Public stable agent ID constants carried by records, task IDs and the API; the registrations behind them live in the driver composition.
-internal/agmsg/agent_adapters.go	Claude	1	The agmsg board adapter maps its own wire types to the public registry IDs; this is the agmsg feature, not vendor parsing or launching.
-internal/agmsg/agent_adapters.go	Codex	2	The agmsg board adapter maps its own wire types to the public registry IDs; this is the agmsg feature, not vendor parsing or launching.
-internal/agmsg/agent_adapters.go	Devin	2	The agmsg board adapter maps its own wire types to the public registry IDs; this is the agmsg feature, not vendor parsing or launching.
 internal/api/agmsg_tool.go	taskCodexHookAutoResponse	1	The agmsg host-tool endpoints reuse the codex-hook host-tool request and response shapes while sharing that API surface.
 internal/api/agmsg_tool.go	taskCodexHookRequest	1	The agmsg host-tool endpoints reuse the codex-hook host-tool request and response shapes while sharing that API surface.
 internal/api/handler.go	CodexHookAuto	1	Wires the separate Codex hook tool and its automatic-update store into the host-tool service.
