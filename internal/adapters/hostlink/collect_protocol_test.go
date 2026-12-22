@@ -302,7 +302,7 @@ func TestParseCollectOutputIgnoresCarriageReturnsAndTrailingText(t *testing.T) {
 // user can set PANEMUX_PANE_ID to anything. Only a value with the shape a
 // pane is given (internal/session's validPaneEnvID) is kept; the browser then
 // matches it against the panes it knows.
-func TestParseCollectOutputKeepsOnlyPaneIDsOfTheShapeAPaneIsGiven(t *testing.T) {
+func TestParseCollectOutput_KeepsOnlyPaneIDsOfTheShapeAPaneIsGiven(t *testing.T) {
 	plans := protocolPlans(t)
 	cases := map[string]bool{
 		"pane-1790346631000-a1b2c":  true,

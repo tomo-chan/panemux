@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"panemux/internal/agent"
 	"panemux/internal/ports"
 )
 
@@ -146,4 +147,25 @@ func TestComposePrefilterHintsIncludesBoardPatterns(t *testing.T) {
 	}
 	plans := composeTestPlans(t, registrations...)
 	assert.Equal(t, "boarded|other", plans.prefilterCaseInsensitive)
+}
+
+// The attention script is the full script without its stopped-session
+// sections: the live part is shared, not copied.
+func TestAttentionScript_IsTheLivePartOfTheCollection(t *testing.T) {
+	registrations := agent.Registrations()
+	plans := mustComposeCollect(registrations)
+	for _, registration := range registrations {
+		if registration.Collection == nil {
+			continue
+		}
+		for _, section := range registration.Collection.Sections() {
+			if section.Stage != ports.StageStopped {
+				continue
+			}
+			name := registration.ID + "/" + section.Name
+			assert.Contains(t, plans.full.script, "::section "+name, name)
+			assert.NotContains(t, plans.live.script, "::section "+name, name)
+		}
+	}
+	assert.True(t, strings.HasPrefix(plans.full.script, strings.TrimSuffix(plans.live.script, collectEnd)))
 }
