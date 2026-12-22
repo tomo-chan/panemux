@@ -366,7 +366,7 @@ func (b *taskBuilder) decide(task *Task, evidence ...domainagent.Evidence) {
 	for i := range evidence {
 		evidence[i].Observed = b.raw.Now * 1000
 	}
-	a := domainagent.Reduce(domainagent.Observation{
+	a := domainagent.Reduce(domainagent.SessionObservation{
 		Key:      domainagent.Key{Host: b.host, Vendor: task.Agent, SessionID: task.SessionID},
 		Evidence: evidence,
 		Answered: b.raw.Answered,
