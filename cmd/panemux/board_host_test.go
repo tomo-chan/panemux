@@ -16,7 +16,6 @@ import (
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
 	"panemux/internal/session"
-	"panemux/internal/tasks"
 	"strings"
 	"sync"
 	"testing"
@@ -79,9 +78,9 @@ func (boardTestLaunch) Resume(context.Context, string, string, string) (app.Laun
 func (boardTestLaunch) CanLaunch(string) bool  { return false }
 func (boardTestLaunch) LaunchAgents() []string { return nil }
 
-func newBoardTaskService(pool *hostexec.Pool, hosts func() []string) *tasks.Service {
-	return tasks.New(tasks.Options{
-		Execution: pool,
+func newBoardTaskService(pool *hostexec.Pool, hosts func() []string) *app.Service {
+	return app.New(app.Options{
+		Execution: hostlink.NewHostExecution(pool),
 		Observer: hostlink.New(hostlink.Options{
 			Registrations: agent.Registrations(),
 			Execution:     pool,
@@ -125,7 +124,7 @@ func TestBoardHostWithoutPanesSharesTaskConnectionAndRecovers(t *testing.T) {
 	svc := newBoardTaskService(p, func() []string { return []string{"dev"} })
 	t.Cleanup(svc.Close)
 	result, _ := svc.CollectHostLive(context.Background(), "dev")
-	require.Equal(t, tasks.HostOK, result.Status, result.Error)
+	require.Equal(t, app.HostOK, result.Status, result.Error)
 	relay.Poll(context.Background())
 	require.Equal(t, 2, dials, "tasks and board must reuse the same connection without a remote pane")
 }
@@ -373,15 +372,15 @@ func TestGlobalBoardIncludesShellAddressesAndPublishesParticipation(t *testing.T
 	cfg.SSHConnections = map[string]config.SSHConnection{"build": {}}
 	cache, _, watcher := setupTestBoard(t, cfg, manager)
 	require.Equal(t, map[string]string{"agent": "local", "shell": "local", "remote-shell": "ssh:build"}, watcher.paneHosts)
-	watcher.ObserveHost(tasks.HostResult{Status: tasks.HostOK, BoardAgents: []tasks.BoardAgent{
-		{Agent: agent.Codex, PID: 1, Location: tasks.Location{Kind: tasks.LocationOutside, PaneID: "agent"}},
+	watcher.ObserveHost(app.HostResult{Status: app.HostOK, BoardAgents: []app.BoardAgent{
+		{Agent: agent.Codex, PID: 1, Location: app.Location{Kind: app.LocationOutside, PaneID: "agent"}},
 	}})
 	watcher.pollOnce(context.Background())
 	state := cache.ParticipationSnapshot()["agent"]
 	require.Equal(t, "codex", state.AgentType)
 	watcher.pollOnce(context.Background())
 	require.Empty(t, cache.ParticipationSnapshot()["shell"].AgentType)
-	watcher.ObserveHost(tasks.HostResult{Status: tasks.HostOK})
+	watcher.ObserveHost(app.HostResult{Status: app.HostOK})
 	watcher.pollOnce(context.Background())
 	require.Empty(t, cache.ParticipationSnapshot()["agent"].AgentType)
 	cfg.AgentBoard.Enabled = false

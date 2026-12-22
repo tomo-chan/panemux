@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/taskevents"
-	"panemux/internal/tasks"
 )
 
 // These tests pin which frames a subscriber receives for a sequence of
@@ -28,45 +28,45 @@ type stepSource struct {
 }
 
 type observation struct {
-	result tasks.HostResult
-	tasks  []tasks.Task
+	result domainagent.HostResult
+	tasks  []domainagent.Task
 }
 
 func (s *stepSource) Hosts() []string { return nil }
 
-func (s *stepSource) CollectHostLive(ctx context.Context, _ string) (tasks.HostResult, []tasks.Task) {
+func (s *stepSource) CollectHostLive(ctx context.Context, _ string) (domainagent.HostResult, []domainagent.Task) {
 	select {
 	case s.started <- struct{}{}:
 	case <-ctx.Done():
-		return tasks.HostResult{}, nil
+		return domainagent.HostResult{}, nil
 	}
 	select {
 	case a := <-s.answers:
 		return a.result, a.tasks
 	case <-ctx.Done():
-		return tasks.HostResult{}, nil
+		return domainagent.HostResult{}, nil
 	}
 }
 
-func ok(list ...tasks.Task) observation {
-	return observation{result: tasks.HostResult{Status: tasks.HostOK}, tasks: list}
+func ok(list ...domainagent.Task) observation {
+	return observation{result: domainagent.HostResult{Status: domainagent.HostOK}, tasks: list}
 }
 
 func failed(msg string) observation {
-	return observation{result: tasks.HostResult{Status: tasks.HostError, Error: msg}}
+	return observation{result: domainagent.HostResult{Status: domainagent.HostError, Error: msg}}
 }
 
-func task(id string, state tasks.State) tasks.Task {
-	return tasks.Task{ID: id, Agent: tasks.AgentClaude, State: state, Location: tasks.Location{Kind: tasks.LocationNone}}
+func task(id string, state domainagent.State) domainagent.Task {
+	return domainagent.Task{ID: id, Agent: "claude", State: state, Location: domainagent.Location{Kind: domainagent.LocationNone}}
 }
 
-func waiting(id, waitingFor, signature string) tasks.Task {
-	t := task(id, tasks.StateWait)
+func waiting(id, waitingFor, signature string) domainagent.Task {
+	t := task(id, domainagent.StateWait)
 	t.WaitingFor, t.WaitSignature = waitingFor, signature
 	return t
 }
 
-func since(t tasks.Task, at time.Time) tasks.Task {
+func since(t domainagent.Task, at time.Time) domainagent.Task {
 	t.StatusSince = &at
 	return t
 }
@@ -123,8 +123,8 @@ func (ids waitIDs) label(id string) string {
 }
 
 // elsewhere is t in a tmux pane: a change that is not its state.
-func elsewhere(t tasks.Task) tasks.Task {
-	t.Location = tasks.Location{Kind: tasks.LocationTmux, TmuxSession: "work"}
+func elsewhere(t domainagent.Task) domainagent.Task {
+	t.Location = domainagent.Location{Kind: domainagent.LocationTmux, TmuxSession: "work"}
 	return t
 }
 
@@ -137,7 +137,7 @@ var frameCases = []struct {
 }{
 	{
 		name:  "a task is added, changes and is removed",
-		steps: []observation{ok(task("t1", tasks.StateBusy)), ok(waiting("t1", "approve", "sig-1")), ok()},
+		steps: []observation{ok(task("t1", domainagent.StateBusy)), ok(waiting("t1", "approve", "sig-1")), ok()},
 		want: [][]string{
 			{`host changed "" ok`, "task added t1 busy"},
 			{"task changed t1 wait prev=busy for=approve wait=sig-1"},
@@ -147,20 +147,20 @@ var frameCases = []struct {
 	{
 		name: "a change of status_since alone publishes nothing",
 		steps: []observation{
-			ok(since(task("t1", tasks.StateBusy), charT0)), ok(since(task("t1", tasks.StateBusy), charT0.Add(time.Minute))),
+			ok(since(task("t1", domainagent.StateBusy), charT0)), ok(since(task("t1", domainagent.StateBusy), charT0.Add(time.Minute))),
 		},
 		want: [][]string{{`host changed "" ok`, "task added t1 busy"}, nil},
 	},
 	{
 		name: "a stopped task is not published, and stopping removes it",
 		steps: []observation{
-			ok(task("t1", tasks.StateStop)), ok(task("t1", tasks.StateBusy)), ok(task("t1", tasks.StateStop)),
+			ok(task("t1", domainagent.StateStop)), ok(task("t1", domainagent.StateBusy)), ok(task("t1", domainagent.StateStop)),
 		},
 		want: [][]string{{`host changed "" ok`}, {"task added t1 busy"}, {"task removed t1 busy prev=busy"}},
 	},
 	{
 		name:  "a host that fails keeps its tasks",
-		steps: []observation{ok(task("t1", tasks.StateBusy)), failed("boom"), ok(task("t1", tasks.StateBusy))},
+		steps: []observation{ok(task("t1", domainagent.StateBusy)), failed("boom"), ok(task("t1", domainagent.StateBusy))},
 		want: [][]string{
 			{`host changed "" ok`, "task added t1 busy"},
 			{`host changed "" error boom`},
@@ -172,7 +172,7 @@ var frameCases = []struct {
 		steps: []observation{
 			ok(waiting("t1", "a question", "")), ok(waiting("t1", "a question", "")),
 			ok(elsewhere(waiting("t1", "a question", ""))),
-			ok(elsewhere(waiting("t1", "another question", ""))), ok(task("t1", tasks.StateBusy)),
+			ok(elsewhere(waiting("t1", "another question", ""))), ok(task("t1", domainagent.StateBusy)),
 			ok(waiting("t1", "another question", "")),
 		},
 		want: [][]string{
@@ -186,12 +186,12 @@ var frameCases = []struct {
 	},
 	{
 		name:  "outside a wait, what it waits for is not published",
-		steps: []observation{ok(func() tasks.Task { t := waiting("t1", "x", "s"); t.State = tasks.StateBusy; return t }())},
+		steps: []observation{ok(func() domainagent.Task { t := waiting("t1", "x", "s"); t.State = domainagent.StateBusy; return t }())},
 		want:  [][]string{{`host changed "" ok`, "task added t1 busy"}},
 	},
 	{
 		name:  "of two tasks with one ID, the first is published",
-		steps: []observation{ok(task("t1", tasks.StateBusy), task("t1", tasks.StateIdle), task("t0", tasks.StateIdle))},
+		steps: []observation{ok(task("t1", domainagent.StateBusy), task("t1", domainagent.StateIdle), task("t0", domainagent.StateIdle))},
 		want:  [][]string{{`host changed "" ok`, "task added t0 idle", "task added t1 busy"}},
 	},
 }
