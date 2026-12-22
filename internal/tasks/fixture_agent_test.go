@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agent"
+	"panemux/internal/ports"
 )
 
 // These tests run only with the panemux_fixture_agent tag, which registers
@@ -153,24 +154,40 @@ func TestFixtureAgent_LiveTasksAreTheSameInTheFullAndTheAttentionCollection(t *t
 }
 
 func TestFixtureAgent_LaunchesButDoesNotResume(t *testing.T) {
-	assert.True(t, CanLaunch(fixtureAgentName))
-	assert.Contains(t, LaunchAgents(), fixtureAgentName)
-	_, resumes := launchPlan.resume[agent.FixtureAgent]
-	assert.False(t, resumes)
-	assert.Contains(t, launchPlan.script, "panemux-fixture-agent:new)\n")
-	assert.NotContains(t, launchPlan.script, "panemux-fixture-agent:resume)")
-	assert.Equal(t, "panemux-fixture-agent was not found on the host",
-		launchPlan.messages[refusedNoAgent(agent.FixtureAgent)])
+	svc := New(Options{})
+	defer svc.Close()
+	assert.True(t, svc.CanLaunch(fixtureAgentName))
+	assert.Contains(t, svc.LaunchAgents(), fixtureAgentName)
 
-	l := launchPlan.launch[agent.FixtureAgent]
-	id, tmuxSession, err := l.newSession(strings.NewReader(strings.Repeat("\x01", 16)))
+	var launch ports.LaunchDriver
+	var resume ports.ResumeDriver
+	for _, registration := range agent.DriverRegistrations() {
+		if registration.ID == fixtureAgentName {
+			launch, resume = registration.Launch, registration.Resume
+		}
+	}
+	require.NotNil(t, launch)
+	assert.Nil(t, resume)
+
+	script, err := buildLaunchScript(launchParams{
+		agent: fixtureAgentName, mode: launchNew, sessionID: "11111111-2222-4333-8444-555555555501",
+		tmuxSession: "task-11111111", cwd: "/workspace/user/project", prompt: "hello", tag: testTag,
+	})
 	require.NoError(t, err)
-	assert.True(t, l.validNewSessionID(id))
-	assert.False(t, l.validNewSessionID(""), "the fixture agent is started with the ID panemux mints")
+	assert.Contains(t, script, "panemux-fixture-agent:new)\n")
+	assert.NotContains(t, script, "panemux-fixture-agent:resume)")
+	err = parseLaunchOutput([]byte("::panemux-launch error " + refusedNoAgent(agent.FixtureAgent) + "\n"))
+	require.Error(t, err)
+	assert.Equal(t, "panemux-fixture-agent was not found on the host", err.Error())
+
+	id, tmuxSession, err := launch.NewSession(strings.NewReader(strings.Repeat("\x01", 16)))
+	require.NoError(t, err)
+	assert.True(t, launch.ValidNewSessionID(id))
+	assert.False(t, launch.ValidNewSessionID(""), "the fixture agent is started with the ID panemux mints")
 	assert.Equal(t, "task-"+id[:8], tmuxSession)
 
 	host := &probeHost{collection: minimalOutput("s"), probe: fixtureProbe("found")}
-	svc := New(Options{RunLocal: host.run})
+	svc = New(Options{RunLocal: host.run})
 	defer svc.Close()
 	collectAndProbe(svc)
 	runs := host.collects

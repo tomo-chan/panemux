@@ -36,3 +36,16 @@ func (s *Service) FindResumeTarget(
 func (s *Service) InvalidateObservation(name string) {
 	s.invalidateObservation(name)
 }
+
+// agentRunsInTmuxSession reports whether any running task — claude, codex,
+// devin, or one whose state could not be read — was collected inside the
+// named tmux session. A resume adds itself to a session of its name only
+// when none is.
+func agentRunsInTmuxSession(list []Task, name string) bool {
+	for _, task := range list {
+		if task.Location.Kind == LocationTmux && task.Location.TmuxSession == name {
+			return true
+		}
+	}
+	return false
+}

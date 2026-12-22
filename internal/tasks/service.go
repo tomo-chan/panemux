@@ -157,9 +157,6 @@ type Service struct {
 	execution *hostexec.Pool
 	// taskLauncher runs the launch and resume application use cases.
 	taskLauncher TaskLauncher
-	// resumeLocks makes each (host, session) resume's collection and launch
-	// one step; see Service.Resume.
-	resumeLocks map[string]*resumeLock
 	// unreadableLogged is, per host, the unreadable state files last logged,
 	// keyed by their full name; guarded by mu.
 	unreadableLogged map[string]map[string]UnreadableStateFile
@@ -256,7 +253,6 @@ func New(opts Options) *Service {
 		opts:                 opts,
 		execution:            opts.Execution,
 		ownsExecution:        ownsExecution,
-		resumeLocks:          map[string]*resumeLock{},
 		dismissedWaits:       map[string]bool{},
 		observationRevisions: map[string]uint64{},
 		summaries:            map[summaryKey]*summaryEntry{},
