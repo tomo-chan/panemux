@@ -77,14 +77,15 @@ User-supplied SSH `cwd` values reaching `cd <cwd> && exec $SHELL` must pass `val
 ^(/[^;|&$`'"<>()\[\]{}!\\\x00-\x1f\x7f]*)+$
 ```
 
-Host-reported paths cross the same guard: `remoteClaudeProjectProbeCmd`
-([pane metadata](../backend/workspace/sessions.md#pane-git-and-pr-metadata)) allowlists the input
-session ID with `validClaudeSessionID` (`^[a-zA-Z0-9_-]+$`) + `shellQuotePath` (only `*` is
-unquoted under a compile-time projects root), and checks the host-returned transcript path with
-`validRemotePath` plus a `<sessionId>.jsonl` match before passing it to `stat`/`cat`/`ls`.
+Host-reported paths cross the same guard: the home-subdirectory transcript probe used for
+[pane metadata](../backend/workspace/sessions.md#pane-git-and-pr-metadata) starts from a fixed
+home-relative root, validates the driver-supplied session ID before it becomes the probed filename,
+single-quotes that filename (only `*` is unquoted under the fixed root), and checks the host-returned
+transcript path with `validRemotePath` plus a `<sessionId>.jsonl` match before passing it to
+`stat`/`cat`/`ls`.
 
 Devin pane metadata lookup ([behavior](../backend/workspace/sessions.md#worktree-resolution)) uses
-`sshDevinSessionCmdTemplate`: the only interpolation is the numeric root PID. The fixed remote
+the driver-owned fixed remote lookup script: the only interpolation is the numeric root PID. The fixed remote
 script validates each lock filename's session-ID charset and 128-character bound before putting it in SQLite, reads
 `sessions.db` only through `sqlite3 -readonly` with `stdin` `/dev/null`, omits a working directory
 the line protocol cannot represent (one containing CR or LF), and answers exactly one

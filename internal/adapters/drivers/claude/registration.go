@@ -15,12 +15,12 @@ func Registration() ports.AgentRegistration {
 		Task: &ports.TaskProcessRule{
 			Process: IsClaudeProcess, Interactive: IsInteractiveClaude, CaseSensitiveNames: true,
 		},
-		Workdir:            true,
-		WorkdirStateParser: parseWorkdirState,
-		Collection:         Driver{},
-		Launch:             Driver{},
-		Resume:             Driver{},
-		SummarySource:      Driver{},
-		SummaryRunner:      Driver{},
+		Workdir:         true,
+		WorkdirResolver: Driver{},
+		Collection:      Driver{},
+		Launch:          Driver{},
+		Resume:          Driver{},
+		SummarySource:   Driver{},
+		SummaryRunner:   Driver{},
 	}
 }

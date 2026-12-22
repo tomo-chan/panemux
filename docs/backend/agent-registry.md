@@ -134,8 +134,8 @@ package under `internal/adapters/drivers/` behind the `internal/ports` capabilit
 its process-detection predicates live beside them. The task application receives
 the ports through `agent.DriverRegistrations()`—registry order, fixtures included—and translates
 them into its method contracts; it neither imports nor enumerates the vendor packages. Pane workdir resolution
-reads the optional workdir state parser through the same registrations and consumes only its
-`ports` result.
+receives the optional `ports.WorkdirResolver` through the same registrations; `internal/session`
+implements only the vendor-neutral host-reading port and dispatch.
 
 - **Collection (`collectAdapters` in `internal/app/task_collect_adapters.go`)**: implements
   `ports.CollectionDriver`, declares `<agent ID>/<name>` collection script sections, converts rows
@@ -148,16 +148,16 @@ reads the optional workdir state parser through the same registrations and consu
   fixed shell fragment taking no request values and refusing only declared codes. Resume drivers
   validate session IDs and name target tmux sessions. The application composes and validates the
   whole script; undeclared agents or hosts with probed `cli_missing` are refused.
-- **Working directories (`workdirAdapters` in `internal/session/workdir.go`)**: operates per session
-  (`locate` → `WorkdirSession{SessionKey, PID, cwd, log}`, `workdirs` → all session and subagent
-  directories) over a host fetch abstraction. Panes match agents via `agent.MatchInteractiveSession`;
-  tasks carry `Task.WorkdirSession` (#420). Claude's driver owns the single `~/.claude/sessions`
-  parser and supplies the part pane resolution needs through the registration's optional
-  `WorkdirStateParser` port; the workdir adapter consumes only the resulting `ports` value, while
-  Claude's collection driver reports unreadable-file diagnostics through the collection port. For
-  Devin CLI, the adapter finds the session lock recording the interactive process's PID or its
-  `devin acp` descendant's and reads the session's recorded working directory from `sessions.db`
-  with `sqlite3 -readonly`.
+- **Working directories (`ports.WorkdirResolver`)**: each driver that declares `workdir` implements
+  `Locate` (find the session a PID belongs to) and `Workdirs` (list every session and subagent
+  working directory in priority order). `internal/session` supplies the vendor-neutral
+  `ports.WorkdirHost` implementation for local and SSH files, process tables, open files, cached log
+  reads and SQLite scalars, then dispatches through the registration. Panes match agents via
+  `agent.MatchInteractiveSession`; tasks carry the same plain session values (#420). Vendor formats
+  stay in the driver: Claude reads its state file and transcripts, Codex reads its rollout, and
+  Devin CLI finds the session lock recording the interactive process's PID or its `devin acp`
+  descendant's before reading the recorded working directory from `sessions.db` with
+  `sqlite3 -readonly`.
 - **Summaries (`summaryAdapters` in `internal/app/task_summary_adapters.go`)**: each adapter provides a
   `summarySource` (session ID rule, fixed log-reading script, excerpt builder) and `summaryRunner`
   (runs the agent's own CLI on the panemux host). Common code owns scheduling, excerpt-hash reuse,
@@ -203,7 +203,7 @@ branch on agent name:
 | `launch` | `ports.LaunchDriver`, composed by `internal/app` | the registration's `Launch` port | `TestLaunchAdapters_MatchTheRegistry` | `hosts[].availability` (`launch`); New task dialog; `POST /api/tasks` |
 | `resume` | `ports.ResumeDriver`, composed by `internal/app` | the registration's `Resume` port | `TestLaunchAdapters_MatchTheRegistry` | `tasks[].actions.resume`; Resume button; `POST /api/tasks/resume` |
 | `summary` | `summarySource` & `summaryRunner` (`internal/app/task_summary_adapters.go`); drivers implement `ports.SummarySource` & `ports.SummaryRunner` | the registration's `SummarySource` and `SummaryRunner` ports, received by `summaryAdapters` | `TestSummaryAdapters_MatchTheRegistry`, `TestSummaryAdapters_Contract` | `tasks[].actions.summary`, `tasks[].summary`; Work & Summarize |
-| `workdir` | `workdirAdapter` (`internal/session/workdir.go`) | `workdirAdapters`; an agent state-file parser may arrive through the registration's `WorkdirStateParser` port | `TestWorkdirAdaptersMatchDeclarations` | Pane header working directory and log follow agent session |
+| `workdir` | `ports.WorkdirResolver` (`internal/ports`) | the registration's `WorkdirResolver` port, dispatched by `internal/session` | `TestWorkdirAdaptersMatchDeclarations` | Pane header working directory and log follow agent session |
 | `board` | `MessageClient` / `Participation` (`internal/board`), implemented by `internal/agmsg` | `internal/agmsg/agent_adapters.go` | `TestBoardAdapters_MatchTheRegistry` | Detected for Agent Board display (detection never joins) |
 | `usage` | — (declared by no agent yet, [#345](https://github.com/tomo-chan/panemux/issues/345)) | — | — | — |
 

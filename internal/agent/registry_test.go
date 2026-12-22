@@ -294,11 +294,38 @@ func (stubSummarySource) LogScript(string, ports.LogVersion) (string, error) {
 func (stubSummarySource) Excerpt([]byte, string) (string, bool, error) { return "", false, nil }
 func (stubSummarySource) SourceVersion() string                        { return "" }
 
+type stubWorkdirResolver struct{}
+
+func (stubWorkdirResolver) Locate(ports.WorkdirHost, int) (ports.WorkdirSession, bool, error) {
+	return ports.WorkdirSession{}, false, nil
+}
+func (stubWorkdirResolver) Workdirs(ports.WorkdirHost, ports.WorkdirSession) ([]string, error) {
+	return nil, nil
+}
+
 // The summary capability is a pair: a registration carrying one half without
 // the other is a wiring mistake, stopped at startup rather than mishandled.
 func TestRegistrationEntryPanicsOnHalfSummaryCapability(t *testing.T) {
 	registration := ports.AgentRegistration{ID: "half", SummarySource: stubSummarySource{}}
 	assert.Panics(t, func() { registrationEntry(registration) })
+}
+
+// The workdir declaration and resolver are two sides of the same capability:
+// one without the other would either promise a pane capability nothing can
+// serve or hide a resolver the registry never declares.
+func TestRegistrationEntryPanicsOnMismatchedWorkdirCapability(t *testing.T) {
+	assert.Panics(t, func() {
+		registrationEntry(ports.AgentRegistration{ID: "declared", Workdir: true})
+	})
+	assert.Panics(t, func() {
+		registrationEntry(ports.AgentRegistration{ID: "implemented", WorkdirResolver: stubWorkdirResolver{}})
+	})
+
+	entry := registrationEntry(ports.AgentRegistration{
+		ID: "paired", Workdir: true, WorkdirResolver: stubWorkdirResolver{},
+	})
+	assert.Contains(t, entry.definition.Capabilities, Workdir)
+	assert.NotNil(t, entry.driver)
 }
 
 // A registration may declare neither process rule nor driver port — a

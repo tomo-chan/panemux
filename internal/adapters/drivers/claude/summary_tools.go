@@ -1,6 +1,13 @@
 package claude
 
-const summaryToolBash = "Bash"
+const (
+	summaryToolBash  = "Bash"
+	toolRead         = "Read"
+	toolWrite        = "Write"
+	toolEdit         = "Edit"
+	toolMultiEdit    = "MultiEdit"
+	toolNotebookEdit = "NotebookEdit"
+)
 
 // summaryDisallowedTools names the built-in tools the summarizing `claude -p`
 // is explicitly denied. --tools "" already offers it none; this list is the
@@ -28,7 +35,7 @@ func summaryDisallowedTools() []string {
 		// Execution.
 		summaryToolBash, "BashOutput", "KillBash", "Monitor",
 		// Filesystem.
-		"Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep",
+		toolRead, toolWrite, toolEdit, toolMultiEdit, toolNotebookEdit, "Glob", "Grep",
 		// Spawning more agents, which would not inherit this scoping.
 		"Agent", "Task", "TaskCreate", "TaskStop", "TaskUpdate", "TaskOutput",
 		// Network egress.

@@ -387,6 +387,7 @@ const (
 	// codexEventDiff is a turn_* event that neither starts nor ends a turn.
 	codexEventDiff        = "turn_diff"
 	codexItemFunctionCall = "function_call"
+	codexResponseItem     = "response_item"
 	codexToolAskUser      = "request_user_input"
 )
 

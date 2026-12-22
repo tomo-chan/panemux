@@ -252,8 +252,8 @@ The collection code of each agent reads its files into evidence and decides no s
 ## Unreadable state files
 
 Claude's driver owns the one `~/.claude/sessions` parser. Task collection uses it inside the
-driver, and pane working-directory resolution receives the part it needs through the driver
-registration's workdir state-parser port. Under `~/.claude/sessions`, a valid JSON object requires
+driver, and the same driver uses it in its pane working-directory resolver. Under
+`~/.claude/sessions`, a valid JSON object requires
 positive integer `pid` and `sessionId` matching `^[a-zA-Z0-9_-]+$` (other fields optional; wrong
 types ignored). Classification order:
 

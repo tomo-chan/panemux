@@ -136,7 +136,7 @@ func parseCodexLogMessages(chunk []byte, dropFirst, dropLast bool, seen map[stri
 				Content []ports.ContentBlock `json:"content"`
 			} `json:"payload"`
 		}
-		if json.Unmarshal(row, &line) != nil || line.Type != "response_item" || line.Payload.Type != codexMessageType {
+		if json.Unmarshal(row, &line) != nil || line.Type != codexResponseItem || line.Payload.Type != codexMessageType {
 			continue
 		}
 		p := line.Payload

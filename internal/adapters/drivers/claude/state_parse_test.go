@@ -4,8 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-
-	"panemux/internal/ports"
 )
 
 // ParseClaudeSessionState is the one reader of ~/.claude/sessions files: the
@@ -57,20 +55,22 @@ func TestParseClaudeSessionState(t *testing.T) {
 	}
 }
 
-// parseWorkdirState carries only what pane working-directory resolution needs
-// across the ports boundary; the vendor parser remains inside the driver.
-func TestParseWorkdirState(t *testing.T) {
-	state := parseWorkdirState([]byte(
+// ParseClaudeState also reports whether cwd or sessionId had a type the
+// parser cannot use; pane working-directory resolution passes such files over.
+func TestParseClaudeStateReportsMistypedWorkdirFields(t *testing.T) {
+	_, problem, _, mistyped := ParseClaudeState([]byte(
 		`{"pid":42,"sessionId":"s-1","cwd":"/workspace/user/project","status":"busy"}`,
 	))
-	assert.Equal(t, ports.WorkdirState{
-		PID: 42, SessionID: "s-1", CWD: "/workspace/user/project",
-	}, state)
+	assert.Empty(t, problem)
+	assert.False(t, mistyped)
 
-	invalidPID := parseWorkdirState([]byte(`{"pid":"42","sessionId":"s-1","cwd":"/workspace/user/project"}`))
-	assert.Equal(t, ports.StateFileInvalidPID, invalidPID.Problem)
-	assert.False(t, invalidPID.Mistyped)
+	_, problem, _, mistyped = ParseClaudeState([]byte(`{"pid":"42","sessionId":"s-1","cwd":"/workspace/user/project"}`))
+	assert.Equal(t, ClaudeStateInvalidPID, problem)
+	assert.False(t, mistyped)
 
-	mistyped := parseWorkdirState([]byte(`{"pid":42,"sessionId":"s-1","cwd":5}`))
-	assert.Equal(t, ports.WorkdirState{PID: 42, SessionID: "s-1", Mistyped: true}, mistyped)
+	state, problem, _, mistyped := ParseClaudeState([]byte(`{"pid":42,"sessionId":"s-1","cwd":5}`))
+	assert.Empty(t, problem)
+	assert.Equal(t, 42, state.PID)
+	assert.Equal(t, "s-1", state.SessionID)
+	assert.True(t, mistyped)
 }

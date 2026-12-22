@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"panemux/internal/ports"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -50,7 +52,18 @@ func baseRemoteOutputs() map[string][]byte {
 }
 
 func probeCmd() string {
-	return remoteClaudeProjectProbeCmd(remoteSessionID)
+	cmd, err := remoteHomeSubdirFileProbeCmd(".claude/projects", remoteSessionID+".jsonl")
+	if err != nil {
+		panic(err)
+	}
+	return cmd
+}
+
+// remoteClaudeTranscriptShellPath formats the home-relative transcript path
+// the way the fixed remote commands expect it. It is a test fixture helper,
+// not the production resolver's vendor knowledge.
+func remoteClaudeTranscriptShellPath(path, _ string) string {
+	return "~/.claude/projects/" + shellQuotePath(path)
 }
 
 // forgetRemoteClaudeProjectDirs clears the per-session probe answers so a
@@ -58,9 +71,9 @@ func probeCmd() string {
 func forgetRemoteClaudeProjectDirs(t *testing.T) {
 	t.Helper()
 	reset := func() {
-		remoteClaudeProjectDirs.mu.Lock()
-		defer remoteClaudeProjectDirs.mu.Unlock()
-		remoteClaudeProjectDirs.answered = nil
+		remoteHomeSubdirFileDirs.mu.Lock()
+		defer remoteHomeSubdirFileDirs.mu.Unlock()
+		remoteHomeSubdirFileDirs.answered = nil
 	}
 	reset()
 	t.Cleanup(reset)
@@ -270,9 +283,9 @@ func TestActiveRemoteWorkdir_ProbedDirAlsoResolvesSubagentTranscripts(t *testing
 }
 
 func TestRemoteClaudeProjectProbeCmd_QuotesTheSessionIDAndGlobsOnlyOneLevel(t *testing.T) {
-	cmd := remoteClaudeProjectProbeCmd(remoteSessionID)
+	cmd := probeCmd()
 
-	assert.Contains(t, cmd, "~/.claude/projects/*/"+shellQuotePath(remoteSessionID+".jsonl"))
+	assert.Equal(t, "ls -1 ~/.claude/projects/*/"+shellQuotePath(remoteSessionID+".jsonl")+" 2>/dev/null | head -n 1", cmd)
 	assert.Contains(t, cmd, "head -n 1", "the answer is bounded to one line")
 	assert.NotContains(t, cmd, "**", "one level down, not a recursive walk")
 	assert.True(t, strings.HasPrefix(cmd, "ls -1 "), "cmd=%q", cmd)
@@ -371,7 +384,7 @@ func TestActiveRemoteWorkdir_NothingFoundYet_IsRetriedOnceItGoesStale(t *testing
 
 	// Exactly the TTL, not past it: an answer that old is already stale, which
 	// is the boundary this comparison is written at.
-	clock.advance(remoteClaudeProbeTTL)
+	clock.advance(remoteHomeFileProbeTTL)
 
 	cwds, err = activeRemoteWorkdirs(runner, "test remote claude", "/repo/main", 100)
 	require.NoError(t, err)
@@ -417,21 +430,56 @@ func TestActiveRemoteWorkdir_ProbeFindsTheDerivedDirectory_IsNotAnEncodingChange
 
 // A subagent listing that fails is logged, and one that works is not; either
 // way the caller gets what the host answered.
-func TestRemoteWorkdirHost_ClaudeSubagentLogsLogsAFailedListing(t *testing.T) {
+func TestRemoteWorkdirHost_ListFileNamesLogsAFailedListing(t *testing.T) {
 	logged := captureRemoteLog(t)
 	failing := remoteWorkdirHost{logScope: "test", run: func(string) ([]byte, error) {
 		return nil, errors.New("channel closed")
 	}}
-	_, err := failing.claudeSubagentLogs("dir/s/subagents")
+	_, err := failing.ListFileNames(ports.HomeWorkdirPath(".claude/projects", "dir/s/subagents"), ".jsonl")
 	require.Error(t, err)
-	assert.Contains(t, logged.String(), "listing claude subagent transcripts failed")
+	assert.Contains(t, logged.String(), "listing workdir files failed")
 
 	logged.Reset()
 	working := remoteWorkdirHost{logScope: "test", run: func(string) ([]byte, error) {
 		return []byte("b.jsonl\na.jsonl\nnotes.txt\n"), nil
 	}}
-	names, err := working.claudeSubagentLogs("dir/s/subagents")
+	names, err := working.ListFileNames(ports.HomeWorkdirPath(".claude/projects", "dir/s/subagents"), ".jsonl")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a.jsonl", "b.jsonl"}, names)
 	assert.NotContains(t, logged.String(), "failed")
+}
+
+func TestRemoteWorkdirHostSQLiteScalarPipesThroughHead(t *testing.T) {
+	var command string
+	host := remoteWorkdirHost{logScope: "test", run: func(cmd string) ([]byte, error) {
+		command = cmd
+		return []byte("first\r\n"), nil
+	}}
+
+	got, err := host.SQLiteScalar(ports.AbsoluteWorkdirPath("/remote/home/demo/sessions.db"), "SELECT 1")
+	require.NoError(t, err)
+	assert.Equal(t, "first", got)
+	assert.Equal(t,
+		"sqlite3 -readonly '/remote/home/demo/sessions.db' 'SELECT 1' </dev/null 2>/dev/null | head -n 1",
+		command,
+	)
+}
+
+func TestRemoteWorkdirHostOpenFilesLogsOnlyALookupFailure(t *testing.T) {
+	logged := captureRemoteLog(t)
+	failing := remoteWorkdirHost{logScope: "test", run: func(string) ([]byte, error) {
+		return nil, errors.New("lsof failed")
+	}}
+	_, err := failing.OpenFiles(220)
+	require.Error(t, err)
+	assert.Contains(t, logged.String(), "open files lookup failed")
+
+	logged.Reset()
+	working := remoteWorkdirHost{logScope: "test", run: func(string) ([]byte, error) {
+		return []byte("/home/user/.codex/sessions/session.jsonl\n"), nil
+	}}
+	paths, err := working.OpenFiles(220)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/home/user/.codex/sessions/session.jsonl"}, paths)
+	assert.NotContains(t, logged.String(), "open files lookup failed")
 }

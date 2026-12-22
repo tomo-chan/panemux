@@ -16,7 +16,6 @@ import (
 	"panemux/internal/agent"
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/ports"
-	"panemux/internal/session"
 )
 
 // collectedAt is panemux's own clock at collection time; hostNow is the
@@ -916,14 +915,14 @@ func TestBuildTasks_LogVersionOfEqualTimesIsTheFirstListed(t *testing.T) {
 // the task board's caller, in a later stage, needs nothing else.
 func TestTask_WorkdirSession(t *testing.T) {
 	claude := Task{Host: "devbox", Agent: string(agent.Claude), SessionID: "s-1", PID: 42, CWD: "/workspace/user/project"}
-	assert.Equal(t, session.WorkdirSession{
-		Key: agent.SessionKey{Host: "devbox", Agent: agent.Claude, SessionID: "s-1"},
+	assert.Equal(t, ports.WorkdirSession{
+		Host: "devbox", Agent: string(agent.Claude), SessionID: "s-1",
 		PID: 42, CWD: "/workspace/user/project",
 	}, workdirSession(claude))
 
 	codex := Task{Agent: string(agent.Codex), SessionID: "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", PID: 7, CWD: "/repo"}
-	assert.Equal(t, session.WorkdirSession{
-		Key: agent.SessionKey{Agent: agent.Codex, SessionID: "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"},
+	assert.Equal(t, ports.WorkdirSession{
+		Agent: string(agent.Codex), SessionID: "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
 		PID: 7, CWD: "/repo",
 	}, workdirSession(codex))
 }

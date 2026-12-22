@@ -28,8 +28,12 @@ func TestDriverImplementsTheClaudeCapabilityPorts(t *testing.T) {
 	}
 }
 
-func TestRegistrationIncludesTheWorkdirStateParser(t *testing.T) {
-	if Registration().WorkdirStateParser == nil {
-		t.Error("Registration does not carry the workdir state parser")
+func TestRegistrationIncludesTheWorkdirResolver(t *testing.T) {
+	registration := Registration()
+	if !registration.Workdir {
+		t.Error("Registration does not declare the workdir capability")
+	}
+	if registration.WorkdirResolver == nil {
+		t.Error("Registration does not carry the workdir resolver")
 	}
 }
