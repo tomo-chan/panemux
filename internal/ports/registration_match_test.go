@@ -23,3 +23,24 @@ func TestMatchBoardUsesTheFirstMatchingProgramAndHonorsExcludes(t *testing.T) {
 	_, ok = MatchBoard(regs, "other --verbose")
 	assert.False(t, ok)
 }
+
+func TestMatchBoardSkipsRulesAndCommandsThatCannotMatch(t *testing.T) {
+	regs := []AgentRegistration{
+		{ID: "no-board"},
+		{ID: "wildcard", Board: &BoardProcessRule{Patterns: []string{"agent-*"}}},
+		{ID: "exact", Board: &BoardProcessRule{Patterns: []string{"exact"}}},
+	}
+
+	_, ok := MatchBoard(regs, "")
+	assert.False(t, ok, "a command with no program matches nothing")
+	_, ok = MatchBoard(regs, "unrelated")
+	assert.False(t, ok, "a registration without a board rule is skipped")
+
+	match, ok := MatchBoard(regs, "/usr/local/bin/agent-cli --verbose")
+	require.True(t, ok)
+	assert.Equal(t, "wildcard", match.ID)
+
+	match, ok = MatchBoard(regs, "/opt/exact")
+	require.True(t, ok)
+	assert.Equal(t, "exact", match.ID)
+}

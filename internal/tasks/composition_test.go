@@ -3,12 +3,17 @@ package tasks_test
 import (
 	"context"
 	"errors"
+	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"panemux/internal/adapters/hostlink"
 	"panemux/internal/agent"
 	"panemux/internal/app"
+	"panemux/internal/host"
 	"panemux/internal/hostexec"
+	"panemux/internal/ports"
 	"panemux/internal/tasks"
 )
 
@@ -41,4 +46,37 @@ func newCharacterizationService(
 		Now:           now,
 		Logf:          logf,
 	})
+}
+
+type emptyObserver struct{}
+
+func (emptyObserver) Collect(context.Context, string, ports.HostCollectionMode) (ports.HostCollection, error) {
+	return ports.HostCollection{Agents: map[string]ports.AgentCollection{}, Now: 1000}, nil
+}
+func (emptyObserver) StartProbe(string)                    {}
+func (emptyObserver) Reprobe(string)                       {}
+func (emptyObserver) CLIProbe(string) ports.CLIProbeResult { return ports.CLIProbeResult{} }
+func (emptyObserver) RetainHosts([]string)                 {}
+func (emptyObserver) CancelProbes()                        {}
+func (emptyObserver) WaitForProbes()                       {}
+
+func TestNewRequiresExplicitComposition(t *testing.T) {
+	require.PanicsWithValue(t, "tasks: execution, observer, launcher and registrations are required", func() {
+		tasks.New(tasks.Options{})
+	})
+}
+
+func TestNewConvertsAfterCollectionHost(t *testing.T) {
+	var observed []host.Host
+	service := tasks.New(tasks.Options{
+		Execution:       hostexec.New(hostexec.Options{}),
+		Observer:        emptyObserver{},
+		TaskLauncher:    characterizationLaunch{},
+		Registrations:   agent.Registrations(),
+		AfterCollection: func(name host.Host) { observed = append(observed, name) },
+	})
+	t.Cleanup(service.Close)
+
+	service.Collect(context.Background())
+	require.Equal(t, []host.Host{""}, observed)
 }
