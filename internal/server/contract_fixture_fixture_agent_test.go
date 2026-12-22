@@ -54,19 +54,16 @@ const fixtureAgentCollection = `::panemux-tasks v2
 // without a resume. The same production code as the tasks capture reads it.
 func captureTasksWithFixtureAgent(t *testing.T) ([]byte, map[string]string) {
 	e := newAPIEnv(t)
-	e.srv.api.SetTaskService(tasks.New(tasks.Options{
-		RunLocal: func(_ context.Context, script string) ([]byte, error) {
-			switch {
-			case strings.Contains(script, fixtureProbeHeader):
-				return []byte(fixtureProbeHeader +
-					"\ncli claude found\ncli codex found\ncli devin found\ncli panemux-fixture-agent found\n::end\n"), nil
-			case strings.Contains(script, ".panemux-fixture-agent/logs/"+fixtureAgentSessionID+".log"):
-				return []byte(`{"text":"Add the fixture agent"}` + "\n" + `{"text":"The adapters are in."}` + "\n"), nil
-			}
-			return []byte(fixtureAgentCollection), nil
-		},
-		Summarizers: map[agent.ID]tasks.SummarizeFunc{agent.FixtureAgent: fixtureSummarize},
-	}))
+	e.srv.api.SetTaskService(composedTaskService(tasks.Options{Summarizers: map[agent.ID]tasks.SummarizeFunc{agent.FixtureAgent: fixtureSummarize}}, nil, func(_ context.Context, script string) ([]byte, error) {
+		switch {
+		case strings.Contains(script, fixtureProbeHeader):
+			return []byte(fixtureProbeHeader +
+				"\ncli claude found\ncli codex found\ncli devin found\ncli panemux-fixture-agent found\n::end\n"), nil
+		case strings.Contains(script, ".panemux-fixture-agent/logs/"+fixtureAgentSessionID+".log"):
+			return []byte(`{"text":"Add the fixture agent"}` + "\n" + `{"text":"The adapters are in."}` + "\n"), nil
+		}
+		return []byte(fixtureAgentCollection), nil
+	}, nil))
 	e.cfg.TaskDashboard.Summary.Enabled = true
 
 	var rr = e.do(t, http.MethodGet, "/api/tasks", "")
