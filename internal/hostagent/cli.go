@@ -94,8 +94,9 @@ func runCommand(version string) error {
 		})
 		link := &serveLaunchLink{}
 		launcher, launchErr := app.NewTaskLauncher(app.TaskLauncherOptions{
-			Registrations:      agent.DriverRegistrations(),
-			DefaultAgent:       string(agent.Claude),
+			Registrations: agent.DriverRegistrations(),
+			// The agent only serves observations; launches are not routed here.
+			DefaultAgent:       "",
 			Catalog:            execution,
 			Executor:           hostlink.NewLaunchExecutor(hostlink.LaunchExecutorOptions{Execution: execution}),
 			Observer:           observer,
