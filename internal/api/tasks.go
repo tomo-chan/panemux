@@ -256,11 +256,11 @@ func newTaskService(h *Handler) *tasks.Service {
 	return svc
 }
 
-// taskLaunchLink is the circular composition seam between the legacy task
-// core and the launch application service: the application needs a fresh
-// collection and observation invalidation, while the core delegates the use
-// case back to the application. The link is filled before the service can
-// serve a request.
+// taskLaunchLink is the circular composition seam between the task
+// application service and its launch use case: the launcher needs a fresh
+// collection and observation invalidation, while the service delegates the
+// use case to the launcher. The link is filled before the service can serve
+// a request.
 type taskLaunchLink struct{ service *tasks.Service }
 
 func (l *taskLaunchLink) FindResumeTarget(
