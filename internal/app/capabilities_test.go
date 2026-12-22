@@ -180,6 +180,15 @@ func TestTaskActions_BeforeTheHostIsProbedResumeIsUnknown(t *testing.T) {
 // it reports: what the state means for that agent, which the dashboard shows
 // as is. A state the adapter says nothing about, and an agent without one,
 // have no note.
+func TestServiceAgentCatalogUsesItsRegistrations(t *testing.T) {
+	svc := newTestService(testOptions{})
+	defer svc.Close()
+
+	assert.Equal(t, Agents(agent.Registrations()), svc.Agents())
+	task := Task{Agent: string(agent.Claude), State: domainagent.StateWait, Location: Location{Kind: LocationTmux}}
+	assert.Equal(t, StateNote(agent.Registrations(), task), svc.StateNote(task))
+}
+
 func TestStateNote(t *testing.T) {
 	tests := []struct {
 		name string

@@ -105,6 +105,14 @@ func sessionInfoMissing(detail string) *TaskAction {
 	return &TaskAction{Status: Unavailable, Reason: ReasonSessionInfoMissing, Detail: detail}
 }
 
+// Agents is every registered agent this service interprets, in registration
+// order.
+func (s *Service) Agents() []AgentInfo { return Agents(s.registrations) }
+
+// StateNote is what the task's agent says its state means according to this
+// service's registrations, "" when it says nothing about it.
+func (s *Service) StateNote(task Task) string { return StateNote(s.registrations, task) }
+
 // StateNote is what the task's agent says its state means, "" when it says
 // nothing about it.
 func StateNote(registrations []ports.AgentRegistration, task Task) string {

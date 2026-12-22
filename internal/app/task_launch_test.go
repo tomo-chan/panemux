@@ -640,6 +640,17 @@ func TestTaskLauncher_DriverSessionErrorRunsNothing(t *testing.T) {
 	assert.Equal(t, 0, executor.count())
 }
 
+func TestTaskLauncher_ResumeEmptyAgentUsesTheComposedDefault(t *testing.T) {
+	executor := &fakeExecutor{out: []byte("::panemux-launch ok\n")}
+	launcher := newTestLauncher(t, executor, nil)
+
+	_, err := launcher.Resume(context.Background(), "", "", testSession)
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, executor.count())
+	assert.Contains(t, executor.lastScript(), "resume")
+}
+
 func TestTaskLauncher_ResumeRefusesAMissingCLIBeforeLookup(t *testing.T) {
 	lookup := &fakeResumeLookup{found: true, target: ports.ResumeTarget{CWD: "/w"}}
 	observer := &fakeObserver{probe: ports.CLIProbeResult{
