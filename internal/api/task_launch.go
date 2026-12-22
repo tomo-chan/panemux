@@ -27,7 +27,7 @@ type taskLaunchRequest struct {
 // it; RecordsError is why they could not be, in which case the task was
 // still started. PendingLabels are the labels of a task whose agent picks
 // its session ID itself (Codex or Devin CLI), held until a collection finds
-// its session (tasks.PendingLabels).
+// its session (app.PendingLabels).
 type taskLaunchResponse struct {
 	tasks.Launched
 	RecordsError  string   `json:"records_error,omitempty"`

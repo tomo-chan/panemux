@@ -18,6 +18,7 @@ import (
 	"panemux/internal/agent"
 	"panemux/internal/app"
 	"panemux/internal/config"
+	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
 	"panemux/internal/ports"
@@ -426,7 +427,7 @@ func (h *Handler) GetTasks(w http.ResponseWriter, r *http.Request) {
 		h.tasks.RefreshObservations()
 	}
 	snapshot := h.collectTaskSnapshot(r.Context())
-	h.pendingTaskLabels.Apply(snapshot, h.addTaskLabels)
+	h.pendingTaskLabels.Apply(pendingLabelsSnapshot(snapshot), h.addTaskLabels)
 
 	collected := make(map[string]bool, len(snapshot.Hosts))
 	for _, host := range snapshot.Hosts {
@@ -468,6 +469,28 @@ func (h *Handler) GetTasks(w http.ResponseWriter, r *http.Request) {
 		resp.KnownLabels = knownTaskLabels(records)
 	}
 	writeJSON(w, resp)
+}
+
+// pendingLabelsSnapshot adapts the task core's collected state to the launch
+// application's narrow label-claiming input.
+func pendingLabelsSnapshot(snapshot tasks.Snapshot) app.PendingLabelsSnapshot {
+	out := app.PendingLabelsSnapshot{
+		Hosts: make([]app.PendingLabelsHost, 0, len(snapshot.Hosts)),
+		Tasks: make([]domainagent.Placement, 0, len(snapshot.Tasks)),
+	}
+	for _, host := range snapshot.Hosts {
+		out.Hosts = append(out.Hosts, app.PendingLabelsHost{Name: host.Name, Collected: host.Status == tasks.HostOK})
+	}
+	for _, task := range snapshot.Tasks {
+		place := domainagent.Placement{
+			Key: domainagent.Key{Host: task.Host, Vendor: task.Agent, SessionID: task.SessionID},
+		}
+		if task.Location.Kind == tasks.LocationTmux {
+			place.TmuxSession = task.Location.TmuxSession
+		}
+		out.Tasks = append(out.Tasks, place)
+	}
+	return out
 }
 
 // addTaskLabels adds rec's labels to what is already recorded for its task,

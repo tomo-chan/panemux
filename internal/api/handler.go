@@ -25,6 +25,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"panemux/internal/agmsg"
+	"panemux/internal/app"
 	"panemux/internal/codexhook"
 	"panemux/internal/config"
 	"panemux/internal/homedir"
@@ -61,7 +62,7 @@ type Handler struct {
 	taskRecords       ports.TaskRecordStore
 	// pendingTaskLabels holds the labels of tasks whose agents choose their
 	// session IDs after launch (issue #264).
-	pendingTaskLabels       *tasks.PendingLabels
+	pendingTaskLabels       *app.PendingLabels
 	taskGitLookup           func(ctx context.Context, host, cwd string, withPR bool) *taskGitInfo
 	taskGitCache            *swrCache[string, taskGitCacheEntry]
 	taskGitSem              chan struct{}
@@ -231,7 +232,7 @@ func NewHandler(
 	h.tasks = newTaskService(h)
 	h.taskRecords = newTaskRecordStore("")
 	h.login = newLoginCodes(func() time.Time { return h.nowFn() })
-	h.pendingTaskLabels = tasks.NewPendingLabels(func() time.Time { return h.nowFn() }, log.Printf)
+	h.pendingTaskLabels = app.NewPendingLabels(func() time.Time { return h.nowFn() }, log.Printf)
 	h.createSession = session.CreateFromConfig
 	h.createTmuxAttach = session.CreateTmuxAttach
 	h.boardAttaches = newBoardAttaches()
