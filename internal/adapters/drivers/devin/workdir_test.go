@@ -241,6 +241,21 @@ func (h *workdirHostFake) SQLiteScalar(_ ports.WorkdirPath, query string) (strin
 	return h.cwd, h.sqliteErr
 }
 
+type workdirSQLiteHostFake struct {
+	dbPath string
+	workdirHostFake
+}
+
+func (h *workdirSQLiteHostFake) SQLiteScalar(_ ports.WorkdirPath, query string) (string, error) {
+	h.queries = append(h.queries, query)
+	out, err := exec.Command("sqlite3", "-readonly", h.dbPath, query).Output() //nolint:gosec // this test's own database
+	if err != nil {
+		return "", err
+	}
+	line, _, _ := strings.Cut(string(out), "\n")
+	return strings.TrimSuffix(line, "\r"), nil
+}
+
 func devinWorkdirProcessTree() []ports.WorkdirProcess {
 	return []ports.WorkdirProcess{
 		{PID: 110, PPID: 100},
@@ -262,9 +277,34 @@ func TestLocalDevinWorkdirLookupFindsDirectPIDLock(t *testing.T) {
 	assert.Equal(t, "/workspace/user/project", cwd)
 	require.Len(t, h.queries, 1)
 	assert.Equal(t,
-		"SELECT working_directory FROM sessions WHERE id = 'persistent-boursin' AND hidden = 0 LIMIT 1",
+		"SELECT working_directory FROM sessions WHERE id = 'persistent-boursin' AND hidden = 0"+
+			" AND instr(working_directory, char(10)) = 0 AND instr(working_directory, char(13)) = 0 LIMIT 1",
 		h.queries[0],
 	)
+}
+
+func TestLocalDevinWorkdirLookupDropsAWorkingDirectoryItCannotRepresent(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "sessions.db")
+	createWorkdirDevinSessionsDB(t, dbPath)
+	sqlite, err := exec.LookPath("sqlite3")
+	require.NoError(t, err)
+	out, err := exec.Command(sqlite, dbPath,
+		"UPDATE sessions SET working_directory = '/workspace/user/project' || char(10) || 'evil' "+
+			"WHERE id = 'persistent-boursin'").CombinedOutput() //nolint:gosec // this test's own database
+	require.NoError(t, err, string(out))
+	h := &workdirSQLiteHostFake{
+		workdirHostFake: workdirHostFake{
+			locks: map[string]string{"persistent-boursin": "220\n"}, processes: devinWorkdirProcessTree(),
+			dbExists: true,
+		},
+		dbPath: dbPath,
+	}
+
+	sessionID, cwd, err := devinSessionForPID(h, 220)
+
+	require.NoError(t, err)
+	assert.Equal(t, "persistent-boursin", sessionID)
+	assert.Empty(t, cwd)
 }
 
 func TestLocalDevinWorkdirLookupFindsDescendantAcpPIDLock(t *testing.T) {

@@ -132,7 +132,8 @@ func devinSessionCWD(h ports.WorkdirHost, sessionID string) (string, error) {
 		return "", nil
 	}
 
-	query := "SELECT working_directory FROM sessions WHERE id = '" + sessionID + "' AND hidden = 0 LIMIT 1"
+	query := "SELECT working_directory FROM sessions WHERE id = '" + sessionID + "' AND hidden = 0" +
+		" AND instr(working_directory, char(10)) = 0 AND instr(working_directory, char(13)) = 0 LIMIT 1"
 	cwd, err := h.SQLiteScalar(dbPath, query)
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
