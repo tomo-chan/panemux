@@ -8,7 +8,9 @@ import (
 )
 
 // validConversationID is the only conversation ID a resume passes to agy.
-var validConversationID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+var validConversationID = regexp.MustCompile(
+	`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`,
+)
 
 // NewSession names a new Antigravity CLI session. agy picks a new
 // conversation's ID itself once it has been given its first instruction, so a
@@ -30,8 +32,8 @@ func (Driver) LaunchRefusals() map[string]string { return nil }
 func (Driver) ResumeRefusals() map[string]string { return nil }
 
 func (Driver) LaunchNote() string {
-	return "Antigravity CLI chooses its conversation ID once it has started its session, so the labels are recorded once agy " +
-		"has started its session. If it stops at a start-up screen, open the task's pane to answer it."
+	return "Antigravity CLI chooses its conversation ID once it has started its session, so the labels are recorded " +
+		"once agy has started its session. If it stops at a start-up screen, open the task's pane to answer it."
 }
 
 // NewCommand is Antigravity CLI's fixed launch fragment. The prompt is the

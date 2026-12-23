@@ -76,19 +76,9 @@ func TestLaunchScript_NewDevinTask(t *testing.T) {
 // optional value, and a subcommand-shaped separate value such as "list" is
 // parsed as that subcommand instead.
 func TestLaunchScript_ResumeDevinTask(t *testing.T) {
-	h := newStubHost(t, true, false)
-	devinDir := h.withDevin(t)
-	require.NoError(t, os.Symlink(filepath.Join(devinDir, "devin"), filepath.Join(h.bin, "devin")))
-	cwd := t.TempDir()
-	script, err := buildLaunchScript(devinParams(t, launchResume, cwd, ""))
-	require.NoError(t, err)
-
-	require.NoError(t, parseLaunchOutput(h.run(t, script, "/bin/false")))
-
-	assert.Equal(t, []string{"--resume=" + devinSessionA}, h.args(t, "devin.args"))
-	assert.Equal(t, []string{cwd}, h.lines(t, "devin.pwd"))
-	assert.Equal(t, "task-c810dc23", h.args(t, "tmux.args")[3], "named deterministically from the session ID")
-	assert.Empty(t, h.leftoverFiles(t))
+	assertResumeScriptRunsAgent(t,
+		func(cwd string) launchParams { return devinParams(t, launchResume, cwd, "") },
+		stubHost.withDevin, "devin", devinSessionA, "task-c810dc23", "named deterministically from the session ID")
 }
 
 func TestLaunchScript_NoDevinOnTheHost(t *testing.T) {

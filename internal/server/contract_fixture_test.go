@@ -286,7 +286,8 @@ var contractFixtures = map[string]contractFixture{
 		runLocal := func(_ context.Context, script string) ([]byte, error) {
 			switch {
 			case strings.Contains(script, fixtureProbeHeader):
-				return []byte(fixtureProbeHeader + "\ncli agy found\ncli claude found\ncli codex found\ncli devin found\n::end\n"), nil
+				return []byte(fixtureProbeHeader + "\ncli agy found\ncli claude found\n" +
+					"cli codex found\ncli devin found\n::end\n"), nil
 			case strings.Contains(script, "sid='"+fixtureDaemonCodexSessionID+"'"):
 				return fixtureCodexTranscript(), nil
 			case strings.Contains(script, "sid='7c21e0a4'"):
@@ -743,7 +744,8 @@ func (fixtureTaskConn) Run(_ context.Context, _ string, stdin io.Reader) ([]byte
 	if stdin != nil {
 		if script, err := io.ReadAll(stdin); err == nil && strings.Contains(string(script), fixtureProbeHeader) {
 			// The build box has claude but none of agy, codex, or devin (issue #376).
-			return []byte(fixtureProbeHeader + "\ncli agy missing\ncli claude found\ncli codex missing\ncli devin missing\n::end\n"), nil
+			return []byte(fixtureProbeHeader + "\ncli agy missing\ncli claude found\n" +
+				"cli codex missing\ncli devin missing\n::end\n"), nil
 		}
 	}
 	return []byte(`::panemux-tasks v2

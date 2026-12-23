@@ -75,19 +75,9 @@ func TestLaunchScript_NewAgyTask(t *testing.T) {
 // --resume as the alias of --conversation, and the equals form cannot be
 // mistaken for an option or subcommand.
 func TestLaunchScript_ResumeAgyTask(t *testing.T) {
-	h := newStubHost(t, true, false)
-	agyDir := h.withAgy(t)
-	require.NoError(t, os.Symlink(filepath.Join(agyDir, "agy"), filepath.Join(h.bin, "agy")))
-	cwd := t.TempDir()
-	script, err := buildLaunchScript(agyParams(t, launchResume, cwd, ""))
-	require.NoError(t, err)
-
-	require.NoError(t, parseLaunchOutput(h.run(t, script, "/bin/false")))
-
-	assert.Equal(t, []string{"--resume=" + agyConversationA}, h.args(t, "agy.args"))
-	assert.Equal(t, []string{cwd}, h.lines(t, "agy.pwd"))
-	assert.Equal(t, "task-01a0e2b9", h.args(t, "tmux.args")[3], "named after the first eight UUID characters")
-	assert.Empty(t, h.leftoverFiles(t))
+	assertResumeScriptRunsAgent(t,
+		func(cwd string) launchParams { return agyParams(t, launchResume, cwd, "") },
+		stubHost.withAgy, "agy", agyConversationA, "task-01a0e2b9", "named after the first eight UUID characters")
 }
 
 func TestLaunchScript_NoAgyOnTheHost(t *testing.T) {

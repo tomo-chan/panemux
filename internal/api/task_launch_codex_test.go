@@ -24,18 +24,7 @@ import (
 // it has its first instruction — so its labels are held and the response
 // names only the tmux session the task will be found in.
 func TestPostTask_CodexTaskHoldsItsLabelsUntilItsSessionIsKnown(t *testing.T) {
-	host := &launchHost{answer: "::panemux-launch ok\n"}
-	h, path := newLaunchHandler(t, host)
-
-	rec := postJSON(t, h, "/api/tasks", `{"host":"","agent":"codex","cwd":"/workspace/user/api",`+
-		`"prompt":"-h fix it","labels":[" api ","api","payment"]}`, nil)
-
-	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	assert.JSONEq(t, `{"tmux_session":"task-0f0e0d0c","pending_labels":["api","payment"]}`, rec.Body.String())
-	require.Equal(t, 1, host.launches())
-	assert.Contains(t, host.scripts[0], "agent='codex'")
-	assert.NoFileExists(t, path, "nothing is recorded before the session ID is known")
-	assert.Equal(t, 1, h.pendingTaskLabels.Len())
+	assertPostTaskHoldsLabelsUntilAgentIDsKnown(t, "codex", "/workspace/user/api", "session ID")
 }
 
 func TestPostTask_CodexTaskWithoutLabelsHoldsNothing(t *testing.T) {

@@ -1168,7 +1168,8 @@ func TestGetTasks_CarriesAgentsAvailabilityAndTaskActions(t *testing.T) {
 		func(string) (hostexec.Conn, error) { return nil, errors.New("i/o timeout") },
 		func(_ context.Context, script string) ([]byte, error) {
 			if strings.Contains(script, "::panemux-probe v1") {
-				return []byte("::panemux-probe v1\ncli agy found\ncli claude found\ncli codex missing\ncli devin found\n::end\n"), nil
+				return []byte("::panemux-probe v1\ncli agy found\ncli claude found\n" +
+					"cli codex missing\ncli devin found\n::end\n"), nil
 			}
 			return collection, nil
 		},
