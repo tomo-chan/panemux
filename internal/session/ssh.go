@@ -999,7 +999,7 @@ const sshOpenFilesCmdTemplate = `{ ls -1 /proc/%[1]d/fd 2>/dev/null | ` +
 const sshOpenHomeFilesCmdTemplate = `printf 'h%%s\0' "${HOME-}"; ` +
 	`if [ -d /proc/%[1]d/fd ]; then ` +
 	`ls -1 /proc/%[1]d/fd 2>/dev/null | while read -r fd; do ` +
-	`printf 'n'; readlink -z /proc/%[1]d/fd/"$fd" 2>/dev/null; ` +
+	`printf 'n'; readlink -n /proc/%[1]d/fd/"$fd" 2>/dev/null; printf '\0'; ` +
 	`done; ` +
 	`else lsof -a -p %[1]d -F n0 2>/dev/null; fi`
 const sshPIDCWDCmdTemplate = `{ readlink /proc/%[1]d/cwd 2>/dev/null || ` +

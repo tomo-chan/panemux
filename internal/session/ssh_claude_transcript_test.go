@@ -452,11 +452,11 @@ func TestRemoteWorkdirHost_ListFileNamesLogsAFailedListing(t *testing.T) {
 	assert.NotContains(t, logged.String(), "failed")
 }
 
-func TestRemoteWorkdirHostSQLiteScalarPipesThroughHead(t *testing.T) {
+func TestRemoteWorkdirHostSQLiteScalarReturnsOnlyTheFirstLine(t *testing.T) {
 	var command string
 	host := remoteWorkdirHost{logScope: "test", run: func(cmd string) ([]byte, error) {
 		command = cmd
-		return []byte("first\r\n"), nil
+		return []byte("first\r\nsecond\n"), nil
 	}}
 
 	got, err := host.SQLiteScalar(ports.AbsoluteWorkdirPath("/remote/home/demo/sessions.db"), "SELECT 1")
@@ -531,7 +531,7 @@ func TestRemoteWorkdirHostOpenHomeFilesParsesFramedEvidenceAndAnchorsHome(t *tes
 	}, got)
 	assert.Contains(t, command, "if [ -d /proc/220/fd ]")
 	assert.Contains(t, command, "lsof -a -p 220 -F n0")
-	assert.Contains(t, command, "readlink -z /proc/220/fd/")
+	assert.Contains(t, command, "readlink -n /proc/220/fd/")
 	assert.NotContains(t, command, "| awk")
 }
 
