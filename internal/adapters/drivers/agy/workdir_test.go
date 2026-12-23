@@ -21,13 +21,13 @@ const (
 	agyConversationC = "33333333-3333-4333-8333-333333333333"
 )
 
-type agyWorkdirHostFake struct {
-	openFilesErr error
-	sqliteErr    error
-	fileErr      error
+type agyWorkdirHostFake struct { //nolint:govet // fieldalignment: test-only fake fields are grouped by use
 	openFiles    map[int][]string
 	queries      []string
 	dbPath       string
+	openFilesErr error
+	sqliteErr    error
+	fileErr      error
 	dbExists     bool
 	remote       bool
 }
@@ -102,11 +102,16 @@ func createAgyWorkdirDB(t *testing.T) string {
 		"conversation_id TEXT PRIMARY KEY, last_modified_time DATETIME NOT NULL, workspace_uris TEXT NOT NULL, " +
 		"parent_conversation_id TEXT NOT NULL DEFAULT '', nesting_depth INTEGER NOT NULL DEFAULT 0);"
 	insert := func(id, parent string, depth int, workspaces string) {
-		sql += fmt.Sprintf("INSERT INTO conversation_summaries VALUES ('%s', datetime(1790346600, 'unixepoch'), '%s', '%s', %d);",
-			id, workspaces, parent, depth)
+		sql += fmt.Sprintf(
+			"INSERT INTO conversation_summaries VALUES ('%s', datetime(1790346600, 'unixepoch'), '%s', '%s', %d);",
+			id, workspaces, parent, depth,
+		)
 	}
 	insert(agyConversationA, "", 0, `["file:///workspace/user/main","file:///workspace/user/shared"]`)
-	insert(agyConversationB, agyConversationA, 1, `["file:///workspace/user/child%20space","file:///workspace/user/shared"]`)
+	insert(
+		agyConversationB, agyConversationA, 1,
+		`["file:///workspace/user/child%20space","file:///workspace/user/shared"]`,
+	)
 	insert(agyConversationC, agyConversationB, 2, `["file:///workspace/user/nested"]`)
 	insert("44444444-4444-4444-8444-444444444444", "", 0, `["file:///workspace/user/unrelated"]`)
 	out, err := exec.Command(sqlite, db, sql).CombinedOutput() //nolint:gosec // this test's own database
@@ -198,7 +203,10 @@ func TestAgyWorkspacePathsByDepthRestoresTheRecursiveOrder(t *testing.T) {
 		"00" + agyConversationA + `[` + `"file:///workspace/user/main"` + `]` + "\t" +
 		"01" + agyConversationB + `[` + `"file:///workspace/user/child"` + `]`
 
-	assert.Equal(t, []string{"/workspace/user/main", "/workspace/user/child", "/workspace/user/nested"}, agyWorkspacePathsByDepth(answer))
+	assert.Equal(t,
+		[]string{"/workspace/user/main", "/workspace/user/child", "/workspace/user/nested"},
+		agyWorkspacePathsByDepth(answer),
+	)
 }
 
 func TestAgyWorkdirsLocateTheSessionWhenOnlyAPIDIsKnown(t *testing.T) {
@@ -240,13 +248,16 @@ func TestAgyWorkdirsSkipsUnsafeOrNonFileURIs(t *testing.T) {
 	require.NoError(t, err)
 	out, err := exec.Command(db, host.dbPath, //nolint:gosec // this test's own database
 		"UPDATE conversation_summaries SET workspace_uris = "+
-			"'[\"https://example.invalid/project\",\"file:///workspace/user/$(bad)\",\"file://remote-host/workspace/user/remote\"]' "+
+			"'[\"https://example.invalid/project\",\"file:///workspace/user/$(bad)\","+
+			"\"file://remote-host/workspace/user/remote\"]' "+
 			"WHERE conversation_id = '"+agyConversationA+"';"+
 			"UPDATE conversation_summaries SET workspace_uris = '[]' WHERE parent_conversation_id != '';",
 	).CombinedOutput()
 	require.NoError(t, err, string(out))
 
-	workdirs, err := (Driver{}).Workdirs(host, ports.WorkdirSession{SessionID: agyConversationA, CWD: "/workspace/user/process"})
+	workdirs, err := (Driver{}).Workdirs(host, ports.WorkdirSession{
+		SessionID: agyConversationA, CWD: "/workspace/user/process",
+	})
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/workspace/user/process"}, workdirs)
@@ -255,7 +266,9 @@ func TestAgyWorkdirsSkipsUnsafeOrNonFileURIs(t *testing.T) {
 func TestAgyWorkdirsTreatsMissingSQLiteAsNoRecordedWorkspaces(t *testing.T) {
 	host := &agyWorkdirHostFake{dbExists: true, sqliteErr: exec.ErrNotFound}
 
-	workdirs, err := (Driver{}).Workdirs(host, ports.WorkdirSession{SessionID: agyConversationA, CWD: "/workspace/user/process"})
+	workdirs, err := (Driver{}).Workdirs(host, ports.WorkdirSession{
+		SessionID: agyConversationA, CWD: "/workspace/user/process",
+	})
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/workspace/user/process"}, workdirs)

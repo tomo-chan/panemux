@@ -14,7 +14,9 @@ import (
 	"panemux/internal/ports"
 )
 
-var validAgyConversationID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+var validAgyConversationID = regexp.MustCompile(
+	`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`,
+)
 
 // validAgyPaneWorkdirPath is the absolute-path allowlist panemux applies to
 // every host-reported path before it can influence pane metadata.
@@ -118,9 +120,9 @@ func agyWorkspacesQuery(sessionID string) string {
 }
 
 type agyWorkspaceRow struct {
-	depth     int
 	id        string
 	workspace string
+	depth     int
 }
 
 func agyWorkspacePathsByDepth(answer string) []string {
