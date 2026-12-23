@@ -83,7 +83,8 @@ func liveTaskCollection(full []byte) []byte {
 	skip := false
 	for _, line := range strings.Split(string(full), "\n") {
 		if strings.HasPrefix(line, "::section ") {
-			skip = line == "::section agy/conversations" || line == "::section claude/transcripts" || line == "::section codex/rollouts"
+			skip = line == "::section agy/conversations" || line == "::section claude/transcripts" ||
+				line == "::section codex/rollouts"
 		}
 		if line == "::end" {
 			skip = false

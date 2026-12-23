@@ -105,8 +105,7 @@ func (f fixtureRaw) snapshot() rawSnapshot {
 	}
 }
 
-// claudeOf, codexOf and devinOf are the adapters' parts of a parsed snapshot.
-func agyOf(raw rawSnapshot) *agyCollected       { return raw.Agents[agent.ID("agy")].(*agyCollected) }
+// The adapters' parts of a parsed snapshot.
 func claudeOf(raw rawSnapshot) *claudeCollected { return raw.Agents[agent.Claude].(*claudeCollected) }
 func codexOf(raw rawSnapshot) *codexCollected   { return raw.Agents[agent.Codex].(*codexCollected) }
 func devinOf(raw rawSnapshot) *devinCollected   { return raw.Agents[agent.Devin].(*devinCollected) }

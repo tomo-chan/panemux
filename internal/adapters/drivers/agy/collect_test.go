@@ -28,24 +28,24 @@ func agyProcess(pid int) ports.Process {
 }
 
 func agyTranscriptLine(entryType, status, createdAt string, toolNames ...string) string {
-	tools := ""
+	var tools strings.Builder
 	for i, name := range toolNames {
 		if i > 0 {
-			tools += ","
+			tools.WriteString(",")
 		}
-		tools += `{"name":"` + name + `","args":{}}`
+		tools.WriteString(`{"name":"` + name + `","args":{}}`)
 	}
 	line := `{"step_index":7,"type":"` + entryType + `","status":"` + status +
 		`","created_at":"` + createdAt + `","source":"MODEL"`
 	if toolNames != nil {
-		line += `,"tool_calls":[` + tools + `]`
+		line += `,"tool_calls":[` + tools.String() + `]`
 	}
 	return line + `}`
 }
 
 // agyOpenLine is one row of agy/open: pid, conversation ID, transcript stamp,
-// summary status, summary modification and last-input times, parent ID,
-// not_fully_idle, killed, workspace JSON and the transcript's last line.
+// summary status and modification time, parent ID, not_fully_idle,
+// killed, workspace JSON and the transcript's last line.
 func agyOpenLine(
 	pid int, sessionID, stamp, status, modifiedAt, parentID string,
 	notFullyIdle, killed bool, workspaces, transcript string,
@@ -377,7 +377,9 @@ func TestStoppedSessions_PIDOnlyLiveSessionsClaimOneConversationInTheirDirectory
 		1790346400, agyConversationB, "1790346390 20", `["file:///workspace/user/project"]`,
 	))
 
-	stopped := collected.Prepared().StoppedSessions(agyObservation(), []ports.Session{{PID: 220, CWD: "/workspace/user/project"}})
+	stopped := collected.Prepared().StoppedSessions(
+		agyObservation(), []ports.Session{{PID: 220, CWD: "/workspace/user/project"}},
+	)
 	require.Len(t, stopped, 1)
 	assert.Equal(t, agyConversationB, stopped[0].SessionID)
 }
@@ -390,9 +392,10 @@ func TestAgyCollectSections(t *testing.T) {
 	assert.Equal(t, agySectionOpen, open.Name)
 	assert.Equal(t, ports.StageLive, open.Stage)
 	assert.False(t, open.Files)
-	assert.Contains(t, open.Script, `.gemini/antigravity-cli/presence`)
-	assert.Contains(t, open.Script, `.gemini/antigravity-cli/conversations`)
-	assert.Contains(t, open.Script, `.gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript.jsonl`)
+	assert.Contains(t, open.Script, `agy_state=/.gemini/antigravity-cli`)
+	assert.Contains(t, open.Script, `"$HOME$agy_state"/presence/*.lock`)
+	assert.Contains(t, open.Script, `"$HOME$agy_state"/conversations/*.db`)
+	assert.Contains(t, open.Script, `$HOME$agy_state/brain/$id/.system_generated/logs/transcript.jsonl`)
 	assert.Contains(t, open.Script, `sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1`)
 	assert.Contains(t, open.Script, `case $id in`)
 	assert.Contains(t, open.Script, `parent_conversation_id`)
@@ -406,7 +409,7 @@ func TestAgyCollectSections(t *testing.T) {
 	assert.False(t, conversations.Files)
 	assert.Contains(t, conversations.Script, `parent_conversation_id = ''`)
 	assert.Contains(t, conversations.Script, `strftime('%s', 'now') - 604800`)
-	assert.Contains(t, conversations.Script, `ORDER BY last_modified_time DESC LIMIT 100`)
+	assert.Contains(t, conversations.Script, `ORDER BY CAST(strftime('%s', last_modified_time) AS INTEGER) DESC LIMIT 100`)
 	assert.Contains(t, conversations.Script, `sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null`)
 	assert.Contains(t, conversations.Script, `char(9), '')`)
 
@@ -437,9 +440,12 @@ func createAgySummariesDB(t *testing.T, home string, now int64) {
 		"conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', preview TEXT NOT NULL DEFAULT '', " +
 		"step_count INTEGER NOT NULL DEFAULT 0, last_modified_time DATETIME NOT NULL, workspace_uris TEXT NOT NULL, " +
 		"status TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', project_id TEXT NOT NULL DEFAULT '', " +
-		"agent_name TEXT NOT NULL DEFAULT '', parent_conversation_id TEXT NOT NULL DEFAULT '', nesting_depth INTEGER NOT NULL DEFAULT 0, " +
-		"battle_id TEXT NOT NULL DEFAULT '', winning_conversation_id TEXT NOT NULL DEFAULT '', not_fully_idle NUMERIC NOT NULL DEFAULT 0, " +
-		"killed NUMERIC NOT NULL DEFAULT 0, last_user_input_time DATETIME NOT NULL, last_user_input_step_index INTEGER NOT NULL DEFAULT -1, " +
+		"agent_name TEXT NOT NULL DEFAULT '', parent_conversation_id TEXT NOT NULL DEFAULT '', " +
+		"nesting_depth INTEGER NOT NULL DEFAULT 0, " +
+		"battle_id TEXT NOT NULL DEFAULT '', winning_conversation_id TEXT NOT NULL DEFAULT '', " +
+		"not_fully_idle NUMERIC NOT NULL DEFAULT 0, " +
+		"killed NUMERIC NOT NULL DEFAULT 0, last_user_input_time DATETIME NOT NULL, " +
+		"last_user_input_step_index INTEGER NOT NULL DEFAULT -1, " +
 		"app_data_dir TEXT NOT NULL DEFAULT '', raw_summary BLOB, group_id TEXT NOT NULL DEFAULT '');"
 	insert := func(id, parent, status, workspaces string, modified int64) {
 		sql += fmt.Sprintf("INSERT INTO conversation_summaries(conversation_id,last_modified_time,workspace_uris,status,"+
@@ -450,9 +456,59 @@ func createAgySummariesDB(t *testing.T, home string, now int64) {
 	insert(agyConversationA, "", "CASCADE_RUN_STATUS_IDLE", `["file:///workspace/user/project"]`, now-30)
 	insert(agyConversationB, "", "CASCADE_RUN_STATUS_IDLE", `["file:///workspace/user/stopped%20space"]`, now-60)
 	insert(agyConversationC, agyConversationA, "CASCADE_RUN_STATUS_IDLE", `["file:///workspace/user/child"]`, now-20)
-	insert("44444444-4444-4444-8444-444444444444", "", "CASCADE_RUN_STATUS_IDLE", `["file:///workspace/user/stale"]`, now-800000)
+	insert(
+		"44444444-4444-4444-8444-444444444444", "", "CASCADE_RUN_STATUS_IDLE",
+		`["file:///workspace/user/stale"]`, now-800000,
+	)
 	out, err := exec.Command(sqlite, db, sql).CombinedOutput() //nolint:gosec // this test's own database
 	require.NoError(t, err, string(out))
+}
+
+func TestRunLocal_AgyOpenSectionFindsOnlyOwnHomeConversationFiles(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	now := time.Now().Unix()
+	createAgySummariesDB(t, home, now)
+	writeAgyTranscript(
+		t, home, agyConversationA,
+		agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")+"\n",
+	)
+
+	bin := filepath.Join(t.TempDir(), "bin")
+	require.NoError(t, os.MkdirAll(bin, 0o700))
+	writeCommand := func(name, body string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte(body), 0o700))
+	}
+	writeCommand("ps", "#!/bin/sh\nprintf '  220 agy\\n'\n")
+	writeCommand("uname", "#!/bin/sh\nprintf 'Darwin\\n'\n")
+	writeCommand("lsof", "#!/bin/sh\n"+
+		"printf 'p220\\n'\n"+
+		"printf 'n%s/.gemini/antigravity-cli/presence/"+agyConversationA+".lock\\n' '"+home+"'\n"+
+		"printf 'n%s/.gemini/antigravity-cli/other/"+agyConversationA+".lock\\n' '"+home+"'\n"+
+		"printf 'n/not-the-home/.gemini/antigravity-cli/conversations/"+agyConversationB+".db\\n'\n")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	script := `uid=501
+exe_value_safe() { printf '%s\n' "$1"; }
+lsof_names_without_controls() { cat; }
+if stat -c %Y / >/dev/null 2>&1; then
+	mtime() { stat -c '%Y %s' "$1"; }
+else
+	mtime() { stat -f '%m %z' "$1"; }
+fi
+` + agyOpenScript
+	out, err := runLocal(context.Background(), script)
+	require.NoError(t, err)
+	lines := nonEmptyLines(string(out))
+	require.Len(t, lines, 1)
+	parts := strings.Split(lines[0], "\t")
+	require.Len(t, parts, 10)
+	assert.Equal(t, "220", parts[0])
+	assert.Equal(t, agyConversationA, parts[1])
+	assert.Equal(t, "CASCADE_RUN_STATUS_IDLE", parts[3])
+	assert.Equal(t, `["file:///workspace/user/project"]`, parts[8])
+	assert.Contains(t, parts[9], `"type":"PLANNER_RESPONSE"`)
 }
 
 func TestRunLocal_AgyConversationsSectionReadsTheSummaryDatabase(t *testing.T) {
@@ -460,8 +516,14 @@ func TestRunLocal_AgyConversationsSectionReadsTheSummaryDatabase(t *testing.T) {
 	homedir.SetForTest(t, home)
 	now := time.Now().Unix()
 	createAgySummariesDB(t, home, now)
-	writeAgyTranscript(t, home, agyConversationA, agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")+"\n")
-	writeAgyTranscript(t, home, agyConversationB, agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")+"\n")
+	writeAgyTranscript(
+		t, home, agyConversationA,
+		agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")+"\n",
+	)
+	writeAgyTranscript(
+		t, home, agyConversationB,
+		agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")+"\n",
+	)
 
 	script := `if stat -c %Y / >/dev/null 2>&1; then
 	mtime() { stat -c '%Y %s' "$1"; }

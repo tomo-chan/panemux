@@ -3,7 +3,6 @@ package agy
 import (
 	"encoding/json"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +23,14 @@ const (
 	agySectionConversations = "conversations"
 )
 
+const (
+	agyTranscriptDone         = "DONE"
+	agySummaryStatusIdle      = "CASCADE_RUN_STATUS_IDLE"
+	agySummaryStatusBusy      = "CASCADE_RUN_STATUS_BUSY"
+	agySummaryStatusRunning   = "CASCADE_RUN_STATUS_RUNNING"
+	agySummaryStatusCanceling = "CASCADE_RUN_STATUS_CANCELING"
+)
+
 func (Driver) Sections() []ports.CollectSection {
 	return []ports.CollectSection{
 		{Name: agySectionOpen, Stage: ports.StageLive, Script: agyOpenScript},
@@ -42,7 +49,8 @@ func (Driver) StateNote(input ports.StateNoteInput) string {
 	case domainagent.StateWait:
 		return "Antigravity CLI is waiting for an answer to its ask_question tool."
 	case domainagent.StateUnknown:
-		return "Antigravity CLI's summary database does not say whether a turn is in progress, and the end of its transcript does not say either."
+		return "Antigravity CLI's summary database does not say whether a turn is in progress, " +
+			"and the end of its transcript does not say either."
 	}
 	return ""
 }
@@ -58,26 +66,31 @@ func (Driver) StateNote(input ports.StateNoteInput) string {
 // sqlite3 reads the summaries database read-only with stdin closed. The
 // transcript line is bounded, stripped of control bytes and decoded as JSON
 // in Go; it is never executed or interpreted by the shell.
-const agyOpenScript = `db="$HOME/.gemini/antigravity-cli/conversation_summaries.db"
+const agyOpenScript = `agy_state=/.gemini/antigravity-cli
+db="$HOME$agy_state/conversation_summaries.db"
 tab=$(printf '\t')
 agy_pids=$(ps -U "$uid" -o pid=,command= 2>/dev/null |
-	awk '{ line = $0; pid = $1; sub(/^[ ]*[0-9]+[ ]+/, "", line) } pid ~ /^[0-9]+$/ && line ~ /(^|\/)agy(-[^[:space:]]*)?([[:space:]]|$)/ { print pid }')
+	awk '
+		{ line = $0; pid = $1; sub(/^[ ]*[0-9]+[ ]+/, "", line) }
+		pid ~ /^[0-9]+$/ && line ~ /(^|\/)agy(-[^[:space:]]*)?([[:space:]]|$)/ { print pid }')
 if [ -n "$agy_pids" ]; then
 	if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc/$$/fd ]; then
 		for pid in $agy_pids; do for fd in "/proc/$pid/fd"/*; do
 			p=$(readlink "$fd" 2>/dev/null) && p=$(exe_value_safe "$p") || continue
-			case $p in */.gemini/antigravity-cli/presence/*.lock|*/.gemini/antigravity-cli/conversations/*.db) printf '%s\t%s\n' "$pid" "$p" ;; esac
+			printf '%s\t%s\n' "$pid" "$p"
 		done; done
 	else
 		agy_csv=$(printf '%s\n' "$agy_pids" | awk '{ if (s != "") s = s ","; s = s $1 } END { print s }')
 		[ -z "$agy_csv" ] || lsof -n -P -p "$agy_csv" -Fpn 2>/dev/null | lsof_names_without_controls | awk '
 			/^p[0-9]+$/ { pid = substr($0, 2); next }
-			/^n/ && pid != "" && substr($0, 2) ~ /\/\.gemini\/antigravity-cli\/(presence\/[^\/]+\.lock|conversations\/[^\/]+\.db)$/ { printf "%s\t%s\n", pid, substr($0, 2) }'
+			/^n/ && pid != "" { printf "%s\t%s\n", pid, substr($0, 2) }'
 	fi | while IFS="$tab" read -r pid p; do
+		case $p in "$HOME$agy_state"/presence/*.lock|"$HOME$agy_state"/conversations/*.db) ;; *) continue ;; esac
 		id=${p##*/}; id=${id%.lock}; id=${id%.db}
 		case $id in *[!0-9a-fA-F-]*|'') continue ;; esac
 		case $id in ????????-????-????-????-????????????) ;; *) continue ;; esac
-		transcript="$HOME/.gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript.jsonl"; if t=$(mtime "$transcript" 2>/dev/null); then :; else t='0 0'; fi
+		transcript="$HOME$agy_state/brain/$id/.system_generated/logs/transcript.jsonl"
+		if t=$(mtime "$transcript" 2>/dev/null); then :; else t='0 0'; fi
 		meta="$tab$tab${tab}0${tab}0$tab"
 		if [ -f "$db" ]; then
 			q="select coalesce(status, '') || char(9) || coalesce(strftime('%s', last_modified_time), '') || char(9)"
@@ -87,7 +100,9 @@ if [ -n "$agy_pids" ]; then
 			q="$q from conversation_summaries where conversation_id = '$id' limit 1"
 			row=$(sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1); [ -z "$row" ] || meta=$row
 		fi
-		last=$(tail -c 1048576 "$transcript" 2>/dev/null | awk '$0 != "" { last = substr($0, 1, 65536) } END { printf "%s", last }' | tr -d '[:cntrl:]')
+		last=$(tail -c 1048576 "$transcript" 2>/dev/null |
+			awk '$0 != "" { last = substr($0, 1, 65536) } END { printf "%s", last }' |
+			tr -d '[:cntrl:]')
 		printf '%s\t%s\t%s\t%s\t%s\n' "$pid" "$id" "$t" "$meta" "$last"
 	done
 fi
@@ -98,19 +113,21 @@ fi
 // for top-level conversations modified in the last seven days, newest first,
 // at most 100 of them. The query is constant; IDs are validated in the shell
 // before they name transcript files, and again in Go.
-const agyConversationsScript = `db="$HOME/.gemini/antigravity-cli/conversation_summaries.db"
+const agyConversationsScript = `agy_state=/.gemini/antigravity-cli
+db="$HOME$agy_state/conversation_summaries.db"
 tab=$(printf '\t')
 if [ -f "$db" ]; then
 	q="select coalesce(strftime('%s', last_modified_time), '') || char(9) || conversation_id || char(9)"
 	q="$q || replace(replace(replace(coalesce(workspace_uris, ''), char(10), ''), char(13), ''), char(9), '')"
 	q="$q from conversation_summaries where parent_conversation_id = ''"
 	q="$q and CAST(strftime('%s', last_modified_time) AS INTEGER) >= strftime('%s', 'now') - 604800"
-	q="$q ORDER BY last_modified_time DESC LIMIT 100"
+	q="$q ORDER BY CAST(strftime('%s', last_modified_time) AS INTEGER) DESC LIMIT 100"
 	sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null |
 	while IFS="$tab" read -r modified id workspaces; do
 		case $id in *[!0-9a-fA-F-]*|'') continue ;; esac
 		case $id in ????????-????-????-????-????????????) ;; *) continue ;; esac
-		transcript="$HOME/.gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript.jsonl"; if stamp=$(mtime "$transcript" 2>/dev/null); then :; else stamp='0 0'; fi
+		transcript="$HOME$agy_state/brain/$id/.system_generated/logs/transcript.jsonl"
+		if stamp=$(mtime "$transcript" 2>/dev/null); then :; else stamp='0 0'; fi
 		printf '%s\t%s\t%s\t%s\n' "$modified" "$id" "$stamp" "$workspaces"
 	done
 fi
@@ -199,8 +216,10 @@ func (c *Collected) parseOpenRow(line string) (openConversation, bool) {
 	killed, killedOK := parseAgyBool(parts[7])
 	if err != nil || pid <= 0 || !validAgyConversationID.MatchString(parts[1]) || !stampOK || !modifiedOK ||
 		!notIdleOK || !killedOK || parts[5] != "" && !validAgyConversationID.MatchString(parts[5]) {
+
 		return openConversation{}, false
 	}
+
 	row := openConversation{
 		PID: pid, SessionID: parts[1], ModTime: modTime, Size: size,
 		Summary: agySummary{
@@ -288,28 +307,21 @@ var agyKnownTranscriptTypes = map[string]bool{
 	"USER_INPUT": true, "ERROR_MESSAGE": true, "CHECKPOINT": true,
 }
 var agyKnownTranscriptStatuses = map[string]bool{
-	"DONE": true, "RUNNING": true, "ERROR": true, "CANCELED": true, "INVALID": true,
+	agyTranscriptDone: true, "RUNNING": true, "ERROR": true, "CANCELED": true, "INVALID": true,
 }
 
 func unknownAgySummaryStatus(status string) bool {
 	switch status {
-	case "", "CASCADE_RUN_STATUS_UNSPECIFIED", "CASCADE_RUN_STATUS_IDLE", "CASCADE_RUN_STATUS_RUNNING",
-		"CASCADE_RUN_STATUS_BUSY", "CASCADE_RUN_STATUS_CANCELING":
+	case "", "CASCADE_RUN_STATUS_UNSPECIFIED", agySummaryStatusIdle, agySummaryStatusRunning,
+		agySummaryStatusBusy, agySummaryStatusCanceling:
 		return false
 	}
 	return true
 }
 
-// Prepared orders rows newest first without changing the part it is called on.
-func (c *Collected) Prepared() ports.AgentCollection {
-	p := &Collected{
-		Open: append([]openConversation(nil), c.Open...), Conversations: append([]stoppedConversation(nil), c.Conversations...),
-		seenFormats: c.seenFormats, malformed: append([]ports.FormatObservation(nil), c.malformed...),
-	}
-	sort.SliceStable(p.Open, func(i, j int) bool { return p.Open[i].ModTime > p.Open[j].ModTime })
-	sort.SliceStable(p.Conversations, func(i, j int) bool { return p.Conversations[i].ModTime > p.Conversations[j].ModTime })
-	return p
-}
+// Prepared has no ordering to do: the stopped query is already newest first,
+// and LiveSessions chooses the newest open conversation of each process.
+func (c *Collected) Prepared() ports.AgentCollection { return c }
 
 // LiveSessions are the interactive agy processes. A process whose open files
 // name no top-level conversation is still listed by pid while it starts.
@@ -330,7 +342,13 @@ func (c *Collected) LiveSessions(obs ports.HostObservation) []ports.Session {
 			sessions = append(sessions, agyProcessOnlySession(obs, process))
 			continue
 		}
-		sessions = append(sessions, agySessionForOpen(obs, process, rows[0]))
+		newest := rows[0]
+		for _, row := range rows[1:] {
+			if row.ModTime > newest.ModTime {
+				newest = row
+			}
+		}
+		sessions = append(sessions, agySessionForOpen(obs, process, newest))
 	}
 	return sessions
 }
@@ -376,7 +394,7 @@ func agyStateEvidence(row openConversation) domainagent.Evidence {
 	since := agyStateSince(row)
 	entry := row.Transcript
 	evidence := domainagent.Evidence{Source: domainagent.SourceStateFile, Since: since}
-	plannerDone := entry.Valid && entry.Type == "PLANNER_RESPONSE" && entry.Status == "DONE"
+	plannerDone := entry.Valid && entry.Type == "PLANNER_RESPONSE" && entry.Status == agyTranscriptDone
 	if plannerDone && slices.Contains(entry.ToolNames, "ask_question") {
 		evidence.Reading, evidence.WaitingFor = domainagent.ReadingWaiting, "a question from Antigravity CLI"
 		evidence.WaitKind, evidence.WaitStart = "ask_question", agyTranscriptMillis(entry.CreatedAt)
@@ -391,14 +409,15 @@ func agyStateEvidence(row openConversation) domainagent.Evidence {
 	// error steps. A GENERIC step that is done can be one tool result in a
 	// turn that continues, so it is not read as idle by itself.
 	terminalTranscript := entry.Valid && (entry.Status == "CANCELED" || entry.Status == "ERROR" ||
-		entry.Status == "DONE" && (entry.Type == "SYSTEM_MESSAGE" || plannerDone && len(entry.ToolNames) == 0))
+		entry.Status == agyTranscriptDone && (entry.Type == "SYSTEM_MESSAGE" || plannerDone && len(entry.ToolNames) == 0))
 	switch {
 	case unknownAgySummaryStatus(row.Summary.Status) || unknownTranscript:
 		evidence.Reading = domainagent.ReadingUnrecognized
-	case row.Summary.NotFullyIdle || row.Summary.Status == "CASCADE_RUN_STATUS_RUNNING" ||
-		row.Summary.Status == "CASCADE_RUN_STATUS_BUSY" || row.Summary.Status == "CASCADE_RUN_STATUS_CANCELING" || busyTranscript:
+	case row.Summary.NotFullyIdle || row.Summary.Status == agySummaryStatusRunning ||
+		row.Summary.Status == agySummaryStatusBusy || row.Summary.Status == agySummaryStatusCanceling ||
+		busyTranscript:
 		evidence.Reading = domainagent.ReadingBusy
-	case row.Summary.Killed || row.Summary.Status == "CASCADE_RUN_STATUS_IDLE" || terminalTranscript:
+	case row.Summary.Killed || row.Summary.Status == agySummaryStatusIdle || terminalTranscript:
 		evidence.Reading = domainagent.ReadingIdle
 	default:
 		evidence.Reading = domainagent.ReadingUnrecognized
