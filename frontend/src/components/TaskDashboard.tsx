@@ -206,6 +206,9 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
   // such a task is selected as its process first and again once its session
   // is listed.
   const [pendingLaunch, setPendingLaunch] = useState<{ ref: LaunchedTaskRef; message: string } | null>(null)
+  // A launch of an agent without collection cannot settle by being listed;
+  // its terminal guidance is separate from the wait above.
+  const [launchGuidance, setLaunchGuidance] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   // Every task whose resume is in flight. Each is tracked on its own, so
   // resuming one task never re-enables another's Resume mid-request.
@@ -305,6 +308,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
 
   const select = (task: Task) => {
     setPendingLaunch(null)
+    setLaunchGuidance(null)
     setSelectedId(task.id)
     setDetailOpen(true)
   }
@@ -360,7 +364,19 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
     setActionError(
       result.records_error ? `The task started, but its labels could not be saved: ${result.records_error}` : null,
     )
+    const launchAgent = agents?.find((a) => a.id === agent)
+    if (launchAgent && !launchAgent.capabilities.includes('collect')) {
+      const place = host === '' ? 'on this host' : 'on that host'
+      setPendingLaunch(null)
+      setLaunchGuidance(
+        `Started tmux ${result.tmux_session} on ${hostLabel(host)}. panemux does not yet collect ${agent} tasks, ` +
+          'so this task will not appear here and its labels cannot be recorded. Attach to it outside panemux ' +
+          `${place} with: tmux attach -t ${result.tmux_session}.`,
+      )
+      return
+    }
     const labelsNote = result.pending_labels?.length ? `; its labels are recorded once ${agent} has started its session` : ''
+    setLaunchGuidance(null)
     setPendingLaunch({
       ref: { host, agent, id: result.id, tmux_session: result.tmux_session },
       message: `Started tmux ${result.tmux_session} on ${hostLabel(host)}. It is selected here once ${agent} has started${labelsNote}.`,
@@ -563,6 +579,11 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
       {pendingLaunch && (
         <div role="status" className="td-notice">
           {pendingLaunch.message}
+        </div>
+      )}
+      {launchGuidance && (
+        <div role="status" className="td-notice">
+          {launchGuidance}
         </div>
       )}
       {data?.records_error && (

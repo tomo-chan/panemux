@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useModalKeyboard } from '../hooks/useModalKeyboard'
 import type { TaskActionResult, TaskLaunchInput } from '../hooks/useTasks'
 import type { AgentInfo, Task, TaskHost, TaskLaunchResponse } from '../schemas'
-import { actionUnavailableReason, hostCapability, hostLabel, launchableAgents, parseLabelInput } from '../utils/taskBoard'
+import { actionUnavailableReason, defaultLaunchAgent, hostCapability, hostLabel, launchableAgents, parseLabelInput } from '../utils/taskBoard'
 import { lastLabelToken, matchLabelSuggestions, toggleLabelInput } from '../utils/labelSuggestions'
 import { LabelSuggestions } from './LabelSuggestions'
 import { recentWorkdirs } from '../utils/workdirSuggestions'
@@ -72,9 +72,10 @@ export const NewTaskDialog: React.FC<NewTaskDialogProps> = ({
 
   if (!isOpen) return null
 
-  // The first agent until one is chosen, or when the chosen one is no longer offered.
+  // The default is the first launchable agent collection can list, so a task
+  // the dashboard cannot collect is never chosen merely by registry order.
   const offered = launchableAgents(agents)
-  const current = offered.find((a) => a.id === chosenAgent) ?? offered[0]
+  const current = offered.find((a) => a.id === chosenAgent) ?? defaultLaunchAgent(offered)
   const agent = current?.id ?? ''
   // Only unavailable stops the form: unknown (a host not probed yet) is the server's to decide.
   const launchCapability = hostCapability(

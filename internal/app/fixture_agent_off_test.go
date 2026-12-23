@@ -22,7 +22,7 @@ func TestShippedBuild_HasNoFixtureAgentAdapters(t *testing.T) {
 	assert.NotContains(t, collectScript, "panemux-fixture-agent")
 	svc := newTestService(testOptions{})
 	defer svc.Close()
-	assert.Equal(t, []string{"claude", "codex", "devin"}, svc.LaunchAgents())
+	assert.Equal(t, []string{"agy", "claude", "codex", "devin"}, svc.LaunchAgents())
 	assert.False(t, svc.CanLaunch("panemux-fixture-agent"))
 	_, ok := summaryPlan.lookup("panemux-fixture-agent")
 	assert.False(t, ok)

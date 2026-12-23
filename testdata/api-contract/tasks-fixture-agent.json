@@ -3,12 +3,16 @@
     {
       "capabilities": [
         "detect",
+        "launch",
+        "resume",
         "workdir",
         "board"
       ],
       "display_name": "Antigravity CLI",
       "id": "agy",
-      "notes": {}
+      "notes": {
+        "launch": "Antigravity CLI chooses its conversation ID once it has started its session. Until collection support for this agent arrives, panemux cannot list the task, attach its labels to a session, or open its pane."
+      }
     },
     {
       "capabilities": [
@@ -107,6 +111,16 @@
   "hosts": [
     {
       "availability": [
+        {
+          "agent": "agy",
+          "capability": "launch",
+          "status": "available"
+        },
+        {
+          "agent": "agy",
+          "capability": "resume",
+          "status": "available"
+        },
         {
           "agent": "claude",
           "capability": "collect",

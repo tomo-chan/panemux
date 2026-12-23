@@ -655,8 +655,8 @@ export type TaskRecord = z.infer<typeof TaskRecordSchema>
 // A task started or resumed (issue #257). The id is the one GET /api/tasks
 // will list the task under once the agent has written its state, which is how
 // the dashboard selects it. A new task of an agent choosing its own session ID
-// (Codex or Devin CLI) has neither id nor session_id, so the task is found by
-// its tmux session instead (issue #264).
+// (Antigravity CLI, Codex, or Devin CLI) has neither id nor session_id, so the
+// task is found by its tmux session instead (issue #264).
 
 export const TaskLaunchedSchema = z.object({
   id: z.string().min(1).optional(),

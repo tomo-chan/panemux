@@ -1,12 +1,13 @@
-// Package agy adapts Antigravity CLI's process shape and Agent Board identity
-// to panemux's agent ports.
+// Package agy adapts Antigravity CLI's process shape, Agent Board identity,
+// launch and resume commands, and pane working-directory resolution to
+// panemux's agent ports.
 package agy
 
 import "panemux/internal/ports"
 
 // Registration is Antigravity CLI's registry identity, detection rules and
-// implemented ports. Collection, launch, resume and summary arrive with their
-// own registrations.
+// implemented ports. Collection and summary arrive with their own
+// registrations.
 func Registration() ports.AgentRegistration {
 	return ports.AgentRegistration{
 		ID: AgentID, DisplayName: "Antigravity CLI",
@@ -18,6 +19,7 @@ func Registration() ports.AgentRegistration {
 			Process: IsAgyProgram, Interactive: IsInteractiveAgy,
 			CaseSensitiveNames: true, VerifiedWith: agyVerified,
 		},
+		Launch: Driver{}, Resume: Driver{},
 		Workdir: true, WorkdirResolver: Driver{},
 	}
 }

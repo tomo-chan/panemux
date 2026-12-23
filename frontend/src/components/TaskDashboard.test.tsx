@@ -931,6 +931,28 @@ describe('TaskDashboard new tasks and resume', () => {
     expect(screen.queryByRole('status')).toBeNull()
   })
 
+  it('finishes a launch of an agent without collection with external attach guidance instead of waiting', async () => {
+    const agy = { id: 'agy', display_name: 'Antigravity CLI', capabilities: ['detect', 'launch', 'resume', 'board'], notes: {} }
+    const data = { ...base, agents: [agy, ...agents] }
+    const launch = vi.fn().mockResolvedValue({
+      ok: true, launched: { tmux_session: 'task-0a1b2c3d', pending_labels: ['infra'] },
+    })
+    const state = tasksState({ data, launch })
+    const rerender = renderWithRerender(state)
+    await startTask('infra', 'agy')
+
+    expect(launch).toHaveBeenCalledWith({
+      host: 'dev-server', agent: 'agy', cwd: '/remote/home/demo/new', prompt: 'go', labels: ['infra'],
+    })
+    const message = 'Started tmux task-0a1b2c3d on dev-server. panemux does not yet collect agy tasks, so this task ' +
+      'will not appear here and its labels cannot be recorded. Attach to it outside panemux on that host with: ' +
+      'tmux attach -t task-0a1b2c3d.'
+    expect(screen.getByRole('status').textContent).toBe(message)
+
+    rerender({ ...state, data: { ...data, tasks: [...data.tasks] } })
+    expect(screen.getByRole('status').textContent).toBe(message)
+  })
+
   it('stops waiting for a started task once another is selected', async () => {
     const launch = vi.fn().mockResolvedValue({
       ok: true, launched: { id: NEW_ID, session_id: launchedTask.session_id, tmux_session: 'task-0f0e0d0c' },

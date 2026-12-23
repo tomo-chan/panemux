@@ -60,8 +60,8 @@ func captureTasksWithFixtureAgent(t *testing.T) ([]byte, map[string]string) {
 	runLocal := func(_ context.Context, script string) ([]byte, error) {
 		switch {
 		case strings.Contains(script, fixtureProbeHeader):
-			return []byte(fixtureProbeHeader +
-				"\ncli claude found\ncli codex found\ncli devin found\ncli panemux-fixture-agent found\n::end\n"), nil
+			return []byte(fixtureProbeHeader + "\ncli agy found\ncli claude found\ncli codex found\n" +
+				"cli devin found\ncli panemux-fixture-agent found\n::end\n"), nil
 		case strings.Contains(script, ".panemux-fixture-agent/logs/"+fixtureAgentSessionID+".log"):
 			return []byte(`{"text":"Add the fixture agent"}` + "\n" + `{"text":"The adapters are in."}` + "\n"), nil
 		}

@@ -145,19 +145,24 @@ Label colors come from the fixed palette (`#569cd6`, `#4ec9b0`, `#9cdcfe`, `#d7a
 validation, label persistence, and execution.
 
 - The modal shows `Host` (unreachable hosts marked `"(unreachable)"`), `Working directory`, `Agent`,
-  optional comma-separated `Labels`, and `First instruction`. Show the server's launch note and
-  unavailable-CLI reason below `Agent`; disable `Start` when unavailable.
+  optional comma-separated `Labels`, and `First instruction`. `Agent` choices stay in registry order;
+  the initial choice is the first launchable agent that also declares `collect`, or the first
+  launchable agent when none does. Show the server's launch note and unavailable-CLI reason below
+  `Agent`; disable `Start` when unavailable.
 - Focus starts on `Working directory` without opening suggestions; changing `Host` clears it. Empty
   or relative directories and empty instructions show inline errors below fields; server/host
   failures show `"Could not start: …"` while retaining input. While starting, show `Starting…` and
   disable all dismissal.
-- On success, close the form and show a blue notice naming host and tmux session and explaining
-  selection once the agent starts; for agents choosing their own session IDs (Codex and Devin CLI),
-  it also explains the pending labels. Collection selects the launched task unless the operator
-  selected another task meanwhile (manual selection cancels auto-selection and clears the notice).
-  Such a task is selected as its process first (keeping the notice), then as its session when
-  listed (clearing the notice). No pane opens. Failure to record a started task's labels shows a
-  red alert.
+- On success, close the form and show a blue notice naming host and tmux session. When the agent
+  declares `collect`, the notice explains selection once the agent starts; for agents choosing
+  their own session IDs (Codex and Devin CLI), it also explains the pending labels. Collection
+  selects the launched task unless the operator selected another task meanwhile (manual selection
+  cancels auto-selection and clears the notice). Such a task is selected as its process first
+  (keeping the notice), then as its session when listed (clearing the notice). When the agent does
+  not declare `collect`, the notice is terminal rather than a selection wait: it says that the task
+  will not appear and its labels cannot be recorded, and gives the tmux session with instructions
+  to attach outside panemux on its host. No pane opens. Failure to record a started task's labels
+  shows a red alert.
 
 ### Details and actions
 

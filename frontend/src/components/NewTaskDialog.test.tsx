@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NewTaskDialog } from './NewTaskDialog'
-import type { AgentInfo, Task, TaskHost } from '../schemas'
+import { TasksResponseSchema, type AgentInfo, type Task, type TaskHost } from '../schemas'
 
 const codexMissing = { status: 'unavailable' as const, reason: 'cli_missing', detail: "codex is not on PATH or in a login shell's PATH" }
 
@@ -42,6 +44,11 @@ const agents: AgentInfo[] = [
   { id: 'cursor', display_name: 'Cursor', capabilities: ['detect', 'board'], notes: {} },
 ]
 
+function contractAgents(): AgentInfo[] {
+  const path = resolve(process.cwd(), '..', 'testdata', 'api-contract', 'tasks.json')
+  return TasksResponseSchema.parse(JSON.parse(readFileSync(path, 'utf8'))).agents ?? []
+}
+
 const launched = {
   id: 'ssh:build-box:claude:0f0e0d0c-0b0a-4908-8706-050403020100',
   session_id: '0f0e0d0c-0b0a-4908-8706-050403020100',
@@ -76,12 +83,31 @@ describe('NewTaskDialog', () => {
     expect(agentOptions).toEqual(['claude', 'codex', 'devin'])
   })
 
+  it('defaults to the first launchable agent that also collects, with the contract fixture order unchanged', () => {
+    const fixtureAgents = contractAgents()
+    expect(fixtureAgents.filter((agent) => agent.capabilities.includes('launch')).map((agent) => agent.id))
+      .toEqual(['agy', 'claude', 'codex', 'devin'])
+    render(<NewTaskDialog isOpen hosts={hosts} agents={fixtureAgents} onLaunch={vi.fn()} onLaunched={vi.fn()} onClose={vi.fn()} />)
+
+    const select = screen.getByLabelText('Agent') as HTMLSelectElement
+    expect(Array.from(select.options).map((option) => option.value)).toEqual(['agy', 'claude', 'codex', 'devin'])
+    expect(select.value).toBe('claude')
+  })
+
+  it('defaults to the first launchable agent when none of them collects', () => {
+    const oneShot = { id: 'one-shot', display_name: 'One Shot', capabilities: ['detect', 'launch'], notes: {} }
+    render(<NewTaskDialog isOpen hosts={hosts} agents={[oneShot]} onLaunch={vi.fn()} onLaunched={vi.fn()} onClose={vi.fn()} />)
+
+    expect((screen.getByLabelText('Agent') as HTMLSelectElement).value).toBe('one-shot')
+  })
+
   it('offers an agent the registry adds once it declares launch, and starts it', async () => {
     const gemini: AgentInfo = { id: 'gemini', display_name: 'Gemini CLI', capabilities: ['detect', 'launch'], notes: {} }
     const onLaunch = vi.fn().mockResolvedValue({ ok: true, launched })
     render(<NewTaskDialog isOpen hosts={hosts} agents={[gemini, ...agents]} onLaunch={onLaunch} onLaunched={vi.fn()} onClose={vi.fn()} />)
     const agentOptions = Array.from((screen.getByLabelText('Agent') as HTMLSelectElement).options).map((o) => o.value)
     expect(agentOptions).toEqual(['gemini', 'claude', 'codex', 'devin'])
+    fireEvent.change(screen.getByLabelText('Agent'), { target: { value: 'gemini' } })
     fill({ cwd: '/workspace/user/api', prompt: 'go' })
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Start' }))

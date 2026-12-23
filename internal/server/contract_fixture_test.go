@@ -286,7 +286,8 @@ var contractFixtures = map[string]contractFixture{
 		runLocal := func(_ context.Context, script string) ([]byte, error) {
 			switch {
 			case strings.Contains(script, fixtureProbeHeader):
-				return []byte(fixtureProbeHeader + "\ncli claude found\ncli codex found\ncli devin found\n::end\n"), nil
+				return []byte(fixtureProbeHeader + "\ncli agy found\ncli claude found\n" +
+					"cli codex found\ncli devin found\n::end\n"), nil
 			case strings.Contains(script, "sid='"+fixtureDaemonCodexSessionID+"'"):
 				return fixtureCodexTranscript(), nil
 			case strings.Contains(script, "sid='7c21e0a4'"):
@@ -323,10 +324,10 @@ var contractFixtures = map[string]contractFixture{
 		require.Eventually(t, func() bool {
 			rr = e.do(t, http.MethodGet, "/api/tasks", "")
 			// Only gpu-box, which cannot be dialed, is not probed: its
-			// launch and resume of claude, codex and devin. Its failed collection
-			// makes its collect of all three probe_failed.
+			// launch and resume of agy, claude, codex and devin. Its failed collection
+			// makes its collect of the three collecting agents probe_failed.
 			return rr.Code == http.StatusOK && strings.Count(rr.Body.String(), `"state":"ready"`) == 3 &&
-				strings.Count(rr.Body.String(), `"reason":"not_probed"`) == 6 &&
+				strings.Count(rr.Body.String(), `"reason":"not_probed"`) == 8 &&
 				strings.Count(rr.Body.String(), `"reason":"probe_failed"`) == 3
 		}, 10*time.Second, 20*time.Millisecond, "Claude and Codex summaries become ready and the hosts are probed")
 		return rr.Body.Bytes(), nil
@@ -742,8 +743,9 @@ const fixtureProbeHeader = "::panemux-probe v1"
 func (fixtureTaskConn) Run(_ context.Context, _ string, stdin io.Reader) ([]byte, error) {
 	if stdin != nil {
 		if script, err := io.ReadAll(stdin); err == nil && strings.Contains(string(script), fixtureProbeHeader) {
-			// The build box has claude but neither codex nor devin (issue #376).
-			return []byte(fixtureProbeHeader + "\ncli claude found\ncli codex missing\ncli devin missing\n::end\n"), nil
+			// The build box has claude but none of agy, codex, or devin (issue #376).
+			return []byte(fixtureProbeHeader + "\ncli agy missing\ncli claude found\n" +
+				"cli codex missing\ncli devin missing\n::end\n"), nil
 		}
 	}
 	return []byte(`::panemux-tasks v2

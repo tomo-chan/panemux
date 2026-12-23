@@ -30,6 +30,7 @@ internal/hostexec
 
 # Task launch and resume, and the Codex permission hook (docs/security/tasks.md).
 internal/app
+internal/adapters/drivers/agy/launch.go
 internal/adapters/drivers/claude/launch.go
 internal/adapters/drivers/codex/launch.go
 internal/adapters/drivers/devin/launch.go

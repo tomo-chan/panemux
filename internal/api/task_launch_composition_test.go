@@ -10,15 +10,18 @@ import (
 
 	"panemux/internal/agent"
 	"panemux/internal/app"
+	"panemux/internal/ports"
 	"panemux/internal/session"
 )
 
-// The stage-5 move must not change the fixed commands a host executes.
-// These hashes pin exact launch scripts composed from main before the move,
-// both without and with the fixture-agent build tag. The inputs are fixed;
-// every variable the script carries is therefore part of the pinned bytes.
+// The stage-5 move must not change the fixed commands the pre-existing
+// agents execute. agy's launch registration adds its own case blocks to the
+// composed scripts, so the pre-move baseline is composed without agy; agy's
+// production cases are pinned separately below. The inputs are fixed; every
+// variable the script carries is therefore part of the pinned bytes.
 func TestLaunchScriptsMatchThePreMoveHashes(t *testing.T) {
-	composer, err := app.ComposeLaunch(agent.DriverRegistrations(), session.ValidateRemotePath)
+	composer, err := app.ComposeLaunch(
+		launchRegistrationsWithoutAgy(agent.DriverRegistrations()), session.ValidateRemotePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,6 +37,29 @@ func TestLaunchScriptsMatchThePreMoveHashes(t *testing.T) {
 			Prompt: "fix the tests\ncontinue", Tag: tag,
 		}
 	}
+	assertLaunchScriptHashes(t, composer, params, want, "pre-move")
+}
+
+// The agy cases added to the production composition are byte-pinned in both
+// ordinary and fixture-agent builds. The fixture agent's case changes the
+// composed bytes even when the input is agy's, hence the separate hashes.
+func TestAgyLaunchScriptsMatchThePinnedHashes(t *testing.T) {
+	composer, err := app.ComposeLaunch(agent.DriverRegistrations(), session.ValidateRemotePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := agyLaunchHashInputs(strings.Repeat("a", 32))
+	want := ordinaryAgyLaunchHashes()
+	if hasFixtureLaunchDriver() {
+		want = fixtureAgyLaunchHashes()
+	}
+	assertLaunchScriptHashes(t, composer, params, want, "pinned")
+}
+
+func assertLaunchScriptHashes(
+	t *testing.T, composer *app.LaunchComposer, params map[string]app.LaunchParams, want map[string]string, kind string,
+) {
+	t.Helper()
 	for name, input := range params {
 		script, err := composer.BuildScript(input)
 		if err != nil {
@@ -41,8 +67,33 @@ func TestLaunchScriptsMatchThePreMoveHashes(t *testing.T) {
 			continue
 		}
 		if hash := fmt.Sprintf("%x", sha256.Sum256([]byte(script))); hash != want[name] {
-			t.Errorf("%s script hash %s, want the pre-move %s (length %d)", name, hash, want[name], len(script))
+			t.Errorf("%s script hash %s, want the %s %s (length %d)", name, hash, kind, want[name], len(script))
 		}
+	}
+}
+
+func launchRegistrationsWithoutAgy(registrations []ports.AgentRegistration) []ports.AgentRegistration {
+	out := make([]ports.AgentRegistration, 0, len(registrations))
+	for _, registration := range registrations {
+		if registration.ID != "agy" {
+			out = append(out, registration)
+		}
+	}
+	return out
+}
+
+func agyLaunchHashInputs(tag string) map[string]app.LaunchParams {
+	cwd := "/workspace/user/project"
+	prompt := "fix the tests\ncontinue"
+	return map[string]app.LaunchParams{
+		"agy:new": {
+			Agent: "agy", Mode: app.LaunchNew, TmuxSession: "task-89abcdef",
+			CWD: cwd, Prompt: prompt, Tag: tag,
+		},
+		"agy:resume": {
+			Agent: "agy", Mode: app.LaunchResume, SessionID: "01a0e2b9-d054-4cc2-9278-a5e25ebcc524",
+			TmuxSession: "task-01a0e2b9", CWD: cwd, Tag: tag,
+		},
 	}
 }
 
@@ -74,6 +125,20 @@ func launchHashInputs(tag string) map[string]app.LaunchParams {
 			Agent: "devin", Mode: app.LaunchResume, SessionID: "persistent-boursin",
 			TmuxSession: "task-c810dc23", CWD: cwd, Tag: tag, ReuseSession: true,
 		},
+	}
+}
+
+func ordinaryAgyLaunchHashes() map[string]string {
+	return map[string]string{
+		"agy:new":    "e15e5fdfcea224f316c155243a16da5935494d2d3211e0b628b6b32e2a88ad1c",
+		"agy:resume": "8bba34d9dd56aec8f37e1eff75abcd4ef57aa82c20b41dfdb22ba81647716fd3",
+	}
+}
+
+func fixtureAgyLaunchHashes() map[string]string {
+	return map[string]string{
+		"agy:new":    "965e91943ebc47d81b82d2c67c1876d60b5c384a1ca6138d411217e5d19f1c6e",
+		"agy:resume": "57c177d4a2764f1dec3dbe1375a417abd154d33480be1b35bbe48d9e246b768a",
 	}
 }
 

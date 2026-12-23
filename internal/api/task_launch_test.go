@@ -184,7 +184,7 @@ func TestPostTask_Refusals(t *testing.T) {
 			wantStatus: http.StatusBadRequest, wantBody: "agent"},
 		{name: "missing agent", body: `{"host":"","cwd":"/w","prompt":"go"}`, wantStatus: http.StatusBadRequest},
 		{name: "an agent that does not launch", body: `{"host":"","agent":"cursor","cwd":"/w","prompt":"go"}`,
-			wantStatus: http.StatusBadRequest, wantBody: "agent must be one of: claude, codex, devin"},
+			wantStatus: http.StatusBadRequest, wantBody: "agent must be one of: agy, claude, codex, devin"},
 		{name: "invalid label", body: `{"host":"","agent":"claude","cwd":"/w","prompt":"go","labels":["a\u0007"]}`,
 			wantStatus: http.StatusBadRequest},
 		{name: "relative directory", body: `{"host":"","agent":"claude","cwd":"w","prompt":"go"}`,

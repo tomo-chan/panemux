@@ -71,13 +71,14 @@ fail when `CI` is set ([D13](../decisions/quality-gateway.md#d13-capability-prob
 
 `make lint-go` runs `go run ./scripts/vendorlint`, and CI reaches it through `make lint`. The
 checker parses production Go files, splits identifiers at camelCase, underscore, and letter/digit
-transition boundaries, and rejects words equal to `claude`, `codex`, or `devin`,
-case-insensitively, outside `internal/adapters/drivers`. It checks declarations, uses, and explicit
-import aliases; comments, string literals, test files, and package clauses are outside this
-identifier boundary. Direct imports of the Claude, Codex, or Devin driver packages are also
-rejected outside `internal/adapters/drivers`, whether unaliased, renamed, dot-imported, or
-blank-imported. That import rule has no inventory exception and is decided from the import path
-alone; the checker does not resolve whether an identifier denotes an imported package. The scan
+transition boundaries, and rejects words equal to `agy`, `antigravity`, `claude`, `codex`, or
+`devin`, case-insensitively, outside `internal/adapters/drivers`. It checks declarations, uses, and
+explicit import aliases; comments, string literals, test files, and package clauses are outside
+this identifier boundary. Direct imports of the Antigravity CLI, Claude, Codex, or Devin driver
+packages are also rejected outside `internal/adapters/drivers`, whether unaliased, renamed,
+dot-imported, or blank-imported. That import rule has no inventory exception and is decided from
+the import path alone; the checker does not resolve whether an identifier denotes an imported
+package. The scan
 intentionally does not scan `testdata` trees or follow symlinked directories.
 
 Imports are also checked inside the driver tree, while vendor identifiers remain outside the rule
