@@ -55,9 +55,10 @@ files:
 Pane identity is always the pane ID rather than the project directory so two same-type agents in one
 directory do not collapse into one subscription set (use agmsg's official workflow for same-project
 isolation). Every registration that declares `board` carries that agent's agmsg transport
-type in `ports.BoardProcessRule.AgmsgType`. Entry composition passes the registrations to
-`internal/agmsg`, which validates at startup and in contract tests that every board registration
-has one well-formed type and that types are unique.
+type in `ports.BoardProcessRule.AgmsgType`. `cmd/panemux` passes the registrations to
+`internal/agmsg` during package initialization, before flag handling or session startup, and
+contract tests validate that every board registration has one well-formed type and that types are
+unique.
 
 ### Agent type mapping
 

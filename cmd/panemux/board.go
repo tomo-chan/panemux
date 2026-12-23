@@ -22,16 +22,19 @@ const (
 	boardHostIDLocal          = "local"
 )
 
+func init() {
+	//coverage:exempt invalid registrations are rejected by the overlaid initialization test
+	if err := agmsg.ValidateBoardTypes(agent.Registrations()); err != nil {
+		panic("agent board registrations: " + err.Error())
+	}
+}
+
 // setupBoard separates host execution from pane eligibility. A client is retained
 // even when its host cannot be reached at startup; polling retries through the pool.
 func setupBoard(
 	cfg *config.Config, manager *session.Manager, execution *hostexec.Pool, tools *hosttools.Service,
 	readers ...func(func(*config.Config)),
 ) (*board.BoardCache, *board.Relay, *bootstrapWatcher) {
-	//coverage:exempt contract tests reject invalid registrations before composition
-	if err := agmsg.ValidateBoardTypes(agent.Registrations()); err != nil {
-		panic("agent board registrations: " + err.Error())
-	}
 	cache := board.NewBoardCache()
 	paneHosts := configuredBoardPanes(cfg, true)
 	cache.SyncParticipation(paneHosts)

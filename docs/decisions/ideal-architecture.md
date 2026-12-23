@@ -1040,5 +1040,7 @@ they had before. This lets a new agent be added without an exception in the adap
   impossible to hide behind registry shape.
 - **The behavior is unchanged**: no host-visible command, process rule, relay write, or agmsg
   invocation changed. The exact current type names are pinned by contract tests in ordinary and
-  fixture-agent builds. Validation remains startup enforcement because Board composition runs
-  whether or not Agent Board is enabled, preserving the previous package-initialization startup check in the composition path.
+  fixture-agent builds. Validation remains startup enforcement: `cmd/panemux` performs it during
+  package initialization, before flag handling, session startup, or task composition. Placing the
+  call at that composition root keeps `internal/agmsg` independent of `internal/agent` without
+  making the registry depend on the messaging adapter.
