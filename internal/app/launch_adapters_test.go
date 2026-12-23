@@ -52,12 +52,13 @@ func TestLaunchAndResume_AnAgentWithoutTheCapabilityRunsNothing(t *testing.T) {
 func TestCanLaunch(t *testing.T) {
 	svc := newTestService(testOptions{})
 	defer svc.Close()
+	assert.True(t, svc.CanLaunch("agy"))
 	assert.True(t, svc.CanLaunch(AgentClaude))
 	assert.True(t, svc.CanLaunch(AgentCodex))
 	assert.True(t, svc.CanLaunch(AgentDevin))
 	assert.False(t, svc.CanLaunch(string(agent.Cursor)))
 	assert.False(t, svc.CanLaunch(""))
-	want := []string{AgentClaude, AgentCodex, AgentDevin}
+	want := []string{"agy", AgentClaude, AgentCodex, AgentDevin}
 	if _, ok := agent.Lookup(agent.ID("panemux-fixture-agent")); ok {
 		want = append(want, "panemux-fixture-agent")
 	}
