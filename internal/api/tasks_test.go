@@ -1125,8 +1125,8 @@ func TestTaskEventSource_ObservesTheCurrentCollector(t *testing.T) {
 // collectionSections are the sections internal/adapters/hostlink's full collection
 // asks every host for (::panemux-tasks v2).
 var collectionSections = append([]string{
-	"claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "exe", "tmux", "cwd", "argv", "env",
-	"claude/transcripts", "codex/rollouts", "devin/sessions",
+	"agy/open", "claude/state", "codex/open", "codex/permission", "devin/locks", "ps", "exe", "tmux", "cwd", "argv", "env",
+	"agy/conversations", "claude/transcripts", "codex/rollouts", "devin/sessions",
 }, fixtureAgentCollectionSections...)
 
 // withAllSections adds, empty and before "::end", every section of the

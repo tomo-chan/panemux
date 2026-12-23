@@ -149,6 +149,7 @@ func parityOutput() (live, stopped []string) {
 	live = []string{
 		collectHeader,
 		"::now 1790346631",
+		"::section agy/open",
 		"::section claude/state",
 		"::file 121.json",
 		`{"pid":121,"sessionId":"5d0b91c2","cwd":"/workspace/user/project","status":"waiting",` +
@@ -181,6 +182,7 @@ func parityOutput() (live, stopped []string) {
 		"::section env",
 	}
 	stopped = []string{
+		"::section agy/conversations",
 		"::section claude/transcripts",
 		"1790346000\t5d0b91c2.jsonl\t\"cwd\":\"/workspace/user/project\"\t2048",
 		"1790340000\told-session.jsonl\t\t17",

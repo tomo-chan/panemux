@@ -325,10 +325,10 @@ var contractFixtures = map[string]contractFixture{
 			rr = e.do(t, http.MethodGet, "/api/tasks", "")
 			// Only gpu-box, which cannot be dialed, is not probed: its
 			// launch and resume of agy, claude, codex and devin. Its failed collection
-			// makes its collect of the three collecting agents probe_failed.
+			// makes its collect of the four collecting agents probe_failed.
 			return rr.Code == http.StatusOK && strings.Count(rr.Body.String(), `"state":"ready"`) == 3 &&
 				strings.Count(rr.Body.String(), `"reason":"not_probed"`) == 8 &&
-				strings.Count(rr.Body.String(), `"reason":"probe_failed"`) == 3
+				strings.Count(rr.Body.String(), `"reason":"probe_failed"`) == 4
 		}, 10*time.Second, 20*time.Millisecond, "Claude and Codex summaries become ready and the hosts are probed")
 		return rr.Body.Bytes(), nil
 	}},
@@ -621,11 +621,11 @@ func fixtureLaunchService() *api.TaskApplication {
 			return []byte("::panemux-launch ok\n"), nil
 		}
 		return []byte("::panemux-tasks v2\n::now 1790000000\n" +
-			"::section claude/state\n::section codex/open\n::section codex/permission\n" +
+			"::section agy/open\n::section claude/state\n::section codex/open\n::section codex/permission\n" +
 			"::section devin/locks\n::section ps\n::section exe\n::section tmux\n" +
-			"::section cwd\n::section argv\n::section env\n::section codex/rollouts\n::section claude/transcripts\n" +
+			"::section cwd\n::section argv\n::section env\n::section agy/conversations\n::section claude/transcripts\n" +
 			"1789999000\t" + fixtureStoppedSessionID + ".jsonl\t\"cwd\":\"/workspace/user/project\"\n" +
-			"::section devin/sessions\n::end\n"), nil
+			"::section codex/rollouts\n::section devin/sessions\n::end\n"), nil
 	}, strings.NewReader(strings.Repeat("panemux-contract", 8)))
 }
 
@@ -637,6 +637,7 @@ func fixtureLaunchService() *api.TaskApplication {
 // pid, and a stopped claude session and codex session.
 const fixtureLocalTaskCollection = `::panemux-tasks v2
 ::now 1790000000
+::section agy/open
 ::section claude/state
 ::file 101.json
 ` + `{"pid":101,"sessionId":"7c21e0a4","version":"2.1.0","cwd":"/workspace/user/panemux","status":"waiting",` +
@@ -668,6 +669,7 @@ const fixtureLocalTaskCollection = `::panemux-tasks v2
 ::section env
 102 pane-1790000000000-a1b2c
 103 pane-1790000000000-d3e4f
+::section agy/conversations
 ::section claude/transcripts
 1789999900	7c21e0a4.jsonl	"cwd":"/workspace/user/panemux"	2048
 1789989200	55f0c2b8.jsonl	"cwd":"/workspace/user/service-b"	4096
@@ -750,6 +752,7 @@ func (fixtureTaskConn) Run(_ context.Context, _ string, stdin io.Reader) ([]byte
 	}
 	return []byte(`::panemux-tasks v2
 ::now 1790000000
+::section agy/open
 ::section claude/state
 ::file 3120.json
 ` + `{"pid":3120,"sessionId":"3d7702fe","cwd":"/remote/home/demo/infra","status":"idle",` +
@@ -769,6 +772,7 @@ func (fixtureTaskConn) Run(_ context.Context, _ string, stdin io.Reader) ([]byte
 ::section codex/open
 ::section codex/permission
 ::section devin/locks
+::section agy/conversations
 ::section claude/transcripts
 ::section codex/rollouts
 ::section devin/sessions

@@ -67,6 +67,7 @@ func TestTaskEventSourceUsesLightweightScript(t *testing.T) {
 	defer h.Close()
 	h.SetTaskService(composedTaskService(
 		taskServiceTestOptions{}, nil, func(_ context.Context, script string) ([]byte, error) {
+			assert.NotContains(t, script, "::section agy/conversations")
 			assert.NotContains(t, script, "::section claude/transcripts")
 			assert.NotContains(t, script, "::section codex/rollouts")
 			return liveTaskCollection(taskCollection("live", "")), nil
@@ -82,7 +83,7 @@ func liveTaskCollection(full []byte) []byte {
 	skip := false
 	for _, line := range strings.Split(string(full), "\n") {
 		if strings.HasPrefix(line, "::section ") {
-			skip = line == "::section claude/transcripts" || line == "::section codex/rollouts"
+			skip = line == "::section agy/conversations" || line == "::section claude/transcripts" || line == "::section codex/rollouts"
 		}
 		if line == "::end" {
 			skip = false

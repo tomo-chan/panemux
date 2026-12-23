@@ -61,28 +61,50 @@ func registrationsWithoutAgy(registrations []ports.AgentRegistration) []ports.Ag
 	return out
 }
 
-// agy's registration intentionally widens the fixed prefilter so its processes
-// receive the same cwd, argv and environment probes other Board agents receive.
+// agy's registration widens the fixed prefilter so its processes receive the
+// same cwd, argv and environment probes other Board agents receive. Collection
+// moves its hint with the adapter to the front of that alternation, which does
+// not change what the alternation matches, and adds only agy's own sections.
 // Its launch and resume ports widen the fixed CLI probe in registration order;
 // every other byte of the host scripts stays unchanged.
-func TestAgyOnlyWidensTheCollectionPrefilterAndProbe(t *testing.T) {
+func TestAgyOnlyAddsItsCollectionSectionsAndMovesItsPrefilterHint(t *testing.T) {
 	withAgy := mustComposeCollect(agent.Registrations())
 	without := registrationsWithoutAgy(agent.Registrations())
 	withoutAgy := mustComposeCollect(without)
 
-	require.Contains(t, withoutAgy.prefilterCaseSensitive, "|claude-code")
-	wantCaseSensitive := strings.Replace(withoutAgy.prefilterCaseSensitive, "|claude-code", "|agy|claude-code", 1)
-	assert.Equal(t, wantCaseSensitive, withAgy.prefilterCaseSensitive)
+	assert.Equal(t, "agy|"+withoutAgy.prefilterCaseSensitive, withAgy.prefilterCaseSensitive)
 	assert.Equal(t, withoutAgy.prefilterCaseInsensitive, withAgy.prefilterCaseInsensitive)
 	assert.Equal(t, withoutAgy.prefilterSubstringCaseSensitive, withAgy.prefilterSubstringCaseSensitive)
 	assert.Equal(t, withoutAgy.prefilterSubstringCaseInsensitive, withAgy.prefilterSubstringCaseInsensitive)
 	probeWithoutAgy := mustComposeProbe(probeAgentIDs(without))
 	wantProbe := strings.Replace(probeWithoutAgy, "probe_cli claude\n", "probe_cli agy\nprobe_cli claude\n", 1)
 	assert.Equal(t, wantProbe, mustComposeProbe(probeAgentIDs(agent.Registrations())))
-	assertOnlyPrefilterDiffers(t, withoutAgy.full.script, withAgy.full.script,
+	require.Contains(t, withAgy.full.script, "echo '::section agy/open'\n")
+	require.Contains(t, withAgy.full.script, "echo '::section agy/conversations'\n")
+	assertOnlyPrefilterDiffers(t, withoutAgy.full.script, withoutAgyCollectionSections(withAgy.full.script),
 		withoutAgy.prefilterCaseSensitive, withAgy.prefilterCaseSensitive)
-	assertOnlyPrefilterDiffers(t, withoutAgy.live.script, withAgy.live.script,
+	assertOnlyPrefilterDiffers(t, withoutAgy.live.script, withoutAgyCollectionSections(withAgy.live.script),
 		withoutAgy.prefilterCaseSensitive, withAgy.prefilterCaseSensitive)
+}
+
+// withoutAgyCollectionSections removes agy's two section blocks, which the
+// registration order puts before claude's live and stopped sections.
+func withoutAgyCollectionSections(script string) string {
+	for _, pair := range [][2]string{
+		{"echo '::section agy/open'\n", "echo '::section claude/state'\n"},
+		{"echo '::section agy/conversations'\n", "echo '::section claude/transcripts'\n"},
+	} {
+		start := strings.Index(script, pair[0])
+		end := strings.Index(script, pair[1])
+		if start < 0 && end < 0 {
+			continue
+		}
+		if start < 0 || end < 0 || end < start {
+			panic("agy collection section not found in composed script")
+		}
+		script = script[:start] + script[end:]
+	}
+	return script
 }
 
 func assertOnlyPrefilterDiffers(t *testing.T, before, after, beforeHints, afterHints string) {

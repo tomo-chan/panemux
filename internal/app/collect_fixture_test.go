@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	agydriver "panemux/internal/adapters/drivers/agy"
 	claudedriver "panemux/internal/adapters/drivers/claude"
 	codexdriver "panemux/internal/adapters/drivers/codex"
 	devindriver "panemux/internal/adapters/drivers/devin"
@@ -25,6 +26,8 @@ type codexOpenRollout = codexdriver.OpenRollout
 type codexRollout = codexdriver.Rollout
 type codexTurn = codexdriver.Turn
 type codexPermission = codexdriver.Permission
+
+type agyCollected = agydriver.Collected
 
 type devinCollected = devindriver.Collected
 type devinLock = devindriver.Lock
@@ -66,14 +69,25 @@ type fixtureRaw struct {
 	Processes        []process
 	TmuxPanes        []tmuxPane
 	Transcripts      []transcript
-	CodexOpen        []codexOpenRollout
-	CodexRollouts    []codexRollout
-	DevinLocks       []devinLock
-	DevinSessions    []devinSession
-	Now              int64
+	// AgyOpenRows and AgyConversationRows are complete agy/open and
+	// agy/conversations lines; the driver owns their field order.
+	AgyOpenRows         []string
+	AgyConversationRows []string
+	CodexOpen           []codexOpenRollout
+	CodexRollouts       []codexRollout
+	DevinLocks          []devinLock
+	DevinSessions       []devinSession
+	Now                 int64
 }
 
 func (f fixtureRaw) snapshot() rawSnapshot {
+	collectedAgy := &agyCollected{}
+	for _, line := range f.AgyOpenRows {
+		collectedAgy.AddRow("open", line)
+	}
+	for _, line := range f.AgyConversationRows {
+		collectedAgy.AddRow("conversations", line)
+	}
 	return rawSnapshot{
 		ProcessCWDs: f.ProcessCWDs,
 		PaneIDs:     f.PaneIDs,
@@ -81,7 +95,8 @@ func (f fixtureRaw) snapshot() rawSnapshot {
 		TmuxPanes:   f.TmuxPanes,
 		Now:         f.Now,
 		Agents: map[agent.ID]ports.AgentCollection{
-			agent.Claude: &claudeCollected{StateFiles: f.StateFiles, Transcripts: f.Transcripts},
+			agent.ID("agy"): collectedAgy,
+			agent.Claude:    &claudeCollected{StateFiles: f.StateFiles, Transcripts: f.Transcripts},
 			agent.Codex: &codexCollected{
 				Ages: f.CodexAges, Open: f.CodexOpen, Rollouts: f.CodexRollouts, Permissions: f.CodexPermissions,
 			},
@@ -91,6 +106,7 @@ func (f fixtureRaw) snapshot() rawSnapshot {
 }
 
 // claudeOf, codexOf and devinOf are the adapters' parts of a parsed snapshot.
+func agyOf(raw rawSnapshot) *agyCollected       { return raw.Agents[agent.ID("agy")].(*agyCollected) }
 func claudeOf(raw rawSnapshot) *claudeCollected { return raw.Agents[agent.Claude].(*claudeCollected) }
 func codexOf(raw rawSnapshot) *codexCollected   { return raw.Agents[agent.Codex].(*codexCollected) }
 func devinOf(raw rawSnapshot) *devinCollected   { return raw.Agents[agent.Devin].(*devinCollected) }

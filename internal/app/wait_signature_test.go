@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,6 +97,54 @@ func TestBuildTasks_UnreadableStateFileHasNoWaitSignature(t *testing.T) {
 	task := buildTasks("", raw, collectedAt)[0]
 	assert.Equal(t, domainagent.StateUnknown, task.State)
 	assert.Empty(t, task.WaitSignature)
+}
+
+// agyWaitRaw is one live agy session whose final planner step invokes
+// ask_question at the transcript's own timestamp.
+func agyWaitRaw(sessionID, askedAt string) rawSnapshot {
+	transcript := fmt.Sprintf(
+		`{"type":"PLANNER_RESPONSE","status":"DONE","created_at":%q,"tool_calls":[{"name":"ask_question"}]}`, askedAt)
+	row := strings.Join([]string{
+		"41", sessionID, "1790346600 10", "CASCADE_RUN_STATUS_RUNNING", "1790346600", "", "0", "0",
+		`["file:///workspace/user/project"]`, transcript,
+	}, "\t")
+	return fixtureRaw{
+		Now: hostNow, AgyOpenRows: []string{row},
+		Processes: []process{{PID: 41, PPID: 1, Command: "agy", Executable: "/usr/local/bin/agy", Args: []string{"agy"}}},
+	}.snapshot()
+}
+
+func agySignature(t *testing.T, host string, raw rawSnapshot, at time.Time) string {
+	t.Helper()
+	tasks := buildTasks(host, raw, at)
+	require.Len(t, tasks, 1)
+	return tasks[0].WaitSignature
+}
+
+// An agy ask_question wait is signed from the question's transcript time:
+// collecting the same ending again later gives the same signature, while a
+// new question, another session or another host gives another one.
+func TestBuildTasks_AgyWaitSignature(t *testing.T) {
+	const askedAt = "2026-10-16T00:03:00Z"
+	base := agySignature(t, "", agyWaitRaw("11111111-1111-4111-8111-111111111111", askedAt), collectedAt)
+	require.NotEmpty(t, base)
+
+	later := agyWaitRaw("11111111-1111-4111-8111-111111111111", askedAt)
+	later.Now = hostNow + 30
+	assert.Equal(t, base, agySignature(t, "", later, collectedAt.Add(30*time.Second)), "collected again 30s later")
+
+	others := map[string]string{
+		"a new question": agySignature(t, "",
+			agyWaitRaw("11111111-1111-4111-8111-111111111111", "2026-10-16T00:03:01Z"), collectedAt),
+		"another session": agySignature(t, "",
+			agyWaitRaw("22222222-2222-4222-8222-222222222222", askedAt), collectedAt),
+		"another host": agySignature(t, "build-box",
+			agyWaitRaw("11111111-1111-4111-8111-111111111111", askedAt), collectedAt),
+	}
+	for name, sig := range others {
+		assert.NotEmpty(t, sig, name)
+		assert.NotEqual(t, base, sig, name)
+	}
 }
 
 func codexWaitTurn(askedAt int64) codexTurn {
