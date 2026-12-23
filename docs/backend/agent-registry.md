@@ -162,15 +162,17 @@ implements only the vendor-neutral host-reading port and dispatch.
 - **Working directories (`ports.WorkdirResolver`)**: each driver that declares `workdir` implements
   `Locate` (find the session a PID belongs to) and `Workdirs` (list every session and subagent
   working directory in priority order). `internal/session` supplies the vendor-neutral
-  `ports.WorkdirHost` implementation for local and SSH files, process tables, open files, cached log
-  reads and SQLite scalars, then dispatches through the registration. Panes match agents via
+  `ports.WorkdirHost` implementation for local and SSH files, process tables, open files,
+  home-anchored open-file evidence, cached log reads and SQLite scalars, then dispatches through
+  the registration. Panes match agents via
   `agent.MatchInteractiveSession`; tasks carry the same plain session values (#420). Vendor formats
   stay in the driver: Claude reads its state file and transcripts, Codex reads its rollout, and
   Devin CLI finds the session lock recording the interactive process's PID or its `devin acp`
   descendant's before reading the recorded working directory from `sessions.db` with
-  `sqlite3 -readonly`. Antigravity CLI finds the conversation whose presence lock or
-  per-conversation database the process holds open, then reads the conversation's and its
-  subagents' `workspace_uris` from `conversation_summaries.db` with `sqlite3 -readonly`.
+  `sqlite3 -readonly`. Antigravity CLI finds one unambiguous conversation from exact
+  home-anchored presence-lock or per-conversation-database evidence, then reads the
+  conversation's and its subagents' `workspace_uris` from `conversation_summaries.db` with
+  `sqlite3 -readonly`.
 - **Summaries (`summaryAdapters` in `internal/app/task_summary_adapters.go`)**: each adapter provides a
   `summarySource` (session ID rule, fixed log-reading script, excerpt builder) and `summaryRunner`
   (runs the agent's own CLI on the panemux host). Common code owns scheduling, excerpt-hash reuse,

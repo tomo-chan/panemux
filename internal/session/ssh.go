@@ -996,10 +996,10 @@ const sshOpenFilesCmdTemplate = `{ ls -1 /proc/%[1]d/fd 2>/dev/null | ` +
 // inside their own evidence field instead of becoming extra records. The /proc
 // test is explicit: a host without /proc must reach lsof rather than letting
 // an empty successful pipeline suppress the fallback.
-const sshOpenHomeFilesCmdTemplate = `printf 'h%%s\0' "${HOME-}"; ` +
+const sshOpenHomeFilesCmdTemplate = `printf 'h%%s\000' "${HOME-}"; ` +
 	`if [ -d /proc/%[1]d/fd ]; then ` +
 	`ls -1 /proc/%[1]d/fd 2>/dev/null | while read -r fd; do ` +
-	`printf 'n'; readlink -n /proc/%[1]d/fd/"$fd" 2>/dev/null; printf '\0'; ` +
+	`printf 'n'; readlink -n /proc/%[1]d/fd/"$fd" 2>/dev/null; printf '\000'; ` +
 	`done; ` +
 	`else lsof -a -p %[1]d -F n0 2>/dev/null; fi`
 const sshPIDCWDCmdTemplate = `{ readlink /proc/%[1]d/cwd 2>/dev/null || ` +

@@ -72,9 +72,11 @@ func agyConversationIDFromOpenPath(path string) (sessionID string, ok bool) {
 
 // Workdirs are the session's workspace_uris first, then its subagents' in
 // descendant-depth order. The scalar port returns one line, so the fixed
-// recursive SQL prefixes each row with that depth and joins rows with tabs;
-// JSON strings cannot contain a raw tab. Go sorts the prefixes because SQL
-// aggregate input order is unspecified.
+// recursive SQL prefixes each row with that depth and joins rows with tabs
+// after removing raw tab and CR/LF characters. Raw tabs are valid insignificant
+// JSON whitespace but cannot occur inside a valid JSON string, so removing them
+// preserves valid JSON while keeping the row delimiter unambiguous. Go sorts
+// the prefixes because SQL aggregate input order is unspecified.
 func (d Driver) Workdirs(h ports.WorkdirHost, s ports.WorkdirSession) ([]string, error) {
 	if s.SessionID == "" {
 		located, ok, err := d.Locate(h, s.PID)

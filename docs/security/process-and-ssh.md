@@ -94,11 +94,13 @@ the line protocol cannot represent (one containing CR or LF), and answers exactl
 malformed output is an error, never a command. Local lookup runs `sqlite3` with discrete argv and
 no shell.
 
-Antigravity CLI pane metadata lookup uses no vendor-specific composite script: the fixed open-file
-probe above finds its conversation, and the vendor-neutral scalar runner executes the driver's
-fixed recursive SQL. Its conversation ID must be a UUID before entering that SQL; its workspace
-paths must pass the same `validRemotePath` absolute-path guard after URI decoding. The exact
-row and URI rules are in [Task dashboard security](tasks.md#pane-working-directory-resolution).
+Antigravity CLI pane metadata lookup uses no vendor-specific composite script: the fixed
+NUL-framed open-file probe anchors evidence to the remote home before the driver accepts one
+unambiguous conversation, and the vendor-neutral scalar runner executes the driver's fixed
+recursive SQL without hiding sqlite's exit status behind a pipe. Its conversation ID must be a
+UUID before entering that SQL; its workspace paths must pass the same `validRemotePath`
+absolute-path guard after URI decoding. The exact row and URI rules are in
+[Task dashboard security](tasks.md#pane-working-directory-resolution).
 
 ### SSH private key paths and an unresolvable home directory
 
