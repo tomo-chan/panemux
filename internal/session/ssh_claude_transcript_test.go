@@ -531,6 +531,7 @@ func TestRemoteWorkdirHostOpenHomeFilesParsesFramedEvidenceAndAnchorsHome(t *tes
 	}, got)
 	assert.Contains(t, command, "if [ -d /proc/220/fd ]")
 	assert.Contains(t, command, "lsof -a -p 220 -F n0")
+	assert.Contains(t, command, "readlink -z /proc/220/fd/")
 	assert.NotContains(t, command, "| awk")
 }
 
