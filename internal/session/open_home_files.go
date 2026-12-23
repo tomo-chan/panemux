@@ -100,59 +100,64 @@ func parseFramedOpenFileEvidence(data []byte) (home string, paths []string) {
 func unescapeLsofPath(path string) (string, bool) {
 	var decoded strings.Builder
 	decoded.Grow(len(path))
-	for i := 0; i < len(path); i++ {
-		switch path[i] {
+	for len(path) > 0 {
+		var escape byte
+		var rest string
+		ok := true
+		switch path[0] {
 		case '\\':
-			escape, width, ok := lsofBackslashEscape(path[i+1:])
-			if !ok {
-				return "", false
-			}
-			decoded.WriteByte(escape)
-			i += width
+			escape, rest, ok = lsofBackslashEscape(path[1:])
 		case '^':
-			if i+1 < len(path) && path[i+1] >= '@' && path[i+1] <= '_' {
-				decoded.WriteByte(path[i+1] - '@')
-				i++
-				continue
-			}
-			decoded.WriteByte(path[i])
+			escape, rest = lsofCaretEscape(path)
 		default:
-			decoded.WriteByte(path[i])
+			escape, rest = path[0], path[1:]
 		}
+		if !ok {
+			return "", false
+		}
+		decoded.WriteByte(escape)
+		path = rest
 	}
 	return decoded.String(), true
 }
 
-func lsofBackslashEscape(rest string) (escape byte, width int, ok bool) {
+func lsofBackslashEscape(rest string) (escape byte, remainder string, ok bool) {
 	if len(rest) == 0 {
-		return 0, 0, false
+		return 0, "", false
 	}
 	switch rest[0] {
 	case '\\':
-		return '\\', 1, true
+		return '\\', rest[1:], true
 	case 'b':
-		return '\b', 1, true
+		return '\b', rest[1:], true
 	case 'f':
-		return '\f', 1, true
+		return '\f', rest[1:], true
 	case 'r':
-		return '\r', 1, true
+		return '\r', rest[1:], true
 	case 'n':
-		return '\n', 1, true
+		return '\n', rest[1:], true
 	case 't':
-		return '\t', 1, true
+		return '\t', rest[1:], true
 	case 'x':
 		if len(rest) < 3 {
-			return 0, 0, false
+			return 0, "", false
 		}
 		hi, hiOK := lsofHexValue(rest[1])
 		lo, loOK := lsofHexValue(rest[2])
 		if !hiOK || !loOK {
-			return 0, 0, false
+			return 0, "", false
 		}
-		return hi<<4 | lo, 3, true
+		return hi<<4 | lo, rest[3:], true
 	default:
-		return 0, 0, false
+		return 0, "", false
 	}
+}
+
+func lsofCaretEscape(path string) (escape byte, remainder string) {
+	if len(path) >= 2 && path[1] >= '@' && path[1] <= '_' {
+		return path[1] - '@', path[2:]
+	}
+	return path[0], path[1:]
 }
 
 func lsofHexValue(c byte) (byte, bool) {
