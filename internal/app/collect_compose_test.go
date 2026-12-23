@@ -43,6 +43,7 @@ var taskRuleSampleCommands = []string{
 	"/opt/homebrew/bin/codex resume 01a0e2b9-d054-7cc2-9278-000000000001", "codex -c model=o3 review",
 	"codex-helper", "/usr/local/bin/codexx", "node /opt/codex/cli.js",
 	"devin", "/usr/local/bin/devin --cloud", "devin -p hi", "devin acp", "devin-helper",
+	"agy", "/usr/local/bin/agy-beta --mode plan",
 	// The Task rules compare base names in lower case, so the prefilter does
 	// too (issue #375).
 	"/Applications/Claude.app/Contents/MacOS/CLAUDE", "/opt/Claude-Code/bin/x", "NODE /x/Claude/cli.js",
