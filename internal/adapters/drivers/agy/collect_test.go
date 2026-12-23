@@ -242,12 +242,14 @@ func TestLiveSessions_IdleFromSummaryTerminalTranscriptOrKilledRun(t *testing.T)
 		transcript string
 		killed     bool
 	}{
-		"idle summary":       {status: "CASCADE_RUN_STATUS_IDLE"},
-		"planner answer":     {transcript: agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")},
-		"system message end": {transcript: agyTranscriptLine("SYSTEM_MESSAGE", "DONE", "2026-12-23T01:02:03Z")},
-		"canceled":           {transcript: agyTranscriptLine("GENERIC", "CANCELED", "2026-12-23T01:02:03Z")},
-		"error":              {transcript: agyTranscriptLine("GENERIC", "ERROR", "2026-12-23T01:02:03Z")},
-		"killed":             {killed: true},
+		"idle summary":        {status: "CASCADE_RUN_STATUS_IDLE"},
+		"planner answer":      {transcript: agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")},
+		"system message end":  {transcript: agyTranscriptLine("SYSTEM_MESSAGE", "DONE", "2026-12-23T01:02:03Z")},
+		"canceled":            {transcript: agyTranscriptLine("GENERIC", "CANCELED", "2026-12-23T01:02:03Z")},
+		"canceled user input": {transcript: agyTranscriptLine("USER_INPUT", "CANCELED", "2026-12-23T01:02:03Z")},
+		"error":               {transcript: agyTranscriptLine("GENERIC", "ERROR", "2026-12-23T01:02:03Z")},
+		"error user input":    {transcript: agyTranscriptLine("USER_INPUT", "ERROR", "2026-12-23T01:02:03Z")},
+		"killed":              {killed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			session := agyLiveSession(t, agyOpenLine(
@@ -439,8 +441,8 @@ func TestAgyCollectSections(t *testing.T) {
 	assert.Equal(t, ports.StageLive, open.Stage)
 	assert.False(t, open.Files)
 	assert.Contains(t, open.Script, `agy_state=/.gemini/antigravity-cli`)
-	assert.Contains(t, open.Script, `"$agy_home$agy_state"/presence/*.lock`)
-	assert.Contains(t, open.Script, `"$agy_home$agy_state"/conversations/*.db`)
+	assert.Contains(t, open.Script, `"$agy_home$agy_state/presence":*.lock`)
+	assert.Contains(t, open.Script, `"$agy_home$agy_state/conversations":*.db`)
 	assert.Contains(t, open.Script, `$agy_home$agy_state/brain/$id/.system_generated/logs/transcript.jsonl`)
 	assert.Contains(t, open.Script, `sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1`)
 	assert.Contains(t, open.Script, `case $id in`)
@@ -510,8 +512,26 @@ func createAgySummariesDB(t *testing.T, home string, now int64) {
 	require.NoError(t, err, string(out))
 }
 
+func lsofPrintablePath(path string) string {
+	var out strings.Builder
+	for _, b := range []byte(path) {
+		switch {
+		case b == '\\':
+			out.WriteString(`\\`)
+		case b < 32 || b == 127 || b >= 128:
+			_, _ = fmt.Fprintf(&out, `\x%02x`, b)
+		default:
+			out.WriteByte(b)
+		}
+	}
+	return out.String()
+}
+
 func TestRunLocal_AgyOpenSectionFindsOnlyOwnHomeConversationFiles(t *testing.T) {
-	home := t.TempDir()
+	realHome := filepath.Join(t.TempDir(), "home-ファイル-\back")
+	require.NoError(t, os.Mkdir(realHome, 0o700))
+	home := filepath.Join(t.TempDir(), "home-link")
+	require.NoError(t, os.Symlink(realHome, home))
 	homedir.SetForTest(t, home)
 	now := time.Now().Unix()
 	createAgySummariesDB(t, home, now)
@@ -528,12 +548,14 @@ func TestRunLocal_AgyOpenSectionFindsOnlyOwnHomeConversationFiles(t *testing.T) 
 	}
 	canonicalHome, err := filepath.EvalSymlinks(home)
 	require.NoError(t, err)
+	printableHome := lsofPrintablePath(canonicalHome)
 	writeCommand("ps", "#!/bin/sh\nprintf '  220 agy\\n'\n")
 	writeCommand("uname", "#!/bin/sh\nprintf 'Darwin\\n'\n")
 	writeCommand("lsof", "#!/bin/sh\n"+
 		"printf 'p220\\n'\n"+
-		"printf 'n%s/.gemini/antigravity-cli/presence/"+agyConversationA+".lock\\n' '"+canonicalHome+"'\n"+
-		"printf 'n%s/.gemini/antigravity-cli/other/"+agyConversationA+".lock\\n' '"+canonicalHome+"'\n"+
+		"printf 'n%s/.gemini/antigravity-cli/presence/"+agyConversationA+".lock\\n' '"+printableHome+"'\n"+
+		"printf 'n%s/.gemini/antigravity-cli/other/"+agyConversationA+".lock\\n' '"+printableHome+"'\n"+
+		"printf 'n%s/.gemini/antigravity-cli/presence/nested/"+agyConversationB+".lock\\n' '"+printableHome+"'\n"+
 		"printf 'n/not-the-home/.gemini/antigravity-cli/conversations/"+agyConversationB+".db\\n'\n")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 

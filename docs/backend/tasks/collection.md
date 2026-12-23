@@ -341,7 +341,8 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
 - **Open conversation file = live session**: an interactive `agy` process holds a UUID-named
   `presence/<conversation ID>.lock` or `conversations/<conversation ID>.db` under
   `~/.gemini/antigravity-cli` (compared after the home symlink is resolved, as `/proc` and `lsof`
-  report the physical path). Repeated open files of one conversation are one session. When one
+  report the physical path; macOS `lsof`'s printable escaping of non-ASCII bytes and backslashes is
+  normalized too). Repeated open files of one conversation are one session. When one
   process holds different top-level conversations open, panemux cannot tell which one its pane shows
   and reports the process as `unknown` rather than choosing one. A process holding none is still a
   pid-only `run` task
@@ -358,7 +359,7 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
   (`"a question from Antigravity CLI"`) and its `created_at` starts and signs the wait. A summary
   status of `CASCADE_RUN_STATUS_RUNNING`, `CASCADE_RUN_STATUS_BUSY`, or
   `CASCADE_RUN_STATUS_CANCELING`, `not_fully_idle`, a transcript step still `RUNNING`, a final
-  `USER_INPUT`, or a final planner step invoking another tool is `busy`. `killed`,
+  `USER_INPUT` marked `DONE`, or a final planner step invoking another tool is `busy`. `killed`,
   `CASCADE_RUN_STATUS_IDLE`, a final planner answer without another tool, a final `SYSTEM_MESSAGE`
   marked `DONE`, and terminal `CANCELED` or `ERROR` transcript steps are `idle`. Anything else,
   malformed data, or an unknown status/event is `unknown` and counted as `unknown_format`. Tool

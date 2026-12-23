@@ -69,6 +69,17 @@ func (Driver) StateNote(input ports.StateNoteInput) string {
 const agyOpenScript = `agy_state=/.gemini/antigravity-cli
 agy_home=$(cd -P "$HOME" 2>/dev/null && pwd -P)
 [ -n "$agy_home" ] || agy_home=$HOME
+agy_home_printable=$(printf '%s' "$agy_home" | od -An -v -tx1 2>/dev/null | tr -d '[:space:]' |
+	awk -v hexdigits=0123456789abcdef '{ for (i = 1; i + 1 <= length($0); i += 2) {
+		hi = index(hexdigits, tolower(substr($0, i, 1))) - 1
+		lo = index(hexdigits, tolower(substr($0, i + 1, 1))) - 1
+		if (hi < 0 || lo < 0) exit 1
+		n = hi * 16 + lo
+		if (n == 92) printf "\\\\"
+		else if (n < 32 || n == 127 || n >= 128) printf "\\x" substr($0, i, 2)
+		else printf "%c", n
+	} }')
+[ -n "$agy_home_printable" ] || agy_home_printable=$agy_home
 db="$agy_home$agy_state/conversation_summaries.db"
 tab=$(printf '\t')
 agy_pids=$(ps -U "$uid" -o pid=,command= 2>/dev/null |
@@ -87,7 +98,12 @@ if [ -n "$agy_pids" ]; then
 			/^p[0-9]+$/ { pid = substr($0, 2); next }
 			/^n/ && pid != "" { printf "%s\t%s\n", pid, substr($0, 2) }'
 	fi | while IFS="$tab" read -r pid p; do
-		case $p in "$agy_home$agy_state"/presence/*.lock|"$agy_home$agy_state"/conversations/*.db) ;; *) continue ;; esac
+		parent=${p%/*}
+		case $parent:$p in
+			"$agy_home$agy_state/presence":*.lock|"$agy_home_printable$agy_state/presence":*.lock) ;;
+			"$agy_home$agy_state/conversations":*.db|"$agy_home_printable$agy_state/conversations":*.db) ;;
+			*) continue
+		esac
 		id=${p##*/}; id=${id%.lock}; id=${id%.db}
 		case $id in *[!0-9a-fA-F-]*|'') continue ;; esac
 		case $id in ????????-????-????-????-????????????) ;; *) continue ;; esac
@@ -425,7 +441,8 @@ func agyStateEvidence(row openConversation) domainagent.Evidence {
 	}
 	unknownTranscript := entry.Valid && (!agyKnownTranscriptTypes[entry.Type] ||
 		!agyKnownTranscriptStatuses[entry.Status] || entry.Status == "INVALID")
-	busyTranscript := entry.Valid && (entry.Status == "RUNNING" || entry.Type == "USER_INPUT" ||
+	busyTranscript := entry.Valid && (entry.Status == "RUNNING" ||
+		entry.Type == "USER_INPUT" && entry.Status == agyTranscriptDone ||
 		plannerDone && len(entry.ToolNames) > 0)
 	// Only endings real transcripts show are idle: a final planner answer
 	// without another tool call, a terminal system message, and canceled or
