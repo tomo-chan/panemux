@@ -41,6 +41,25 @@ func TestHostSnapshotDetectsBoardAgentsInTheSameCollection(t *testing.T) {
 	assert.True(t, strings.Contains(collectScript, "devin"), "devin must enter the env probe")
 }
 
+func TestHostSnapshotUsesAgyStructuredBoardRule(t *testing.T) {
+	svc := newTestService(testOptions{RunLocal: func(context.Context, string) ([]byte, error) {
+		return fullOutput("::panemux-tasks v2", "::now 1000", "::section ps",
+			"10 1 sh", "11 10 agy server", "12 10 agy server run", "13 10 agy login",
+			"14 10 agy -i help", "15 10 agy --model agents", "16 10 agy --project x agents",
+			"17 10 agy agentview", "18 10 agy -- acp",
+			"::section tmux", "10 1:1 work", "::end"), nil
+	}})
+	t.Cleanup(svc.Close)
+
+	result, _ := svc.CollectHostSnapshot(context.Background(), "")
+	require.Equal(t, HostOK, result.Status)
+	require.Len(t, result.BoardAgents, 3)
+	for _, detected := range result.BoardAgents {
+		assert.Equal(t, agent.ID("agy"), detected.Agent)
+		assert.Contains(t, []int{14, 15, 17}, detected.PID)
+	}
+}
+
 func TestHostObservationRevisionsFollowExplicitMutations(t *testing.T) {
 	svc := newTestService(testOptions{Hosts: func() []string { return []string{"dev"} }})
 	t.Cleanup(svc.Close)

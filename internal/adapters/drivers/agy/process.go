@@ -14,13 +14,9 @@ const agyVerified = "interactive process rules checked 2026-12"
 var agyHeadlessFlags = []string{"-p", "--print", "--prompt"}
 
 var agyNonInteractiveSubcommands = []string{
-	"acp", "agent", "agents", "changelog", "conversations", "help", "install",
-	"mcp", "mic-serve", "models", "plugin", "plugins", "remote-control", "update", "usage",
+	"acp", "agent", "agents", "changelog", "conversations", "help", "install", "login", "logout",
+	"mcp", "mic-serve", "models", "plugin", "plugins", "remote-control", "server", "update", "usage",
 }
-
-// agyBoardExcludes are the exact argv tokens that make a process a headless
-// run or a non-interactive subcommand for Agent Board's token rule.
-var agyBoardExcludes = append(append([]string{}, agyHeadlessFlags...), agyNonInteractiveSubcommands...)
 
 var agyNonInteractiveCommands = func() map[string]bool {
 	set := make(map[string]bool, len(agyNonInteractiveSubcommands))
@@ -57,9 +53,11 @@ func fieldBase(program string) string {
 }
 
 // IsInteractiveAgy reports whether a process command line is an interactive
-// agy session. Print-mode flags and non-interactive subcommands count only
-// before "--" and outside the value of an option that takes one. Unknown
-// arguments are accepted as a session so a newer interactive mode is not hidden.
+// agy session. Print-mode flags count only before "--" and outside the value
+// of an option that takes one. "--" ends option parsing rather than starting
+// prompt text: the first positional argument after it is still judged, and a
+// flag-shaped positional argument fails closed. Unknown arguments are accepted
+// as a session so a newer interactive mode is not hidden.
 func IsInteractiveAgy(command, executable string, exactArgv ...[]string) bool {
 	if !IsAgyProgram(command, executable, exactArgv...) {
 		return false
@@ -69,16 +67,27 @@ func IsInteractiveAgy(command, executable string, exactArgv ...[]string) bool {
 		return false
 	}
 	skipValue := false
+	optionsDone := false
+	positionalSeen := false
 	for _, arg := range agyArgs {
 		switch {
 		case skipValue:
 			skipValue = false
-		case arg == "--":
-			return true
-		case isAgyHeadlessFlag(arg) || agyNonInteractiveCommands[arg]:
+		case !optionsDone && arg == "--":
+			optionsDone = true
+		case !optionsDone && isAgyHeadlessFlag(arg):
 			return false
-		case agyValueOptions[arg]:
+		case !optionsDone && agyNonInteractiveCommands[arg]:
+			return false
+		case !optionsDone && agyValueOptions[arg]:
 			skipValue = true
+		case !optionsDone && strings.HasPrefix(arg, "-"):
+			// An unknown option does not hide a session under the accept policy.
+		case !positionalSeen:
+			positionalSeen = true
+			if agyNonInteractiveCommands[arg] || optionsDone && strings.HasPrefix(arg, "-") {
+				return false
+			}
 		}
 	}
 	return true

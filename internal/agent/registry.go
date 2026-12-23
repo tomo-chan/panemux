@@ -120,6 +120,7 @@ func boardRule(rule *ports.BoardProcessRule) *ProcessRule {
 	}
 	return &ProcessRule{
 		Patterns:      append([]string(nil), rule.Patterns...),
+		Interactive:   rule.Interactive,
 		ExcludeTokens: append([]string(nil), rule.ExcludeTokens...),
 		VerifiedWith:  rule.VerifiedWith, UnknownArgs: Accept,
 	}

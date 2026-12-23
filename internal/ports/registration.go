@@ -10,9 +10,13 @@ type ProcessMatch func(command, executable string, exactArgv ...[]string) bool
 // Unknown arguments are accepted: a newer release's argument must not hide an
 // interactive mode the rule already knows.
 type BoardProcessRule struct {
-	VerifiedWith  string
-	AgmsgType     string
-	Patterns      []string
+	VerifiedWith string
+	AgmsgType    string
+	Patterns     []string
+	// Interactive, when non-nil, is the driver-owned interactive-session
+	// judgment used after Patterns identify the program; ExcludeTokens then do
+	// not participate. A nil Interactive keeps the legacy token rule.
+	Interactive   ProcessMatch
 	ExcludeTokens []string
 }
 

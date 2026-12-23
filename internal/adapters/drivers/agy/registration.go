@@ -11,7 +11,7 @@ func Registration() ports.AgentRegistration {
 	return ports.AgentRegistration{
 		ID: AgentID, DisplayName: "Antigravity CLI",
 		Board: &ports.BoardProcessRule{
-			Patterns: []string{AgentID, AgentID + "-*"}, ExcludeTokens: agyBoardExcludes,
+			Patterns: []string{AgentID, AgentID + "-*"}, Interactive: IsInteractiveAgy,
 			VerifiedWith: agyVerified, AgmsgType: "antigravity",
 		},
 		Task: &ports.TaskProcessRule{

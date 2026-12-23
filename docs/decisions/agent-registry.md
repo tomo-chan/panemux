@@ -86,3 +86,6 @@ rejected because capabilities are public API behavior: they create availability 
 and adapter-matching obligations. Omitting the Task rule until the later issues was also rejected
 because it would keep vendor argument parsing outside the driver boundary this registration is meant
 to establish.
+
+The Board rule may carry the same driver-owned interactive predicate after its program match; agy uses it because positional subcommands cannot be unscoped argv tokens without hiding option values.
+The other agents keep the legacy token rule unchanged.

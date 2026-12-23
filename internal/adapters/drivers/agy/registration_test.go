@@ -16,11 +16,10 @@ func TestRegistrationDeclaresDetectionAndBoardOnly(t *testing.T) {
 
 	require.NotNil(t, registration.Board)
 	assert.Equal(t, []string{AgentID, AgentID + "-*"}, registration.Board.Patterns)
-	assert.Equal(t, []string{
-		"-p", "--print", "--prompt",
-		"acp", "agent", "agents", "changelog", "conversations", "help", "install",
-		"mcp", "mic-serve", "models", "plugin", "plugins", "remote-control", "update", "usage",
-	}, registration.Board.ExcludeTokens)
+	assert.Empty(t, registration.Board.ExcludeTokens)
+	require.NotNil(t, registration.Board.Interactive)
+	assert.True(t, registration.Board.Interactive("agy -i help", ""))
+	assert.False(t, registration.Board.Interactive("agy server", ""))
 	assert.Equal(t, "interactive process rules checked 2026-12", registration.Board.VerifiedWith)
 	assert.Equal(t, "antigravity", registration.Board.AgmsgType)
 

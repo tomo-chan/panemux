@@ -44,3 +44,21 @@ func TestMatchBoardSkipsRulesAndCommandsThatCannotMatch(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "exact", match.ID)
 }
+
+func TestMatchBoardUsesStructuredInteractiveRuleWhenPresent(t *testing.T) {
+	interactive := func(command, _ string, _ ...[]string) bool {
+		return command == "agy --model agents"
+	}
+	regs := []AgentRegistration{
+		{ID: "agy", Board: &BoardProcessRule{
+			Patterns: []string{"agy"}, ExcludeTokens: []string{"agents"}, Interactive: interactive,
+		}},
+	}
+
+	match, ok := MatchBoard(regs, "agy --model agents")
+	require.True(t, ok, "the predicate decides even when a legacy token appears as an option value")
+	assert.Equal(t, "agy", match.ID)
+
+	_, ok = MatchBoard(regs, "agy server")
+	assert.False(t, ok, "the predicate also decides when no legacy token appears")
+}

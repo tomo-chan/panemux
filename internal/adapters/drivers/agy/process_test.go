@@ -94,14 +94,14 @@ func TestInteractiveAgyHeadlessFlags(t *testing.T) {
 		{"prompt long attached", "agy --prompt=write-tests", false},
 		{"print after a value option", "agy --model default -p write tests", false},
 		{"print after an unknown positional", "agy notes -p write tests", false},
-		{"print after the separator is input text", "agy -- -p", true},
+		{"print after the separator is invalid input", "agy -- -p", false},
 	})
 }
 
 func TestInteractiveAgyNonInteractiveSubcommands(t *testing.T) {
 	subcommands := strings.Fields(
-		"acp agent agents changelog conversations help install mcp mic-serve models " +
-			"plugin plugins remote-control update usage",
+		"acp agent agents changelog conversations help install login logout mcp mic-serve models " +
+			"plugin plugins remote-control server update usage",
 	)
 	var cases []agyInteractiveCase
 	for _, subcommand := range subcommands {
@@ -117,9 +117,26 @@ func TestInteractiveAgyNonInteractiveSubcommands(t *testing.T) {
 	cases = append(cases,
 		agyInteractiveCase{"subcommand after a startup option", "agy --mode plan acp", false},
 		agyInteractiveCase{"subcommand with its own arguments", "agy mcp add server", false},
-		agyInteractiveCase{"subcommand after the separator is input text", "agy -- acp", true},
+		agyInteractiveCase{"subcommand after the separator", "agy -- acp", false},
 	)
 	assertAgyInteractive(t, cases)
+}
+
+func TestInteractiveAgyReviewedCommandShapes(t *testing.T) {
+	assertAgyInteractive(t, []agyInteractiveCase{
+		{"server", "agy server", false},
+		{"server run", "agy server run", false},
+		{"login", "agy login", false},
+		{"logout", "agy logout", false},
+		{"agentview stays interactive", "agy agentview", true},
+		{"prompt-interactive consumes a subcommand-shaped prompt", "agy -i help", true},
+		{"model consumes a subcommand-shaped value", "agy --model agents", true},
+		{"subcommand after a separate option value", "agy --project x agents", false},
+		{"separator alone still opens the root session", "agy --", true},
+		{"non-interactive subcommand after the separator", "agy -- acp", false},
+		{"unknown positional after the separator", "agy -- brand-new-subcommand", true},
+		{"flag-shaped positional after the separator", "agy -- -p", false},
+	})
 }
 
 func TestInteractiveAgyValueOptions(t *testing.T) {

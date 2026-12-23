@@ -98,6 +98,10 @@ type ProcessRule struct {
 	UnknownArgs  UnknownPolicy
 	// Patterns are lower-case base names; a trailing "*" matches any suffix.
 	Patterns []string
+	// Interactive, when non-nil, is the driver-owned interactive-session
+	// judgment used after Patterns identify the program; ExcludeTokens then do
+	// not participate. A nil Interactive keeps the legacy token rule.
+	Interactive func(command, executable string, exactArgv ...[]string) bool
 	// ExcludeTokens are arguments that make the process a headless run
 	// rather than a session.
 	ExcludeTokens []string
@@ -128,6 +132,9 @@ func (r ProcessRule) MatchBinary(command string) bool {
 func (r ProcessRule) Match(command string) bool {
 	if !r.MatchBinary(command) {
 		return false
+	}
+	if r.Interactive != nil {
+		return r.Interactive(command, "")
 	}
 	for _, arg := range strings.Fields(command)[1:] {
 		for _, token := range r.ExcludeTokens {

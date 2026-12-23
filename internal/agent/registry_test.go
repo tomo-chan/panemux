@@ -243,6 +243,21 @@ func TestMatchStopsAtFirstMatchingProgram(t *testing.T) {
 	assert.Equal(t, ID("a"), d.ID)
 }
 
+func TestBoardRuleInteractiveOverridesExcludeTokens(t *testing.T) {
+	d := boardDef("a")
+	d.Detection.Board.ExcludeTokens = []string{"x"}
+	d.Detection.Board.Interactive = func(command, _ string, _ ...[]string) bool {
+		return command == "a x"
+	}
+	r := newRegistry([]Definition{d})
+
+	matched, ok := r.match("a x", func(d Detection) *ProcessRule { return d.Board })
+	require.True(t, ok, "the structured predicate decides even when a legacy token appears")
+	assert.Equal(t, ID("a"), matched.ID)
+	_, ok = r.match("a server", func(d Detection) *ProcessRule { return d.Board })
+	assert.False(t, ok, "the structured predicate also decides when no legacy token appears")
+}
+
 // The same holds for the Task rule a pane's session is found by: a headless
 // run of the first agent whose program matches is no agent's session.
 func TestMatchInteractiveSessionStopsAtFirstMatchingProgram(t *testing.T) {
@@ -273,7 +288,9 @@ func TestMatchInteractiveSessionStopsAtFirstMatchingProgram(t *testing.T) {
 func TestDefinitionsAreDeepCopies(t *testing.T) {
 	for _, d := range []Definition{All()[0], must(Lookup(Claude))} {
 		d.Detection.Board.Patterns[0] = "mutated"
-		d.Detection.Board.ExcludeTokens[0] = "mutated"
+		if len(d.Detection.Board.ExcludeTokens) > 0 {
+			d.Detection.Board.ExcludeTokens[0] = "mutated"
+		}
 		d.Detection.Task.Process = func(string, string, ...[]string) bool { return false }
 		d.Detection.Board = nil
 	}
