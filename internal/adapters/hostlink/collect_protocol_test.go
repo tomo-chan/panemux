@@ -282,10 +282,12 @@ func TestParseCollectOutputAcceptsFilesOnlyWhereDeclared(t *testing.T) {
 // there lands on stdout ahead of the header.
 func TestParseCollectOutputSkipsTextBeforeTheHeader(t *testing.T) {
 	plans := protocolPlans(t)
-	out := outputFor(plans.full)
-	raw, err := parseCollectOutput(append([]byte("Welcome to the build host\n::now 1\n"), out...), plans.full)
-	require.NoError(t, err)
-	assert.Equal(t, int64(5), raw.Now)
+	for _, greeting := range []string{"Welcome to the build host\n::now 1\n", "Welcome without a newline"} {
+		out := outputFor(plans.full)
+		raw, err := parseCollectOutput(append([]byte(greeting), out...), plans.full)
+		require.NoError(t, err)
+		assert.Equal(t, int64(5), raw.Now)
+	}
 }
 
 func TestParseCollectOutputIgnoresCarriageReturnsAndTrailingText(t *testing.T) {

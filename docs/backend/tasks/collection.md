@@ -177,7 +177,8 @@ namespaced by [registry ID](../agent-registry.md): `claude/state`, `claude/trans
 `agy/open`, `agy/conversations`, `codex/open`, `codex/permission` (emitted even without a hook),
 `codex/rollouts`, `devin/locks`, `devin/sessions`. Live sections
 precede `ps` so exiting processes are omitted. Missing requested sections or terminator fail that
-host's collection; login-shell output before the header is ignored. Missing probes (`tmux`, agent
+host's collection. The script puts a newline before the header, so login-shell output before it—even
+output without a trailing newline—is ignored. Missing probes (`tmux`, agent
 dirs, `sqlite3`, compatible `stat`) emit zero rows—or, for Devin CLI locks without `sqlite3`, rows
 without database metadata—rather than failing. Codex files are read under
 `$HOME/.codex`, ignoring custom `CODEX_HOME` (open rollouts still identify live sessions, but

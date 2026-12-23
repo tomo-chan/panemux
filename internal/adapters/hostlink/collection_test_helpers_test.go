@@ -79,7 +79,7 @@ func joinLines(lines ...string) []byte {
 // about, with every other declared section present but empty.
 func outputFor(run collectRun, lines ...string) []byte {
 	present := map[string]bool{}
-	out := []string{collectHeader, "::now 5"}
+	out := []string{"", collectHeader, "::now 5"}
 	for _, line := range lines {
 		if name, ok := strings.CutPrefix(line, "::section "); ok {
 			present[name] = true
