@@ -3,6 +3,7 @@
     {
       "capabilities": [
         "detect",
+        "workdir",
         "board"
       ],
       "display_name": "Antigravity CLI",
