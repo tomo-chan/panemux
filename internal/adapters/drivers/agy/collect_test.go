@@ -302,7 +302,7 @@ func TestCollected_UnknownFormatsAreReportedAndStateIsUnrecognized(t *testing.T)
 	require.Len(t, sessions, 1)
 	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(sessions[0]).Reading)
 
-	facts := collected.Prepared().InspectFormats(agyObservation())
+	facts := collected.Prepared().(*Collected).InspectFormats(agyObservation())
 	kinds := map[string]bool{}
 	for _, observation := range facts.Observations {
 		kinds[observation.Kind] = true
