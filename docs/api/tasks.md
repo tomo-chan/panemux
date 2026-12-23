@@ -132,8 +132,8 @@ Starts a new task:
 
 ## `POST /api/tasks/resume`
 
-Resumes a stopped task for an agent declaring `resume` (`agy`, `claude` default when omitted,
-`codex`, or `devin`):
+Resumes a stopped task for an agent declaring `resume` (`claude` when omitted; `agy`, `codex`,
+and `devin` may be named):
 
 ```json
 { "host": "", "agent": "codex", "session_id": "01a0e2b9-d054-7cc2-9278-a5e25ebcc524" }
