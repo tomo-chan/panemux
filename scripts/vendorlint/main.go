@@ -26,9 +26,11 @@ const (
 )
 
 var vendorWords = map[string]bool{
-	"claude": true,
-	"codex":  true,
-	"devin":  true,
+	"agy":         true,
+	"antigravity": true,
+	"claude":      true,
+	"codex":       true,
+	"devin":       true,
 }
 
 //coverage:exempt CLI process boundary; run is tested directly without terminating the test process
