@@ -31,7 +31,7 @@ var agyNonInteractiveCommands = func() map[string]bool {
 // model named like a subcommand cannot change the process's meaning.
 var agyValueOptions = map[string]bool{
 	"--add-dir": true, "--agent": true, "--conversation": true, "-r": true, "--resume": true,
-	"--effort": true, "-i": true, "--prompt-interactive": true, "--input-format": true,
+	"--effort": true, "--hub-port": true, "-i": true, "--prompt-interactive": true, "--input-format": true,
 	"--json-schema": true, "--log-file": true, "--mode": true, "--model": true,
 	"--output-format": true, "--print-timeout": true, "--project": true, "--settings": true,
 }
@@ -80,7 +80,7 @@ func IsInteractiveAgy(command, executable string, exactArgv ...[]string) bool {
 			optionsDone = true
 		case !optionsDone && isAgyHeadlessFlag(arg):
 			return false
-		case !optionsDone && agyValueOptions[arg]:
+		case !optionsDone && agyValueOptions[canonicalAgyValueOption(arg)]:
 			skipValue = true
 		case !optionsDone && strings.HasPrefix(arg, "-"):
 			// An unknown option does not hide a session under the accept policy.
@@ -92,6 +92,13 @@ func IsInteractiveAgy(command, executable string, exactArgv ...[]string) bool {
 		}
 	}
 	return true
+}
+
+func canonicalAgyValueOption(arg string) string {
+	if len(arg) > 2 && strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") {
+		return "-" + arg
+	}
+	return arg
 }
 
 func isAgyHeadlessFlag(arg string) bool {

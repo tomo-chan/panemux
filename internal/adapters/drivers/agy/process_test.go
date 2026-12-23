@@ -136,6 +136,10 @@ func TestInteractiveAgyReviewedCommandShapes(t *testing.T) {
 		{"model consumes a subcommand-shaped value", "agy --model agents", true},
 		{"subcommand after a separate option value", "agy --project x agents", false},
 		{"server after a separate option value", "agy --model x server", false},
+		{"server after a hub port value", "agy --hub-port 4400 server", false},
+		{"server after a single-dash model value", "agy -model x server", false},
+		{"login after a single-dash hub port value", "agy -hub-port 4400 login", false},
+		{"agentview search after a single-dash model value", "agy -model x agentview server", true},
 		{"separator alone still opens the root session", "agy --", true},
 		{"non-interactive subcommand after the separator", "agy -- acp", false},
 		{"server after the separator", "agy -- server", false},
@@ -144,9 +148,23 @@ func TestInteractiveAgyReviewedCommandShapes(t *testing.T) {
 	})
 }
 
+// The root value-taking global flags below are the complete list verified
+// against agy 1.6.2's root and subcommand --help output.
+func TestAgyValueOptionsMatchAgy162Help(t *testing.T) {
+	expected := strings.Fields(
+		"--add-dir --agent --conversation -r --resume --effort --hub-port -i --prompt-interactive " +
+			"--input-format --json-schema --log-file --mode --model --output-format " +
+			"--print-timeout --project --settings",
+	)
+	assert.Len(t, agyValueOptions, len(expected))
+	for _, option := range expected {
+		assert.True(t, agyValueOptions[option], option)
+	}
+}
+
 func TestInteractiveAgyValueOptions(t *testing.T) {
 	options := strings.Fields(
-		"--add-dir --agent --conversation -r --resume --effort -i --prompt-interactive " +
+		"--add-dir --agent --conversation -r --resume --effort --hub-port -i --prompt-interactive " +
 			"--input-format --json-schema --log-file --mode --model --output-format " +
 			"--print-timeout --project --settings",
 	)
@@ -163,10 +181,21 @@ func TestInteractiveAgyValueOptions(t *testing.T) {
 			},
 		)
 		if strings.HasPrefix(option, "--") {
-			cases = append(cases, agyInteractiveCase{
-				name: option + " attached value leaves a subcommand", command: "agy " + option + "=value acp",
-				interactive: false,
-			})
+			singleDash := "-" + strings.TrimPrefix(option, "--")
+			cases = append(cases,
+				agyInteractiveCase{
+					name: singleDash + " consumes a subcommand-shaped value", command: "agy " + singleDash + " acp",
+					interactive: true,
+				},
+				agyInteractiveCase{
+					name: singleDash + " leaves a later subcommand", command: "agy " + singleDash + " value acp",
+					interactive: false,
+				},
+				agyInteractiveCase{
+					name: option + " attached value leaves a subcommand", command: "agy " + option + "=value acp",
+					interactive: false,
+				},
+			)
 		}
 	}
 	assertAgyInteractive(t, cases)

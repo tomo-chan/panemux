@@ -22,6 +22,10 @@ func TestRegistrationDeclaresDetectionAndBoardOnly(t *testing.T) {
 	assert.True(t, registration.Board.Interactive("agy agentview server", ""))
 	assert.False(t, registration.Board.Interactive("agy server", ""))
 	assert.False(t, registration.Board.Interactive("agy --model x server", ""))
+	assert.False(t, registration.Board.Interactive("agy --hub-port 4400 server", ""))
+	assert.False(t, registration.Board.Interactive("agy -model x server", ""))
+	assert.False(t, registration.Board.Interactive("agy -hub-port 4400 login", ""))
+	assert.True(t, registration.Board.Interactive("agy -model x agentview server", ""))
 	assert.Equal(t, "interactive process rules checked 2026-12", registration.Board.VerifiedWith)
 	assert.Equal(t, "antigravity", registration.Board.AgmsgType)
 
@@ -31,6 +35,10 @@ func TestRegistrationDeclaresDetectionAndBoardOnly(t *testing.T) {
 	assert.True(t, registration.Task.Interactive("agy agentview server", ""))
 	assert.False(t, registration.Task.Interactive("agy -p write tests", ""))
 	assert.False(t, registration.Task.Interactive("agy -- server", ""))
+	assert.False(t, registration.Task.Interactive("agy --hub-port 4400 server", ""))
+	assert.False(t, registration.Task.Interactive("agy -model x server", ""))
+	assert.False(t, registration.Task.Interactive("agy -hub-port 4400 login", ""))
+	assert.True(t, registration.Task.Interactive("agy -model x agentview server", ""))
 	assert.True(t, registration.Task.CaseSensitiveNames)
 	assert.Equal(t, "interactive process rules checked 2026-12", registration.Task.VerifiedWith)
 

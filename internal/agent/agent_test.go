@@ -30,65 +30,78 @@ func TestProcessRuleMatch(t *testing.T) {
 	}
 }
 
-func TestMatchBoardProcess(t *testing.T) {
-	cases := map[string]string{
-		"agy":                      "agy",
-		"/usr/local/bin/agy":       "agy",
-		"agy-beta":                 "agy",
-		"agy --remote-control":     "agy",
-		"agy -p write tests":       "",
-		"agy --print write tests":  "",
-		"agy --prompt write tests": "",
-		"agy acp":                  "",
-		"agy models":               "",
-		"agy remote-control":       "",
-		"agy server":               "",
-		"agy server run":           "",
-		"agy login":                "",
-		"agy logout":               "",
-		"agy agentview":            "agy",
-		"agy agentview server":     "agy",
-		"agy -i help":              "agy",
-		"agy --model agents":       "agy",
-		"agy --project x agents":   "",
-		"agy --":                   "agy",
-		"agy -- acp":               "",
-		"agy -- -p":                "",
-		"claude":                   "claude",
-		"claude-code":              "claude",
-		"claude-beta --model x":    "claude",
-		"codex":                    "codex",
-		"codex-nightly":            "codex",
-		"cursor-agent":             "cursor",
-		"cursor-agent-1":           "cursor",
-		"gemini":                   "gemini",
-		"gemini-2":                 "gemini",
-		"/usr/bin/grok":            "grok-build",
-		"grok-build":               "grok-build",
-		"opencode":                 "opencode",
-		"opencode-dev":             "opencode",
-		"claude -p hi":             "",
-		"claude --print":           "",
-		"codex exec ls":            "",
-		"cursor":                   "",
-		"python worker.py":         "",
-		"":                         "",
-		"node /opt/claude/cli.js":  "",
-		"devin":                    "devin",
-		"/usr/local/bin/devin":     "devin",
-		"devin-beta":               "devin",
-		"devin -p hi":              "",
-		"devin --print":            "",
-		"devin acp":                "",
-		"devin daemon":             "",
-		"devin connect ABC123":     "",
-		"devin worker start":       "",
-	}
+func assertMatchBoardProcess(t *testing.T, cases map[string]string) {
+	t.Helper()
 	for command, want := range cases {
 		d, ok := MatchBoardProcess(command)
 		assert.Equal(t, want != "", ok, command)
 		assert.Equal(t, want, string(d.ID), command)
 	}
+}
+
+func TestMatchBoardProcessAgy(t *testing.T) {
+	assertMatchBoardProcess(t, map[string]string{
+		"agy":                           "agy",
+		"/usr/local/bin/agy":            "agy",
+		"agy-beta":                      "agy",
+		"agy --remote-control":          "agy",
+		"agy -p write tests":            "",
+		"agy --print write tests":       "",
+		"agy --prompt write tests":      "",
+		"agy acp":                       "",
+		"agy models":                    "",
+		"agy remote-control":            "",
+		"agy server":                    "",
+		"agy server run":                "",
+		"agy login":                     "",
+		"agy logout":                    "",
+		"agy agentview":                 "agy",
+		"agy agentview server":          "agy",
+		"agy -i help":                   "agy",
+		"agy --model agents":            "agy",
+		"agy --project x agents":        "",
+		"agy --hub-port 4400 server":    "",
+		"agy -model x server":           "",
+		"agy -hub-port 4400 login":      "",
+		"agy -model x agentview server": "agy",
+		"agy --":                        "agy",
+		"agy -- acp":                    "",
+		"agy -- -p":                     "",
+	})
+}
+
+func TestMatchBoardProcess(t *testing.T) {
+	assertMatchBoardProcess(t, map[string]string{
+		"claude":                  "claude",
+		"claude-code":             "claude",
+		"claude-beta --model x":   "claude",
+		"codex":                   "codex",
+		"codex-nightly":           "codex",
+		"cursor-agent":            "cursor",
+		"cursor-agent-1":          "cursor",
+		"gemini":                  "gemini",
+		"gemini-2":                "gemini",
+		"/usr/bin/grok":           "grok-build",
+		"grok-build":              "grok-build",
+		"opencode":                "opencode",
+		"opencode-dev":            "opencode",
+		"claude -p hi":            "",
+		"claude --print":          "",
+		"codex exec ls":           "",
+		"cursor":                  "",
+		"python worker.py":        "",
+		"":                        "",
+		"node /opt/claude/cli.js": "",
+		"devin":                   "devin",
+		"/usr/local/bin/devin":    "devin",
+		"devin-beta":              "devin",
+		"devin -p hi":             "",
+		"devin --print":           "",
+		"devin acp":               "",
+		"devin daemon":            "",
+		"devin connect ABC123":    "",
+		"devin worker start":      "",
+	})
 }
 
 // MatchInteractiveSession is the pane header's rule, and it is the task
