@@ -49,9 +49,7 @@ func parseFramedOpenFileEvidence(data []byte) (home string, paths []string) {
 		case 'h':
 			home = string(field[1:])
 		case 'n':
-			if len(field) > 1 {
-				paths = append(paths, string(field[1:]))
-			}
+			paths = append(paths, string(field[1:]))
 		}
 	}
 	return home, paths
