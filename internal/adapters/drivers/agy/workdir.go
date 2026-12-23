@@ -23,56 +23,58 @@ var validAgyConversationID = regexp.MustCompile(
 var validAgyPaneWorkdirPath = regexp.MustCompile(`^(/[^;|&$` + "`" + `'"<>()\[\]{}!\\\x00-\x1f\x7f]*)+$`)
 
 // Locate finds the conversation whose presence lock or per-conversation
-// database pid holds open.
+// database pid holds open. The host port anchors the real home state directory
+// and returns paths relative to it. More than one distinct conversation is
+// ambiguous, so fd enumeration order is never a tie-breaker.
 func (Driver) Locate(h ports.WorkdirHost, pid int) (ports.WorkdirSession, bool, error) {
-	files, err := h.OpenFiles(pid)
+	files, err := h.OpenHomeFiles(pid, ".gemini/antigravity-cli")
 	if err != nil {
 		return ports.WorkdirSession{}, false, err //nolint:wrapcheck // preserve the host lookup error
 	}
-	conversationDB := ""
+	ids := make(map[string]bool, len(files))
 	for _, file := range files {
-		sessionID, presence, ok := agyConversationIDFromOpenPath(file)
-		if !ok {
-			continue
-		}
-		if presence {
-			return ports.WorkdirSession{Host: h.HostKey(), Agent: AgentID, SessionID: sessionID, PID: pid}, true, nil
-		}
-		if conversationDB == "" {
-			conversationDB = sessionID
+		sessionID, ok := agyConversationIDFromOpenPath(file)
+		if ok {
+			ids[sessionID] = true
 		}
 	}
-	if conversationDB != "" {
-		return ports.WorkdirSession{Host: h.HostKey(), Agent: AgentID, SessionID: conversationDB, PID: pid}, true, nil
+	if len(ids) != 1 {
+		return ports.WorkdirSession{}, false, nil
+	}
+	for sessionID := range ids {
+		return ports.WorkdirSession{Host: h.HostKey(), Agent: AgentID, SessionID: sessionID, PID: pid}, true, nil
 	}
 	return ports.WorkdirSession{}, false, nil
 }
 
-func agyConversationIDFromOpenPath(path string) (sessionID string, presence bool, ok bool) {
-	slash := strings.LastIndex(path, "/")
-	if slash < 0 {
-		return "", false, false
+func agyConversationIDFromOpenPath(path string) (sessionID string, ok bool) {
+	parts := strings.Split(path, "/")
+	if len(parts) != 2 {
+		return "", false
 	}
-	dir, base := path[:slash], path[slash+1:]
-	presence = strings.HasSuffix(dir, "/.gemini/antigravity-cli/presence")
-	conversationDB := strings.HasSuffix(dir, "/.gemini/antigravity-cli/conversations")
-	switch {
-	case presence && strings.HasSuffix(base, ".lock"):
+	base := parts[1]
+	switch parts[0] {
+	case "presence":
+		if !strings.HasSuffix(base, ".lock") {
+			return "", false
+		}
 		base = strings.TrimSuffix(base, ".lock")
-	case conversationDB && strings.HasSuffix(base, ".db"):
+	case "conversations":
+		if !strings.HasSuffix(base, ".db") {
+			return "", false
+		}
 		base = strings.TrimSuffix(base, ".db")
 	default:
-		return "", false, false
+		return "", false
 	}
-	return base, presence, validAgyConversationID.MatchString(base)
+	return base, validAgyConversationID.MatchString(base)
 }
 
 // Workdirs are the session's workspace_uris first, then its subagents' in
 // descendant-depth order. The scalar port returns one line, so the fixed
 // recursive SQL prefixes each row with that depth and joins rows with tabs;
 // JSON strings cannot contain a raw tab. Go sorts the prefixes because SQL
-// aggregate input order is unspecified. When no workspace is recorded, the
-// process cwd already collected for the session is the fallback.
+// aggregate input order is unspecified.
 func (d Driver) Workdirs(h ports.WorkdirHost, s ports.WorkdirSession) ([]string, error) {
 	if s.SessionID == "" {
 		located, ok, err := d.Locate(h, s.PID)
@@ -101,9 +103,6 @@ func (d Driver) Workdirs(h ports.WorkdirHost, s ports.WorkdirSession) ([]string,
 			workdirs = appendAgyWorkdirs(workdirs, agyWorkspacePathsByDepth(answer)...)
 		}
 	}
-	if len(workdirs) == 0 && validAgyPaneWorkdirPath.MatchString(s.CWD) {
-		workdirs = append(workdirs, s.CWD)
-	}
 	return workdirs, nil
 }
 
@@ -115,7 +114,7 @@ func agyWorkspacesQuery(sessionID string) string {
 		"JOIN descendants ON c.parent_conversation_id = descendants.id WHERE descendants.depth < 16" +
 		") SELECT coalesce(group_concat(" +
 		"printf('%02d', descendants.depth) || descendants.id || " +
-		"replace(replace(coalesce(c.workspace_uris, ''), char(10), ''), char(13), ''), char(9)), '') " +
+		"replace(replace(replace(coalesce(c.workspace_uris, ''), char(10), ''), char(13), ''), char(9), ''), char(9)), '') " +
 		"FROM descendants JOIN conversation_summaries c ON c.conversation_id = descendants.id"
 }
 

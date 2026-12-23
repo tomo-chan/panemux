@@ -123,6 +123,10 @@ func (h *fakeWorkdirHost) OpenFiles(pid int) ([]string, error) {
 	return files, nil
 }
 
+func (h *fakeWorkdirHost) OpenHomeFiles(pid int, _ string) ([]string, error) {
+	return h.OpenFiles(pid)
+}
+
 func (h *fakeWorkdirHost) Processes() ([]ports.WorkdirProcess, error) {
 	processes := make([]ports.WorkdirProcess, 0, len(h.devinLocks))
 	for _, lock := range h.devinLocks {

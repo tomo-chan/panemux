@@ -44,6 +44,10 @@ func (h *workdirHostFake) Processes() ([]ports.WorkdirProcess, error) {
 	return nil, errors.New("not used")
 }
 
+func (h *workdirHostFake) OpenHomeFiles(int, string) ([]string, error) {
+	return nil, errors.New("not used")
+}
+
 func (h *workdirHostFake) ReadFile(ports.WorkdirPath) ([]byte, error) {
 	return nil, errors.New("not used")
 }

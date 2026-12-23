@@ -990,6 +990,18 @@ const sshShellPIDCmd = `pgrep -P $PPID -o 2>/dev/null`
 const sshOpenFilesCmdTemplate = `{ ls -1 /proc/%[1]d/fd 2>/dev/null | ` +
 	`while read -r fd; do readlink /proc/%[1]d/fd/"$fd" 2>/dev/null; done; } || ` +
 	`{ lsof -a -p %[1]d -Fn 2>/dev/null | awk '/^n/{print substr($0,2)}'; }`
+
+// sshOpenHomeFilesCmdTemplate emits NUL-terminated h (home) and n (name)
+// fields. NUL cannot occur in a Unix pathname, so newline-bearing names stay
+// inside their own evidence field instead of becoming extra records. The /proc
+// test is explicit: a host without /proc must reach lsof rather than letting
+// an empty successful pipeline suppress the fallback.
+const sshOpenHomeFilesCmdTemplate = `printf 'h%%s\0' "${HOME-}"; ` +
+	`if [ -d /proc/%[1]d/fd ]; then ` +
+	`ls -1 /proc/%[1]d/fd 2>/dev/null | while read -r fd; do ` +
+	`path=$(readlink /proc/%[1]d/fd/"$fd" 2>/dev/null) && printf 'n%%s\0' "$path"; ` +
+	`done; ` +
+	`else lsof -a -p %[1]d -F n0 2>/dev/null; fi`
 const sshPIDCWDCmdTemplate = `{ readlink /proc/%[1]d/cwd 2>/dev/null || ` +
 	`lsof -a -p %[1]d -d cwd -Fn 2>/dev/null | awk '/^n/{print substr($0,2)}'; }`
 

@@ -59,6 +59,13 @@ func (h *agyWorkdirHostFake) OpenFiles(pid int) ([]string, error) {
 	return h.openFiles[pid], h.openFilesErr
 }
 
+func (h *agyWorkdirHostFake) OpenHomeFiles(pid int, homeRoot string) ([]string, error) {
+	if homeRoot != ".gemini/antigravity-cli" {
+		return nil, fmt.Errorf("unexpected home root %q", homeRoot)
+	}
+	return h.openFiles[pid], h.openFilesErr
+}
+
 func (h *agyWorkdirHostFake) Processes() ([]ports.WorkdirProcess, error) {
 	return nil, errors.New("not used")
 }
@@ -121,8 +128,8 @@ func createAgyWorkdirDB(t *testing.T) string {
 
 func TestAgyLocateFindsTheConversationFromOpenFiles(t *testing.T) {
 	for name, path := range map[string]string{
-		"presence lock":   "/home/user/.gemini/antigravity-cli/presence/" + agyConversationA + ".lock",
-		"conversation db": "/home/user/.gemini/antigravity-cli/conversations/" + agyConversationA + ".db",
+		"presence lock":   "presence/" + agyConversationA + ".lock",
+		"conversation db": "conversations/" + agyConversationA + ".db",
 	} {
 		t.Run(name, func(t *testing.T) {
 			host := &agyWorkdirHostFake{openFiles: map[int][]string{220: {"/dev/null", path}}}
@@ -138,10 +145,10 @@ func TestAgyLocateFindsTheConversationFromOpenFiles(t *testing.T) {
 	}
 }
 
-func TestAgyLocatePrefersAPresenceLockOverAConversationDB(t *testing.T) {
+func TestAgyLocateAcceptsOneConversationAcrossPresenceAndDatabaseFiles(t *testing.T) {
 	host := &agyWorkdirHostFake{openFiles: map[int][]string{220: {
-		"/home/user/.gemini/antigravity-cli/conversations/" + agyConversationB + ".db",
-		"/home/user/.gemini/antigravity-cli/presence/" + agyConversationA + ".lock",
+		"conversations/" + agyConversationA + ".db",
+		"presence/" + agyConversationA + ".lock",
 	}}}
 
 	session, ok, err := (Driver{}).Locate(host, 220)
@@ -151,12 +158,40 @@ func TestAgyLocatePrefersAPresenceLockOverAConversationDB(t *testing.T) {
 	assert.Equal(t, agyConversationA, session.SessionID)
 }
 
+func TestAgyLocateIgnoresMultipleDifferentConversations(t *testing.T) {
+	for name, files := range map[string][]string{
+		"two databases": {
+			"conversations/" + agyConversationA + ".db",
+			"conversations/" + agyConversationB + ".db",
+		},
+		"presence and database differ": {
+			"presence/" + agyConversationA + ".lock",
+			"conversations/" + agyConversationB + ".db",
+		},
+		"reverse fd order": {
+			"conversations/" + agyConversationB + ".db",
+			"conversations/" + agyConversationA + ".db",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			host := &agyWorkdirHostFake{openFiles: map[int][]string{220: files}}
+
+			_, ok, err := (Driver{}).Locate(host, 220)
+
+			require.NoError(t, err)
+			assert.False(t, ok)
+		})
+	}
+}
+
 func TestAgyLocateIgnoresOtherAndInvalidOpenFiles(t *testing.T) {
 	host := &agyWorkdirHostFake{openFiles: map[int][]string{220: {
-		"/home/user/.gemini/antigravity/presence/" + agyConversationA + ".lock",
-		"/home/user/.gemini/antigravity-cli/presence/not-a-uuid.lock",
-		"/home/user/.gemini/antigravity-cli/conversations/" + agyConversationA + ".db-wal",
-		"/home/user/.gemini/antigravity-cli/presence/nested/" + agyConversationA + ".lock",
+		"/home/user/.gemini/antigravity-cli/presence/" + agyConversationA + ".lock",
+		"work/repo/.gemini/antigravity-cli/presence/" + agyConversationA + ".lock",
+		"presence/not-a-uuid.lock",
+		"conversations/" + agyConversationA + ".db-wal",
+		"presence/nested/" + agyConversationA + ".lock",
+		"presence/" + agyConversationA + ".lock\nforged",
 		"presence.lock",
 	}}}
 
@@ -241,7 +276,7 @@ func TestAgyWorkdirsWithoutAnOpenConversationYieldsNothing(t *testing.T) {
 func TestAgyWorkdirsLocateTheSessionWhenOnlyAPIDIsKnown(t *testing.T) {
 	host := &agyWorkdirHostFake{
 		dbPath: createAgyWorkdirDB(t), dbExists: true,
-		openFiles: map[int][]string{220: {"/home/user/.gemini/antigravity-cli/presence/" + agyConversationA + ".lock"}},
+		openFiles: map[int][]string{220: {"presence/" + agyConversationA + ".lock"}},
 	}
 
 	workdirs, err := (Driver{}).Workdirs(host, ports.WorkdirSession{PID: 220})
@@ -250,7 +285,7 @@ func TestAgyWorkdirsLocateTheSessionWhenOnlyAPIDIsKnown(t *testing.T) {
 	assert.Equal(t, "/workspace/user/main", workdirs[0])
 }
 
-func TestAgyWorkdirsFallsBackToTheSessionCWDWithoutDatabaseWorkspaces(t *testing.T) {
+func TestAgyWorkdirsDoesNotInventAProcessCWDFallback(t *testing.T) {
 	host := &agyWorkdirHostFake{dbExists: false}
 
 	workdirs, err := (Driver{}).Workdirs(host, ports.WorkdirSession{
@@ -258,7 +293,7 @@ func TestAgyWorkdirsFallsBackToTheSessionCWDWithoutDatabaseWorkspaces(t *testing
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/workspace/user/process"}, workdirs)
+	assert.Empty(t, workdirs)
 	assert.Empty(t, host.queries)
 }
 
@@ -289,7 +324,43 @@ func TestAgyWorkdirsSkipsUnsafeOrNonFileURIs(t *testing.T) {
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/workspace/user/process"}, workdirs)
+	assert.Empty(t, workdirs)
+}
+
+func TestAgyWorkdirsKeepsValidJSONTabWhitespaceInsideARow(t *testing.T) {
+	host := &agyWorkdirHostFake{dbPath: createAgyWorkdirDB(t), dbExists: true}
+	db, err := exec.LookPath("sqlite3")
+	require.NoError(t, err)
+	out, err := exec.Command(db, host.dbPath, //nolint:gosec // this test's own database
+		"UPDATE conversation_summaries SET workspace_uris = replace("+
+			"'[\"file:///workspace/user/main\",TAB\"file:///workspace/user/tabbed\"]', 'TAB', char(9)) "+
+			"WHERE conversation_id = '"+agyConversationA+"';"+
+			"UPDATE conversation_summaries SET workspace_uris = '[]' WHERE parent_conversation_id != '';",
+	).CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	workdirs, err := (Driver{}).Workdirs(host, ports.WorkdirSession{SessionID: agyConversationA})
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/workspace/user/main", "/workspace/user/tabbed"}, workdirs)
+}
+
+func TestAgyWorkdirsIgnoresAForgedContinuationRow(t *testing.T) {
+	host := &agyWorkdirHostFake{dbPath: createAgyWorkdirDB(t), dbExists: true}
+	db, err := exec.LookPath("sqlite3")
+	require.NoError(t, err)
+	out, err := exec.Command(db, host.dbPath, //nolint:gosec // this test's own database
+		"UPDATE conversation_summaries SET workspace_uris = replace("+
+			"'[\"file:///workspace/user/real\"]TAB00"+agyConversationB+"[\"file:///workspace/user/injected\"]', 'TAB', char(9)) "+
+			"WHERE conversation_id = '"+agyConversationA+"';"+
+			"UPDATE conversation_summaries SET workspace_uris = '[]' WHERE parent_conversation_id != '';",
+	).CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	workdirs, err := (Driver{}).Workdirs(host, ports.WorkdirSession{SessionID: agyConversationA})
+
+	require.NoError(t, err)
+	assert.NotContains(t, workdirs, "/workspace/user/injected")
 }
 
 func TestAgyWorkdirsTreatsMissingSQLiteAsNoRecordedWorkspaces(t *testing.T) {
@@ -300,7 +371,7 @@ func TestAgyWorkdirsTreatsMissingSQLiteAsNoRecordedWorkspaces(t *testing.T) {
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/workspace/user/process"}, workdirs)
+	assert.Empty(t, workdirs)
 }
 
 func TestAgyWorkdirsPropagatesAFileExistsOrSQLiteFailure(t *testing.T) {

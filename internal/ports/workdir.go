@@ -152,6 +152,12 @@ type WorkdirHost interface {
 	CachedFileCWD(read WorkdirLogRead) (string, error)
 	// OpenFiles lists the paths pid currently has open.
 	OpenFiles(pid int) ([]string, error)
+	// OpenHomeFiles lists the paths pid currently has open below the host
+	// user's home-relative homeRoot. Returned paths are slash-separated and
+	// relative to that root. The host implementation owns exact home anchoring
+	// and unambiguous evidence framing, and drops paths containing control
+	// characters instead of letting them masquerade as record separators.
+	OpenHomeFiles(pid int, homeRoot string) ([]string, error)
 	// Processes lists the host process table's PID/PPID edges.
 	Processes() ([]WorkdirProcess, error)
 	// ReadFile reads one file.

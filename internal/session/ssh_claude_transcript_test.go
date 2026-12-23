@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -460,9 +463,95 @@ func TestRemoteWorkdirHostSQLiteScalarPipesThroughHead(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "first", got)
 	assert.Equal(t,
-		"sqlite3 -readonly '/remote/home/demo/sessions.db' 'SELECT 1' </dev/null 2>/dev/null | head -n 1",
+		"sqlite3 -readonly '/remote/home/demo/sessions.db' 'SELECT 1' </dev/null 2>/dev/null",
 		command,
 	)
+}
+
+func TestRemoteWorkdirHostSQLiteScalarDoesNotMaskASQLiteFailure(t *testing.T) {
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		t.Skip("sqlite3 is not on PATH")
+	}
+	db := filepath.Join(t.TempDir(), "corrupt.db")
+	require.NoError(t, os.WriteFile(db, []byte("not sqlite"), 0o600))
+	host := remoteWorkdirHost{logScope: "test", run: func(cmd string) ([]byte, error) {
+		return exec.Command("/bin/sh", "-c", cmd).Output() //nolint:gosec // the test pins the fixed remote command's semantics
+	}}
+
+	_, err := host.SQLiteScalar(ports.AbsoluteWorkdirPath(db), "SELECT 1")
+
+	assert.Error(t, err)
+}
+
+func TestRemoteWorkdirHostSQLiteScalarMapsMissingSQLite(t *testing.T) {
+	host := remoteWorkdirHost{logScope: "test", run: func(cmd string) ([]byte, error) {
+		command := exec.Command("/bin/sh", "-c", cmd) //nolint:gosec // the test pins the fixed remote command's semantics
+		command.Env = []string{"PATH=" + t.TempDir()}
+		return command.Output()
+	}}
+
+	_, err := host.SQLiteScalar(ports.AbsoluteWorkdirPath("/remote/home/demo/sessions.db"), "SELECT 1")
+
+	assert.ErrorIs(t, err, exec.ErrNotFound)
+}
+
+func appendOpenFileField(buf []byte, kind byte, value string) []byte {
+	buf = append(buf, kind)
+	buf = append(buf, value...)
+	return append(buf, 0)
+}
+
+func TestRemoteWorkdirHostOpenHomeFilesParsesFramedEvidenceAndAnchorsHome(t *testing.T) {
+	home := "/home/demo"
+	var evidence []byte
+	evidence = appendOpenFileField(evidence, 'h', home)
+	for _, path := range []string{
+		home + "/.gemini/antigravity-cli/presence/11111111-1111-4111-8111-111111111111.lock",
+		home + "/.gemini/antigravity-cli/conversations/11111111-1111-4111-8111-111111111111.db",
+		home + "/work/repo/.gemini/antigravity-cli/presence/22222222-2222-4222-8222-222222222222.lock",
+		home + "/.gemini/antigravity-cli-other/presence/33333333-3333-4333-8333-333333333333.lock",
+		home + "/.gemini/antigravity-cli/presence/nested/44444444-4444-4444-8444-444444444444.lock",
+		home + "/.gemini/antigravity-cli/presence/bad\nname.lock",
+	} {
+		evidence = appendOpenFileField(evidence, 'n', path)
+	}
+	var command string
+	host := remoteWorkdirHost{logScope: "test", run: func(cmd string) ([]byte, error) {
+		command = cmd
+		return evidence, nil
+	}}
+
+	got, err := host.OpenHomeFiles(220, ".gemini/antigravity-cli")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"presence/11111111-1111-4111-8111-111111111111.lock",
+		"conversations/11111111-1111-4111-8111-111111111111.db",
+		"presence/nested/44444444-4444-4444-8444-444444444444.lock",
+	}, got)
+	assert.Contains(t, command, "if [ -d /proc/220/fd ]")
+	assert.Contains(t, command, "lsof -a -p 220 -F n0")
+	assert.NotContains(t, command, "| awk")
+}
+
+func TestRemoteWorkdirHostOpenHomeFilesRejectsUnframedEvidence(t *testing.T) {
+	host := remoteWorkdirHost{logScope: "test", run: func(string) ([]byte, error) {
+		return []byte("/home/demo/.gemini/antigravity-cli/presence/11111111-1111-4111-8111-111111111111.lock\n"), nil
+	}}
+
+	_, err := host.OpenHomeFiles(220, ".gemini/antigravity-cli")
+
+	assert.Error(t, err)
+}
+
+func TestRemoteWorkdirHostOpenHomeFilesRejectsAnUnsafeRoot(t *testing.T) {
+	host := remoteWorkdirHost{logScope: "test", run: func(string) ([]byte, error) {
+		return nil, errors.New("must not run")
+	}}
+
+	_, err := host.OpenHomeFiles(220, "../outside")
+
+	assert.Error(t, err)
 }
 
 func TestRemoteWorkdirHostOpenFilesLogsOnlyALookupFailure(t *testing.T) {

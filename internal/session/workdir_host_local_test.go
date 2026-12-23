@@ -94,6 +94,48 @@ func TestLocalWorkdirHostFileExists(t *testing.T) {
 	assert.True(t, exists)
 }
 
+func TestLocalWorkdirHostSQLiteScalarReportsMissingSQLite(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+
+	_, err := (localWorkdirHost{}).SQLiteScalar(
+		ports.AbsoluteWorkdirPath(filepath.Join(t.TempDir(), "sessions.db")),
+		"SELECT 1",
+	)
+
+	assert.ErrorIs(t, err, exec.ErrNotFound)
+}
+
+func TestLocalWorkdirHostOpenHomeFilesAnchorsTheRealHomeAndDropsControlPaths(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	previous := openHomeFilePathsForPIDFn
+	openHomeFilePathsForPIDFn = func(int) ([]string, error) {
+		return []string{
+			filepath.Join(home, ".gemini/antigravity-cli/presence/11111111-1111-4111-8111-111111111111.lock"),
+			filepath.Join(home, ".gemini/antigravity-cli/conversations/11111111-1111-4111-8111-111111111111.db"),
+			filepath.Join(home, "work/repo/.gemini/antigravity-cli/presence/22222222-2222-4222-8222-222222222222.lock"),
+			filepath.Join(home, ".gemini/antigravity-cli-other/presence/33333333-3333-4333-8333-333333333333.lock"),
+			filepath.Join(home, ".gemini/antigravity-cli/presence/nested/44444444-4444-4444-8444-444444444444.lock"),
+			filepath.Join(home, ".gemini/antigravity-cli/presence/bad\nname.lock"),
+		}, nil
+	}
+	t.Cleanup(func() { openHomeFilePathsForPIDFn = previous })
+
+	got, err := (localWorkdirHost{}).OpenHomeFiles(220, ".gemini/antigravity-cli")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"presence/11111111-1111-4111-8111-111111111111.lock",
+		"conversations/11111111-1111-4111-8111-111111111111.db",
+		"presence/nested/44444444-4444-4444-8444-444444444444.lock",
+	}, got)
+}
+
+func TestLocalWorkdirHostOpenHomeFilesRejectsAnUnsafeRoot(t *testing.T) {
+	_, err := (localWorkdirHost{}).OpenHomeFiles(220, "../outside")
+	assert.Error(t, err)
+}
+
 func TestLocalWorkdirPathJoinsTheRelativePart(t *testing.T) {
 	home := t.TempDir()
 	homedir.SetForTest(t, home)

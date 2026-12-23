@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"iter"
 	"log"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -249,6 +250,22 @@ func (h remoteWorkdirHost) OpenFiles(pid int) ([]string, error) {
 	return paths, err
 }
 
+func (h remoteWorkdirHost) OpenHomeFiles(pid int, homeRoot string) ([]string, error) {
+	if err := validateOpenHomeRoot(homeRoot); err != nil {
+		return nil, err
+	}
+	out, err := h.run(fmt.Sprintf(sshOpenHomeFilesCmdTemplate, pid))
+	if err != nil {
+		log.Printf("%s framed open files lookup failed pid=%d: %v", h.logScope, pid, err)
+		return nil, err
+	}
+	home, paths := parseFramedOpenFileEvidence(out)
+	if home == "" {
+		return nil, errors.New("framed open files answer did not identify the remote home")
+	}
+	return openHomeRelativePaths(home, homeRoot, paths), nil
+}
+
 func (h remoteWorkdirHost) Processes() ([]ports.WorkdirProcess, error) {
 	out, err := h.run("ps -eo pid=,ppid=")
 	if err != nil {
@@ -295,12 +312,18 @@ func (h remoteWorkdirHost) SQLiteScalar(path ports.WorkdirPath, query string) (s
 		return "", err
 	}
 	out, err := h.run(
-		"sqlite3 -readonly " + shellPath + " " + shellQuotePath(query) + " </dev/null 2>/dev/null | head -n 1",
+		"sqlite3 -readonly " + shellPath + " " + shellQuotePath(query) + " </dev/null 2>/dev/null",
 	)
 	if err != nil {
+		var exitStatus interface{ ExitStatus() int }
+		var exitCode interface{ ExitCode() int }
+		if errors.As(err, &exitStatus) && exitStatus.ExitStatus() == 127 ||
+			errors.As(err, &exitCode) && exitCode.ExitCode() == 127 {
+			return "", errors.Join(exec.ErrNotFound, err)
+		}
 		return "", err
 	}
-	line := strings.TrimSuffix(string(out), "\n")
+	line, _, _ := strings.Cut(string(out), "\n")
 	return strings.TrimSuffix(line, "\r"), nil
 }
 
