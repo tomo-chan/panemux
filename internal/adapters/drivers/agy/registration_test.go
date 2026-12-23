@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRegistrationDeclaresDetectionAndBoardOnly(t *testing.T) {
+func TestRegistrationDeclaresDetectionBoardAndWorkdir(t *testing.T) {
 	registration := Registration()
 
 	assert.Equal(t, AgentID, registration.ID)
@@ -47,6 +47,6 @@ func TestRegistrationDeclaresDetectionAndBoardOnly(t *testing.T) {
 	assert.Nil(t, registration.Resume)
 	assert.Nil(t, registration.SummarySource)
 	assert.Nil(t, registration.SummaryRunner)
-	assert.Nil(t, registration.WorkdirResolver)
-	assert.False(t, registration.Workdir)
+	assert.NotNil(t, registration.WorkdirResolver)
+	assert.True(t, registration.Workdir)
 }

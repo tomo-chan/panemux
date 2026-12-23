@@ -19,7 +19,7 @@ enumerating the vendor packages itself. Design rationale lives in
 
 | ID | Display name | Aliases | Capabilities |
 |---|---|---|---|
-| `agy` | Antigravity CLI | — | detect, board |
+| `agy` | Antigravity CLI | — | detect, workdir, board |
 | `claude` | Claude Code | `claude-code` | detect, collect, launch, resume, workdir, summary, board |
 | `codex` | Codex | — | detect, collect, launch, resume, workdir, summary, board |
 | `cursor` | Cursor | — | detect, board |
@@ -29,7 +29,7 @@ enumerating the vendor packages itself. Design rationale lives in
 | `opencode` | opencode | — | detect, board |
 
 Registration order is matching order: the first Board rule matching a process names its type. The
-five agents declaring only detect and board belong to Agent Board alone and are not listed on the
+four agents declaring only detect and board belong to Agent Board alone and are not listed on the
 task dashboard.
 
 ## Identity and session keys
@@ -98,8 +98,7 @@ Devin CLI records neither a turn state nor a format version.
 Two rule sets exist: Board rules detect interactive agents for Agent Board participation, while Task
 rules are the process predicates task collection and pane-header worktree resolution consume. Within
 a rule set, agents are tried in registration order and the first matching program decides: a headless
-invocation of that agent yields no agent even if a later rule could match. agy's Task rule is present
-before its consumers arrive, so it currently makes no task or pane-session match by itself.
+invocation of that agent yields no agent even if a later rule could match.
 
 | Rule | Consumer | Matching semantics |
 |---|---|---|
@@ -163,12 +162,16 @@ implements only the vendor-neutral host-reading port and dispatch.
 - **Working directories (`ports.WorkdirResolver`)**: each driver that declares `workdir` implements
   `Locate` (find the session a PID belongs to) and `Workdirs` (list every session and subagent
   working directory in priority order). `internal/session` supplies the vendor-neutral
-  `ports.WorkdirHost` implementation for local and SSH files, process tables, open files, cached log
-  reads and SQLite scalars, then dispatches through the registration. Panes match agents via
+  `ports.WorkdirHost` implementation for local and SSH files, process tables, open files,
+  home-anchored open-file evidence, cached log reads and SQLite scalars, then dispatches through
+  the registration. Panes match agents via
   `agent.MatchInteractiveSession`; tasks carry the same plain session values (#420). Vendor formats
   stay in the driver: Claude reads its state file and transcripts, Codex reads its rollout, and
   Devin CLI finds the session lock recording the interactive process's PID or its `devin acp`
   descendant's before reading the recorded working directory from `sessions.db` with
+  `sqlite3 -readonly`. Antigravity CLI finds one unambiguous conversation from exact
+  home-anchored presence-lock or per-conversation-database evidence, then reads the
+  conversation's and its subagents' `workspace_uris` from `conversation_summaries.db` with
   `sqlite3 -readonly`.
 - **Summaries (`summaryAdapters` in `internal/app/task_summary_adapters.go`)**: each adapter provides a
   `summarySource` (session ID rule, fixed log-reading script, excerpt builder) and `summaryRunner`

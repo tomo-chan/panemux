@@ -180,6 +180,25 @@ func (localWorkdirHost) CachedFileCWD(read ports.WorkdirLogRead) (string, error)
 
 func (localWorkdirHost) OpenFiles(pid int) ([]string, error) { return openFilePathsForPIDFn(pid) }
 
+func (localWorkdirHost) OpenHomeFiles(pid int, homeRoot string) ([]string, error) {
+	if err := validateOpenHomeRoot(homeRoot); err != nil {
+		return nil, err
+	}
+	homeDir, err := homedir.Dir()
+	if err != nil {
+		return nil, fmt.Errorf("resolve home dir for open-file lookup: %w", err)
+	}
+	homeDir, err = filepath.EvalSymlinks(homeDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve canonical home dir for open-file lookup: %w", err)
+	}
+	paths, err := openHomeFilePathsForPIDFn(pid)
+	if err != nil {
+		return nil, err
+	}
+	return openHomeRelativePaths(homeDir, homeRoot, paths), nil
+}
+
 func (localWorkdirHost) Processes() ([]ports.WorkdirProcess, error) {
 	processes, err := listProcessesFn()
 	if err != nil {

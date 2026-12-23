@@ -5,8 +5,8 @@ package agy
 import "panemux/internal/ports"
 
 // Registration is Antigravity CLI's registry identity, detection rules and
-// implemented ports. This driver declares detect and board only; collection,
-// launch, resume, workdir and summary arrive with their own registrations.
+// implemented ports. Collection, launch, resume and summary arrive with their
+// own registrations.
 func Registration() ports.AgentRegistration {
 	return ports.AgentRegistration{
 		ID: AgentID, DisplayName: "Antigravity CLI",
@@ -18,5 +18,6 @@ func Registration() ports.AgentRegistration {
 			Process: IsAgyProgram, Interactive: IsInteractiveAgy,
 			CaseSensitiveNames: true, VerifiedWith: agyVerified,
 		},
+		Workdir: true, WorkdirResolver: Driver{},
 	}
 }
