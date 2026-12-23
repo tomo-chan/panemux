@@ -31,6 +31,13 @@ func TestNewOpenHomeFrameMarkerChangesPerProbe(t *testing.T) {
 	assert.Regexp(t, `^__panemux-openhome-[0-9a-f]{16}__$`, second)
 }
 
+func TestFramedOpenFileEvidencePayloadRequiresAStartMarker(t *testing.T) {
+	payload, ok := framedOpenFileEvidencePayload([]byte("\nprobe-marker\nh/home/user\x00"), "")
+
+	assert.False(t, ok)
+	assert.Nil(t, payload)
+}
+
 func TestFramedOpenFileEvidencePayloadDropsStartupOutput(t *testing.T) {
 	payload, ok := framedOpenFileEvidencePayload(
 		[]byte("rc banner\nmore output\nprobe-marker\nh/home/user\x00"),
