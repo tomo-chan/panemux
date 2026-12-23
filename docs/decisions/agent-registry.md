@@ -72,3 +72,17 @@ renaming cannot silently shrink coverage; mutation measures the default build an
 tagged files. Browser E2E uses real tagged collection with fake CLIs and `ps`/`lsof` stand-ins that
 expose only fixture descendants so local developer sessions are never read.
 See [the fixture agent's tagged build](../engineering/quality-gates.md#the-fixture-agents-tagged-build).
+
+## Task rules may precede collect and workdir (2026-12-23, issue #587)
+
+A Task process rule is driver-owned process knowledge, not proof that the task dashboard or pane
+working-directory follower already consumes it. Antigravity CLI registers only `detect` and `board`,
+but still carries its Task rule so the interactive/headless judgment lands with the driver once and
+later collection or workdir work cannot drift from it. Registry validation is therefore directional:
+`collect` or `workdir` requires a Task rule, while a Task rule may exist with detection alone.
+
+Declaring a fake `collect` or `workdir` capability only to satisfy the older bidirectional rule was
+rejected because capabilities are public API behavior: they create availability rows, task actions,
+and adapter-matching obligations. Omitting the Task rule until the later issues was also rejected
+because it would keep vendor argument parsing outside the driver boundary this registration is meant
+to establish.

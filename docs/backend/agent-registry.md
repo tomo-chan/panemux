@@ -19,6 +19,7 @@ enumerating the vendor packages itself. Design rationale lives in
 
 | ID | Display name | Aliases | Capabilities |
 |---|---|---|---|
+| `agy` | Antigravity CLI | — | detect, board |
 | `claude` | Claude Code | `claude-code` | detect, collect, launch, resume, workdir, summary, board |
 | `codex` | Codex | — | detect, collect, launch, resume, workdir, summary, board |
 | `cursor` | Cursor | — | detect, board |
@@ -28,7 +29,7 @@ enumerating the vendor packages itself. Design rationale lives in
 | `opencode` | opencode | — | detect, board |
 
 Registration order is matching order: the first Board rule matching a process names its type. The
-four agents declaring only detect and board belong to Agent Board alone and are not listed on the
+five agents declaring only detect and board belong to Agent Board alone and are not listed on the
 task dashboard.
 
 ## Identity and session keys
@@ -59,13 +60,16 @@ exposes registered `agents`, per-host `availability`, and per-task `actions`.
 | Capability | Meaning | Rule checked by registry |
 |---|---|---|
 | `detect` | Processes are recognized | At least one detection rule |
-| `collect` | Sessions and states appear on the task dashboard | Task rule (a Task rule requires `collect` or `workdir`) |
+| `collect` | Sessions and states appear on the task dashboard | Task rule |
 | `launch` | Panemux can start a new session | — |
 | `resume` | Panemux can reopen a stopped session | — |
 | `workdir` | Working directories and conversation logs can be resolved | Task rule |
 | `summary` | Sessions can be summarized | — |
 | `usage` | Usage limits and spend can be read (declared by no agent yet, #345) | — |
 | `board` | Can participate in Agent Board via the message port | Board rule |
+
+A Task rule may be present before `collect` or `workdir` support arrives; declaring either of those
+capabilities still requires one. Until then it has no task-dashboard or pane-session consumer.
 
 The entry-side record-store composition derives its policy from `collect` declarations; stored
 records for any other agent are preserved untouched ([Done and labels](tasks/lifecycle.md#done-and-labels)). A
@@ -76,9 +80,10 @@ capabilities do not recollect.
 
 The registry carries no per-release versions. Each detection rule records:
 
-- `VerifiedWith`: last verified release/date (`interactive process rules checked 2026-08` for Board
-  rules, `codex-cli 0.157.0` for Codex's Task rule, `devin 3000.17.20` for Devin CLI's Task rule,
-  empty for others).
+- `VerifiedWith`: last verified release/date. Board rules carry `interactive process rules checked
+  2026-08`, except agy's Board and Task rules, which carry `interactive process rules checked
+  2026-12`; Codex's Task rule carries `codex-cli 0.157.0`, Devin CLI's Task rule carries
+  `devin 3000.17.20`, and Claude's Task rule is empty.
 - `UnknownArgs`: every registered rule is `accept` (an unknown argument counts as an interactive
   session rather than silently hiding a new interactive mode).
 
@@ -91,17 +96,21 @@ Devin CLI records neither a turn state nor a format version.
 ## Detection rules
 
 Two rule sets exist: Board rules detect interactive agents for Agent Board participation, while Task
-rules drive task collection and pane-header worktree resolution. Within a rule set, agents are tried
-in registration order and the first matching program decides: a headless invocation of that agent
-yields no agent even if a later rule could match.
+rules are the process predicates task collection and pane-header worktree resolution consume. Within
+a rule set, agents are tried in registration order and the first matching program decides: a headless
+invocation of that agent yields no agent even if a later rule could match. agy's Task rule is present
+before its consumers arrive, so it currently makes no task or pane-session match by itself.
 
 | Rule | Consumer | Matching semantics |
 |---|---|---|
 | Board | Agent Board pane detection (`BoardAgents` in the shared host observation) | Program basename against patterns (trailing `*` matches any suffix) with no exclude token in argv |
-| Task | Task collection and pane workdirs (`ActiveWorkdirGetter` via `MatchInteractiveSession` for `workdir` agents) | Claude Code: exact lower-case path component `claude` or `claude-code` in the host-reported executable value (or `argv[0]` fallback), or in the first script argument a `node`/`bun`/`deno` executable runs, excluding `-p`/`--print`. Codex: exact lower-case executable basename `codex` whose first positional argument is not a non-interactive subcommand. Devin CLI: case-insensitive basename `devin` with no print/help/version flag (including clustered or attached short forms) or non-interactive subcommand (`list`, `cloud`, `ssh`, `acp`, `daemon`, `connect`, `worker`, and the rest verified in `devin 3000.17.20`) before `--`; Devin recognizes such a subcommand even after a path or where a separate option value would be, while everything after `--` is prompt text |
+| Task | Task collection and pane workdirs (`ActiveWorkdirGetter` via `MatchInteractiveSession` for `workdir` agents) | Claude Code: exact lower-case path component `claude` or `claude-code` in the host-reported executable value (or `argv[0]` fallback), or in the first script argument a `node`/`bun`/`deno` executable runs, excluding `-p`/`--print`. Codex: exact lower-case executable basename `codex` whose first positional argument is not a non-interactive subcommand. Devin CLI: case-insensitive basename `devin` with no print/help/version flag (including clustered or attached short forms) or non-interactive subcommand (`list`, `cloud`, `ssh`, `acp`, `daemon`, `connect`, `worker`, and the rest verified in `devin 3000.17.20`) before `--`; Devin recognizes such a subcommand even after a path or where a separate option value would be, while everything after `--` is prompt text. Antigravity CLI: case-sensitive basename `agy` or `agy-*` with no print flag (`-p`, `--print`, `--prompt`, including their `=` forms) or non-interactive subcommand (`acp`, `agent`, `agents`, `changelog`, `conversations`, `help`, `install`, `mcp`, `mic-serve`, `models`, `plugin`, `plugins`, `remote-control`, `update`, `usage`) before `--`; value-taking options (`--add-dir`, `--agent`, `--conversation`, `-r`, `--resume`, `--effort`, `-i`, `--prompt-interactive`, `--input-format`, `--json-schema`, `--log-file`, `--mode`, `--model`, `--output-format`, `--print-timeout`, `--project`, `--settings`) skip the next argument first, and unknown arguments still count as interactive |
 
-Board exclude tokens are `-p`/`--print` (Claude), `exec` (Codex), and, for Devin, `-p`, `--print`,
-`acp`, `daemon`, `connect`, or `worker`; none are verified for the other four agents. Codex's
+Board exclude tokens are `-p`/`--print` (Claude), `exec` (Codex), `-p`, `--print`, `acp`, `daemon`,
+`connect`, or `worker` (Devin), and `-p`, `--print`, `--prompt`, `acp`, `agent`, `agents`,
+`changelog`, `conversations`, `help`, `install`, `mcp`, `mic-serve`, `models`, `plugin`, `plugins`,
+`remote-control`, `update`, or `usage` (agy); none are verified for cursor, gemini, grok-build, or
+opencode. Codex's
 Task rule parses options matching Codex CLI: value-taking flags (`-m`, `-c`, `-p`/`--profile`, `-C`, …) skip their value (so `codex -m x exec`
 is headless while `codex -p exec` is interactive), and `-i`/`--image` consumes arguments until the
 next option (so `codex -i a.png review` is interactive). Because Claude matches path components,
@@ -117,13 +126,14 @@ is not detected on macOS, where task collection cannot recover exact argv. Pane 
 has no separate executable or exact-argv source and uses the command-only fallback. Only registered
 agents with Board rules are detected.
 
-The exact lower-case Claude and Codex names are deliberate: the macOS desktop applications have
-capitalized executable files such as `Claude.app/Contents/MacOS/Claude` and the standalone
+The exact lower-case Claude, Codex, and agy names are deliberate: the macOS desktop applications
+have capitalized executable files such as `Claude.app/Contents/MacOS/Claude` and the standalone
 `Codex.app/Contents/MacOS/Codex`. A desktop application process normally has no CLI argument that
 would mark it non-interactive, so the legacy case-insensitive comparison would list it as an agent
 session. Linux executable names are case-sensitive, making an upper-case CLI invocation marginal;
 the accepted cost is that manually typing `CODEX` on a case-insensitive macOS installation is not
-recognized.
+recognized. agy has no case-insensitive legacy to preserve, so uppercase lookalikes fail closed as
+well.
 
 ## Capability adapters
 
@@ -180,8 +190,9 @@ branch on agent name:
    rules the driver owns, and the capability ports it implements (no `init()` registration; the
    composition is explicit so registration order and build tags stay visible).
 2. Add the registration to `shippedRegistrations()` in `internal/adapters/drivers/catalog.go` in
-   matching order, and the `ID` constant to `internal/agent/registry.go` for the public API and
-   records to carry.
+   matching order. Add an `internal/agent/registry.go` ID constant only when consumer code needs a
+   stable public constant; a new vendor name otherwise stays inside its driver so vendorlint needs
+   no exception.
 3. Declare only supported capabilities with required detection rules; a nil port is no capability.
 4. Run `internal/agent` tests (`Validate` rejects malformed/duplicate IDs or aliases, collisions,
    unknown/repeated capabilities, and mismatched rules; invalid registrations stop startup).

@@ -64,6 +64,7 @@ unique.
 
 | Agent ID | agmsg type |
 |---|---|
+| `agy` | `antigravity` |
 | `claude` | `claude-code` |
 | `codex` | `codex` |
 | `cursor` | `cursor` |
@@ -72,9 +73,11 @@ unique.
 | `grok-build` | `grok-build` |
 | `opencode` | `opencode` |
 
-Board process patterns follow the `detect_proc` keys in agmsg's per-type `type.conf` files at
-`agmsg.TestedAgmsgVersion`. Explicit-only types (`antigravity`, `copilot`, `hermes`) and desktop
-`agmsg-app` are not auto-detected.
+Apart from agy, Board process patterns follow the `detect_proc` keys in agmsg's per-type
+`type.conf` files at `agmsg.TestedAgmsgVersion`. `antigravity` is explicit-only there, so panemux's
+`agy`/`agy-*` patterns are its own registration rather than a copied `detect_proc`; explicit-only
+types without a panemux Board rule (`copilot`, `hermes`) and desktop `agmsg-app` are not
+auto-detected.
 
 ## Host tool coordination and agmsg management
 
