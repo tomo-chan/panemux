@@ -5,6 +5,7 @@
         "detect",
         "launch",
         "resume",
+        "workdir",
         "board"
       ],
       "display_name": "Antigravity CLI",

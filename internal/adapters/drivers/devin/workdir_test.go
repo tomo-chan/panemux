@@ -216,6 +216,10 @@ func (h *workdirHostFake) CachedFileCWD(ports.WorkdirLogRead) (string, error) {
 
 func (h *workdirHostFake) OpenFiles(int) ([]string, error) { return nil, errors.New("not used") }
 
+func (h *workdirHostFake) OpenHomeFiles(int, string) ([]string, error) {
+	return nil, errors.New("not used")
+}
+
 func (h *workdirHostFake) Processes() ([]ports.WorkdirProcess, error) {
 	return h.processes, h.processErr
 }

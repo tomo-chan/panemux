@@ -24,6 +24,12 @@ import (
 var listProcessesFn = listProcesses
 var getPIDCWDFn = getPIDCWD
 var openFilePathsForPIDFn = openFilePathsForPID
+
+const (
+	goosLinux  = "linux"
+	goosDarwin = "darwin"
+)
+
 var readFileFn = os.ReadFile
 
 // validShellPath matches a valid absolute shell path.
@@ -186,9 +192,9 @@ func (s *LocalSession) GetActiveWorkdirs() ([]string, error) {
 
 func getPIDCWD(pid int) (string, error) {
 	switch runtime.GOOS {
-	case "linux":
+	case goosLinux:
 		return os.Readlink("/proc/" + strconv.Itoa(pid) + "/cwd")
-	case "darwin":
+	case goosDarwin:
 		pidArg, err := processIDArg(pid)
 		if err != nil {
 			return "", err
@@ -410,7 +416,7 @@ func isInteractiveAgentCommand(command string) bool {
 
 func openFilePathsForPID(pid int) ([]string, error) {
 	switch runtime.GOOS {
-	case "linux":
+	case goosLinux:
 		fdDir := "/proc/" + strconv.Itoa(pid) + "/fd"
 		entries, err := os.ReadDir(fdDir)
 		if err != nil {
@@ -425,7 +431,7 @@ func openFilePathsForPID(pid int) ([]string, error) {
 			}
 		}
 		return paths, nil
-	case "darwin":
+	case goosDarwin:
 		pidArg, err := processIDArg(pid)
 		if err != nil {
 			return nil, err

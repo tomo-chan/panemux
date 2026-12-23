@@ -191,12 +191,11 @@ func TestMatchInteractiveSessionDevin(t *testing.T) {
 	})
 }
 
-// A detection-only agent's Task rule is registered for the task pipeline, but
-// pane session matching remains limited to agents that declare workdir.
-func TestMatchInteractiveSessionAgyWaitsForWorkdirSupport(t *testing.T) {
+// Pane session matching includes agy once its driver declares workdir support.
+func TestMatchInteractiveSessionAgy(t *testing.T) {
 	assertInteractiveSessions(t, map[string]ID{
-		"agy":      "",
-		"agy-beta": "",
+		"agy":      ID("agy"),
+		"agy-beta": ID("agy"),
 	})
 }
 

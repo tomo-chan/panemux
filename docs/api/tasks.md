@@ -35,7 +35,7 @@ not fail the request (`200` even if all fail).
   even on failed hosts (`reason`, `detail`, and `observed_version` omitted when empty).
 - `agents`: every registered agent ([agent registry](../backend/agent-registry.md)) in registry order with
   `id`, `display_name`, `capabilities`, and fixed adapter `notes` (`notes.launch` omitted when
-  empty), including agents without `collect` support. A `panemux_fixture_agent`-tagged
+  empty), including agents that declare no `collect` capability. A `panemux_fixture_agent`-tagged
   build (never shipped) appends `panemux-fixture-agent` (`detect`, `collect`, `launch`, `summary`;
   see [Adding an agent](../backend/agent-registry.md#adding-an-agent)).
 - `tasks`: per host, running tasks in `id` order followed by stopped tasks newest first (`[]` when

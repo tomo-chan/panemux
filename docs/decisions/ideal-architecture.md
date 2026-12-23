@@ -971,7 +971,11 @@ and agent identity strings so neither side imports the registry.
   a read-only SQLite scalar. It does not know what an agent, transcript, rollout, lock, session ID,
   or working directory is. Drivers own all byte formats and path meanings. This is the narrowest
   boundary that supports the existing three drivers while leaving room for an agent whose evidence
-  is held in a different file or database shape.
+  is held in a different file or database shape. Review of the agy driver added one generic
+  operation, `OpenHomeFiles`: hosts return root-relative open-file evidence only after canonical
+  home anchoring, with startup-synchronized NUL-framed remote records, lsof printable escapes
+  decoded, and control-bearing paths discarded, because raw newline output made home-shaped paths
+  forgeable.
 - **Paths are opaque values**: `ports.WorkdirPath` is absolute or home-relative and offers only
   slash-semantics joining. The host implementation owns local path joining and remote shell
   quoting. Drivers therefore cannot accidentally concatenate unquoted remote paths, while the port

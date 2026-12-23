@@ -990,6 +990,31 @@ const sshShellPIDCmd = `pgrep -P $PPID -o 2>/dev/null`
 const sshOpenFilesCmdTemplate = `{ ls -1 /proc/%[1]d/fd 2>/dev/null | ` +
 	`while read -r fd; do readlink /proc/%[1]d/fd/"$fd" 2>/dev/null; done; } || ` +
 	`{ lsof -a -p %[1]d -Fn 2>/dev/null | awk '/^n/{print substr($0,2)}'; }`
+
+// sshOpenHomeFilesCmdTemplate emits a caller-randomized synchronization line,
+// then NUL-terminated h (canonical home), N (raw /proc name), and n
+// (lsof-escaped name) fields. The line starts with a newline so even shell
+// startup output without one cannot merge into the marker, and Go discards
+// everything before it. NUL cannot occur in a Unix pathname, so
+// newline-bearing names stay inside their own evidence field instead of
+// becoming extra records. The home is the shell's physical PWD after cd -P
+// because /proc readlink and lsof report resolved paths, not necessarily the
+// spelling in $HOME. The /proc test is explicit: a host without /proc must
+// reach lsof rather than letting an empty successful pipeline suppress the
+// fallback.
+const sshOpenHomeFilesCmdTemplate = `printf '\n%%s\n' %[1]s; ` +
+	`home=; CDPATH= cd -P "${HOME-}" 2>/dev/null && home=$PWD; ` +
+	`printf 'h%%s\000' "$home"; ` +
+	`if [ -d /proc/%[2]d/fd ]; then ` +
+	`ls -1 /proc/%[2]d/fd 2>/dev/null | while read -r fd; do ` +
+	`printf 'N'; readlink -n /proc/%[2]d/fd/"$fd" 2>/dev/null; printf '\000'; ` +
+	`done; ` +
+	`else lsof -a -p %[2]d -F n0 2>/dev/null; fi`
+
+func sshOpenHomeFilesCmd(pid int, marker string) string {
+	return fmt.Sprintf(sshOpenHomeFilesCmdTemplate, shellQuotePath(marker), pid)
+}
+
 const sshPIDCWDCmdTemplate = `{ readlink /proc/%[1]d/cwd 2>/dev/null || ` +
 	`lsof -a -p %[1]d -d cwd -Fn 2>/dev/null | awk '/^n/{print substr($0,2)}'; }`
 

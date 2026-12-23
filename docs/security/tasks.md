@@ -1,7 +1,7 @@
 ---
 type: Security Requirement
 title: "Task dashboard security"
-description: "Fixed task collection and probe scripts, launch/resume shell handover, Claude, Codex, and Devin CLI summary runners, and the Codex permission hook."
+description: "Fixed task collection and probe scripts, pane working-directory resolution, launch/resume shell handover, Claude, Codex, and Devin CLI summary runners, and the Codex permission hook."
 ---
 
 # Task dashboard security
@@ -88,6 +88,45 @@ executing the CLI**. the probe parser skips greeting text before `::panemux-prob
 only `cli <id> found`/`missing` once per ID, and requires `::end`. Probe failures do not affect
 collection or drop connections; host detail strings and unknown-format examples/versions are
 sanitized via `boundedText` (120/32 chars, max 3 each) and rendered as text only.
+
+## Pane working-directory resolution
+
+Pane worktree resolution ([behavior](../backend/workspace/sessions.md#worktree-resolution)) is an
+internal fixed pipeline, not request-supplied script text. The vendor-neutral host implementation
+lists a process's open files with numeric-PID `/proc/<pid>/fd` `readlink` calls on Linux or literal
+`lsof` on macOS. The returned paths are data and are never executed or spliced into a command.
+
+Antigravity CLI uses the host port's home-anchored open-file evidence rather than suffix-matching
+raw newline output. Locally the host canonicalizes the user's home with symlink resolution before
+anchoring; Linux reads `/proc` symlinks and macOS uses `lsof -F n0`'s NUL-terminated
+machine-readable fields. lsof's documented printable escaping (doubled backslashes, C/control and
+hexadecimal byte forms) is decoded in one pass before comparison, and malformed escape shapes are
+dropped. The fixed SSH probe emits NUL-terminated home/name fields: it reports the physical home
+selected by `cd -P`, marks raw `readlink -n` results with `N` plus an explicit NUL terminator when
+`/proc/<pid>/fd` exists, and reaches `lsof -F n0`'s escaped `n` fields when it does not. Before the
+frame it prints a per-probe random marker line, preceded by a newline so even startup output without
+one cannot merge into it; Go discards all stdout before the first exact marker and treats a missing
+marker as an error. NUL cannot occur in a Unix pathname, so a newline-bearing name cannot become
+another evidence record. The host
+accepts only paths exactly
+below the canonical home's `.gemini/antigravity-cli`, drops paths containing control characters,
+and returns root-relative paths. Its driver then accepts only a direct UUID basename of
+`presence/<conversation ID>.lock` or `conversations/<conversation ID>.db`. The desktop application's
+`.gemini/antigravity` sibling, nested lookalikes, and SQLite `.db-wal`/`.db-shm` names do not match.
+Multiple distinct candidate conversation IDs fail closed; fd enumeration order is never a tie-breaker.
+The UUID is rechecked in Go before use. Its workspace query is fixed SQL except for that validated UUID: it reads
+`conversation_summaries.db` through `sqlite3 -readonly` with stdin closed (discrete argv locally;
+a single-quoted query and `</dev/null` over SSH), recursively bounded at depth 16. SSH does not
+pipe sqlite through `head`, so sqlite's exit status and a missing `sqlite3` (exit 127) remain
+distinguishable and match the local error contract; Go keeps the first output line. Each row
+carries its recursive depth and UUID prefix, and the tab-joined rows form one line because
+`SQLiteScalar` keeps only the first line; Go sorts those prefixes rather than relying on SQL
+aggregate input order. SQL removes tab and CR/LF characters from `workspace_uris` before joining
+(valid JSON strings cannot contain a raw tab, while insignificant JSON whitespace can); the JSON is
+parsed only in Go. Only `file:` URIs with an empty or `localhost` authority are used,
+percent-decoding is done by `net/url`, and every resulting working directory must be an absolute
+path matching the shared remote-path allowlist before it can influence pane metadata. A missing
+`sqlite3` yields no recorded workspaces rather than executing a fallback parser.
 
 ## Task launch and resume
 
