@@ -47,7 +47,7 @@ func agyTranscriptLine(entryType, status, createdAt string, toolNames ...string)
 // summary status, summary modification and last-input times, parent ID,
 // not_fully_idle, killed, workspace JSON and the transcript's last line.
 func agyOpenLine(
-	pid int, sessionID, stamp, status, modifiedAt, userInputAt, parentID string,
+	pid int, sessionID, stamp, status, modifiedAt, parentID string,
 	notFullyIdle, killed bool, workspaces, transcript string,
 ) string {
 	boolNumber := func(value bool) string {
@@ -57,13 +57,13 @@ func agyOpenLine(
 		return "0"
 	}
 	return strings.Join([]string{
-		strconv.Itoa(pid), sessionID, stamp, status, modifiedAt, userInputAt, parentID,
+		strconv.Itoa(pid), sessionID, stamp, status, modifiedAt, parentID,
 		boolNumber(notFullyIdle), boolNumber(killed), workspaces, transcript,
 	}, "\t")
 }
 
-func agyStoppedLine(modifiedAt int64, sessionID, stamp, status, workspaces string) string {
-	return strings.Join([]string{strconv.FormatInt(modifiedAt, 10), sessionID, stamp, status, workspaces}, "\t")
+func agyStoppedLine(modifiedAt int64, sessionID, stamp, workspaces string) string {
+	return strings.Join([]string{strconv.FormatInt(modifiedAt, 10), sessionID, stamp, workspaces}, "\t")
 }
 
 func agyObservation(processes ...ports.Process) ports.HostObservation {
@@ -99,11 +99,11 @@ func TestCollected_ReadsOpenAndStoppedRows(t *testing.T) {
 	transcript := agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")
 	collected := &Collected{}
 	collected.AddRow(agySectionOpen, agyOpenLine(
-		220, agyConversationA, "1790346600 4096", "CASCADE_RUN_STATUS_IDLE", "1790346600", "1790346500",
+		220, agyConversationA, "1790346600 4096", "CASCADE_RUN_STATUS_IDLE", "1790346600",
 		"", false, false, `["file:///workspace/user/project"]`, transcript,
 	))
 	collected.AddRow(agySectionConversations, agyStoppedLine(
-		1790346600, agyConversationB, "1790346590 8192", "CASCADE_RUN_STATUS_IDLE", `["file:///workspace/user/stopped"]`,
+		1790346600, agyConversationB, "1790346590 8192", `["file:///workspace/user/stopped"]`,
 	))
 
 	require.Len(t, collected.Open, 1)
@@ -114,7 +114,6 @@ func TestCollected_ReadsOpenAndStoppedRows(t *testing.T) {
 	assert.Equal(t, int64(4096), open.Size)
 	assert.Equal(t, "CASCADE_RUN_STATUS_IDLE", open.Summary.Status)
 	assert.Equal(t, int64(1790346600), open.Summary.ModifiedAt)
-	assert.Equal(t, int64(1790346500), open.Summary.UserInputAt)
 	assert.Equal(t, `["file:///workspace/user/project"]`, open.Summary.WorkspaceURIs)
 	assert.Equal(t, "PLANNER_RESPONSE", open.Transcript.Type)
 	assert.Equal(t, "DONE", open.Transcript.Status)
@@ -125,7 +124,6 @@ func TestCollected_ReadsOpenAndStoppedRows(t *testing.T) {
 	assert.Equal(t, int64(1790346600), stopped.ModTime)
 	assert.Equal(t, int64(1790346590), stopped.TranscriptModTime)
 	assert.Equal(t, int64(8192), stopped.TranscriptSize)
-	assert.Equal(t, "CASCADE_RUN_STATUS_IDLE", stopped.Status)
 	assert.Equal(t, `["file:///workspace/user/stopped"]`, stopped.WorkspaceURIs)
 }
 
@@ -133,16 +131,16 @@ func TestCollected_SkipsMalformedRowsAndReportsThemWithoutHostText(t *testing.T)
 	collected := &Collected{}
 	for _, line := range []string{
 		"not-a-row",
-		agyOpenLine(0, agyConversationA, "1 2", "", "", "", "", false, false, "", ""),
-		agyOpenLine(220, "not-a-uuid", "1 2", "", "", "", "", false, false, "", ""),
-		agyOpenLine(220, agyConversationA, "bad-stamp", "", "", "", "", false, false, "", ""),
-		agyOpenLine(220, agyConversationA, "1 2", "", "bad", "", "", false, false, "", ""),
-		agyOpenLine(220, agyConversationA, "1 2", "", "", "bad", "", false, false, "", ""),
-		agyOpenLine(220, agyConversationA, "1 2", "", "", "", "bad-parent", false, false, "", ""),
-		agyStoppedLine(0, agyConversationA, "1 2", "", ""),
-		agyStoppedLine(-1, agyConversationA, "1 2", "", ""),
-		agyStoppedLine(2, "not-a-uuid", "1 2", "", ""),
-		agyStoppedLine(2, agyConversationA, "bad-stamp", "", ""),
+		agyOpenLine(0, agyConversationA, "1 2", "", "", "", false, false, "", ""),
+		agyOpenLine(220, "not-a-uuid", "1 2", "", "", "", false, false, "", ""),
+		agyOpenLine(220, agyConversationA, "bad-stamp", "", "", "", false, false, "", ""),
+		agyOpenLine(220, agyConversationA, "1 2", "", "bad", "", false, false, "", ""),
+		agyOpenLine(220, agyConversationA, "1 2", "", "", "bad", false, false, "", ""),
+		agyOpenLine(220, agyConversationA, "1 2", "", "", "bad-parent", false, false, "", ""),
+		agyStoppedLine(0, agyConversationA, "1 2", ""),
+		agyStoppedLine(-1, agyConversationA, "1 2", ""),
+		agyStoppedLine(2, "not-a-uuid", "1 2", ""),
+		agyStoppedLine(2, agyConversationA, "bad-stamp", ""),
 	} {
 		collected.AddRow(agySectionOpen, line)
 		collected.AddRow(agySectionConversations, line)
@@ -162,7 +160,7 @@ func TestCollected_SkipsMalformedRowsAndReportsThemWithoutHostText(t *testing.T)
 func TestCollected_RejectsMalformedTranscriptJSON(t *testing.T) {
 	collected := &Collected{}
 	collected.AddRow(agySectionOpen, agyOpenLine(
-		220, agyConversationA, "1 2", "", "", "", "", false, false, "", `{"type":`,
+		220, agyConversationA, "1 2", "", "", "", false, false, "", `{"type":`,
 	))
 
 	require.Len(t, collected.Open, 1)
@@ -196,7 +194,7 @@ func TestLiveSessions_BusyFromSummaryStatusAndNotFullyIdle(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			session := agyLiveSession(t, agyOpenLine(
-				220, agyConversationA, "1790346600 10", tt.status, "1790346600", "1790346500",
+				220, agyConversationA, "1790346600 10", tt.status, "1790346600",
 				"", tt.notFullyIdle, false, `["file:///workspace/user/project"]`, "",
 			))
 
@@ -217,7 +215,7 @@ func TestLiveSessions_BusyFromTranscriptWork(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			session := agyLiveSession(t, agyOpenLine(
-				220, agyConversationA, "1790346600 10", "", "1790346600", "1790346500",
+				220, agyConversationA, "1790346600 10", "", "1790346600",
 				"", false, false, "", transcript,
 			))
 
@@ -243,7 +241,7 @@ func TestLiveSessions_IdleFromSummaryTerminalTranscriptOrKilledRun(t *testing.T)
 	} {
 		t.Run(name, func(t *testing.T) {
 			session := agyLiveSession(t, agyOpenLine(
-				220, agyConversationA, "1790346600 10", tt.status, "1790346600", "1790346500",
+				220, agyConversationA, "1790346600 10", tt.status, "1790346600",
 				"", false, tt.killed, "", tt.transcript,
 			))
 
@@ -255,7 +253,7 @@ func TestLiveSessions_IdleFromSummaryTerminalTranscriptOrKilledRun(t *testing.T)
 func TestLiveSessions_WaitingForAskQuestionUsesTheTranscriptTime(t *testing.T) {
 	transcript := agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z", "ask_question")
 	session := agyLiveSession(t, agyOpenLine(
-		220, agyConversationA, "1790346600 10", "CASCADE_RUN_STATUS_RUNNING", "1790346600", "1790346500",
+		220, agyConversationA, "1790346600 10", "CASCADE_RUN_STATUS_RUNNING", "1790346600",
 		"", false, false, "", transcript,
 	))
 
@@ -277,7 +275,7 @@ func TestLiveSessions_WaitingForAskQuestionUsesTheTranscriptTime(t *testing.T) {
 
 func TestLiveSessions_ChildConversationRowsDoNotBecomeTopLevelTasks(t *testing.T) {
 	session := agyLiveSession(t, agyOpenLine(
-		220, agyConversationC, "1790346600 10", "CASCADE_RUN_STATUS_IDLE", "1790346600", "1790346500",
+		220, agyConversationC, "1790346600 10", "CASCADE_RUN_STATUS_IDLE", "1790346600",
 		agyConversationA, false, false, "", "",
 	))
 
@@ -289,11 +287,11 @@ func TestLiveSessions_DeduplicatesOpenFilesAndPrefersTheNewestTopLevelConversati
 	collected := &Collected{}
 	for i := 0; i < 2; i++ {
 		collected.AddRow(agySectionOpen, agyOpenLine(
-			220, agyConversationC, "1790346500 10", "CASCADE_RUN_STATUS_IDLE", "1790346500", "",
+			220, agyConversationC, "1790346500 10", "CASCADE_RUN_STATUS_IDLE", "1790346500",
 			agyConversationA, false, false, "", "",
 		))
 		collected.AddRow(agySectionOpen, agyOpenLine(
-			220, agyConversationA, "1790346600 20", "CASCADE_RUN_STATUS_IDLE", "1790346600", "",
+			220, agyConversationA, "1790346600 20", "CASCADE_RUN_STATUS_IDLE", "1790346600",
 			"", false, false, "", "",
 		))
 	}
@@ -307,7 +305,7 @@ func TestLiveSessions_DeduplicatesOpenFilesAndPrefersTheNewestTopLevelConversati
 func TestCollected_UnknownFormatsAreReportedAndStateIsUnrecognized(t *testing.T) {
 	collected := &Collected{}
 	collected.AddRow(agySectionOpen, agyOpenLine(
-		220, agyConversationA, "1790346600 10", "CASCADE_RUN_STATUS_FUTURE", "1790346600", "",
+		220, agyConversationA, "1790346600 10", "CASCADE_RUN_STATUS_FUTURE", "1790346600",
 		"", false, false, "", agyTranscriptLine("FUTURE_TYPE", "FUTURE_STATUS", "2026-12-23T01:02:03Z"),
 	))
 	sessions := collected.Prepared().LiveSessions(agyObservation(agyProcess(220)))
@@ -326,7 +324,7 @@ func TestCollected_UnknownFormatsAreReportedAndStateIsUnrecognized(t *testing.T)
 
 func TestLiveSessions_InvalidTranscriptStatusIsUnrecognized(t *testing.T) {
 	session := agyLiveSession(t, agyOpenLine(
-		220, agyConversationA, "1790346600 10", "", "1790346600", "",
+		220, agyConversationA, "1790346600 10", "", "1790346600",
 		"", false, false, "", agyTranscriptLine("GENERIC", "INVALID", "2026-12-23T01:02:03Z"),
 	))
 
@@ -336,14 +334,14 @@ func TestLiveSessions_InvalidTranscriptStatusIsUnrecognized(t *testing.T) {
 func TestStoppedSessions_ExcludeLiveAndDuplicateConversations(t *testing.T) {
 	collected := &Collected{}
 	collected.AddRow(agySectionConversations, agyStoppedLine(
-		1790346600, agyConversationA, "1790346590 10", "CASCADE_RUN_STATUS_IDLE", `["file:///workspace/user/live"]`,
+		1790346600, agyConversationA, "1790346590 10", `["file:///workspace/user/live"]`,
 	))
 	collected.AddRow(agySectionConversations, agyStoppedLine(
-		1790346500, agyConversationB, "1790346490 20", "CASCADE_RUN_STATUS_IDLE",
+		1790346500, agyConversationB, "1790346490 20",
 		`["file:///workspace/user/with%20space","not-a-uri","file:///workspace/user/with%20space"]`,
 	))
 	collected.AddRow(agySectionConversations, agyStoppedLine(
-		1790346500, agyConversationB, "1790346490 20", "CASCADE_RUN_STATUS_IDLE", `["file:///workspace/user/duplicate"]`,
+		1790346500, agyConversationB, "1790346490 20", `["file:///workspace/user/duplicate"]`,
 	))
 	prepared := collected.Prepared()
 	live := []ports.Session{{SessionID: agyConversationA}}
@@ -363,10 +361,10 @@ func TestStoppedSessions_ExcludeLiveAndDuplicateConversations(t *testing.T) {
 func TestStoppedSessions_PIDOnlyLiveSessionsClaimOneConversationInTheirDirectory(t *testing.T) {
 	collected := &Collected{}
 	collected.AddRow(agySectionConversations, agyStoppedLine(
-		1790346500, agyConversationA, "1790346490 20", "CASCADE_RUN_STATUS_IDLE", `["file:///workspace/user/project"]`,
+		1790346500, agyConversationA, "1790346490 20", `["file:///workspace/user/project"]`,
 	))
 	collected.AddRow(agySectionConversations, agyStoppedLine(
-		1790346400, agyConversationB, "1790346390 20", "CASCADE_RUN_STATUS_IDLE", `["file:///workspace/user/project"]`,
+		1790346400, agyConversationB, "1790346390 20", `["file:///workspace/user/project"]`,
 	))
 
 	stopped := collected.Prepared().StoppedSessions(agyObservation(), []ports.Session{{PID: 220, CWD: "/workspace/user/project"}})
@@ -469,7 +467,7 @@ fi
 	assert.NotContains(t, string(out), agyConversationC, "child conversations are not top-level tasks")
 	assert.NotContains(t, string(out), "44444444-4444-4444-8444-444444444444", "the window is seven days")
 	for _, line := range lines {
-		assert.Len(t, strings.SplitN(line, "\t", 5), 5)
+		assert.Len(t, strings.SplitN(line, "\t", 4), 4)
 	}
 }
 

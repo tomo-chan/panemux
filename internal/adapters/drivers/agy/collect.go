@@ -1,0 +1,466 @@
+package agy
+
+import (
+	"encoding/json"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/ports"
+)
+
+// Antigravity CLI tasks (issue #588). An interactive agy process's
+// conversation is the presence lock or per-conversation database it holds
+// open under ~/.gemini/antigravity-cli. conversation_summaries.db carries
+// the vendor run status and workspace URIs; the transcript's last step says
+// whether user input or a model step is still being acted on. Checked only
+// against read-only real data shapes and one harmless `agy -p` probe.
+
+const (
+	agySectionOpen          = "open"
+	agySectionConversations = "conversations"
+)
+
+func (Driver) Sections() []ports.CollectSection {
+	return []ports.CollectSection{
+		{Name: agySectionOpen, Stage: ports.StageLive, Script: agyOpenScript},
+		{Name: agySectionConversations, Stage: ports.StageStopped, Script: agyConversationsScript},
+	}
+}
+
+func (Driver) ProcessHints() []string { return []string{AgentID} }
+
+func (Driver) NewCollection() ports.AgentCollection { return &Collected{} }
+
+func (Driver) StateNote(input ports.StateNoteInput) string {
+	switch input.State {
+	case domainagent.StateRun:
+		return "Antigravity CLI has no conversation of its own yet: it is starting up or waiting for its first instruction."
+	case domainagent.StateWait:
+		return "Antigravity CLI is waiting for an answer to its ask_question tool."
+	case domainagent.StateUnknown:
+		return "Antigravity CLI's summary database does not say whether a turn is in progress, and the end of its transcript does not say either."
+	}
+	return ""
+}
+
+// agyOpenScript prints one row per top-level conversation file an agy
+// process holds open:
+//
+//	<pid>\t<conversation ID>\t<mtime> <size>\t<status>\t<modified>
+//	\t<parent ID>\t<not idle>\t<killed>\t<workspace JSON>
+//	\t<last transcript line>
+//
+// The ID is restricted to the UUID shape in the shell before entering SQL;
+// sqlite3 reads the summaries database read-only with stdin closed. The
+// transcript line is bounded, stripped of control bytes and decoded as JSON
+// in Go; it is never executed or interpreted by the shell.
+const agyOpenScript = `db="$HOME/.gemini/antigravity-cli/conversation_summaries.db"
+tab=$(printf '\t')
+agy_pids=$(ps -U "$uid" -o pid=,command= 2>/dev/null |
+	awk '{ line = $0; pid = $1; sub(/^[ ]*[0-9]+[ ]+/, "", line) } pid ~ /^[0-9]+$/ && line ~ /(^|\/)agy(-[^[:space:]]*)?([[:space:]]|$)/ { print pid }')
+if [ -n "$agy_pids" ]; then
+	if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc/$$/fd ]; then
+		for pid in $agy_pids; do for fd in "/proc/$pid/fd"/*; do
+			p=$(readlink "$fd" 2>/dev/null) && p=$(exe_value_safe "$p") || continue
+			case $p in */.gemini/antigravity-cli/presence/*.lock|*/.gemini/antigravity-cli/conversations/*.db) printf '%s\t%s\n' "$pid" "$p" ;; esac
+		done; done
+	else
+		agy_csv=$(printf '%s\n' "$agy_pids" | awk '{ if (s != "") s = s ","; s = s $1 } END { print s }')
+		[ -z "$agy_csv" ] || lsof -n -P -p "$agy_csv" -Fpn 2>/dev/null | lsof_names_without_controls | awk '
+			/^p[0-9]+$/ { pid = substr($0, 2); next }
+			/^n/ && pid != "" && substr($0, 2) ~ /\/\.gemini\/antigravity-cli\/(presence\/[^\/]+\.lock|conversations\/[^\/]+\.db)$/ { printf "%s\t%s\n", pid, substr($0, 2) }'
+	fi | while IFS="$tab" read -r pid p; do
+		id=${p##*/}; id=${id%.lock}; id=${id%.db}
+		case $id in *[!0-9a-fA-F-]*|'') continue ;; esac
+		case $id in ????????-????-????-????-????????????) ;; *) continue ;; esac
+		transcript="$HOME/.gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript.jsonl"; if t=$(mtime "$transcript" 2>/dev/null); then :; else t='0 0'; fi
+		meta="$tab$tab$tab$tab$tab"
+		if [ -f "$db" ]; then
+			q="select coalesce(status, '') || char(9) || coalesce(strftime('%s', last_modified_time), '') || char(9)"
+			q="$q || coalesce(parent_conversation_id, '') || char(9)"
+			q="$q || coalesce(not_fully_idle, 0) || char(9) || coalesce(killed, 0) || char(9)"
+			q="$q || replace(replace(replace(coalesce(workspace_uris, ''), char(10), ''), char(13), ''), char(9), '')"
+			q="$q from conversation_summaries where conversation_id = '$id' limit 1"
+			row=$(sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1); [ -z "$row" ] || meta=$row
+		fi
+		last=$(tail -c 1048576 "$transcript" 2>/dev/null | awk '$0 != "" { last = substr($0, 1, 65536) } END { printf "%s", last }' | tr -d '[:cntrl:]')
+		printf '%s\t%s\t%s\t%s\t%s\n' "$pid" "$id" "$t" "$meta" "$last"
+	done
+fi
+`
+
+// agyConversationsScript prints
+// "<summary mtime>\t<conversation ID>\t<transcript mtime> <size>\t<workspace JSON>"
+// for top-level conversations modified in the last seven days, newest first,
+// at most 100 of them. The query is constant; IDs are validated in the shell
+// before they name transcript files, and again in Go.
+const agyConversationsScript = `db="$HOME/.gemini/antigravity-cli/conversation_summaries.db"
+tab=$(printf '\t')
+if [ -f "$db" ]; then
+	q="select coalesce(strftime('%s', last_modified_time), '') || char(9) || conversation_id || char(9)"
+	q="$q || replace(replace(replace(coalesce(workspace_uris, ''), char(10), ''), char(13), ''), char(9), '')"
+	q="$q from conversation_summaries where parent_conversation_id = ''"
+	q="$q and CAST(strftime('%s', last_modified_time) AS INTEGER) >= strftime('%s', 'now') - 604800"
+	q="$q ORDER BY last_modified_time DESC LIMIT 100"
+	sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null |
+	while IFS="$tab" read -r modified id workspaces; do
+		case $id in *[!0-9a-fA-F-]*|'') continue ;; esac
+		case $id in ????????-????-????-????-????????????) ;; *) continue ;; esac
+		transcript="$HOME/.gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript.jsonl"; if stamp=$(mtime "$transcript" 2>/dev/null); then :; else stamp='0 0'; fi
+		printf '%s\t%s\t%s\t%s\n' "$modified" "$id" "$stamp" "$workspaces"
+	done
+fi
+`
+
+type agySummary struct {
+	Status, WorkspaceURIs, ParentID string
+	ModifiedAt                      int64
+	NotFullyIdle, Killed            bool
+}
+
+type agyTranscript struct {
+	Type, Status, CreatedAt string
+	ToolNames               []string
+	Valid                   bool
+}
+
+type openConversation struct {
+	SessionID     string
+	Summary       agySummary
+	Transcript    agyTranscript
+	ModTime, Size int64
+	PID           int
+}
+
+type stoppedConversation struct {
+	SessionID, WorkspaceURIs                   string
+	ModTime, TranscriptModTime, TranscriptSize int64
+}
+
+// Collected is Antigravity CLI's part of one host's output.
+type Collected struct {
+	Open          []openConversation
+	Conversations []stoppedConversation
+	seenFormats   map[string]bool
+	malformed     []ports.FormatObservation
+}
+
+func (c *Collected) AddRow(section, line string) {
+	malformed := ""
+	switch section {
+	case agySectionOpen:
+		if row, ok := c.parseOpenRow(line); ok {
+			c.Open = append(c.Open, row)
+			return
+		}
+		malformed = "agy/open: malformed row"
+	case agySectionConversations:
+		if row, ok := c.parseStoppedRow(line); ok {
+			c.Conversations = append(c.Conversations, row)
+			return
+		}
+		malformed = "agy/conversations: malformed row"
+	}
+	if malformed != "" && strings.TrimSpace(line) != "" {
+		c.addFormat(ports.FormatMalformedRow, malformed)
+	}
+}
+
+// AddFile is never called: no agy section declares files.
+//
+//coverage:exempt the parser calls AddFile only for a section that declares files, and none of agy's does
+func (c *Collected) AddFile(string, string, []byte) {}
+
+func (c *Collected) addFormat(kind, example string) {
+	key := kind + "\x00" + example
+	if c.seenFormats[key] {
+		return
+	}
+	if c.seenFormats == nil {
+		c.seenFormats = map[string]bool{}
+	}
+	c.seenFormats[key] = true
+	c.malformed = append(c.malformed, ports.FormatObservation{Kind: kind, Example: example})
+}
+
+func (c *Collected) parseOpenRow(line string) (openConversation, bool) {
+	parts := strings.Split(line, "\t")
+	if len(parts) != 10 {
+		return openConversation{}, false
+	}
+	pid, err := strconv.Atoi(parts[0])
+	modTime, size, stampOK := parseAgyStamp(parts[2])
+	modified, modifiedOK := parseAgyOptionalNumber(parts[4])
+	notIdle, notIdleOK := parseAgyBool(parts[6])
+	killed, killedOK := parseAgyBool(parts[7])
+	if err != nil || pid <= 0 || !validAgyConversationID.MatchString(parts[1]) || !stampOK || !modifiedOK ||
+		!notIdleOK || !killedOK || parts[5] != "" && !validAgyConversationID.MatchString(parts[5]) {
+		return openConversation{}, false
+	}
+	row := openConversation{
+		PID: pid, SessionID: parts[1], ModTime: modTime, Size: size,
+		Summary: agySummary{
+			Status: parts[3], ModifiedAt: modified, ParentID: parts[5],
+			NotFullyIdle: notIdle, Killed: killed, WorkspaceURIs: parts[8],
+		},
+		Transcript: c.parseTranscript(parts[9]),
+	}
+	if unknownAgySummaryStatus(row.Summary.Status) {
+		c.addFormat(ports.FormatUnknownStatus, `agy/open summary status "`+row.Summary.Status+`"`)
+	}
+	return row, true
+}
+
+func (c *Collected) parseStoppedRow(line string) (stoppedConversation, bool) {
+	parts := strings.Split(line, "\t")
+	if len(parts) != 4 {
+		return stoppedConversation{}, false
+	}
+	modTime, err := strconv.ParseInt(parts[0], 10, 64)
+	transcriptModTime, transcriptSize, stampOK := parseAgyStamp(parts[2])
+	if err != nil || modTime <= 0 || !stampOK || !validAgyConversationID.MatchString(parts[1]) {
+		return stoppedConversation{}, false
+	}
+	row := stoppedConversation{
+		SessionID: parts[1], ModTime: modTime, TranscriptModTime: transcriptModTime,
+		TranscriptSize: transcriptSize, WorkspaceURIs: parts[3],
+	}
+	return row, true
+}
+
+func parseAgyStamp(field string) (int64, int64, bool) {
+	parts := strings.Fields(field)
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	modTime, err1 := strconv.ParseInt(parts[0], 10, 64)
+	size, err2 := strconv.ParseInt(parts[1], 10, 64)
+	return modTime, size, err1 == nil && err2 == nil && modTime >= 0 && size >= 0
+}
+
+func parseAgyOptionalNumber(field string) (int64, bool) {
+	if field == "" {
+		return 0, true
+	}
+	value, err := strconv.ParseInt(field, 10, 64)
+	return value, err == nil && value >= 0
+}
+
+func parseAgyBool(field string) (bool, bool) {
+	return field == "1", field == "0" || field == "1"
+}
+
+func (c *Collected) parseTranscript(line string) agyTranscript {
+	if line == "" {
+		return agyTranscript{}
+	}
+	var wire struct {
+		Type      string `json:"type"`
+		Status    string `json:"status"`
+		CreatedAt string `json:"created_at"`
+		ToolCalls []struct {
+			Name string `json:"name"`
+		} `json:"tool_calls"`
+	}
+	if err := json.Unmarshal([]byte(line), &wire); err != nil {
+		c.addFormat(ports.FormatMalformedRow, "agy/open transcript: malformed JSON")
+		return agyTranscript{}
+	}
+	entry := agyTranscript{Type: wire.Type, Status: wire.Status, CreatedAt: wire.CreatedAt, Valid: true}
+	for _, call := range wire.ToolCalls {
+		entry.ToolNames = append(entry.ToolNames, call.Name)
+	}
+	if !agyKnownTranscriptTypes[entry.Type] {
+		c.addFormat(ports.FormatUnknownEvent, `agy/open transcript type "`+entry.Type+`"`)
+	}
+	if !agyKnownTranscriptStatuses[entry.Status] {
+		c.addFormat(ports.FormatUnknownStatus, `agy/open transcript status "`+entry.Status+`"`)
+	}
+	return entry
+}
+
+var agyKnownTranscriptTypes = map[string]bool{
+	"GENERIC": true, "PLANNER_RESPONSE": true, "SYSTEM_MESSAGE": true,
+	"USER_INPUT": true, "ERROR_MESSAGE": true, "CHECKPOINT": true,
+}
+var agyKnownTranscriptStatuses = map[string]bool{
+	"DONE": true, "RUNNING": true, "ERROR": true, "CANCELED": true, "INVALID": true,
+}
+
+func unknownAgySummaryStatus(status string) bool {
+	switch status {
+	case "", "CASCADE_RUN_STATUS_UNSPECIFIED", "CASCADE_RUN_STATUS_IDLE", "CASCADE_RUN_STATUS_RUNNING",
+		"CASCADE_RUN_STATUS_BUSY", "CASCADE_RUN_STATUS_CANCELING":
+		return false
+	}
+	return true
+}
+
+// Prepared orders rows newest first without changing the part it is called on.
+func (c *Collected) Prepared() ports.AgentCollection {
+	p := &Collected{
+		Open: append([]openConversation(nil), c.Open...), Conversations: append([]stoppedConversation(nil), c.Conversations...),
+		seenFormats: c.seenFormats, malformed: append([]ports.FormatObservation(nil), c.malformed...),
+	}
+	sort.SliceStable(p.Open, func(i, j int) bool { return p.Open[i].ModTime > p.Open[j].ModTime })
+	sort.SliceStable(p.Conversations, func(i, j int) bool { return p.Conversations[i].ModTime > p.Conversations[j].ModTime })
+	return p
+}
+
+// LiveSessions are the interactive agy processes. A process whose open files
+// name no top-level conversation is still listed by pid while it starts.
+func (c *Collected) LiveSessions(obs ports.HostObservation) []ports.Session {
+	rowsByPID := map[int][]openConversation{}
+	for _, row := range c.Open {
+		if row.Summary.ParentID == "" {
+			rowsByPID[row.PID] = append(rowsByPID[row.PID], row)
+		}
+	}
+	var sessions []ports.Session
+	for _, process := range obs.Processes {
+		if !IsInteractiveAgy(process.Command, process.Executable, process.Args) {
+			continue
+		}
+		rows := rowsByPID[process.PID]
+		if len(rows) == 0 {
+			sessions = append(sessions, agyProcessOnlySession(obs, process))
+			continue
+		}
+		sessions = append(sessions, agySessionForOpen(obs, process, rows[0]))
+	}
+	return sessions
+}
+
+func agyProcessOnlySession(obs ports.HostObservation, process ports.Process) ports.Session {
+	return ports.Session{
+		CWD: obs.ProcessCWDs[process.PID], PID: process.PID,
+		Evidence: []domainagent.Evidence{
+			{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},
+			{Source: domainagent.SourceStateFile, Reading: domainagent.ReadingNoSession},
+		},
+	}
+}
+
+func agySessionForOpen(obs ports.HostObservation, process ports.Process, row openConversation) ports.Session {
+	cwd := firstAgyWorkspace(row.Summary.WorkspaceURIs)
+	if cwd == "" {
+		cwd = obs.ProcessCWDs[process.PID]
+	}
+	return ports.Session{
+		SessionID: row.SessionID, CWD: cwd, PID: process.PID, Log: agyLogVersion(row.ModTime, row.Size),
+		Evidence: []domainagent.Evidence{
+			{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning}, agyStateEvidence(row),
+		},
+	}
+}
+
+func firstAgyWorkspace(workspaceURIs string) string {
+	if paths := agyWorkspacePaths(workspaceURIs); len(paths) > 0 {
+		return paths[0]
+	}
+	return ""
+}
+
+func agyLogVersion(modTime, size int64) *ports.LogVersion {
+	if modTime == 0 && size == 0 {
+		return nil
+	}
+	return &ports.LogVersion{ModTime: modTime, Size: size}
+}
+
+func agyStateEvidence(row openConversation) domainagent.Evidence {
+	since := agyStateSince(row)
+	entry := row.Transcript
+	evidence := domainagent.Evidence{Source: domainagent.SourceStateFile, Since: since}
+	plannerDone := entry.Valid && entry.Type == "PLANNER_RESPONSE" && entry.Status == "DONE"
+	if plannerDone && slices.Contains(entry.ToolNames, "ask_question") {
+		evidence.Reading, evidence.WaitingFor = domainagent.ReadingWaiting, "a question from Antigravity CLI"
+		evidence.WaitKind, evidence.WaitStart = "ask_question", agyTranscriptMillis(entry.CreatedAt)
+		return evidence
+	}
+	unknownTranscript := entry.Valid && (!agyKnownTranscriptTypes[entry.Type] ||
+		!agyKnownTranscriptStatuses[entry.Status] || entry.Status == "INVALID")
+	busyTranscript := entry.Valid && (entry.Status == "RUNNING" || entry.Type == "USER_INPUT" ||
+		plannerDone && len(entry.ToolNames) > 0)
+	// Only endings real transcripts show are idle: a final planner answer
+	// without another tool call, a terminal system message, and canceled or
+	// error steps. A GENERIC step that is done can be one tool result in a
+	// turn that continues, so it is not read as idle by itself.
+	terminalTranscript := entry.Valid && (entry.Status == "CANCELED" || entry.Status == "ERROR" ||
+		entry.Status == "DONE" && (entry.Type == "SYSTEM_MESSAGE" || plannerDone && len(entry.ToolNames) == 0))
+	switch {
+	case unknownAgySummaryStatus(row.Summary.Status) || unknownTranscript:
+		evidence.Reading = domainagent.ReadingUnrecognized
+	case row.Summary.NotFullyIdle || row.Summary.Status == "CASCADE_RUN_STATUS_RUNNING" ||
+		row.Summary.Status == "CASCADE_RUN_STATUS_BUSY" || row.Summary.Status == "CASCADE_RUN_STATUS_CANCELING" || busyTranscript:
+		evidence.Reading = domainagent.ReadingBusy
+	case row.Summary.Killed || row.Summary.Status == "CASCADE_RUN_STATUS_IDLE" || terminalTranscript:
+		evidence.Reading = domainagent.ReadingIdle
+	default:
+		evidence.Reading = domainagent.ReadingUnrecognized
+	}
+	return evidence
+}
+
+func agyStateSince(row openConversation) int64 {
+	if at := agyTranscriptMillis(row.Transcript.CreatedAt); at > 0 {
+		return at
+	}
+	return row.Summary.ModifiedAt * 1000
+}
+
+func agyTranscriptMillis(value string) int64 {
+	at, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return 0
+	}
+	return at.UnixMilli()
+}
+
+// StoppedSessions are the top-level conversations no live session handles.
+func (c *Collected) StoppedSessions(_ ports.HostObservation, live []ports.Session) []ports.StoppedSession {
+	liveSessions := map[string]bool{}
+	claimedLogs := map[string]int{}
+	for _, session := range live {
+		if session.SessionID != "" {
+			liveSessions[session.SessionID] = true
+		} else if session.PID > 0 && session.CWD != "" {
+			claimedLogs[session.CWD]++
+		}
+	}
+	seen := map[string]bool{}
+	var stopped []ports.StoppedSession
+	for _, row := range c.Conversations {
+		if liveSessions[row.SessionID] || seen[row.SessionID] {
+			continue
+		}
+		seen[row.SessionID] = true
+		cwd := firstAgyWorkspace(row.WorkspaceURIs)
+		if claimedLogs[cwd] > 0 {
+			claimedLogs[cwd]--
+			continue
+		}
+		stopped = append(stopped, ports.StoppedSession{SessionID: row.SessionID, CWD: cwd, ModTime: row.ModTime})
+	}
+	return stopped
+}
+
+func (c *Collected) LogVersionFor(sessionID string, current *ports.LogVersion) *ports.LogVersion {
+	if sessionID == "" || current != nil {
+		return current
+	}
+	for _, row := range c.Conversations {
+		if row.SessionID == sessionID {
+			return agyLogVersion(row.TranscriptModTime, row.TranscriptSize)
+		}
+	}
+	return nil
+}
+
+func (c *Collected) InspectFormats(ports.HostObservation) ports.FormatFacts {
+	return ports.FormatFacts{Observations: append([]ports.FormatObservation(nil), c.malformed...)}
+}
