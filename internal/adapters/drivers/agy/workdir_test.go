@@ -157,6 +157,7 @@ func TestAgyLocateIgnoresOtherAndInvalidOpenFiles(t *testing.T) {
 		"/home/user/.gemini/antigravity-cli/presence/not-a-uuid.lock",
 		"/home/user/.gemini/antigravity-cli/conversations/" + agyConversationA + ".db-wal",
 		"/home/user/.gemini/antigravity-cli/presence/nested/" + agyConversationA + ".lock",
+		"presence.lock",
 	}}}
 
 	_, ok, err := (Driver{}).Locate(host, 220)
@@ -207,6 +208,34 @@ func TestAgyWorkspacePathsByDepthRestoresTheRecursiveOrder(t *testing.T) {
 		[]string{"/workspace/user/main", "/workspace/user/child", "/workspace/user/nested"},
 		agyWorkspacePathsByDepth(answer),
 	)
+}
+
+func TestAgyWorkspacePathsByDepthIgnoresMalformedRows(t *testing.T) {
+	answer := strings.Join([]string{
+		"short",
+		"xx" + agyConversationA + `["file:///workspace/user/bad-depth"]`,
+		"00" + strings.Repeat("x", 36) + `["file:///workspace/user/bad-id"]`,
+		"00" + agyConversationA + `not-json`,
+	}, "	")
+
+	assert.Empty(t, agyWorkspacePathsByDepth(answer))
+}
+
+func TestAgyWorkspacePathsByDepthOrdersSameDepthByConversationID(t *testing.T) {
+	answer := "01" + agyConversationC + `[` + `"file:///workspace/user/c"` + `]` + "	" +
+		"01" + agyConversationB + `[` + `"file:///workspace/user/b"` + `]`
+
+	assert.Equal(t, []string{"/workspace/user/b", "/workspace/user/c"}, agyWorkspacePathsByDepth(answer))
+}
+
+func TestAgyWorkdirsWithoutAnOpenConversationYieldsNothing(t *testing.T) {
+	host := &agyWorkdirHostFake{dbExists: true, openFiles: map[int][]string{220: {"/dev/null"}}}
+
+	workdirs, err := (Driver{}).Workdirs(host, ports.WorkdirSession{PID: 220})
+
+	require.NoError(t, err)
+	assert.Empty(t, workdirs)
+	assert.Empty(t, host.queries)
 }
 
 func TestAgyWorkdirsLocateTheSessionWhenOnlyAPIDIsKnown(t *testing.T) {
