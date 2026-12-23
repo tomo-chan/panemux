@@ -72,7 +72,7 @@ func openHomeRelativePaths(home, homeRoot string, paths []string) []string {
 	prefix := home + "/" + strings.Trim(homeRoot, "/") + "/"
 	var relatives []string
 	for _, path := range paths {
-		if strings.IndexFunc(path, unicode.IsControl) >= 0 || !strings.HasPrefix(path, prefix) {
+		if strings.ContainsFunc(path, unicode.IsControl) || !strings.HasPrefix(path, prefix) {
 			continue
 		}
 		relative := strings.TrimPrefix(path, prefix)

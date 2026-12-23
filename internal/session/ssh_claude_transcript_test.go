@@ -483,6 +483,16 @@ func TestRemoteWorkdirHostSQLiteScalarDoesNotMaskASQLiteFailure(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestRemoteWorkdirHostSQLiteScalarRejectsAnUnsafePath(t *testing.T) {
+	host := remoteWorkdirHost{logScope: "test", run: func(string) ([]byte, error) {
+		return nil, errors.New("must not run")
+	}}
+
+	_, err := host.SQLiteScalar(ports.AbsoluteWorkdirPath("/remote/home/demo/../sessions.db"), "SELECT 1")
+
+	assert.Error(t, err)
+}
+
 func TestRemoteWorkdirHostSQLiteScalarMapsMissingSQLite(t *testing.T) {
 	host := remoteWorkdirHost{logScope: "test", run: func(cmd string) ([]byte, error) {
 		command := exec.Command("/bin/sh", "-c", cmd) //nolint:gosec // the test pins the fixed remote command's semantics
@@ -532,7 +542,19 @@ func TestRemoteWorkdirHostOpenHomeFilesParsesFramedEvidenceAndAnchorsHome(t *tes
 	assert.Contains(t, command, "if [ -d /proc/220/fd ]")
 	assert.Contains(t, command, "lsof -a -p 220 -F n0")
 	assert.Contains(t, command, "readlink -n /proc/220/fd/")
+	assert.Contains(t, command, "printf '\\000'")
 	assert.NotContains(t, command, "| awk")
+}
+
+func TestRemoteWorkdirHostOpenHomeFilesPropagatesALookupFailure(t *testing.T) {
+	sentinel := errors.New("ssh failed")
+	host := remoteWorkdirHost{logScope: "test", run: func(string) ([]byte, error) {
+		return nil, sentinel
+	}}
+
+	_, err := host.OpenHomeFiles(220, ".gemini/antigravity-cli")
+
+	assert.ErrorIs(t, err, sentinel)
 }
 
 func TestRemoteWorkdirHostOpenHomeFilesRejectsUnframedEvidence(t *testing.T) {

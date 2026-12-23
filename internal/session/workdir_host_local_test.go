@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -129,6 +130,27 @@ func TestLocalWorkdirHostOpenHomeFilesAnchorsTheRealHomeAndDropsControlPaths(t *
 		"conversations/11111111-1111-4111-8111-111111111111.db",
 		"presence/nested/44444444-4444-4444-8444-444444444444.lock",
 	}, got)
+}
+
+func TestLocalWorkdirHostOpenHomeFilesPropagatesAHomeLookupFailure(t *testing.T) {
+	sentinel := errors.New("no home")
+	homedir.SetFailingForTest(t, sentinel)
+
+	_, err := (localWorkdirHost{}).OpenHomeFiles(220, ".gemini/antigravity-cli")
+
+	assert.ErrorIs(t, err, sentinel)
+}
+
+func TestLocalWorkdirHostOpenHomeFilesPropagatesAnOpenFileLookupFailure(t *testing.T) {
+	homedir.SetForTest(t, t.TempDir())
+	sentinel := errors.New("open files failed")
+	previous := openHomeFilePathsForPIDFn
+	openHomeFilePathsForPIDFn = func(int) ([]string, error) { return nil, sentinel }
+	t.Cleanup(func() { openHomeFilePathsForPIDFn = previous })
+
+	_, err := (localWorkdirHost{}).OpenHomeFiles(220, ".gemini/antigravity-cli")
+
+	assert.ErrorIs(t, err, sentinel)
 }
 
 func TestLocalWorkdirHostOpenHomeFilesRejectsAnUnsafeRoot(t *testing.T) {
