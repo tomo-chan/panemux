@@ -16,8 +16,9 @@ terminal attaches. Wire contracts live in [Task API](../../api/tasks.md); presen
 
 ### Starting a task
 
-`New task` starts an agent declaring `launch` (`claude`, `codex`, or `devin`) in a detached tmux
-session on the panemux host or an `ssh_connections` host without creating a pane or pane config.
+`New task` starts an agent declaring `launch` (`agy`, `claude`, `codex`, or `devin`) in a
+detached tmux session on the panemux host or an `ssh_connections` host without creating a pane or
+pane config.
 
 | Field | Rule |
 |---|---|
@@ -31,6 +32,13 @@ session on the panemux host or an `ssh_connections` host without creating a pane
   `task-<first 8 UUID chars>` (refusing existing tmux names). Labels validate pre-launch and save
   immediately under `(host, claude, session ID)` (`records_error` reported if save fails while task
   stays running).
+- **Antigravity CLI launch**: runs `agy --prompt-interactive=<first instruction>` in `task-<8
+  random hex digits>` (initial response names tmux only). The equals form keeps even a leading `-`
+  inside the option value. agy chooses the conversation ID once the session starts, so the response
+  has no session ID and labels follow the deferred-label rule below; because agy declares no
+  `collect` capability, no collection can claim them for a session. No model, permission, or mode
+  flag is given, so the host account's own settings decide them. A start-up screen is left to the
+  operator; the launch note says to open the task's pane to answer it.
 - **Host shell environment**: looks up `tmux` and CLI on exec then login-shell `PATH` (absolute
   executable files only). Absolute executable `$SHELL` named `bash`, `zsh`, or `sh` runs login +
   interactive (`sh` reads `~/.profile`); unset/relative/non-executable/other shells (`fish`, `tcsh`,
@@ -77,8 +85,10 @@ reason when `unavailable`):
   `task-<last 8 UUID chars>` (avoiding UUIDv7 prefix collisions) using first-line rollout CWD and
   launch PATH handling. Devin CLI runs `devin --resume=<id>` in `task-` plus the first eight hex
   digits of the session ID's SHA-256, deterministic and derived from the whole slug, using the
-  database row's CWD and launch PATH handling. No instruction is sent; a mid-turn killed Codex
-  session resumes `idle`.
+  database row's CWD and launch PATH handling. Antigravity CLI's resume driver accepts only
+  UUID-shaped conversation IDs and composes `agy --resume=<id>` in `task-<first 8 UUID chars>`,
+  passing no model, permission, or mode flag. agy declares no `collect` capability, so the
+  dashboard lists no stopped agy task and offers no Resume button for one. No instruction is sent; a mid-turn killed Codex session resumes `idle`.
 - Both new tmux sessions and windows added to existing pane-recreated tmux sessions use the launch
   shell environment. Resume adds a window to an existing matching tmux session only when collection
   finds zero running tasks of any agent (including `unknown`) inside it; a running task refuses

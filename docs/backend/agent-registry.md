@@ -19,7 +19,7 @@ enumerating the vendor packages itself. Design rationale lives in
 
 | ID | Display name | Aliases | Capabilities |
 |---|---|---|---|
-| `agy` | Antigravity CLI | — | detect, board |
+| `agy` | Antigravity CLI | — | detect, launch, resume, board |
 | `claude` | Claude Code | `claude-code` | detect, collect, launch, resume, workdir, summary, board |
 | `codex` | Codex | — | detect, collect, launch, resume, workdir, summary, board |
 | `cursor` | Cursor | — | detect, board |
@@ -29,7 +29,7 @@ enumerating the vendor packages itself. Design rationale lives in
 | `opencode` | opencode | — | detect, board |
 
 Registration order is matching order: the first Board rule matching a process names its type. The
-five agents declaring only detect and board belong to Agent Board alone and are not listed on the
+four agents declaring only detect and board belong to Agent Board alone and are not listed on the
 task dashboard.
 
 ## Identity and session keys

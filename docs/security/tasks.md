@@ -99,7 +99,7 @@ variable, stay in `case`, and use declared refusal codes) and execute via litera
 |---|---|
 | agent | Registered ID with requested launch/resume driver (no quotes) |
 | mode | Constant `new` or `resume` |
-| session ID | `crypto/rand` UUID (new Claude), empty (new Codex or Devin CLI), or request ID revalidated by the resuming agent's driver (UUID for Claude/Codex, `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin CLI) |
+| session ID | `crypto/rand` UUID (new Claude), empty (new Antigravity CLI, Codex, or Devin CLI), or request ID revalidated by the resuming agent's driver (UUID for Antigravity CLI, Claude, and Codex; `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin CLI) |
 | tmux name | `task-` + 8 ID/random hex chars, or `task-` + first 8 hex digits of the Devin CLI session ID's SHA-256 on its resume; must pass `validTmuxSessionName` |
 | heredoc tag | 32 `crypto/rand` hex chars (`^[0-9a-f]{32}$`) |
 | working directory | Must pass `session.ValidateRemotePath` ([SSH path guard](process-and-ssh.md#remote-path-arguments-ssh-working-directory)) |
@@ -108,7 +108,7 @@ variable, stay in `case`, and use declared refusal codes) and execute via litera
 CWD and instruction travel in quoted heredocs (`<<'PANEMUX_CWD_<tag>'`, `<<'PANEMUX_PROMPT_<tag>'`)
 and double-quoted variables; session IDs and tmux names are single-quoted.
 
-- **Shell handover**: Only literal `claude`, `codex`, and `devin` are resolved to absolute
+- **Shell handover**: Only literal `agy`, `claude`, `codex`, and `devin` are resolved to absolute
   executable files (Codex's binary dir appended **last** to `PATH` after rc). `tmux new-session -d -s <name> --`
   launches a fixed `sh -c` starter that reads and deletes the `mktemp` (`umask 077`) prompt file
   (kept out of `tmux` arguments because the tmux server retains a new session's initial client
@@ -126,15 +126,18 @@ and double-quoted variables; session IDs and tmux names are single-quoted.
     the created pane (preventing an orphaned shell from keeping `PANEMUX_LAUNCH_*` in its
     environment), removes the marker, and refuses with the fixed `shell-no-handover` error.
 - **Fixed agent commands**:
+  - New Antigravity CLI: `exec "$2" "--prompt-interactive=$1"` (the `=` form keeps a leading `-`
+    in the prompt inside the option value)
   - New Claude: `exec "$2" "--session-id=$3" -- "$1"`
   - New Codex: `PATH=$PATH:${2%/*}; export PATH; exec "$2" --no-daemon -c check_for_update_on_startup=false -- "$1"`
+  - Resume Antigravity CLI: `agy --resume=<id>` (UUID-only, `=` form prevents option injection)
   - Resume Claude: `claude --resume=<id>` (UUID-only, `=` form prevents option injection)
   - Resume Codex: `codex --no-daemon -c check_for_update_on_startup=false resume -- <id>` (UUID-only)
   - New Devin CLI: `exec "$2" -- "$1"`
   - Resume Devin CLI: `devin --resume=<id>` (allowlisted slug, `=` form prevents the ID from being
     parsed as an option or subcommand)
-- Codex verifies `--no-daemon` in `"$bin" --help` before launch (`codex-too-old`); Devin CLI has no
-  driver preflight. Resumes recollect
+- Codex verifies `--no-daemon` in `"$bin" --help` before launch (`codex-too-old`); Antigravity CLI
+  and Devin CLI have no driver preflight. Resumes recollect
   the host, allow only stopped tasks using their own log's guarded CWD, serialize per `(host,
   session)` (the launch application's lock), and use `tmux new-window -t "=<name>:" --` only when no running
   task exists there. Only `::panemux-launch` with fixed refusal codes declared by the template or

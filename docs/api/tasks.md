@@ -35,7 +35,7 @@ not fail the request (`200` even if all fail).
   even on failed hosts (`reason`, `detail`, and `observed_version` omitted when empty).
 - `agents`: every registered agent ([agent registry](../backend/agent-registry.md)) in registry order with
   `id`, `display_name`, `capabilities`, and fixed adapter `notes` (`notes.launch` omitted when
-  empty), including non-collected agents (`detect`/`board` only). A `panemux_fixture_agent`-tagged
+  empty), including agents without `collect` support. A `panemux_fixture_agent`-tagged
   build (never shipped) appends `panemux-fixture-agent` (`detect`, `collect`, `launch`, `summary`;
   see [Adding an agent](../backend/agent-registry.md#adding-an-agent)).
 - `tasks`: per host, running tasks in `id` order followed by stopped tasks newest first (`[]` when
@@ -105,8 +105,9 @@ Starts a new task:
 { "host": "", "agent": "claude", "cwd": "/workspace/user/project", "prompt": "Fix the flaky test", "labels": ["payment"] }
 ```
 
-- Every field except `labels` is required (`agent` must declare `launch`, currently `claude`,
-  `codex`, or `devin`, otherwise `agent must be one of: claude, codex, devin`; `cwd`/`prompt`
+- Every field except `labels` is required (`agent` must declare `launch`, currently `agy`,
+  `claude`, `codex`, or `devin`, otherwise `agent must be one of: agy, claude, codex, devin`;
+  `cwd`/`prompt`
   follow [Starting a task](../backend/tasks/lifecycle.md#starting-a-task)). Unknown fields are
   refused.
 - `201` (Claude):
@@ -116,8 +117,8 @@ Starts a new task:
   ```
 
   `labels` is omitted when none were given; `records_error` appears instead if saving failed.
-  An agent choosing its own session ID (Codex or Devin CLI) answers with `tmux_session` (and
-  `pending_labels` when given):
+  An agent choosing its own session ID (Antigravity CLI, Codex, or Devin CLI) answers with
+  `tmux_session` (and `pending_labels` when given):
 
   ```json
   { "tmux_session": "task-0a1b2c3d", "pending_labels": ["payment"] }
@@ -131,18 +132,19 @@ Starts a new task:
 
 ## `POST /api/tasks/resume`
 
-Resumes a stopped task for an agent declaring `resume` (`claude` default when omitted, `codex`,
-or `devin`):
+Resumes a stopped task for an agent declaring `resume` (`agy`, `claude` default when omitted,
+`codex`, or `devin`):
 
 ```json
 { "host": "", "agent": "codex", "session_id": "01a0e2b9-d054-7cc2-9278-a5e25ebcc524" }
 ```
 
 - `200`: `id`, `session_id`, and `tmux_session`.
-- `400` invalid body, non-resuming agent, invalid `session_id` (UUID for Claude/Codex, Devin CLI
-  slug for Devin), or unknown/refused working directory; `404` unknown `host`; `409` not a stopped
-  task of that agent on the host or host refusal as in `POST /api/tasks`; `502`
-  collection/reachability failure; `403` cross-site.
+- `400` invalid body, non-resuming agent, invalid `session_id` (UUID for Antigravity CLI,
+  Claude, and Codex; Devin CLI slug for Devin), or unknown/refused working directory; `404` unknown
+  `host`; `409` not a stopped task of that agent on the host or host refusal as in
+  `POST /api/tasks`; `502` collection/reachability failure; `403` cross-site. Since agy declares no
+  `collect` capability, this route finds no stopped agy task.
 
 ## `POST /api/tasks/attach`
 
