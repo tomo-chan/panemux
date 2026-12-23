@@ -479,7 +479,7 @@ func TestRemoteWorkdirHostSQLiteScalarDoesNotMaskASQLiteFailure(t *testing.T) {
 		return exec.Command("/bin/sh", "-c", cmd).Output()
 	}}
 
-	_, err := host.SQLiteScalar(ports.AbsoluteWorkdirPath(db), "SELECT 1")
+	_, err := host.SQLiteScalar(ports.AbsoluteWorkdirPath(db), "SELECT count(*) FROM sqlite_master")
 
 	assert.Error(t, err)
 }
