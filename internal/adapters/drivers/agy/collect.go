@@ -171,6 +171,7 @@ type openConversation struct {
 	Transcript    agyTranscript
 	ModTime, Size int64
 	PID           int
+	Malformed     bool
 }
 
 type stoppedConversation struct {
@@ -230,24 +231,30 @@ func (c *Collected) parseOpenRow(line string) (openConversation, bool) {
 		return openConversation{}, false
 	}
 	pid, err := strconv.Atoi(parts[0])
+	if err != nil || pid <= 0 || !validAgyConversationID.MatchString(parts[1]) {
+		return openConversation{}, false
+	}
 	modTime, size, stampOK := parseAgyStamp(parts[2])
 	modified, modifiedOK := parseAgyOptionalNumber(parts[4])
 	notIdle, notIdleOK := parseAgyBool(parts[6])
 	killed, killedOK := parseAgyBool(parts[7])
-	if err != nil || pid <= 0 || !validAgyConversationID.MatchString(parts[1]) || !stampOK || !modifiedOK ||
-		!notIdleOK || !killedOK || parts[5] != "" && !validAgyConversationID.MatchString(parts[5]) {
-
-		return openConversation{}, false
+	parent := parts[5]
+	parentOK := parent == "" || validAgyConversationID.MatchString(parent)
+	malformed := !stampOK || !modifiedOK || !notIdleOK || !killedOK || !parentOK
+	if malformed {
+		c.addFormat(ports.FormatMalformedRow, "agy/open: malformed row")
+		parent = ""
 	}
 
 	row := openConversation{
-		PID: pid, SessionID: parts[1], ModTime: modTime, Size: size,
+		PID: pid, SessionID: parts[1], ModTime: modTime, Size: size, Malformed: malformed,
 		Summary: agySummary{
-			Status: parts[3], ModifiedAt: modified, ParentID: parts[5],
+			Status: parts[3], ModifiedAt: modified, ParentID: parent,
 			NotFullyIdle: notIdle, Killed: killed, WorkspaceURIs: parts[8],
 		},
 		Transcript: c.parseTranscript(parts[9]),
 	}
+
 	if unknownAgySummaryStatus(row.Summary.Status) {
 		c.addFormat(ports.FormatUnknownStatus, `agy/open summary status "`+row.Summary.Status+`"`)
 	}
@@ -431,6 +438,10 @@ func agyStateEvidence(row openConversation) domainagent.Evidence {
 	since := agyStateSince(row)
 	entry := row.Transcript
 	evidence := domainagent.Evidence{Source: domainagent.SourceStateFile, Since: since}
+	if row.Malformed {
+		evidence.Reading = domainagent.ReadingUnrecognized
+		return evidence
+	}
 	plannerDone := entry.Valid && entry.Type == "PLANNER_RESPONSE" && entry.Status == agyTranscriptDone
 	if plannerDone && slices.Contains(entry.ToolNames, "ask_question") {
 		if waitStart := agyTranscriptMillis(entry.CreatedAt); waitStart > 0 {

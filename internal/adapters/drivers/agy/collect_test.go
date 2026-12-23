@@ -127,7 +127,7 @@ func TestCollected_ReadsOpenAndStoppedRows(t *testing.T) {
 	assert.Equal(t, `["file:///workspace/user/stopped"]`, stopped.WorkspaceURIs)
 }
 
-func TestCollected_SkipsMalformedRowsAndReportsThemWithoutHostText(t *testing.T) {
+func TestCollected_KeepsOnlyIdentifiableMalformedOpenRowsAndReportsThemWithoutHostText(t *testing.T) {
 	collected := &Collected{}
 	for _, line := range []string{
 		"not-a-row",
@@ -146,7 +146,10 @@ func TestCollected_SkipsMalformedRowsAndReportsThemWithoutHostText(t *testing.T)
 		collected.AddRow(agySectionConversations, line)
 	}
 
-	assert.Empty(t, collected.Open)
+	require.Len(t, collected.Open, 4, "bad metadata stays attached to its pid and conversation as unknown")
+	for _, row := range collected.Open {
+		assert.True(t, row.Malformed)
+	}
 	assert.Empty(t, collected.Conversations)
 	facts := collected.Prepared().(*Collected).InspectFormats(agyObservation())
 	require.NotEmpty(t, facts.Observations)
@@ -283,6 +286,29 @@ func TestLiveSessions_WaitingForAskQuestionUsesTheTranscriptTime(t *testing.T) {
 	assert.Equal(t, domainagent.WaitSignature(
 		domainagent.Key{Host: "", Vendor: AgentID, SessionID: agyConversationA}, 1797987723000, "ask_question",
 	), agent.WaitID)
+}
+
+func TestLiveSessions_CorruptOpenMetadataKeepsTheSessionUnknown(t *testing.T) {
+	cases := map[string]string{
+		"bool": agyOpenLine(220, agyConversationA, "1790346600 10", "", "1790346600", "", true, false, "", ""),
+		"parent ID": agyOpenLine(
+			220, agyConversationA, "1790346600 10", "", "1790346600", "not-a-uuid", false, false, "", "",
+		),
+		"stamp": agyOpenLine(220, agyConversationA, "not-a-stamp", "", "1790346600", "", false, false, "", ""),
+	}
+	for name, line := range cases {
+		t.Run(name, func(t *testing.T) {
+			if name == "bool" {
+				line = strings.Replace(line, "	1	0	", "	maybe	0	", 1)
+			}
+			collected := &Collected{}
+			collected.AddRow(agySectionOpen, line)
+			sessions := collected.Prepared().LiveSessions(agyObservation(agyProcess(220)))
+			require.Len(t, sessions, 1)
+			assert.Equal(t, agyConversationA, sessions[0].SessionID)
+			assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(sessions[0]).Reading)
+		})
+	}
 }
 
 func TestLiveSessions_AskQuestionWithoutATimeIsUnknown(t *testing.T) {
