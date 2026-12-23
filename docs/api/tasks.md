@@ -124,6 +124,9 @@ Starts a new task:
   { "tmux_session": "task-0a1b2c3d", "pending_labels": ["payment"] }
   ```
 
+  Until agy declares `collect`, a started agy task is not listed in `tasks` and its pending labels
+  cannot be attached to a session.
+
 - `400` invalid body/agent/label/cwd/prompt; `404` unknown `host`; `409` host refusal (missing
   tmux or CLI—including cached probe `cli_missing` before execution, see
   [Agent availability](../backend/tasks/collection.md#agent-availability)—Codex lacking

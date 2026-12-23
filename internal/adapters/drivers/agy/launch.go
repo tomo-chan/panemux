@@ -32,8 +32,8 @@ func (Driver) LaunchRefusals() map[string]string { return nil }
 func (Driver) ResumeRefusals() map[string]string { return nil }
 
 func (Driver) LaunchNote() string {
-	return "Antigravity CLI chooses its conversation ID once it has started its session, so the labels are recorded " +
-		"once agy has started its session. If it stops at a start-up screen, open the task's pane to answer it."
+	return "Antigravity CLI chooses its conversation ID once it has started its session. Until collection support " +
+		"for this agent arrives, panemux cannot list the task, attach its labels to a session, or open its pane."
 }
 
 // NewCommand is Antigravity CLI's fixed launch fragment. The prompt is the

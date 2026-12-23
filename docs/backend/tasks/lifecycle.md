@@ -35,10 +35,12 @@ pane config.
 - **Antigravity CLI launch**: runs `agy --prompt-interactive=<first instruction>` in `task-<8
   random hex digits>` (initial response names tmux only). The equals form keeps even a leading `-`
   inside the option value. agy chooses the conversation ID once the session starts, so the response
-  has no session ID and labels follow the deferred-label rule below; because agy declares no
-  `collect` capability, no collection can claim them for a session. No model, permission, or mode
-  flag is given, so the host account's own settings decide them. A start-up screen is left to the
-  operator; the launch note says to open the task's pane to answer it.
+  has no session ID and labels follow the deferred-label rule below. Because agy declares no
+  `collect` capability, panemux does not list the started process as a task, so the dashboard
+  cannot open its pane and no collection can claim the labels for a session. The launch note says
+  so; when a start-up screen needs an answer, attach the tmux session the response names outside
+  panemux. No model, permission, or mode flag is given, so the host account's own settings decide
+  them.
 - **Host shell environment**: looks up `tmux` and CLI on exec then login-shell `PATH` (absolute
   executable files only). Absolute executable `$SHELL` named `bash`, `zsh`, or `sh` runs login +
   interactive (`sh` reads `~/.profile`); unset/relative/non-executable/other shells (`fish`, `tcsh`,

@@ -87,9 +87,9 @@ backend and UI are released together.
   [task navigation](backend/tasks/lifecycle.md#the-pane-of-an-agent-outside-tmux), including the
   unverified macOS environment-reading support.
 - [Task launch and resume](backend/tasks/lifecycle.md#starting-and-resuming-tasks) starts Antigravity CLI, Claude Code,
-  Codex, and Devin CLI in detached tmux sessions without creating a pane or pane config; an
-  Antigravity CLI, Codex, or Devin task held at a startup screen waits for operator input in its
-  tmux pane.
+  Codex, and Devin CLI in detached tmux sessions without creating a pane or pane config; a Codex or
+  Devin task held at a startup screen waits for operator input in its tmux pane. Until Antigravity
+  CLI collection support arrives, its launched tasks are not listed on the dashboard.
 
 ## Where to continue
 
