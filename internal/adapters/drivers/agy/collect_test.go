@@ -182,6 +182,16 @@ func TestLiveSessions_ProcessWithoutAConversationRunsByPID(t *testing.T) {
 	assert.Equal(t, domainagent.ReadingNoSession, agyEvidence(sessions[0]).Reading)
 }
 
+func TestLiveSessions_OpenFileWithoutSummaryMetadataIsUnknown(t *testing.T) {
+	session := agyLiveSession(t, agyOpenLine(
+		220, agyConversationA, "1790346600 10", "", "", "", false, false, "", "",
+	))
+
+	assert.Equal(t, agyConversationA, session.SessionID)
+	assert.Equal(t, "/workspace/process/cwd", session.CWD)
+	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(session).Reading)
+}
+
 func TestLiveSessions_BusyFromSummaryStatusAndNotFullyIdle(t *testing.T) {
 	for name, tt := range map[string]struct {
 		status       string
@@ -388,6 +398,7 @@ func TestAgyCollectSections(t *testing.T) {
 	assert.Contains(t, open.Script, `parent_conversation_id`)
 	assert.Contains(t, open.Script, `not_fully_idle`)
 	assert.Contains(t, open.Script, `char(9), '')`)
+	assert.Contains(t, open.Script, `meta="$tab$tab${tab}0${tab}0$tab"`)
 
 	conversations := sections[1]
 	assert.Equal(t, agySectionConversations, conversations.Name)

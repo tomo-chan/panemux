@@ -78,7 +78,7 @@ if [ -n "$agy_pids" ]; then
 		case $id in *[!0-9a-fA-F-]*|'') continue ;; esac
 		case $id in ????????-????-????-????-????????????) ;; *) continue ;; esac
 		transcript="$HOME/.gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript.jsonl"; if t=$(mtime "$transcript" 2>/dev/null); then :; else t='0 0'; fi
-		meta="$tab$tab$tab$tab$tab"
+		meta="$tab$tab${tab}0${tab}0$tab"
 		if [ -f "$db" ]; then
 			q="select coalesce(status, '') || char(9) || coalesce(strftime('%s', last_modified_time), '') || char(9)"
 			q="$q || coalesce(parent_conversation_id, '') || char(9)"
