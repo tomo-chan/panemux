@@ -48,11 +48,12 @@ func TestInteractiveAgyFailsClosedWhenTheExecutableSpellingDoesNotMatch(t *testi
 		agyLink   = "/home/demo/agy projects/bin/agy"
 		agyTarget = "/opt/agy/bin/agy"
 	)
-	assert.True(t, IsAgyProgram(agyLink+" acp", agyTarget), "the resolved executable still identifies the program")
-	assert.False(t, IsInteractiveAgy(agyLink+" acp", agyTarget), "the rendered boundary is ambiguous")
+	subcommand := agyNonInteractiveSubcommands[0]
+	assert.True(t, IsAgyProgram(agyLink+" "+subcommand, agyTarget), "the resolved executable still identifies the program")
+	assert.False(t, IsInteractiveAgy(agyLink+" "+subcommand, agyTarget), "the rendered boundary is ambiguous")
 	assert.False(t,
-		IsInteractiveAgy(agyLink+" acp", agyTarget, []string{agyLink, "acp"}),
-		"exact argv keeps acp non-interactive")
+		IsInteractiveAgy(agyLink+" "+subcommand, agyTarget, []string{agyLink, subcommand}),
+		"exact argv keeps the subcommand non-interactive")
 	assert.True(t,
 		IsInteractiveAgy(agyLink, agyTarget, []string{agyLink}),
 		"exact argv keeps a promptless session interactive")

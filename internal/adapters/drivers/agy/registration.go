@@ -1,3 +1,5 @@
+// Package agy adapts Antigravity CLI's process shape and Agent Board identity
+// to panemux's agent ports.
 package agy
 
 import "panemux/internal/ports"

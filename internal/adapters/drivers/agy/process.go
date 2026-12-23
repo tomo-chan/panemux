@@ -11,19 +11,24 @@ const AgentID = "agy"
 
 const agyVerified = "interactive process rules checked 2026-12"
 
-// agyBoardExcludes are the exact argv tokens that make a process a headless
-// run or a non-interactive subcommand for Agent Board's token rule.
-var agyBoardExcludes = []string{
-	"-p", "--print", "--prompt",
+var agyHeadlessFlags = []string{"-p", "--print", "--prompt"}
+
+var agyNonInteractiveSubcommands = []string{
 	"acp", "agent", "agents", "changelog", "conversations", "help", "install",
 	"mcp", "mic-serve", "models", "plugin", "plugins", "remote-control", "update", "usage",
 }
 
-var agyNonInteractiveCommands = map[string]bool{
-	"acp": true, "agent": true, "agents": true, "changelog": true, "conversations": true,
-	"help": true, "install": true, "mcp": true, "mic-serve": true, "models": true,
-	"plugin": true, "plugins": true, "remote-control": true, "update": true, "usage": true,
-}
+// agyBoardExcludes are the exact argv tokens that make a process a headless
+// run or a non-interactive subcommand for Agent Board's token rule.
+var agyBoardExcludes = append(append([]string{}, agyHeadlessFlags...), agyNonInteractiveSubcommands...)
+
+var agyNonInteractiveCommands = func() map[string]bool {
+	set := make(map[string]bool, len(agyNonInteractiveSubcommands))
+	for _, subcommand := range agyNonInteractiveSubcommands {
+		set[subcommand] = true
+	}
+	return set
+}()
 
 // agyValueOptions take their value in the next argument. That value is skipped
 // before headless flags and subcommands are recognized, so a conversation ID or
@@ -80,10 +85,10 @@ func IsInteractiveAgy(command, executable string, exactArgv ...[]string) bool {
 }
 
 func isAgyHeadlessFlag(arg string) bool {
-	switch arg {
-	case "-p", "--print", "--prompt":
-		return true
+	for _, flag := range agyHeadlessFlags {
+		if arg == flag || strings.HasPrefix(arg, flag+"=") {
+			return true
+		}
 	}
-	return strings.HasPrefix(arg, "-p=") ||
-		strings.HasPrefix(arg, "--print=") || strings.HasPrefix(arg, "--prompt=")
+	return false
 }
