@@ -95,8 +95,9 @@ malformed output is an error, never a command. Local lookup runs `sqlite3` with 
 no shell.
 
 Antigravity CLI pane metadata lookup uses no vendor-specific composite script: the fixed
-NUL-framed open-file probe anchors evidence to the remote home before the driver accepts one
-unambiguous conversation, and the vendor-neutral scalar runner executes the driver's fixed
+NUL-framed open-file probe synchronizes after shell-startup stdout with a per-probe random marker,
+anchors evidence to the canonical remote home before the driver accepts one unambiguous
+conversation, and the vendor-neutral scalar runner executes the driver's fixed
 recursive SQL without hiding sqlite's exit status behind a pipe. Its conversation ID must be a
 UUID before entering that SQL; its workspace paths must pass the same `validRemotePath`
 absolute-path guard after URI decoding. The exact row and URI rules are in

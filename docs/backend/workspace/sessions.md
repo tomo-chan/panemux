@@ -173,7 +173,8 @@ Frontend persistence rules live in
   separate subagent transcript expansion.
 - **Antigravity CLI session resolution**: the host anchors open-file evidence to the canonical
   `~/.gemini/antigravity-cli` directory after symlink resolution and lsof printable-escape decoding,
-  and returns it relative to that root through an unambiguous framed protocol; control-bearing
+  and returns it relative to that root through an unambiguous framed protocol synchronized after
+  shell-startup output by a per-probe random marker; control-bearing
   paths are discarded. Only a direct UUID-named
   presence lock (`presence/<conversation ID>.lock`) or per-conversation database
   (`conversations/<conversation ID>.db`) is accepted; the desktop application's sibling directory,

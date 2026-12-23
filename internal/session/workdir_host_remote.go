@@ -254,12 +254,17 @@ func (h remoteWorkdirHost) OpenHomeFiles(pid int, homeRoot string) ([]string, er
 	if err := validateOpenHomeRoot(homeRoot); err != nil {
 		return nil, err
 	}
-	out, err := h.run(fmt.Sprintf(sshOpenHomeFilesCmdTemplate, pid))
+	marker := openHomeFrameMarkerFn()
+	out, err := h.run(sshOpenHomeFilesCmd(pid, marker))
 	if err != nil {
 		log.Printf("%s framed open files lookup failed pid=%d: %v", h.logScope, pid, err)
 		return nil, err
 	}
-	home, paths := parseFramedOpenFileEvidence(out)
+	framed, ok := framedOpenFileEvidencePayload(out, marker)
+	if !ok {
+		return nil, errors.New("framed open files answer did not carry its start marker")
+	}
+	home, paths := parseFramedOpenFileEvidence(framed)
 	if home == "" {
 		return nil, errors.New("framed open files answer did not identify the remote home")
 	}

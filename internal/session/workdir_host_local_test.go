@@ -163,6 +163,20 @@ func TestLocalWorkdirHostOpenHomeFilesPropagatesAHomeLookupFailure(t *testing.T)
 	assert.ErrorIs(t, err, sentinel)
 }
 
+func TestLocalWorkdirHostOpenHomeFilesPropagatesACanonicalHomeFailure(t *testing.T) {
+	homedir.SetForTest(t, filepath.Join(t.TempDir(), "missing-home"))
+	previous := openHomeFilePathsForPIDFn
+	openHomeFilePathsForPIDFn = func(int) ([]string, error) {
+		t.Fatal("open files must not be inspected when the home cannot be canonicalized")
+		return nil, nil
+	}
+	t.Cleanup(func() { openHomeFilePathsForPIDFn = previous })
+
+	_, err := (localWorkdirHost{}).OpenHomeFiles(220, ".gemini/antigravity-cli")
+
+	assert.Error(t, err)
+}
+
 func TestLocalWorkdirHostOpenHomeFilesPropagatesAnOpenFileLookupFailure(t *testing.T) {
 	homedir.SetForTest(t, t.TempDir())
 	sentinel := errors.New("open files failed")

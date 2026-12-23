@@ -2,6 +2,8 @@ package session
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os/exec"
 	"runtime"
@@ -33,6 +35,35 @@ func openHomeFilePathsForPID(pid int) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("open file inspection not supported on %s", runtime.GOOS)
 	}
+}
+
+var openHomeFrameMarkerFn = newOpenHomeFrameMarker
+
+// newOpenHomeFrameMarker changes every probe, so shell startup output cannot
+// accidentally or predictably reproduce the synchronization line. crypto/rand
+// crashes rather than returning an error on supported Go versions, so there is
+// no error to handle here.
+func newOpenHomeFrameMarker() string {
+	var random [8]byte
+	_, _ = rand.Read(random[:])
+	return "__panemux-openhome-" + hex.EncodeToString(random[:]) + "__"
+}
+
+// framedOpenFileEvidencePayload discards everything before the probe's
+// randomized marker line. The command emits a leading newline before the
+// marker, so even startup output without a trailing newline cannot merge into
+// it. The first occurrence is the probe's synchronization point; paths and
+// startup text are data after or before it, never a reason to rescan later.
+func framedOpenFileEvidencePayload(data []byte, marker string) ([]byte, bool) {
+	if marker == "" {
+		return nil, false
+	}
+	delim := []byte("\n" + marker + "\n")
+	idx := bytes.Index(data, delim)
+	if idx < 0 {
+		return nil, false
+	}
+	return data[idx+len(delim):], true
 }
 
 // parseFramedOpenFileEvidence parses the NUL-terminated field stream the
@@ -67,10 +98,6 @@ func parseFramedOpenFileEvidence(data []byte) (home string, paths []string) {
 // own decoding. A shape outside that grammar is not a path lsof could have
 // meant unambiguously, so the caller drops it.
 func unescapeLsofPath(path string) (string, bool) {
-	if !strings.ContainsAny(path, "\\^") {
-		return path, true
-	}
-
 	var decoded strings.Builder
 	decoded.Grow(len(path))
 	for i := 0; i < len(path); i++ {

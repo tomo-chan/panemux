@@ -542,6 +542,7 @@ func appendOpenFileField(buf []byte, kind byte, value string) []byte {
 }
 
 func TestRemoteWorkdirHostOpenHomeFilesParsesFramedEvidenceAndAnchorsHome(t *testing.T) {
+	marker := useTestOpenHomeFrameMarker(t)
 	home := "/home/demo"
 	var evidence []byte
 	evidence = appendOpenFileField(evidence, 'h', home)
@@ -558,7 +559,7 @@ func TestRemoteWorkdirHostOpenHomeFilesParsesFramedEvidenceAndAnchorsHome(t *tes
 	var command string
 	host := remoteWorkdirHost{logScope: "test", run: func(cmd string) ([]byte, error) {
 		command = cmd
-		return evidence, nil
+		return framedOpenHomeTestOutput(marker, evidence), nil
 	}}
 
 	got, err := host.OpenHomeFiles(220, ".gemini/antigravity-cli")
@@ -569,6 +570,7 @@ func TestRemoteWorkdirHostOpenHomeFilesParsesFramedEvidenceAndAnchorsHome(t *tes
 		"conversations/11111111-1111-4111-8111-111111111111.db",
 		"presence/nested/44444444-4444-4444-8444-444444444444.lock",
 	}, got)
+	assert.Contains(t, command, "'"+marker+"'")
 	assert.Contains(t, command, "if [ -d /proc/220/fd ]")
 	assert.Contains(t, command, "lsof -a -p 220 -F n0")
 	assert.Contains(t, command, "readlink -n /proc/220/fd/")
@@ -589,13 +591,28 @@ func TestRemoteWorkdirHostOpenHomeFilesPropagatesALookupFailure(t *testing.T) {
 }
 
 func TestRemoteWorkdirHostOpenHomeFilesRejectsUnframedEvidence(t *testing.T) {
+	marker := useTestOpenHomeFrameMarker(t)
 	host := remoteWorkdirHost{logScope: "test", run: func(string) ([]byte, error) {
-		return []byte("/home/demo/.gemini/antigravity-cli/presence/11111111-1111-4111-8111-111111111111.lock\n"), nil
+		return framedOpenHomeTestOutput(marker,
+			[]byte("/home/demo/.gemini/antigravity-cli/presence/11111111-1111-4111-8111-111111111111.lock\n")), nil
 	}}
 
 	_, err := host.OpenHomeFiles(220, ".gemini/antigravity-cli")
 
 	assert.Error(t, err)
+}
+
+func TestRemoteWorkdirHostOpenHomeFilesRejectsEvidenceWithoutTheStartMarker(t *testing.T) {
+	useTestOpenHomeFrameMarker(t)
+	var evidence []byte
+	evidence = appendOpenFileField(evidence, 'h', "/home/demo")
+	host := remoteWorkdirHost{logScope: "test", run: func(string) ([]byte, error) {
+		return evidence, nil
+	}}
+
+	_, err := host.OpenHomeFiles(220, ".gemini/antigravity-cli")
+
+	assert.ErrorContains(t, err, "start marker")
 }
 
 func TestRemoteWorkdirHostOpenHomeFilesRejectsAnUnsafeRoot(t *testing.T) {

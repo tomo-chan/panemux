@@ -44,8 +44,10 @@ port=$(docker port "$container" 2222/tcp | awk -F: 'NR == 1 { print $NF }')
 hostkey=$(docker exec "$container" cat /etc/ssh/ssh_host_ed25519_key.pub | cut -d ' ' -f 1,2)
 printf '[127.0.0.1]:%s %s\n' "$port" "$hostkey" > "$tmp/known_hosts"
 
-PANEMUX_SSHD_ADDR="127.0.0.1:$port" \
-PANEMUX_SSHD_USER=agent \
-PANEMUX_SSHD_KEY="$tmp/id_ed25519" \
-PANEMUX_SSHD_KNOWN_HOSTS="$tmp/known_hosts" \
-  go test -count=1 -timeout 2m -race -v -run '^TestSSHD' ./internal/agmsg/
+export PANEMUX_SSHD_ADDR="127.0.0.1:$port"
+export PANEMUX_SSHD_USER=agent
+export PANEMUX_SSHD_KEY="$tmp/id_ed25519"
+export PANEMUX_SSHD_KNOWN_HOSTS="$tmp/known_hosts"
+
+go test -count=1 -timeout 2m -race -v -run '^TestSSHD' ./internal/agmsg/
+go test -count=1 -timeout 2m -race -v -run '^TestSSHDRemoteWorkdirOpenHomeFilesIgnoresRCBanner$' ./internal/session/

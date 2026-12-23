@@ -103,8 +103,11 @@ machine-readable fields. lsof's documented printable escaping (doubled backslash
 hexadecimal byte forms) is decoded in one pass before comparison, and malformed escape shapes are
 dropped. The fixed SSH probe emits NUL-terminated home/name fields: it reports the physical home
 selected by `cd -P`, marks raw `readlink -n` results with `N` plus an explicit NUL terminator when
-`/proc/<pid>/fd` exists, and reaches `lsof -F n0`'s escaped `n` fields when it does not. NUL cannot
-occur in a Unix pathname, so a newline-bearing name cannot become another evidence record. The host
+`/proc/<pid>/fd` exists, and reaches `lsof -F n0`'s escaped `n` fields when it does not. Before the
+frame it prints a per-probe random marker line, preceded by a newline so even startup output without
+one cannot merge into it; Go discards all stdout before the first exact marker and treats a missing
+marker as an error. NUL cannot occur in a Unix pathname, so a newline-bearing name cannot become
+another evidence record. The host
 accepts only paths exactly
 below the canonical home's `.gemini/antigravity-cli`, drops paths containing control characters,
 and returns root-relative paths. Its driver then accepts only a direct UUID basename of

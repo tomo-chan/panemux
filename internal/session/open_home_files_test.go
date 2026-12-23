@@ -9,6 +9,43 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func useTestOpenHomeFrameMarker(t *testing.T) string {
+	t.Helper()
+	const marker = "test-openhome-marker"
+	previous := openHomeFrameMarkerFn
+	openHomeFrameMarkerFn = func() string { return marker }
+	t.Cleanup(func() { openHomeFrameMarkerFn = previous })
+	return marker
+}
+
+func framedOpenHomeTestOutput(marker string, evidence []byte) []byte {
+	return append([]byte("\n"+marker+"\n"), evidence...)
+}
+
+func TestNewOpenHomeFrameMarkerChangesPerProbe(t *testing.T) {
+	first := newOpenHomeFrameMarker()
+	second := newOpenHomeFrameMarker()
+
+	assert.NotEqual(t, first, second)
+	assert.Regexp(t, `^__panemux-openhome-[0-9a-f]{16}__$`, first)
+	assert.Regexp(t, `^__panemux-openhome-[0-9a-f]{16}__$`, second)
+}
+
+func TestFramedOpenFileEvidencePayloadDropsStartupOutput(t *testing.T) {
+	payload, ok := framedOpenFileEvidencePayload(
+		[]byte("rc banner\nmore output\nprobe-marker\nh/home/user\x00"),
+		"probe-marker",
+	)
+
+	require.True(t, ok)
+	assert.Equal(t, []byte("h/home/user\x00"), payload)
+
+	_, ok = framedOpenFileEvidencePayload([]byte("rc banner\nh/home/user\x00"), "probe-marker")
+	assert.False(t, ok)
+	_, ok = framedOpenFileEvidencePayload([]byte("\nprobe-marker\n"), "")
+	assert.False(t, ok)
+}
+
 func TestParseFramedOpenFileEvidenceRequiresAFieldTagAndNonEmptyValue(t *testing.T) {
 	home, paths := parseFramedOpenFileEvidence([]byte(
 		"h/home/user\x00n/home/user/state/file\x00n\x00xignored\x00a\x00\nn/home/user/state/next\x00n/\x00",
@@ -25,7 +62,8 @@ func TestParseFramedOpenFileEvidenceDecodesLsofEscapes(t *testing.T) {
 		"/back\\\\slash",
 		"/c\\b\\f\\r\\n\\t",
 		"/caret^A^@^_",
-		"/hex\\xc3\\xa9\\x4a",
+		"/caret^z^",
+		"/hex\\xc3\\xa9\\x4A\\x30\\x6f\\x4F",
 		"/literal\\\\x41",
 	} {
 		evidence = appendOpenFileField(evidence, 'n', path)
@@ -38,7 +76,8 @@ func TestParseFramedOpenFileEvidenceDecodesLsofEscapes(t *testing.T) {
 		"/back\\slash",
 		"/c\b\f\r\n\t",
 		"/caret\x01\x00\x1f",
-		"/hex\xc3\xa9J",
+		"/caret^z^",
+		"/hex\xc3\xa9J0oO",
 		"/literal\\x41",
 	}, paths)
 }
@@ -58,8 +97,9 @@ func TestParseFramedOpenFileEvidenceDropsUnusableLsofEscapes(t *testing.T) {
 		"/valid",
 		"/unknown\\qescape",
 		"/trailing\\",
-		"/short\\x4hex",
+		"/short\\x4",
 		"/bad\\xzzhex",
+		"/bad\\xazhex",
 	} {
 		evidence = appendOpenFileField(evidence, 'n', path)
 	}
