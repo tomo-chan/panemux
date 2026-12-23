@@ -1,7 +1,7 @@
 ---
 type: Security Requirement
 title: "Task dashboard security"
-description: "Fixed task collection and probe scripts, pane working-directory resolution, launch/resume shell handover, Claude, Codex, and Devin CLI summary runners, and the Codex permission hook."
+description: "Fixed task collection and probe scripts, pane working-directory resolution, launch/resume shell handover, Claude, Codex, Antigravity CLI, and Devin CLI summary runners, and the Codex permission hook."
 ---
 
 # Task dashboard security
@@ -48,6 +48,16 @@ every `ssh_connections` host without letting request, config, or host text becom
   interpolated SQLite value in `sqlite3 -readonly ~/.codex/thread_history_1.sqlite` is the stripped
   session ID restricted to lowercase hex and `-` (`stdin` `/dev/null`, double-quoted query; Go
   additionally requires a UUID).
+- Antigravity CLI collection applies the same process-path and open-fd control-character rules,
+  keeps only exact `presence/<ID>.lock` or `conversations/<ID>.db` paths below
+  `.gemini/antigravity-cli`, and restricts the ID to the UUID-shaped hex/dash form in the shell
+  before the one place it is interpolated into SQL; Go reparses the full UUID before using a row.
+  `sqlite3 -readonly` reads `conversation_summaries.db` with `stdin` `/dev/null`; the stopped-session
+  query is constant. SQL removes tab and CR/LF characters from `workspace_uris` before joining so one
+  row cannot become several protocol lines. The transcript path is formed only from the validated ID;
+  the shell reads at most the final `1 MiB`, carries at most `64 KiB` of the final nonempty line after
+  deleting control bytes, and never executes or interprets transcript content. Go alone JSON-decodes
+  that bounded line.
 - Devin collection validates each `<session ID>.lock` filename in the shell (leading ASCII
   alphanumeric, then only ASCII alphanumeric/`_`/`-`, at most 128 characters) before interpolating
   it into the SQLite query. `sqlite3 -readonly` reads `sessions.db` with `stdin` `/dev/null`;
