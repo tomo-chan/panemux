@@ -1,0 +1,248 @@
+package agy
+
+import (
+	"errors"
+	"fmt"
+	"iter"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"panemux/internal/ports"
+)
+
+type agyWorkdirHostFake struct {
+	openFilesErr error
+	sqliteErr    error
+	fileErr      error
+	openFiles    map[int][]string
+	queries      []string
+	dbPath       string
+	dbExists     bool
+	remote       bool
+}
+
+func (h *agyWorkdirHostFake) HostKey() string {
+	if h.remote {
+		return "ssh-test"
+	}
+	return ""
+}
+
+func (h *agyWorkdirHostFake) ReadProcessFiles(string, string, int) ([]ports.WorkdirHostFile, error) {
+	return nil, errors.New("not used")
+}
+
+func (h *agyWorkdirHostFake) HomeSubdirFileDirs(ports.HomeSubdirFileLookup) iter.Seq[ports.WorkdirPath] {
+	return func(func(ports.WorkdirPath) bool) {}
+}
+
+func (h *agyWorkdirHostFake) ListFileNames(ports.WorkdirPath, string) ([]string, error) {
+	return nil, errors.New("not used")
+}
+
+func (h *agyWorkdirHostFake) CachedFileCWD(ports.WorkdirLogRead) (string, error) {
+	return "", errors.New("not used")
+}
+
+func (h *agyWorkdirHostFake) OpenFiles(pid int) ([]string, error) {
+	return h.openFiles[pid], h.openFilesErr
+}
+
+func (h *agyWorkdirHostFake) Processes() ([]ports.WorkdirProcess, error) {
+	return nil, errors.New("not used")
+}
+
+func (h *agyWorkdirHostFake) ReadFile(ports.WorkdirPath) ([]byte, error) {
+	return nil, errors.New("not used")
+}
+
+func (h *agyWorkdirHostFake) FileExists(ports.WorkdirPath) (bool, error) {
+	return h.dbExists, h.fileErr
+}
+
+func (h *agyWorkdirHostFake) SQLiteScalar(path ports.WorkdirPath, query string) (string, error) {
+	h.queries = append(h.queries, query)
+	root, relative, home := path.Home()
+	if !home || root != ".gemini/antigravity-cli" || relative != "conversation_summaries.db" {
+		return "", fmt.Errorf("unexpected database path %q", path.String())
+	}
+	if h.sqliteErr != nil {
+		return "", h.sqliteErr
+	}
+	if h.dbPath == "" {
+		return "", errors.New("no sqlite fixture")
+	}
+	out, err := exec.Command("sqlite3", "-readonly", h.dbPath, query).Output() //nolint:gosec // this test's own database
+	if err != nil {
+		return "", err
+	}
+	line, _, _ := strings.Cut(string(out), "\n")
+	return strings.TrimSuffix(line, "\r"), nil
+}
+
+func createAgyWorkdirDB(t *testing.T) string {
+	t.Helper()
+	sqlite, err := exec.LookPath("sqlite3")
+	if err != nil {
+		t.Skip("sqlite3 is not on PATH")
+	}
+	db := filepath.Join(t.TempDir(), "conversation_summaries.db")
+	sql := "CREATE TABLE conversation_summaries (" +
+		"conversation_id TEXT PRIMARY KEY, last_modified_time DATETIME NOT NULL, workspace_uris TEXT NOT NULL, " +
+		"parent_conversation_id TEXT NOT NULL DEFAULT '', nesting_depth INTEGER NOT NULL DEFAULT 0);"
+	insert := func(id, parent string, depth int, workspaces string) {
+		sql += fmt.Sprintf("INSERT INTO conversation_summaries VALUES ('%s', datetime(1790346600, 'unixepoch'), '%s', '%s', %d);",
+			id, workspaces, parent, depth)
+	}
+	insert(agyConversationA, "", 0, `["file:///workspace/user/main","file:///workspace/user/shared"]`)
+	insert(agyConversationB, agyConversationA, 1, `["file:///workspace/user/child%20space","file:///workspace/user/shared"]`)
+	insert(agyConversationC, agyConversationB, 2, `["file:///workspace/user/nested"]`)
+	insert("44444444-4444-4444-8444-444444444444", "", 0, `["file:///workspace/user/unrelated"]`)
+	out, err := exec.Command(sqlite, db, sql).CombinedOutput() //nolint:gosec // this test's own database
+	require.NoError(t, err, string(out))
+	return db
+}
+
+func TestAgyLocateFindsTheConversationFromOpenFiles(t *testing.T) {
+	for name, path := range map[string]string{
+		"presence lock":   "/home/user/.gemini/antigravity-cli/presence/" + agyConversationA + ".lock",
+		"conversation db": "/home/user/.gemini/antigravity-cli/conversations/" + agyConversationA + ".db",
+	} {
+		t.Run(name, func(t *testing.T) {
+			host := &agyWorkdirHostFake{openFiles: map[int][]string{220: {"/dev/null", path}}}
+
+			session, ok, err := (Driver{}).Locate(host, 220)
+
+			require.NoError(t, err)
+			assert.True(t, ok)
+			assert.Equal(t, AgentID, session.Agent)
+			assert.Equal(t, agyConversationA, session.SessionID)
+			assert.Equal(t, 220, session.PID)
+		})
+	}
+}
+
+func TestAgyLocateIgnoresOtherAndInvalidOpenFiles(t *testing.T) {
+	host := &agyWorkdirHostFake{openFiles: map[int][]string{220: {
+		"/home/user/.gemini/antigravity/presence/" + agyConversationA + ".lock",
+		"/home/user/.gemini/antigravity-cli/presence/not-a-uuid.lock",
+		"/home/user/.gemini/antigravity-cli/conversations/" + agyConversationA + ".db-wal",
+	}}}
+
+	_, ok, err := (Driver{}).Locate(host, 220)
+
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
+func TestAgyLocatePropagatesTheOpenFilesError(t *testing.T) {
+	want := errors.New("open files failed")
+	_, _, err := (Driver{}).Locate(&agyWorkdirHostFake{openFilesErr: want}, 220)
+	assert.ErrorIs(t, err, want)
+}
+
+func TestAgyWorkdirsReadsTheConversationAndSubagentWorkspaces(t *testing.T) {
+	for _, remote := range []bool{false, true} {
+		name := "local host"
+		if remote {
+			name = "SSH host"
+		}
+		t.Run(name, func(t *testing.T) {
+			host := &agyWorkdirHostFake{dbPath: createAgyWorkdirDB(t), dbExists: true, remote: remote}
+
+			workdirs, err := (Driver{}).Workdirs(host, ports.WorkdirSession{SessionID: agyConversationA, PID: 220})
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{
+				"/workspace/user/main",
+				"/workspace/user/shared",
+				"/workspace/user/child space",
+				"/workspace/user/nested",
+			}, workdirs)
+			require.Len(t, host.queries, 1)
+			assert.Contains(t, host.queries[0], "WITH RECURSIVE")
+			assert.Contains(t, host.queries[0], "char(9)")
+			assert.Contains(t, host.queries[0], "'"+agyConversationA+"'")
+			assert.NotContains(t, host.queries[0], "\n", "the scalar protocol asks for one output line")
+		})
+	}
+}
+
+func TestAgyWorkdirsLocateTheSessionWhenOnlyAPIDIsKnown(t *testing.T) {
+	host := &agyWorkdirHostFake{
+		dbPath: createAgyWorkdirDB(t), dbExists: true,
+		openFiles: map[int][]string{220: {"/home/user/.gemini/antigravity-cli/presence/" + agyConversationA + ".lock"}},
+	}
+
+	workdirs, err := (Driver{}).Workdirs(host, ports.WorkdirSession{PID: 220})
+
+	require.NoError(t, err)
+	assert.Equal(t, "/workspace/user/main", workdirs[0])
+}
+
+func TestAgyWorkdirsFallsBackToTheSessionCWDWithoutDatabaseWorkspaces(t *testing.T) {
+	host := &agyWorkdirHostFake{dbExists: false}
+
+	workdirs, err := (Driver{}).Workdirs(host, ports.WorkdirSession{
+		SessionID: agyConversationA, PID: 220, CWD: "/workspace/user/process",
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/workspace/user/process"}, workdirs)
+	assert.Empty(t, host.queries)
+}
+
+func TestAgyWorkdirsRejectsAnInvalidSessionIDBeforeQuerying(t *testing.T) {
+	host := &agyWorkdirHostFake{dbExists: true}
+
+	_, err := (Driver{}).Workdirs(host, ports.WorkdirSession{SessionID: "bad;id", PID: 220})
+
+	assert.Error(t, err)
+	assert.Empty(t, host.queries)
+}
+
+func TestAgyWorkdirsSkipsUnsafeOrNonFileURIs(t *testing.T) {
+	host := &agyWorkdirHostFake{dbPath: createAgyWorkdirDB(t), dbExists: true}
+	db, err := exec.LookPath("sqlite3")
+	require.NoError(t, err)
+	out, err := exec.Command(db, host.dbPath, //nolint:gosec // this test's own database
+		"UPDATE conversation_summaries SET workspace_uris = "+
+			"'[\"https://example.invalid/project\",\"file:///workspace/user/$(bad)\",\"file://remote-host/workspace/user/remote\"]' "+
+			"WHERE conversation_id = '"+agyConversationA+"';"+
+			"UPDATE conversation_summaries SET workspace_uris = '[]' WHERE parent_conversation_id != '';",
+	).CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	workdirs, err := (Driver{}).Workdirs(host, ports.WorkdirSession{SessionID: agyConversationA, CWD: "/workspace/user/process"})
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/workspace/user/process"}, workdirs)
+}
+
+func TestAgyWorkdirsTreatsMissingSQLiteAsNoRecordedWorkspaces(t *testing.T) {
+	host := &agyWorkdirHostFake{dbExists: true, sqliteErr: exec.ErrNotFound}
+
+	workdirs, err := (Driver{}).Workdirs(host, ports.WorkdirSession{SessionID: agyConversationA, CWD: "/workspace/user/process"})
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/workspace/user/process"}, workdirs)
+}
+
+func TestAgyWorkdirsPropagatesAFileExistsOrSQLiteFailure(t *testing.T) {
+	want := errors.New("sqlite failed")
+	host := &agyWorkdirHostFake{dbExists: true, sqliteErr: want}
+
+	_, err := (Driver{}).Workdirs(host, ports.WorkdirSession{SessionID: agyConversationA})
+	assert.ErrorIs(t, err, want)
+
+	want = errors.New("stat failed")
+	host = &agyWorkdirHostFake{fileErr: want}
+	_, err = (Driver{}).Workdirs(host, ports.WorkdirSession{SessionID: agyConversationA})
+	assert.ErrorIs(t, err, want)
+}
