@@ -475,7 +475,8 @@ func TestRemoteWorkdirHostSQLiteScalarDoesNotMaskASQLiteFailure(t *testing.T) {
 	db := filepath.Join(t.TempDir(), "corrupt.db")
 	require.NoError(t, os.WriteFile(db, []byte("not sqlite"), 0o600))
 	host := remoteWorkdirHost{logScope: "test", run: func(cmd string) ([]byte, error) {
-		return exec.Command("/bin/sh", "-c", cmd).Output() //nolint:gosec // the test pins the fixed remote command's semantics
+		//nolint:gosec // the test pins the fixed remote command's semantics
+		return exec.Command("/bin/sh", "-c", cmd).Output()
 	}}
 
 	_, err := host.SQLiteScalar(ports.AbsoluteWorkdirPath(db), "SELECT 1")

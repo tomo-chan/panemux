@@ -352,7 +352,8 @@ func TestAgyWorkdirsIgnoresAForgedContinuationRow(t *testing.T) {
 	require.NoError(t, err)
 	out, err := exec.Command(db, host.dbPath, //nolint:gosec // this test's own database
 		"UPDATE conversation_summaries SET workspace_uris = replace("+
-			"'[\"file:///workspace/user/real\"]TAB00"+agyConversationB+"[\"file:///workspace/user/injected\"]', 'TAB', char(9)) "+
+			"'[\"file:///workspace/user/real\"]TAB00"+agyConversationB+
+			"[\"file:///workspace/user/injected\"]', 'TAB', char(9)) "+
 			"WHERE conversation_id = '"+agyConversationA+"';"+
 			"UPDATE conversation_summaries SET workspace_uris = '[]' WHERE parent_conversation_id != '';",
 	).CombinedOutput()

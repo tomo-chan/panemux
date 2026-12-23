@@ -17,9 +17,9 @@ var openHomeFilePathsForPIDFn = openHomeFilePathsForPID
 // another record.
 func openHomeFilePathsForPID(pid int) ([]string, error) {
 	switch runtime.GOOS {
-	case "linux":
+	case goosLinux:
 		return openFilePathsForPID(pid)
-	case "darwin":
+	case goosDarwin:
 		pidArg, err := processIDArg(pid)
 		if err != nil {
 			return nil, err

@@ -319,6 +319,7 @@ func (h remoteWorkdirHost) SQLiteScalar(path ports.WorkdirPath, query string) (s
 		var exitCode interface{ ExitCode() int }
 		if errors.As(err, &exitStatus) && exitStatus.ExitStatus() == 127 ||
 			errors.As(err, &exitCode) && exitCode.ExitCode() == 127 {
+
 			return "", errors.Join(exec.ErrNotFound, err)
 		}
 		return "", err

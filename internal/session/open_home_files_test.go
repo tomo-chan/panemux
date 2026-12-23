@@ -33,7 +33,7 @@ func TestOpenHomeRelativePathsRequiresAHomeAndANonEmptyRelativePath(t *testing.T
 }
 
 func TestOpenHomeFilePathsForPIDReadsTheCurrentProcess(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+	if runtime.GOOS != goosLinux && runtime.GOOS != goosDarwin {
 		t.Skip("open-file inspection is implemented for linux and darwin")
 	}
 
