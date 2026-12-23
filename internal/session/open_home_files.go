@@ -103,42 +103,12 @@ func unescapeLsofPath(path string) (string, bool) {
 	for i := 0; i < len(path); i++ {
 		switch path[i] {
 		case '\\':
-			if i+1 >= len(path) {
+			escape, width, ok := lsofBackslashEscape(path[i+1:])
+			if !ok {
 				return "", false
 			}
-			switch path[i+1] {
-			case '\\':
-				decoded.WriteByte('\\')
-				i++
-			case 'b':
-				decoded.WriteByte('\b')
-				i++
-			case 'f':
-				decoded.WriteByte('\f')
-				i++
-			case 'r':
-				decoded.WriteByte('\r')
-				i++
-			case 'n':
-				decoded.WriteByte('\n')
-				i++
-			case 't':
-				decoded.WriteByte('\t')
-				i++
-			case 'x':
-				if i+3 >= len(path) {
-					return "", false
-				}
-				hi, hiOK := lsofHexValue(path[i+2])
-				lo, loOK := lsofHexValue(path[i+3])
-				if !hiOK || !loOK {
-					return "", false
-				}
-				decoded.WriteByte(hi<<4 | lo)
-				i += 3
-			default:
-				return "", false
-			}
+			decoded.WriteByte(escape)
+			i += width
 		case '^':
 			if i+1 < len(path) && path[i+1] >= '@' && path[i+1] <= '_' {
 				decoded.WriteByte(path[i+1] - '@')
@@ -151,6 +121,38 @@ func unescapeLsofPath(path string) (string, bool) {
 		}
 	}
 	return decoded.String(), true
+}
+
+func lsofBackslashEscape(rest string) (escape byte, width int, ok bool) {
+	if len(rest) == 0 {
+		return 0, 0, false
+	}
+	switch rest[0] {
+	case '\\':
+		return '\\', 1, true
+	case 'b':
+		return '\b', 1, true
+	case 'f':
+		return '\f', 1, true
+	case 'r':
+		return '\r', 1, true
+	case 'n':
+		return '\n', 1, true
+	case 't':
+		return '\t', 1, true
+	case 'x':
+		if len(rest) < 3 {
+			return 0, 0, false
+		}
+		hi, hiOK := lsofHexValue(rest[1])
+		lo, loOK := lsofHexValue(rest[2])
+		if !hiOK || !loOK {
+			return 0, 0, false
+		}
+		return hi<<4 | lo, 3, true
+	default:
+		return 0, 0, false
+	}
 }
 
 func lsofHexValue(c byte) (byte, bool) {
