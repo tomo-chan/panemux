@@ -18,6 +18,13 @@ func TestParseFramedOpenFileEvidenceRequiresAFieldTagAndNonEmptyValue(t *testing
 	assert.Equal(t, []string{"/home/user/state/file", "/home/user/state/next", "/"}, paths)
 }
 
+func TestValidateOpenHomeRootRejectsEitherUnsafeShape(t *testing.T) {
+	assert.NoError(t, validateOpenHomeRoot(".gemini/antigravity-cli"))
+	assert.Error(t, validateOpenHomeRoot("bad root"))
+	assert.Error(t, validateOpenHomeRoot("foo..bar"))
+	assert.Error(t, validateOpenHomeRoot("../outside"))
+}
+
 func TestOpenHomeRelativePathsRequiresAHomeAndANonEmptyRelativePath(t *testing.T) {
 	assert.Empty(t, openHomeRelativePaths("", ".gemini/antigravity-cli", []string{
 		"/ignored/presence/file.lock",

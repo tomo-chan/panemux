@@ -494,6 +494,35 @@ func TestRemoteWorkdirHostSQLiteScalarRejectsAnUnsafePath(t *testing.T) {
 	assert.Error(t, err)
 }
 
+type testExitStatusError struct{ status int }
+
+func (e testExitStatusError) Error() string { return "remote exit status" }
+func (e testExitStatusError) ExitStatus() int {
+	return e.status
+}
+
+func TestRemoteWorkdirHostSQLiteScalarReadsSSHExitStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		missing bool
+	}{
+		{name: "missing sqlite", status: 127, missing: true},
+		{name: "sqlite failure", status: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := remoteWorkdirHost{logScope: "test", run: func(string) ([]byte, error) {
+				return nil, testExitStatusError{status: tc.status}
+			}}
+
+			_, err := host.SQLiteScalar(ports.AbsoluteWorkdirPath("/remote/home/demo/sessions.db"), "SELECT 1")
+
+			require.Error(t, err)
+			assert.Equal(t, tc.missing, errors.Is(err, exec.ErrNotFound))
+		})
+	}
+}
+
 func TestRemoteWorkdirHostSQLiteScalarMapsMissingSQLite(t *testing.T) {
 	host := remoteWorkdirHost{logScope: "test", run: func(cmd string) ([]byte, error) {
 		command := exec.Command("/bin/sh", "-c", cmd) //nolint:gosec // the test pins the fixed remote command's semantics
