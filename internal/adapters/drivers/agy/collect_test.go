@@ -478,7 +478,7 @@ func TestRunLocal_AgyOpenSectionFindsOnlyOwnHomeConversationFiles(t *testing.T) 
 	require.NoError(t, os.MkdirAll(bin, 0o700))
 	writeCommand := func(name, body string) {
 		t.Helper()
-		require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte(body), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte(body), 0o700)) //nolint:gosec // a test fixture
 	}
 	writeCommand("ps", "#!/bin/sh\nprintf '  220 agy\\n'\n")
 	writeCommand("uname", "#!/bin/sh\nprintf 'Darwin\\n'\n")
