@@ -13,7 +13,7 @@ import (
 // The registered set is a compatibility contract: Agent Board's detected
 // types, the task board's two agents, and their order (the first matching
 // Board rule wins) must not move without a deliberate change here.
-var shippedAgentIDs = []ID{Claude, Codex, Cursor, Devin, Gemini, GrokBuild, OpenCode}
+var shippedAgentIDs = []ID{ID("agy"), Claude, Codex, Cursor, Devin, Gemini, GrokBuild, OpenCode}
 
 func TestRegisteredAgents(t *testing.T) {
 	ids := definitionIDs(registered())
@@ -23,6 +23,7 @@ func TestRegisteredAgents(t *testing.T) {
 	want := map[ID]struct {
 		caps []Capability
 	}{
+		ID("agy"): {[]Capability{Detect, Board}},
 		Claude:    {[]Capability{Detect, Collect, Launch, Resume, Workdir, Summary, Board}},
 		Codex:     {[]Capability{Detect, Collect, Launch, Resume, Workdir, Summary, Board}},
 		Cursor:    {[]Capability{Detect, Board}},
@@ -46,11 +47,13 @@ func TestRegisteredDefinitionsAreValid(t *testing.T) {
 }
 
 func TestAllReturnsACopy(t *testing.T) {
+	firstID := All()[0].ID
+	firstCapability := All()[0].Capabilities[0]
 	all := All()
 	all[0].ID = "mutated"
 	all[0].Capabilities[0] = Usage
-	assert.Equal(t, Claude, All()[0].ID)
-	assert.Equal(t, Detect, All()[0].Capabilities[0])
+	assert.Equal(t, firstID, All()[0].ID)
+	assert.Equal(t, firstCapability, All()[0].Capabilities[0])
 }
 
 func TestLookupAndResolve(t *testing.T) {
@@ -62,9 +65,13 @@ func TestLookupAndResolve(t *testing.T) {
 	d, ok = Lookup(Devin)
 	require.True(t, ok)
 	assert.Equal(t, "Devin CLI", d.DisplayName)
+	d, ok = Lookup(ID("agy"))
+	require.True(t, ok)
+	assert.Equal(t, "Antigravity CLI", d.DisplayName)
 
 	for name, want := range map[string]ID{
-		"claude": Claude, "claude-code": Claude, "codex": Codex, "devin": Devin, "grok-build": GrokBuild,
+		"agy": ID("agy"), "claude": Claude, "claude-code": Claude, "codex": Codex,
+		"devin": Devin, "grok-build": GrokBuild,
 	} {
 		got, ok := Resolve(name)
 		assert.True(t, ok, name)
@@ -151,10 +158,6 @@ func TestValidateRejectsCapabilities(t *testing.T) {
 			d.Capabilities = []Capability{Detect, Collect, Board}
 			d.Detection = Detection{Board: &ProcessRule{Patterns: []string{"a"}, UnknownArgs: Accept}}
 		})},
-		"task rule undeclared": {modDef("a", func(d *Definition) {
-			d.Capabilities = []Capability{Detect, Board}
-			d.Detection.Board = &ProcessRule{Patterns: []string{"a"}, UnknownArgs: Accept}
-		})},
 		"workdir without rule": {modDef("a", func(d *Definition) {
 			d.Capabilities = []Capability{Detect, Workdir, Board}
 			d.Detection = Detection{Board: &ProcessRule{Patterns: []string{"a"}, UnknownArgs: Accept}}
@@ -208,7 +211,14 @@ func TestValidateAccepts(t *testing.T) {
 		ID: "d", DisplayName: "d", Capabilities: []Capability{Detect, Collect},
 		Detection: Detection{Task: &TaskRule{Process: anyProcess, UnknownArgs: Accept}},
 	}
-	assert.NoError(t, Validate([]Definition{a, b, c, taskOnly}))
+	detectBoardWithTask := Definition{
+		ID: "e", DisplayName: "e", Capabilities: []Capability{Detect, Board},
+		Detection: Detection{
+			Board: &ProcessRule{Patterns: []string{"e"}, UnknownArgs: Accept},
+			Task:  &TaskRule{Process: anyProcess, UnknownArgs: Accept},
+		},
+	}
+	assert.NoError(t, Validate([]Definition{a, b, c, taskOnly, detectBoardWithTask}))
 }
 
 func TestNewRegistryPanicsOnInvalidDefinitions(t *testing.T) {
@@ -231,6 +241,21 @@ func TestMatchStopsAtFirstMatchingProgram(t *testing.T) {
 	d, ok := r.match("a-x", func(d Detection) *ProcessRule { return d.Board })
 	assert.True(t, ok)
 	assert.Equal(t, ID("a"), d.ID)
+}
+
+func TestBoardRuleInteractiveOverridesExcludeTokens(t *testing.T) {
+	d := boardDef("a")
+	d.Detection.Board.ExcludeTokens = []string{"x"}
+	d.Detection.Board.Interactive = func(command, _ string, _ ...[]string) bool {
+		return command == "a x"
+	}
+	r := newRegistry([]Definition{d})
+
+	matched, ok := r.match("a x", func(d Detection) *ProcessRule { return d.Board })
+	require.True(t, ok, "the structured predicate decides even when a legacy token appears")
+	assert.Equal(t, ID("a"), matched.ID)
+	_, ok = r.match("a server", func(d Detection) *ProcessRule { return d.Board })
+	assert.False(t, ok, "the structured predicate also decides when no legacy token appears")
 }
 
 // The same holds for the Task rule a pane's session is found by: a headless
@@ -263,7 +288,9 @@ func TestMatchInteractiveSessionStopsAtFirstMatchingProgram(t *testing.T) {
 func TestDefinitionsAreDeepCopies(t *testing.T) {
 	for _, d := range []Definition{All()[0], must(Lookup(Claude))} {
 		d.Detection.Board.Patterns[0] = "mutated"
-		d.Detection.Board.ExcludeTokens[0] = "mutated"
+		if len(d.Detection.Board.ExcludeTokens) > 0 {
+			d.Detection.Board.ExcludeTokens[0] = "mutated"
+		}
 		d.Detection.Task.Process = func(string, string, ...[]string) bool { return false }
 		d.Detection.Board = nil
 	}

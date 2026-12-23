@@ -15,6 +15,12 @@ func MatchBoard(registrations []AgentRegistration, command string) (AgentRegistr
 		if rule == nil || !boardProgramMatches(rule, command) {
 			continue
 		}
+		if rule.Interactive != nil {
+			if !rule.Interactive(command, "") {
+				return AgentRegistration{}, false
+			}
+			return registration, true
+		}
 		if boardHasExclude(rule, command) {
 			return AgentRegistration{}, false
 		}

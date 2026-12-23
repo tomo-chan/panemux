@@ -80,13 +80,14 @@ func (d Definition) Has(c Capability) bool {
 	return false
 }
 
-// Detection holds the independent Board and Task process rules. The task
-// board and pane header share the Task rule.
+// Detection holds the independent Board and Task process rules. A Task rule is
+// consumed only with the collect or workdir capability it supports.
 type Detection struct {
 	// Board finds the agent in a pane for Agent Board participation polling.
 	Board *ProcessRule
-	// Task finds the agent's processes in a host's `ps` output for the task
-	// board, and the agent's session in a pane (MatchInteractiveSession).
+	// Task finds the agent's processes in a host's `ps` output for task
+	// collection, and the agent's session in a pane (MatchInteractiveSession)
+	// when workdir support is declared.
 	Task *TaskRule
 }
 
@@ -97,6 +98,10 @@ type ProcessRule struct {
 	UnknownArgs  UnknownPolicy
 	// Patterns are lower-case base names; a trailing "*" matches any suffix.
 	Patterns []string
+	// Interactive, when non-nil, is the driver-owned interactive-session
+	// judgment used after Patterns identify the program; ExcludeTokens then do
+	// not participate. A nil Interactive keeps the legacy token rule.
+	Interactive func(command, executable string, exactArgv ...[]string) bool
 	// ExcludeTokens are arguments that make the process a headless run
 	// rather than a session.
 	ExcludeTokens []string
@@ -127,6 +132,9 @@ func (r ProcessRule) MatchBinary(command string) bool {
 func (r ProcessRule) Match(command string) bool {
 	if !r.MatchBinary(command) {
 		return false
+	}
+	if r.Interactive != nil {
+		return r.Interactive(command, "")
 	}
 	for _, arg := range strings.Fields(command)[1:] {
 		for _, token := range r.ExcludeTokens {
@@ -225,12 +233,14 @@ func validateDefinition(d Definition) error {
 	}{
 		{"detect needs a rule", seen[Detect], hasRule},
 		{"board needs a board rule", seen[Board], det.Board != nil},
-		{"a task rule needs collect or workdir", seen[Collect] || seen[Workdir], det.Task != nil},
 	}
 	for _, p := range pairs {
 		if p.declared != p.present {
 			return fmt.Errorf("declaration and rule disagree: %s", p.what)
 		}
+	}
+	if (seen[Collect] || seen[Workdir]) && det.Task == nil {
+		return errors.New("declaration and rule disagree: collect or workdir needs a task rule")
 	}
 	if det.Board != nil {
 		if err := validateProcessRule(*det.Board); err != nil {

@@ -3,6 +3,15 @@
     {
       "capabilities": [
         "detect",
+        "board"
+      ],
+      "display_name": "Antigravity CLI",
+      "id": "agy",
+      "notes": {}
+    },
+    {
+      "capabilities": [
+        "detect",
         "collect",
         "launch",
         "resume",

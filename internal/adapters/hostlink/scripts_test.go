@@ -3,9 +3,14 @@ package hostlink
 import (
 	"crypto/sha256"
 	"fmt"
+	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"panemux/internal/agent"
+	"panemux/internal/ports"
 )
 
 // The stage-5 move must not change the fixed commands a host executes.
@@ -13,10 +18,11 @@ import (
 // both without and with the fixture-agent build tag (fixture composition is
 // detected from the registrations rather than from a test-only build API).
 func TestComposedScriptsMatchThePreMoveHashes(t *testing.T) {
-	plans := mustComposeCollect(agent.Registrations())
-	probe := mustComposeProbe(probeAgentIDs(agent.Registrations()))
+	registrations := registrationsWithoutAgy(agent.Registrations())
+	plans := mustComposeCollect(registrations)
+	probe := mustComposeProbe(probeAgentIDs(registrations))
 	fixture := false
-	for _, registration := range agent.Registrations() {
+	for _, registration := range registrations {
 		if registration.ID == "panemux-fixture-agent" {
 			fixture = true
 		}
@@ -43,4 +49,47 @@ func TestComposedScriptsMatchThePreMoveHashes(t *testing.T) {
 			t.Errorf("%s script hash %s, want the pre-move %s (length %d)", name, hash, want[name], len(script))
 		}
 	}
+}
+
+func registrationsWithoutAgy(registrations []ports.AgentRegistration) []ports.AgentRegistration {
+	out := make([]ports.AgentRegistration, 0, len(registrations))
+	for _, registration := range registrations {
+		if registration.ID != "agy" {
+			out = append(out, registration)
+		}
+	}
+	return out
+}
+
+// agy's registration intentionally widens the fixed prefilter so its processes
+// receive the same cwd, argv and environment probes other Board agents receive.
+// Every other byte of the host scripts, and the probe script, stays unchanged.
+func TestAgyOnlyWidensTheCollectionPrefilter(t *testing.T) {
+	withAgy := mustComposeCollect(agent.Registrations())
+	without := registrationsWithoutAgy(agent.Registrations())
+	withoutAgy := mustComposeCollect(without)
+
+	require.Contains(t, withoutAgy.prefilterCaseSensitive, "|claude-code")
+	wantCaseSensitive := strings.Replace(withoutAgy.prefilterCaseSensitive, "|claude-code", "|agy|claude-code", 1)
+	assert.Equal(t, wantCaseSensitive, withAgy.prefilterCaseSensitive)
+	assert.Equal(t, withoutAgy.prefilterCaseInsensitive, withAgy.prefilterCaseInsensitive)
+	assert.Equal(t, withoutAgy.prefilterSubstringCaseSensitive, withAgy.prefilterSubstringCaseSensitive)
+	assert.Equal(t, withoutAgy.prefilterSubstringCaseInsensitive, withAgy.prefilterSubstringCaseInsensitive)
+	assert.Equal(t,
+		mustComposeProbe(probeAgentIDs(without)),
+		mustComposeProbe(probeAgentIDs(agent.Registrations())),
+	)
+	assertOnlyPrefilterDiffers(t, withoutAgy.full.script, withAgy.full.script,
+		withoutAgy.prefilterCaseSensitive, withAgy.prefilterCaseSensitive)
+	assertOnlyPrefilterDiffers(t, withoutAgy.live.script, withAgy.live.script,
+		withoutAgy.prefilterCaseSensitive, withAgy.prefilterCaseSensitive)
+}
+
+func assertOnlyPrefilterDiffers(t *testing.T, before, after, beforeHints, afterHints string) {
+	t.Helper()
+	beforeAssignment := "-v cs='" + beforeHints + "'"
+	afterAssignment := "-v cs='" + afterHints + "'"
+	require.Contains(t, before, beforeAssignment)
+	want := strings.Replace(before, beforeAssignment, afterAssignment, 1)
+	assert.Equal(t, want, after)
 }

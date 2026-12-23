@@ -254,7 +254,8 @@ func TestVendorNamesMatchWholeIdentifierWords(t *testing.T) {
 
 	for _, name := range []string{
 		"Claude", "CODEX", "devinSession", "agent_claude", "myCodexJob",
-		"claude2Session", "codex3Runner", "claude2",
+		"claude2Session", "codex3Runner", "claude2", "agySession", "AntigravityCLI",
+		"agent_antigravity", "agy2Session",
 	} {
 		t.Run(name, func(t *testing.T) {
 			status, _, stderr := runFixture(t, map[string]string{

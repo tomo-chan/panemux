@@ -30,8 +30,48 @@ func TestProcessRuleMatch(t *testing.T) {
 	}
 }
 
+func assertMatchBoardProcess(t *testing.T, cases map[string]string) {
+	t.Helper()
+	for command, want := range cases {
+		d, ok := MatchBoardProcess(command)
+		assert.Equal(t, want != "", ok, command)
+		assert.Equal(t, want, string(d.ID), command)
+	}
+}
+
+func TestMatchBoardProcessAgy(t *testing.T) {
+	assertMatchBoardProcess(t, map[string]string{
+		"agy":                           "agy",
+		"/usr/local/bin/agy":            "agy",
+		"agy-beta":                      "agy",
+		"agy --remote-control":          "agy",
+		"agy -p write tests":            "",
+		"agy --print write tests":       "",
+		"agy --prompt write tests":      "",
+		"agy acp":                       "",
+		"agy models":                    "",
+		"agy remote-control":            "",
+		"agy server":                    "",
+		"agy server run":                "",
+		"agy login":                     "",
+		"agy logout":                    "",
+		"agy agentview":                 "agy",
+		"agy agentview server":          "agy",
+		"agy -i help":                   "agy",
+		"agy --model agents":            "agy",
+		"agy --project x agents":        "",
+		"agy --hub-port 4400 server":    "",
+		"agy -model x server":           "",
+		"agy -hub-port 4400 login":      "",
+		"agy -model x agentview server": "agy",
+		"agy --":                        "agy",
+		"agy -- acp":                    "",
+		"agy -- -p":                     "",
+	})
+}
+
 func TestMatchBoardProcess(t *testing.T) {
-	cases := map[string]string{
+	assertMatchBoardProcess(t, map[string]string{
 		"claude":                  "claude",
 		"claude-code":             "claude",
 		"claude-beta --model x":   "claude",
@@ -61,12 +101,7 @@ func TestMatchBoardProcess(t *testing.T) {
 		"devin daemon":            "",
 		"devin connect ABC123":    "",
 		"devin worker start":      "",
-	}
-	for command, want := range cases {
-		d, ok := MatchBoardProcess(command)
-		assert.Equal(t, want != "", ok, command)
-		assert.Equal(t, want, string(d.ID), command)
-	}
+	})
 }
 
 // MatchInteractiveSession is the pane header's rule, and it is the task
@@ -156,6 +191,15 @@ func TestMatchInteractiveSessionDevin(t *testing.T) {
 	})
 }
 
+// A detection-only agent's Task rule is registered for the task pipeline, but
+// pane session matching remains limited to agents that declare workdir.
+func TestMatchInteractiveSessionAgyWaitsForWorkdirSupport(t *testing.T) {
+	assertInteractiveSessions(t, map[string]ID{
+		"agy":      "",
+		"agy-beta": "",
+	})
+}
+
 func assertInteractiveSessions(t *testing.T, cases map[string]ID) {
 	t.Helper()
 	for command, want := range cases {
@@ -189,6 +233,13 @@ func TestTaskRules(t *testing.T) {
 	assert.False(t, devin.Detection.Task.Interactive("devin -p hi", ""))
 	assert.True(t, devin.Detection.Task.Interactive("devin", ""))
 
+	agy, ok := Lookup(ID("agy"))
+	require.True(t, ok)
+	require.NotNil(t, agy.Detection.Task)
+	assert.True(t, agy.Detection.Task.Process("agy-beta -p hi", ""))
+	assert.False(t, agy.Detection.Task.Interactive("agy-beta -p hi", ""))
+	assert.True(t, agy.Detection.Task.Interactive("agy-beta --mode plan", ""))
+
 	for _, id := range []ID{Cursor, Gemini, GrokBuild, OpenCode} {
 		d, _ := Lookup(id)
 		assert.Nil(t, d.Detection.Task, id)
@@ -206,7 +257,11 @@ func TestRegisteredUnknownArgsPolicies(t *testing.T) {
 			assert.Equal(t, Accept, d.Detection.Task.UnknownArgs, d.ID)
 		}
 		if d.Detection.Board != nil {
-			assert.Equal(t, "interactive process rules checked 2026-08", d.Detection.Board.VerifiedWith, d.ID)
+			want := "interactive process rules checked 2026-08"
+			if d.ID == ID("agy") {
+				want = "interactive process rules checked 2026-12"
+			}
+			assert.Equal(t, want, d.Detection.Board.VerifiedWith, d.ID)
 		}
 	}
 	codex, _ := Lookup(Codex)
@@ -214,6 +269,9 @@ func TestRegisteredUnknownArgsPolicies(t *testing.T) {
 	devin, _ := Lookup(Devin)
 	require.NotNil(t, devin.Detection.Task)
 	assert.Equal(t, "devin 3000.17.20", devin.Detection.Task.VerifiedWith)
+	agy, _ := Lookup(ID("agy"))
+	require.NotNil(t, agy.Detection.Task)
+	assert.Equal(t, "interactive process rules checked 2026-12", agy.Detection.Task.VerifiedWith)
 }
 
 func TestSessionKey(t *testing.T) {
