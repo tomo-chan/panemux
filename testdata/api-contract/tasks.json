@@ -12,7 +12,7 @@
       "display_name": "Antigravity CLI",
       "id": "agy",
       "notes": {
-        "launch": "Antigravity CLI chooses its conversation ID once it has started its session. Until collection support for this agent arrives, panemux cannot list the task, attach its labels to a session, or open its pane."
+        "launch": "Antigravity CLI chooses its conversation ID once it has started its session. Until collection identifies that conversation, panemux holds its labels; once exactly one agy session appears, it records them."
       }
     },
     {
