@@ -232,7 +232,11 @@ func TestRegisteredUnknownArgsPolicies(t *testing.T) {
 			assert.Equal(t, Accept, d.Detection.Task.UnknownArgs, d.ID)
 		}
 		if d.Detection.Board != nil {
-			assert.Equal(t, "interactive process rules checked 2026-08", d.Detection.Board.VerifiedWith, d.ID)
+			want := "interactive process rules checked 2026-08"
+			if d.ID == ID("agy") {
+				want = "interactive process rules checked 2026-12"
+			}
+			assert.Equal(t, want, d.Detection.Board.VerifiedWith, d.ID)
 		}
 	}
 	codex, _ := Lookup(Codex)
@@ -240,6 +244,9 @@ func TestRegisteredUnknownArgsPolicies(t *testing.T) {
 	devin, _ := Lookup(Devin)
 	require.NotNil(t, devin.Detection.Task)
 	assert.Equal(t, "devin 3000.17.20", devin.Detection.Task.VerifiedWith)
+	agy, _ := Lookup(ID("agy"))
+	require.NotNil(t, agy.Detection.Task)
+	assert.Equal(t, "interactive process rules checked 2026-12", agy.Detection.Task.VerifiedWith)
 }
 
 func TestSessionKey(t *testing.T) {

@@ -225,12 +225,14 @@ func validateDefinition(d Definition) error {
 	}{
 		{"detect needs a rule", seen[Detect], hasRule},
 		{"board needs a board rule", seen[Board], det.Board != nil},
-		{"a task rule needs collect or workdir", seen[Collect] || seen[Workdir], det.Task != nil},
 	}
 	for _, p := range pairs {
 		if p.declared != p.present {
 			return fmt.Errorf("declaration and rule disagree: %s", p.what)
 		}
+	}
+	if (seen[Collect] || seen[Workdir]) && det.Task == nil {
+		return errors.New("declaration and rule disagree: collect or workdir needs a task rule")
 	}
 	if det.Board != nil {
 		if err := validateProcessRule(*det.Board); err != nil {

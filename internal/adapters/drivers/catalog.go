@@ -4,6 +4,7 @@
 package drivers
 
 import (
+	"panemux/internal/adapters/drivers/agy"
 	"panemux/internal/adapters/drivers/claude"
 	"panemux/internal/adapters/drivers/codex"
 	"panemux/internal/adapters/drivers/devin"
@@ -25,6 +26,7 @@ func Registrations() []ports.AgentRegistration {
 // program's import graph.
 func shippedRegistrations() []ports.AgentRegistration {
 	return []ports.AgentRegistration{
+		agy.Registration(),
 		claude.Registration(),
 		codex.Registration(),
 		boardOnly("cursor", "Cursor", "cursor", "cursor-agent", "cursor-agent-*"),
