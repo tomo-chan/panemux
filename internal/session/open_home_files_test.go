@@ -107,6 +107,7 @@ func TestParseFramedOpenFileEvidenceDropsUnusableLsofEscapes(t *testing.T) {
 		"/short\\x4",
 		"/bad\\xzzhex",
 		"/bad\\xazhex",
+		"/bad\\xzahex",
 	} {
 		evidence = appendOpenFileField(evidence, 'n', path)
 	}
