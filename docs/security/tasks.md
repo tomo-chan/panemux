@@ -97,13 +97,17 @@ lists a process's open files with numeric-PID `/proc/<pid>/fd` `readlink` calls 
 `lsof` on macOS. The returned paths are data and are never executed or spliced into a command.
 
 Antigravity CLI uses the host port's home-anchored open-file evidence rather than suffix-matching
-raw newline output. Locally the host resolves the user's home itself; Linux reads `/proc` symlinks
-and macOS uses `lsof -F n0`'s NUL-terminated machine-readable fields. The fixed SSH probe emits
-NUL-terminated home/name fields: it uses `readlink -n` plus an explicit NUL terminator when
-`/proc/<pid>/fd` exists and reaches `lsof -F n0` when it does not. NUL cannot occur in a Unix
-pathname, so a newline-bearing name cannot become another evidence record. The host accepts only
-paths exactly below the real home's `.gemini/antigravity-cli`, drops paths containing control
-characters, and returns root-relative paths. Its driver then accepts only a direct UUID basename of
+raw newline output. Locally the host canonicalizes the user's home with symlink resolution before
+anchoring; Linux reads `/proc` symlinks and macOS uses `lsof -F n0`'s NUL-terminated
+machine-readable fields. lsof's documented printable escaping (doubled backslashes, C/control and
+hexadecimal byte forms) is decoded in one pass before comparison, and malformed escape shapes are
+dropped. The fixed SSH probe emits NUL-terminated home/name fields: it reports the physical home
+selected by `cd -P`, marks raw `readlink -n` results with `N` plus an explicit NUL terminator when
+`/proc/<pid>/fd` exists, and reaches `lsof -F n0`'s escaped `n` fields when it does not. NUL cannot
+occur in a Unix pathname, so a newline-bearing name cannot become another evidence record. The host
+accepts only paths exactly
+below the canonical home's `.gemini/antigravity-cli`, drops paths containing control characters,
+and returns root-relative paths. Its driver then accepts only a direct UUID basename of
 `presence/<conversation ID>.lock` or `conversations/<conversation ID>.db`. The desktop application's
 `.gemini/antigravity` sibling, nested lookalikes, and SQLite `.db-wal`/`.db-shm` names do not match.
 Multiple distinct candidate conversation IDs fail closed; fd enumeration order is never a tie-breaker.

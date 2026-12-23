@@ -188,6 +188,10 @@ func (localWorkdirHost) OpenHomeFiles(pid int, homeRoot string) ([]string, error
 	if err != nil {
 		return nil, fmt.Errorf("resolve home dir for open-file lookup: %w", err)
 	}
+	homeDir, err = filepath.EvalSymlinks(homeDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve canonical home dir for open-file lookup: %w", err)
+	}
 	paths, err := openHomeFilePathsForPIDFn(pid)
 	if err != nil {
 		return nil, err

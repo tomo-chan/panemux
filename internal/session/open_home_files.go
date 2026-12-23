@@ -36,9 +36,10 @@ func openHomeFilePathsForPID(pid int) ([]string, error) {
 }
 
 // parseFramedOpenFileEvidence parses the NUL-terminated field stream the
-// fixed remote probe and lsof -F n0 produce. lsof separates file sets with an
-// extra newline outside the NUL-terminated fields; that newline is framing,
-// not part of the next field.
+// fixed remote probe and lsof -F n0 produce. Uppercase N fields are raw /proc
+// symlink targets; lowercase n fields are lsof's printable-escaped names.
+// lsof separates file sets with an extra newline outside the NUL-terminated
+// fields; that newline is framing, not part of the next field.
 func parseFramedOpenFileEvidence(data []byte) (home string, paths []string) {
 	for _, field := range bytes.Split(data, []byte{0}) {
 		field = bytes.TrimLeft(field, "\n")
@@ -48,11 +49,94 @@ func parseFramedOpenFileEvidence(data []byte) (home string, paths []string) {
 		switch field[0] {
 		case 'h':
 			home = string(field[1:])
-		case 'n':
+		case 'N':
 			paths = append(paths, string(field[1:]))
+		case 'n':
+			if path, ok := unescapeLsofPath(string(field[1:])); ok {
+				paths = append(paths, path)
+			}
 		}
 	}
 	return home, paths
+}
+
+// unescapeLsofPath reverses the printable escaping lsof documents for its
+// output: doubled backslashes, the C forms \b \f \r \n and \t, control bytes
+// in caret form, and hexadecimal bytes in \xhh form. Escapes are decoded in
+// one pass, so a literal backslash before "x41" cannot become hex after its
+// own decoding. A shape outside that grammar is not a path lsof could have
+// meant unambiguously, so the caller drops it.
+func unescapeLsofPath(path string) (string, bool) {
+	if !strings.ContainsAny(path, "\\^") {
+		return path, true
+	}
+
+	var decoded strings.Builder
+	decoded.Grow(len(path))
+	for i := 0; i < len(path); i++ {
+		switch path[i] {
+		case '\\':
+			if i+1 >= len(path) {
+				return "", false
+			}
+			switch path[i+1] {
+			case '\\':
+				decoded.WriteByte('\\')
+				i++
+			case 'b':
+				decoded.WriteByte('\b')
+				i++
+			case 'f':
+				decoded.WriteByte('\f')
+				i++
+			case 'r':
+				decoded.WriteByte('\r')
+				i++
+			case 'n':
+				decoded.WriteByte('\n')
+				i++
+			case 't':
+				decoded.WriteByte('\t')
+				i++
+			case 'x':
+				if i+3 >= len(path) {
+					return "", false
+				}
+				hi, hiOK := lsofHexValue(path[i+2])
+				lo, loOK := lsofHexValue(path[i+3])
+				if !hiOK || !loOK {
+					return "", false
+				}
+				decoded.WriteByte(hi<<4 | lo)
+				i += 3
+			default:
+				return "", false
+			}
+		case '^':
+			if i+1 < len(path) && path[i+1] >= '@' && path[i+1] <= '_' {
+				decoded.WriteByte(path[i+1] - '@')
+				i++
+				continue
+			}
+			decoded.WriteByte(path[i])
+		default:
+			decoded.WriteByte(path[i])
+		}
+	}
+	return decoded.String(), true
+}
+
+func lsofHexValue(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	default:
+		return 0, false
+	}
 }
 
 func validateOpenHomeRoot(homeRoot string) error {

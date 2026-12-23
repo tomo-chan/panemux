@@ -18,6 +18,72 @@ func TestParseFramedOpenFileEvidenceRequiresAFieldTagAndNonEmptyValue(t *testing
 	assert.Equal(t, []string{"/home/user/state/file", "/home/user/state/next", "/"}, paths)
 }
 
+func TestParseFramedOpenFileEvidenceDecodesLsofEscapes(t *testing.T) {
+	var evidence []byte
+	for _, path := range []string{
+		"/plain",
+		"/back\\\\slash",
+		"/c\\b\\f\\r\\n\\t",
+		"/caret^A^@^_",
+		"/hex\\xc3\\xa9\\x4a",
+		"/literal\\\\x41",
+	} {
+		evidence = appendOpenFileField(evidence, 'n', path)
+	}
+
+	_, paths := parseFramedOpenFileEvidence(evidence)
+
+	assert.Equal(t, []string{
+		"/plain",
+		"/back\\slash",
+		"/c\b\f\r\n\t",
+		"/caret\x01\x00\x1f",
+		"/hex\xc3\xa9J",
+		"/literal\\x41",
+	}, paths)
+}
+
+func TestParseFramedOpenFileEvidenceKeepsProcNamesRaw(t *testing.T) {
+	var evidence []byte
+	evidence = appendOpenFileField(evidence, 'N', "/proc\\x41-name")
+
+	_, paths := parseFramedOpenFileEvidence(evidence)
+
+	assert.Equal(t, []string{"/proc\\x41-name"}, paths)
+}
+
+func TestParseFramedOpenFileEvidenceDropsUnusableLsofEscapes(t *testing.T) {
+	var evidence []byte
+	for _, path := range []string{
+		"/valid",
+		"/unknown\\qescape",
+		"/trailing\\",
+		"/short\\x4hex",
+		"/bad\\xzzhex",
+	} {
+		evidence = appendOpenFileField(evidence, 'n', path)
+	}
+
+	_, paths := parseFramedOpenFileEvidence(evidence)
+
+	assert.Equal(t, []string{"/valid"}, paths)
+}
+
+func TestOpenHomeEvidenceDecodesLsofEscapesBeforeAnchoring(t *testing.T) {
+	home := "/home/demo\\back-é"
+	var evidence []byte
+	evidence = appendOpenFileField(evidence, 'h', home)
+	evidence = appendOpenFileField(evidence, 'n',
+		"/home/demo\\\\back-\\xc3\\xa9/.gemini/antigravity-cli/presence/11111111-1111-4111-8111-111111111111.lock")
+	evidence = appendOpenFileField(evidence, 'n',
+		"/home/demo\\\\back-\\xc3\\xa9/.gemini/antigravity-cli/presence/bad\\tname.lock")
+
+	_, paths := parseFramedOpenFileEvidence(evidence)
+	got := openHomeRelativePaths(home, ".gemini/antigravity-cli", paths)
+
+	assert.Equal(t, []string{"presence/11111111-1111-4111-8111-111111111111.lock"}, got)
+}
+
 func TestValidateOpenHomeRootRejectsEitherUnsafeShape(t *testing.T) {
 	assert.NoError(t, validateOpenHomeRoot(".gemini/antigravity-cli"))
 	assert.Error(t, validateOpenHomeRoot("bad root"))

@@ -171,9 +171,10 @@ Frontend persistence rules live in
   `sqlite3 -readonly` (locally without a shell; over SSH through the fixed remote script). A missing
   database, missing `sqlite3`, or missing row yields no session-derived worktree. Devin has no
   separate subagent transcript expansion.
-- **Antigravity CLI session resolution**: the host anchors open-file evidence to the real
-  `~/.gemini/antigravity-cli` directory and returns it relative to that root through an
-  unambiguous framed protocol; control-bearing paths are discarded. Only a direct UUID-named
+- **Antigravity CLI session resolution**: the host anchors open-file evidence to the canonical
+  `~/.gemini/antigravity-cli` directory after symlink resolution and lsof printable-escape decoding,
+  and returns it relative to that root through an unambiguous framed protocol; control-bearing
+  paths are discarded. Only a direct UUID-named
   presence lock (`presence/<conversation ID>.lock`) or per-conversation database
   (`conversations/<conversation ID>.db`) is accepted; the desktop application's sibling directory,
   nested lookalikes, invalid IDs, and SQLite sidecar files are not. If the open files name more

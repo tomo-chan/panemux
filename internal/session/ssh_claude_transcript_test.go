@@ -553,7 +553,7 @@ func TestRemoteWorkdirHostOpenHomeFilesParsesFramedEvidenceAndAnchorsHome(t *tes
 		home + "/.gemini/antigravity-cli/presence/nested/44444444-4444-4444-8444-444444444444.lock",
 		home + "/.gemini/antigravity-cli/presence/bad\nname.lock",
 	} {
-		evidence = appendOpenFileField(evidence, 'n', path)
+		evidence = appendOpenFileField(evidence, 'N', path)
 	}
 	var command string
 	host := remoteWorkdirHost{logScope: "test", run: func(cmd string) ([]byte, error) {
@@ -572,6 +572,7 @@ func TestRemoteWorkdirHostOpenHomeFilesParsesFramedEvidenceAndAnchorsHome(t *tes
 	assert.Contains(t, command, "if [ -d /proc/220/fd ]")
 	assert.Contains(t, command, "lsof -a -p 220 -F n0")
 	assert.Contains(t, command, "readlink -n /proc/220/fd/")
+	assert.Contains(t, command, "printf 'N'")
 	assert.Contains(t, command, "printf '\\000'")
 	assert.NotContains(t, command, "| awk")
 }
