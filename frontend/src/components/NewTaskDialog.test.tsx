@@ -107,6 +107,7 @@ describe('NewTaskDialog', () => {
     render(<NewTaskDialog isOpen hosts={hosts} agents={[gemini, ...agents]} onLaunch={onLaunch} onLaunched={vi.fn()} onClose={vi.fn()} />)
     const agentOptions = Array.from((screen.getByLabelText('Agent') as HTMLSelectElement).options).map((o) => o.value)
     expect(agentOptions).toEqual(['gemini', 'claude', 'codex', 'devin'])
+    fireEvent.change(screen.getByLabelText('Agent'), { target: { value: 'gemini' } })
     fill({ cwd: '/workspace/user/api', prompt: 'go' })
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Start' }))

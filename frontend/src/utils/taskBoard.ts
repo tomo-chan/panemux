@@ -121,6 +121,11 @@ export function launchableAgents(agents: AgentInfo[] | undefined): AgentInfo[] {
   return (agents ?? []).filter((a) => a.capabilities.includes('launch'))
 }
 
+/** The launch agent a form uses until one is chosen: the first that collection can list, else the first launchable one. */
+export function defaultLaunchAgent(offered: AgentInfo[]): AgentInfo | undefined {
+  return offered.find((a) => a.capabilities.includes('collect')) ?? offered[0]
+}
+
 /**
  * Whether the registry knows an agent. Without the list nothing is known
  * about the agent either way, so it is not called unknown.
