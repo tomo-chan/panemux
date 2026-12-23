@@ -340,8 +340,11 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
 
 - **Open conversation file = live session**: an interactive `agy` process holds a UUID-named
   `presence/<conversation ID>.lock` or `conversations/<conversation ID>.db` under
-  `~/.gemini/antigravity-cli`. When several top-level conversations are open for one process, the
-  transcript written last decides the task. A process holding none is still a pid-only `run` task
+  `~/.gemini/antigravity-cli` (compared after the home symlink is resolved, as `/proc` and `lsof`
+  report the physical path). Repeated open files of one conversation are one session. When one
+  process holds different top-level conversations open, panemux cannot tell which one its pane shows
+  and reports the process as `unknown` rather than choosing one. A process holding none is still a
+  pid-only `run` task
   while it starts or waits for its first instruction; print mode and non-interactive subcommands are
   filtered out by the driver-owned interactive rule. Child conversations (`parent_conversation_id`
   set) never become top-level tasks.

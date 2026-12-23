@@ -295,6 +295,10 @@ func TestLiveSessions_ChildConversationRowsDoNotBecomeTopLevelTasks(t *testing.T
 
 func TestLiveSessions_DeduplicatesOpenFilesAndPrefersTheNewestTopLevelConversation(t *testing.T) {
 	collected := &Collected{}
+	collected.AddRow(agySectionOpen, agyOpenLine(
+		220, agyConversationA, "1790346500 10", "CASCADE_RUN_STATUS_IDLE", "1790346500",
+		"", false, false, "", "",
+	))
 	for i := 0; i < 2; i++ {
 		collected.AddRow(agySectionOpen, agyOpenLine(
 			220, agyConversationC, "1790346500 10", "CASCADE_RUN_STATUS_IDLE", "1790346500",
@@ -310,6 +314,48 @@ func TestLiveSessions_DeduplicatesOpenFilesAndPrefersTheNewestTopLevelConversati
 	require.Len(t, sessions, 1)
 	assert.Equal(t, agyConversationA, sessions[0].SessionID)
 	assert.Equal(t, &ports.LogVersion{ModTime: 1790346600, Size: 20}, sessions[0].Log)
+}
+
+func TestLiveSessions_DistinctOpenConversationsAreAmbiguousNotNewest(t *testing.T) {
+	collected := &Collected{}
+	collected.AddRow(agySectionOpen, agyOpenLine(
+		220, agyConversationA, "1790346500 10", "CASCADE_RUN_STATUS_IDLE", "1790346500",
+		"", false, false, "", "",
+	))
+	collected.AddRow(agySectionOpen, agyOpenLine(
+		220, agyConversationB, "1790346600 20", "CASCADE_RUN_STATUS_IDLE", "1790346600",
+		"", false, false, "", "",
+	))
+
+	sessions := collected.Prepared().LiveSessions(agyObservation(agyProcess(220)))
+	require.Len(t, sessions, 1)
+	assert.Empty(t, sessions[0].SessionID, "two conversations cannot tell which one the pane shows")
+	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(sessions[0]).Reading)
+	assert.Equal(t, "/workspace/process/cwd", sessions[0].CWD)
+	agent := domainagent.Reduce(domainagent.SessionObservation{
+		Key: domainagent.Key{Host: "", Vendor: AgentID}, Evidence: sessions[0].Evidence,
+	})
+	assert.Equal(t, domainagent.StateUnknown, agent.State)
+}
+
+func TestStoppedSessions_WorkspaceJSONIsDataWithHostileCharacters(t *testing.T) {
+	json := `["file:///workspace/user/with%20space","file:///workspace/user/ファイル"]`
+	collected := &Collected{}
+	collected.AddRow(agySectionConversations, agyStoppedLine(1790346600, agyConversationA, "1790346590 10", json))
+
+	stopped := collected.Prepared().StoppedSessions(agyObservation(), nil)
+	require.Len(t, stopped, 1)
+	assert.Equal(t, "/workspace/user/with space", stopped[0].CWD)
+	assert.Equal(t, []string{"/workspace/user/with space", "/workspace/user/ファイル"}, agyWorkspacePaths(json))
+
+	for name, hostile := range map[string]string{
+		"quote":     `["file:///workspace/user/quote\"x"]`,
+		"backslash": `["file:///workspace/user/backslash\\x"]`,
+		"newline":   `["file:///workspace/user/line\nbreak"]`,
+		"tab":       `["file:///workspace/user/tab\tbreak"]`,
+	} {
+		assert.Empty(t, agyWorkspacePaths(hostile), name)
+	}
 }
 
 func TestCollected_UnknownFormatsAreReportedAndStateIsUnrecognized(t *testing.T) {
@@ -393,9 +439,9 @@ func TestAgyCollectSections(t *testing.T) {
 	assert.Equal(t, ports.StageLive, open.Stage)
 	assert.False(t, open.Files)
 	assert.Contains(t, open.Script, `agy_state=/.gemini/antigravity-cli`)
-	assert.Contains(t, open.Script, `"$HOME$agy_state"/presence/*.lock`)
-	assert.Contains(t, open.Script, `"$HOME$agy_state"/conversations/*.db`)
-	assert.Contains(t, open.Script, `$HOME$agy_state/brain/$id/.system_generated/logs/transcript.jsonl`)
+	assert.Contains(t, open.Script, `"$agy_home$agy_state"/presence/*.lock`)
+	assert.Contains(t, open.Script, `"$agy_home$agy_state"/conversations/*.db`)
+	assert.Contains(t, open.Script, `$agy_home$agy_state/brain/$id/.system_generated/logs/transcript.jsonl`)
 	assert.Contains(t, open.Script, `sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1`)
 	assert.Contains(t, open.Script, `case $id in`)
 	assert.Contains(t, open.Script, `parent_conversation_id`)
@@ -480,12 +526,14 @@ func TestRunLocal_AgyOpenSectionFindsOnlyOwnHomeConversationFiles(t *testing.T) 
 		t.Helper()
 		require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte(body), 0o700)) //nolint:gosec // a test fixture
 	}
+	canonicalHome, err := filepath.EvalSymlinks(home)
+	require.NoError(t, err)
 	writeCommand("ps", "#!/bin/sh\nprintf '  220 agy\\n'\n")
 	writeCommand("uname", "#!/bin/sh\nprintf 'Darwin\\n'\n")
 	writeCommand("lsof", "#!/bin/sh\n"+
 		"printf 'p220\\n'\n"+
-		"printf 'n%s/.gemini/antigravity-cli/presence/"+agyConversationA+".lock\\n' '"+home+"'\n"+
-		"printf 'n%s/.gemini/antigravity-cli/other/"+agyConversationA+".lock\\n' '"+home+"'\n"+
+		"printf 'n%s/.gemini/antigravity-cli/presence/"+agyConversationA+".lock\\n' '"+canonicalHome+"'\n"+
+		"printf 'n%s/.gemini/antigravity-cli/other/"+agyConversationA+".lock\\n' '"+canonicalHome+"'\n"+
 		"printf 'n/not-the-home/.gemini/antigravity-cli/conversations/"+agyConversationB+".db\\n'\n")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
@@ -542,6 +590,51 @@ fi
 	for _, line := range lines {
 		assert.Len(t, strings.SplitN(line, "\t", 4), 4)
 	}
+}
+
+func TestRunLocal_AgyConversationsSectionKeepsJSONWhitespaceInOneField(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	now := time.Now().Unix()
+	createAgySummariesDB(t, home, now)
+	writeAgyTranscript(
+		t, home, agyConversationB,
+		agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")+"\n",
+	)
+	sqlite, err := exec.LookPath("sqlite3")
+	require.NoError(t, err)
+	db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
+	out, err := exec.Command(sqlite, db, //nolint:gosec // this test's own database
+		"UPDATE conversation_summaries SET workspace_uris = "+
+			"'[\"file:///workspace/user/main\",' || char(9) || char(10) || char(13) || "+
+			"'\"file:///workspace/user/tabbed\"]' "+
+			"WHERE conversation_id = '"+agyConversationB+"';",
+	).CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	script := `if stat -c %Y / >/dev/null 2>&1; then
+	mtime() { stat -c '%Y %s' "$1"; }
+else
+	mtime() { stat -f '%m %z' "$1"; }
+fi
+` + agyConversationsScript
+	scriptOut, err := runLocal(context.Background(), script)
+	require.NoError(t, err)
+	var row string
+	for _, line := range nonEmptyLines(string(scriptOut)) {
+		if strings.Contains(line, agyConversationB) {
+			row = line
+		}
+	}
+	require.NotEmpty(t, row, string(scriptOut))
+	parts := strings.Split(row, "\t")
+	require.Len(t, parts, 4)
+	assert.Equal(t, `["file:///workspace/user/main","file:///workspace/user/tabbed"]`, parts[3])
+
+	collected := &Collected{}
+	collected.AddRow(agySectionConversations, row)
+	require.Len(t, collected.Conversations, 1)
+	assert.Equal(t, "/workspace/user/main", firstAgyWorkspace(collected.Conversations[0].WorkspaceURIs))
 }
 
 func nonEmptyLines(output string) []string {

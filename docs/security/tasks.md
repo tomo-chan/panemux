@@ -49,7 +49,8 @@ every `ssh_connections` host without letting request, config, or host text becom
   session ID restricted to lowercase hex and `-` (`stdin` `/dev/null`, double-quoted query; Go
   additionally requires a UUID).
 - Antigravity CLI collection applies the same process-path and open-fd control-character rules,
-  keeps only exact `presence/<ID>.lock` or `conversations/<ID>.db` paths below
+  resolves the home with `cd -P`/`pwd -P` before comparing because `/proc` and `lsof` report the
+  physical path, keeps only exact `presence/<ID>.lock` or `conversations/<ID>.db` paths below
   `.gemini/antigravity-cli`, and restricts the ID to the UUID-shaped hex/dash form in the shell
   before the one place it is interpolated into SQL; Go reparses the full UUID before using a row.
   `sqlite3 -readonly` reads `conversation_summaries.db` with `stdin` `/dev/null`; the stopped-session

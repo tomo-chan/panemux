@@ -67,7 +67,9 @@ func (Driver) StateNote(input ports.StateNoteInput) string {
 // transcript line is bounded, stripped of control bytes and decoded as JSON
 // in Go; it is never executed or interpreted by the shell.
 const agyOpenScript = `agy_state=/.gemini/antigravity-cli
-db="$HOME$agy_state/conversation_summaries.db"
+agy_home=$(cd -P "$HOME" 2>/dev/null && pwd -P)
+[ -n "$agy_home" ] || agy_home=$HOME
+db="$agy_home$agy_state/conversation_summaries.db"
 tab=$(printf '\t')
 agy_pids=$(ps -U "$uid" -o pid=,command= 2>/dev/null |
 	awk '
@@ -85,11 +87,11 @@ if [ -n "$agy_pids" ]; then
 			/^p[0-9]+$/ { pid = substr($0, 2); next }
 			/^n/ && pid != "" { printf "%s\t%s\n", pid, substr($0, 2) }'
 	fi | while IFS="$tab" read -r pid p; do
-		case $p in "$HOME$agy_state"/presence/*.lock|"$HOME$agy_state"/conversations/*.db) ;; *) continue ;; esac
+		case $p in "$agy_home$agy_state"/presence/*.lock|"$agy_home$agy_state"/conversations/*.db) ;; *) continue ;; esac
 		id=${p##*/}; id=${id%.lock}; id=${id%.db}
 		case $id in *[!0-9a-fA-F-]*|'') continue ;; esac
 		case $id in ????????-????-????-????-????????????) ;; *) continue ;; esac
-		transcript="$HOME$agy_state/brain/$id/.system_generated/logs/transcript.jsonl"
+		transcript="$agy_home$agy_state/brain/$id/.system_generated/logs/transcript.jsonl"
 		if t=$(mtime "$transcript" 2>/dev/null); then :; else t='0 0'; fi
 		meta="$tab$tab${tab}0${tab}0$tab"
 		if [ -f "$db" ]; then
@@ -114,7 +116,9 @@ fi
 // at most 100 of them. The query is constant; IDs are validated in the shell
 // before they name transcript files, and again in Go.
 const agyConversationsScript = `agy_state=/.gemini/antigravity-cli
-db="$HOME$agy_state/conversation_summaries.db"
+agy_home=$(cd -P "$HOME" 2>/dev/null && pwd -P)
+[ -n "$agy_home" ] || agy_home=$HOME
+db="$agy_home$agy_state/conversation_summaries.db"
 tab=$(printf '\t')
 if [ -f "$db" ]; then
 	q="select coalesce(strftime('%s', last_modified_time), '') || char(9) || conversation_id || char(9)"
@@ -126,7 +130,7 @@ if [ -f "$db" ]; then
 	while IFS="$tab" read -r modified id workspaces; do
 		case $id in *[!0-9a-fA-F-]*|'') continue ;; esac
 		case $id in ????????-????-????-????-????????????) ;; *) continue ;; esac
-		transcript="$HOME$agy_state/brain/$id/.system_generated/logs/transcript.jsonl"
+		transcript="$agy_home$agy_state/brain/$id/.system_generated/logs/transcript.jsonl"
 		if stamp=$(mtime "$transcript" 2>/dev/null); then :; else stamp='0 0'; fi
 		printf '%s\t%s\t%s\t%s\n' "$modified" "$id" "$stamp" "$workspaces"
 	done
@@ -342,13 +346,19 @@ func (c *Collected) LiveSessions(obs ports.HostObservation) []ports.Session {
 			sessions = append(sessions, agyProcessOnlySession(obs, process))
 			continue
 		}
-		newest := rows[0]
-		for _, row := range rows[1:] {
-			if row.ModTime > newest.ModTime {
-				newest = row
+		bySession := map[string]openConversation{}
+		for _, row := range rows {
+			if current, ok := bySession[row.SessionID]; !ok || row.ModTime > current.ModTime {
+				bySession[row.SessionID] = row
 			}
 		}
-		sessions = append(sessions, agySessionForOpen(obs, process, newest))
+		if len(bySession) != 1 {
+			sessions = append(sessions, agyAmbiguousOpenSession(obs, process))
+			continue
+		}
+		for _, row := range bySession {
+			sessions = append(sessions, agySessionForOpen(obs, process, row))
+		}
 	}
 	return sessions
 }
@@ -359,6 +369,19 @@ func agyProcessOnlySession(obs ports.HostObservation, process ports.Process) por
 		Evidence: []domainagent.Evidence{
 			{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},
 			{Source: domainagent.SourceStateFile, Reading: domainagent.ReadingNoSession},
+		},
+	}
+}
+
+// agyAmbiguousOpenSession fails closed when one process holds more than one
+// top-level conversation open: choosing the newest file would guess which
+// conversation the terminal shows.
+func agyAmbiguousOpenSession(obs ports.HostObservation, process ports.Process) ports.Session {
+	return ports.Session{
+		CWD: obs.ProcessCWDs[process.PID], PID: process.PID,
+		Evidence: []domainagent.Evidence{
+			{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},
+			{Source: domainagent.SourceStateFile, Reading: domainagent.ReadingUnrecognized},
 		},
 	}
 }
