@@ -216,6 +216,7 @@ test('starts a new task in a tmux session and selects it with its label', async 
   await openDashboard(page)
   await page.getByRole('button', { name: 'New task' }).click()
   const dialog = page.getByRole('dialog', { name: 'New task' })
+  await dialog.getByLabel('Agent').selectOption('claude')
   await dialog.getByLabel('Working directory').fill('/tmp')
   await dialog.getByLabel('Labels').fill('e2e-launch')
   await dialog.getByLabel('First instruction').fill('--help $(touch /tmp/panemux-e2e-pwned)')
