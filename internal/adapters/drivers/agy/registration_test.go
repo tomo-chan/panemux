@@ -19,14 +19,18 @@ func TestRegistrationDeclaresDetectionAndBoardOnly(t *testing.T) {
 	assert.Empty(t, registration.Board.ExcludeTokens)
 	require.NotNil(t, registration.Board.Interactive)
 	assert.True(t, registration.Board.Interactive("agy -i help", ""))
+	assert.True(t, registration.Board.Interactive("agy agentview server", ""))
 	assert.False(t, registration.Board.Interactive("agy server", ""))
+	assert.False(t, registration.Board.Interactive("agy --model x server", ""))
 	assert.Equal(t, "interactive process rules checked 2026-12", registration.Board.VerifiedWith)
 	assert.Equal(t, "antigravity", registration.Board.AgmsgType)
 
 	require.NotNil(t, registration.Task)
 	assert.True(t, registration.Task.Process("agy-beta", ""))
 	assert.True(t, registration.Task.Interactive("agy --mode plan", ""))
+	assert.True(t, registration.Task.Interactive("agy agentview server", ""))
 	assert.False(t, registration.Task.Interactive("agy -p write tests", ""))
+	assert.False(t, registration.Task.Interactive("agy -- server", ""))
 	assert.True(t, registration.Task.CaseSensitiveNames)
 	assert.Equal(t, "interactive process rules checked 2026-12", registration.Task.VerifiedWith)
 

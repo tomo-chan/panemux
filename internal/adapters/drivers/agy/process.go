@@ -54,10 +54,13 @@ func fieldBase(program string) string {
 
 // IsInteractiveAgy reports whether a process command line is an interactive
 // agy session. Print-mode flags count only before "--" and outside the value
-// of an option that takes one. "--" ends option parsing rather than starting
-// prompt text: the first positional argument after it is still judged, and a
-// flag-shaped positional argument fails closed. Unknown arguments are accepted
-// as a session so a newer interactive mode is not hidden.
+// of an option that takes one. Only the root command's first positional
+// argument is judged as its subcommand; later positional arguments belong to
+// that subcommand. "--" ends option parsing rather than starting prompt text:
+// when no positional argument preceded it, the first positional argument after
+// it is still judged, and a flag-shaped positional argument fails closed.
+// Unknown arguments are accepted as a session so a newer interactive mode is
+// not hidden.
 func IsInteractiveAgy(command, executable string, exactArgv ...[]string) bool {
 	if !IsAgyProgram(command, executable, exactArgv...) {
 		return false
@@ -76,8 +79,6 @@ func IsInteractiveAgy(command, executable string, exactArgv ...[]string) bool {
 		case !optionsDone && arg == "--":
 			optionsDone = true
 		case !optionsDone && isAgyHeadlessFlag(arg):
-			return false
-		case !optionsDone && agyNonInteractiveCommands[arg]:
 			return false
 		case !optionsDone && agyValueOptions[arg]:
 			skipValue = true

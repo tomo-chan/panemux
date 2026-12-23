@@ -47,6 +47,7 @@ func TestMatchBoardProcess(t *testing.T) {
 		"agy login":                "",
 		"agy logout":               "",
 		"agy agentview":            "agy",
+		"agy agentview server":     "agy",
 		"agy -i help":              "agy",
 		"agy --model agents":       "agy",
 		"agy --project x agents":   "",

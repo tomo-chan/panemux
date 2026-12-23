@@ -46,17 +46,19 @@ func TestHostSnapshotUsesAgyStructuredBoardRule(t *testing.T) {
 		return fullOutput("::panemux-tasks v2", "::now 1000", "::section ps",
 			"10 1 sh", "11 10 agy server", "12 10 agy server run", "13 10 agy login",
 			"14 10 agy -i help", "15 10 agy --model agents", "16 10 agy --project x agents",
-			"17 10 agy agentview", "18 10 agy -- acp",
+			"17 10 agy agentview", "18 10 agy -- acp", "19 10 agy agentview server",
+			"20 10 agy agentview login", "21 10 agy agentview logout", "22 10 agy --model x server",
+			"23 10 agy -- server",
 			"::section tmux", "10 1:1 work", "::end"), nil
 	}})
 	t.Cleanup(svc.Close)
 
 	result, _ := svc.CollectHostSnapshot(context.Background(), "")
 	require.Equal(t, HostOK, result.Status)
-	require.Len(t, result.BoardAgents, 3)
+	require.Len(t, result.BoardAgents, 6)
 	for _, detected := range result.BoardAgents {
 		assert.Equal(t, agent.ID("agy"), detected.Agent)
-		assert.Contains(t, []int{14, 15, 17}, detected.PID)
+		assert.Contains(t, []int{14, 15, 17, 19, 20, 21}, detected.PID)
 	}
 }
 
