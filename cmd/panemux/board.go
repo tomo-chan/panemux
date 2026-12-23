@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"panemux/internal/agent"
 	"panemux/internal/agmsg"
 	"panemux/internal/board"
 	"panemux/internal/config"
@@ -20,6 +21,13 @@ const (
 	defaultBoardBackfillLimit = 1000
 	boardHostIDLocal          = "local"
 )
+
+func init() {
+	//coverage:exempt invalid registrations are rejected by the overlaid initialization test
+	if err := agmsg.ValidateBoardTypes(agent.Registrations()); err != nil {
+		panic("agent board registrations: " + err.Error())
+	}
+}
 
 // setupBoard separates host execution from pane eligibility. A client is retained
 // even when its host cannot be reached at startup; polling retries through the pool.

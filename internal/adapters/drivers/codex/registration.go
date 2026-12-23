@@ -10,7 +10,7 @@ func Registration() ports.AgentRegistration {
 		ID: AgentID, DisplayName: "Codex",
 		Board: &ports.BoardProcessRule{
 			Patterns: []string{AgentID, AgentID + "-*"}, ExcludeTokens: codexHeadless,
-			VerifiedWith: "interactive process rules checked 2026-08",
+			VerifiedWith: "interactive process rules checked 2026-08", AgmsgType: AgentID,
 		},
 		Task: &ports.TaskProcessRule{
 			Process: IsCodexProgram, Interactive: IsInteractiveCodex,

@@ -1,81 +1,79 @@
 package agmsg
 
 import (
+	"testing"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"panemux/internal/agent"
-	"testing"
+	"panemux/internal/ports"
 )
 
-// Every agent that declares board has exactly one board adapter, and no
-// other agent has one.
+// Every registration that declares board has exactly one transport type, and
+// no other registration has one.
 func TestBoardAdapters_MatchTheRegistry(t *testing.T) {
-	require.NoError(t, validateBoardAdapters(agent.All(), boardAdapters()))
+	registrations := agent.Registrations()
+	require.NoError(t, ValidateBoardTypes(registrations))
 
-	var ids []agent.ID
-	for _, r := range boardAdapters() {
-		ids = append(ids, r.id)
+	types, err := boardTypesByID(registrations)
+	require.NoError(t, err)
+	var ids []string
+	for id := range types {
+		ids = append(ids, id)
 	}
-	var want []agent.ID
-	for _, d := range agent.All() {
-		if d.Has(agent.Board) {
-			want = append(want, d.ID)
+	var want []string
+	for _, registration := range registrations {
+		if registration.Board != nil {
+			want = append(want, registration.ID)
 		}
 	}
 	assert.ElementsMatch(t, want, ids)
 }
 
-func TestValidateBoardAdapters_RefusesASetThatDoesNotMatch(t *testing.T) {
-	defs := []agent.Definition{
-		{ID: "one", Capabilities: []agent.Capability{agent.Detect, agent.Board}},
-		{ID: "two", Capabilities: []agent.Capability{agent.Detect}},
+func TestValidateBoardTypesRefusesMissingInvalidAndDuplicateNames(t *testing.T) {
+	valid := []ports.AgentRegistration{
+		boardTypeRegistration("one", "one"),
+		boardTypeRegistration("two", "two"),
+		{ID: "task-only", Task: &ports.TaskProcessRule{}},
 	}
+	require.NoError(t, ValidateBoardTypes(valid), "a registration without board has no transport type")
+
 	cases := []struct {
-		name     string
-		wantErr  string
-		adapters []registeredBoard
+		name    string
+		first   string
+		second  string
+		wantErr string
 	}{
+		{name: "missing", first: "", second: "two", wantErr: `board registration "one" has invalid agmsg type ""`},
 		{
-			name: "an agent that is not registered",
-			adapters: []registeredBoard{{id: "one", agmsgType: "one"},
-				{id: "three", agmsgType: "three"}},
-			wantErr: `board adapter "three" is not registered in the agent registry`,
+			name: "uppercase", first: "UPPER", second: "two",
+			wantErr: `board registration "one" has invalid agmsg type "UPPER"`,
 		},
 		{
-			name: "an agent that does not declare board",
-			adapters: []registeredBoard{{id: "one", agmsgType: "one"},
-				{id: "two", agmsgType: "two"}},
-			wantErr: `board adapter "two" does not declare board in the agent registry`,
+			name: "space", first: "bad name", second: "two",
+			wantErr: `board registration "one" has invalid agmsg type "bad name"`,
 		},
 		{
-			name: "an agent registered twice",
-			adapters: []registeredBoard{{id: "one", agmsgType: "one"},
-				{id: "one", agmsgType: "one"}},
-			wantErr: `board adapter "one" is registered twice`,
-		},
-		{
-			name:    "an agent with no adapter",
-			wantErr: `agent "one" declares board but has no board adapter`,
+			name:    "duplicate",
+			first:   "same",
+			second:  "same",
+			wantErr: `board registration "two" duplicates agmsg type "same" used by "one"`,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.EqualError(t, validateBoardAdapters(defs, tc.adapters), tc.wantErr)
+			registrations := []ports.AgentRegistration{
+				boardTypeRegistration("one", tc.first),
+				boardTypeRegistration("two", tc.second),
+			}
+			assert.EqualError(t, ValidateBoardTypes(registrations), tc.wantErr)
 		})
 	}
-	assert.NoError(t, validateBoardAdapters(defs, []registeredBoard{{id: "one", agmsgType: "one"}}))
 }
 
-func TestBoardAdapterTypesRejectMissingInvalidAndDuplicateNames(t *testing.T) {
-	defs := []agent.Definition{{ID: "one", Capabilities: []agent.Capability{agent.Board}},
-		{ID: "two", Capabilities: []agent.Capability{agent.Board}}}
-	for _, types := range [][2]string{{"", "two"}, {"UPPER", "two"}, {"same", "same"}, {"one", "bad name"}} {
-		t.Run(types[0]+"/"+types[1], func(t *testing.T) {
-			entries := []registeredBoard{{id: "one", agmsgType: types[0]},
-				{id: "two", agmsgType: types[1]}}
-			require.ErrorContains(t, validateBoardAdapters(defs, entries), "invalid or duplicate agmsg type")
-		})
+func boardTypeRegistration(id, agmsgType string) ports.AgentRegistration {
+	return ports.AgentRegistration{
+		ID:    id,
+		Board: &ports.BoardProcessRule{AgmsgType: agmsgType},
 	}
-	require.NoError(t, validateBoardAdapters(defs, []registeredBoard{{id: "one", agmsgType: "one"},
-		{id: "two", agmsgType: "two"}}))
 }
