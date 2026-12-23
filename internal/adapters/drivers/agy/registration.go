@@ -5,8 +5,8 @@ package agy
 import "panemux/internal/ports"
 
 // Registration is Antigravity CLI's registry identity, detection rules and
-// implemented ports. Launch, resume and summary arrive with their own
-// registrations.
+// implemented ports. Collection, launch, resume and summary arrive with their
+// own registrations.
 func Registration() ports.AgentRegistration {
 	return ports.AgentRegistration{
 		ID: AgentID, DisplayName: "Antigravity CLI",

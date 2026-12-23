@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"os/exec"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 
 	"panemux/internal/ports"
@@ -25,34 +27,50 @@ func (Driver) Locate(h ports.WorkdirHost, pid int) (ports.WorkdirSession, bool, 
 	if err != nil {
 		return ports.WorkdirSession{}, false, err //nolint:wrapcheck // preserve the host lookup error
 	}
+	conversationDB := ""
 	for _, file := range files {
-		if sessionID, ok := agyConversationIDFromOpenPath(file); ok {
+		sessionID, presence, ok := agyConversationIDFromOpenPath(file)
+		if !ok {
+			continue
+		}
+		if presence {
 			return ports.WorkdirSession{Host: h.HostKey(), Agent: AgentID, SessionID: sessionID, PID: pid}, true, nil
 		}
+		if conversationDB == "" {
+			conversationDB = sessionID
+		}
+	}
+	if conversationDB != "" {
+		return ports.WorkdirSession{Host: h.HostKey(), Agent: AgentID, SessionID: conversationDB, PID: pid}, true, nil
 	}
 	return ports.WorkdirSession{}, false, nil
 }
 
-func agyConversationIDFromOpenPath(path string) (string, bool) {
-	var base string
+func agyConversationIDFromOpenPath(path string) (sessionID string, presence bool, ok bool) {
+	slash := strings.LastIndex(path, "/")
+	if slash < 0 {
+		return "", false, false
+	}
+	dir, base := path[:slash], path[slash+1:]
+	presence = strings.HasSuffix(dir, "/.gemini/antigravity-cli/presence")
+	conversationDB := strings.HasSuffix(dir, "/.gemini/antigravity-cli/conversations")
 	switch {
-	case strings.Contains(path, "/.gemini/antigravity-cli/presence/") && strings.HasSuffix(path, ".lock"):
-		base = path[strings.LastIndex(path, "/")+1:]
+	case presence && strings.HasSuffix(base, ".lock"):
 		base = strings.TrimSuffix(base, ".lock")
-	case strings.Contains(path, "/.gemini/antigravity-cli/conversations/") && strings.HasSuffix(path, ".db"):
-		base = path[strings.LastIndex(path, "/")+1:]
+	case conversationDB && strings.HasSuffix(base, ".db"):
 		base = strings.TrimSuffix(base, ".db")
 	default:
-		return "", false
+		return "", false, false
 	}
-	return base, validAgyConversationID.MatchString(base)
+	return base, presence, validAgyConversationID.MatchString(base)
 }
 
 // Workdirs are the session's workspace_uris first, then its subagents' in
-// nesting order. The scalar port returns one line, so the fixed recursive SQL
-// joins each row's JSON array with tabs; JSON strings cannot contain a raw
-// tab. When no workspace is recorded, the process cwd already collected for
-// the session is the fallback.
+// descendant-depth order. The scalar port returns one line, so the fixed
+// recursive SQL prefixes each row with that depth and joins rows with tabs;
+// JSON strings cannot contain a raw tab. Go sorts the prefixes because SQL
+// aggregate input order is unspecified. When no workspace is recorded, the
+// process cwd already collected for the session is the fallback.
 func (d Driver) Workdirs(h ports.WorkdirHost, s ports.WorkdirSession) ([]string, error) {
 	if s.SessionID == "" {
 		located, ok, err := d.Locate(h, s.PID)
@@ -78,9 +96,7 @@ func (d Driver) Workdirs(h ports.WorkdirHost, s ports.WorkdirSession) ([]string,
 				return nil, fmt.Errorf("query agy conversation workspaces: %w", err)
 			}
 		} else {
-			for _, row := range strings.Split(answer, "\t") {
-				workdirs = appendAgyWorkdirs(workdirs, agyWorkspacePaths(row)...)
-			}
+			workdirs = appendAgyWorkdirs(workdirs, agyWorkspacePathsByDepth(answer)...)
 		}
 	}
 	if len(workdirs) == 0 && validAgyPaneWorkdirPath.MatchString(s.CWD) {
@@ -95,13 +111,43 @@ func agyWorkspacesQuery(sessionID string) string {
 		"SELECT " + quoted + ", 0 UNION " +
 		"SELECT c.conversation_id, descendants.depth + 1 FROM conversation_summaries c " +
 		"JOIN descendants ON c.parent_conversation_id = descendants.id WHERE descendants.depth < 16" +
-		"), ordered AS (" +
-		"SELECT c.workspace_uris AS workspace_uris, " +
-		"CASE WHEN c.conversation_id = " + quoted + " THEN 0 ELSE 1 END AS subagent, c.nesting_depth AS depth " +
-		"FROM conversation_summaries c WHERE c.conversation_id IN (SELECT id FROM descendants)" +
 		") SELECT coalesce(group_concat(" +
-		"replace(replace(coalesce(workspace_uris, ''), char(10), ''), char(13), ''), char(9)), '') " +
-		"FROM (SELECT workspace_uris FROM ordered ORDER BY subagent, depth)"
+		"printf('%02d', descendants.depth) || descendants.id || " +
+		"replace(replace(coalesce(c.workspace_uris, ''), char(10), ''), char(13), ''), char(9)), '') " +
+		"FROM descendants JOIN conversation_summaries c ON c.conversation_id = descendants.id"
+}
+
+type agyWorkspaceRow struct {
+	depth     int
+	id        string
+	workspace string
+}
+
+func agyWorkspacePathsByDepth(answer string) []string {
+	const prefixLen = 2 + 36 // two depth digits and one UUID
+	rows := make([]agyWorkspaceRow, 0, 8)
+	for _, row := range strings.Split(answer, "\t") {
+		if len(row) <= prefixLen {
+			continue
+		}
+		depth, err := strconv.Atoi(row[:2])
+		id := row[2:prefixLen]
+		if err != nil || !validAgyConversationID.MatchString(id) {
+			continue
+		}
+		rows = append(rows, agyWorkspaceRow{depth: depth, id: id, workspace: row[prefixLen:]})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].depth != rows[j].depth {
+			return rows[i].depth < rows[j].depth
+		}
+		return rows[i].id < rows[j].id
+	})
+	var paths []string
+	for _, row := range rows {
+		paths = appendAgyWorkdirs(paths, agyWorkspacePaths(row.workspace)...)
+	}
+	return paths
 }
 
 func appendAgyWorkdirs(workdirs []string, additions ...string) []string {

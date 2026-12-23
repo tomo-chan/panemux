@@ -133,11 +133,25 @@ func TestAgyLocateFindsTheConversationFromOpenFiles(t *testing.T) {
 	}
 }
 
+func TestAgyLocatePrefersAPresenceLockOverAConversationDB(t *testing.T) {
+	host := &agyWorkdirHostFake{openFiles: map[int][]string{220: {
+		"/home/user/.gemini/antigravity-cli/conversations/" + agyConversationB + ".db",
+		"/home/user/.gemini/antigravity-cli/presence/" + agyConversationA + ".lock",
+	}}}
+
+	session, ok, err := (Driver{}).Locate(host, 220)
+
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, agyConversationA, session.SessionID)
+}
+
 func TestAgyLocateIgnoresOtherAndInvalidOpenFiles(t *testing.T) {
 	host := &agyWorkdirHostFake{openFiles: map[int][]string{220: {
 		"/home/user/.gemini/antigravity/presence/" + agyConversationA + ".lock",
 		"/home/user/.gemini/antigravity-cli/presence/not-a-uuid.lock",
 		"/home/user/.gemini/antigravity-cli/conversations/" + agyConversationA + ".db-wal",
+		"/home/user/.gemini/antigravity-cli/presence/nested/" + agyConversationA + ".lock",
 	}}}
 
 	_, ok, err := (Driver{}).Locate(host, 220)
@@ -177,6 +191,14 @@ func TestAgyWorkdirsReadsTheConversationAndSubagentWorkspaces(t *testing.T) {
 			assert.NotContains(t, host.queries[0], "\n", "the scalar protocol asks for one output line")
 		})
 	}
+}
+
+func TestAgyWorkspacePathsByDepthRestoresTheRecursiveOrder(t *testing.T) {
+	answer := "02" + agyConversationC + `[` + `"file:///workspace/user/nested"` + `]` + "\t" +
+		"00" + agyConversationA + `[` + `"file:///workspace/user/main"` + `]` + "\t" +
+		"01" + agyConversationB + `[` + `"file:///workspace/user/child"` + `]`
+
+	assert.Equal(t, []string{"/workspace/user/main", "/workspace/user/child", "/workspace/user/nested"}, agyWorkspacePathsByDepth(answer))
 }
 
 func TestAgyWorkdirsLocateTheSessionWhenOnlyAPIDIsKnown(t *testing.T) {
