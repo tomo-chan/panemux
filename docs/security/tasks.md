@@ -1,7 +1,7 @@
 ---
 type: Security Requirement
 title: "Task dashboard security"
-description: "Fixed task collection and probe scripts, launch/resume shell handover, Claude, Codex, and Devin CLI summary runners, and the Codex permission hook."
+description: "Fixed task collection and probe scripts, pane working-directory resolution, launch/resume shell handover, Claude, Codex, and Devin CLI summary runners, and the Codex permission hook."
 ---
 
 # Task dashboard security
@@ -88,6 +88,29 @@ executing the CLI**. the probe parser skips greeting text before `::panemux-prob
 only `cli <id> found`/`missing` once per ID, and requires `::end`. Probe failures do not affect
 collection or drop connections; host detail strings and unknown-format examples/versions are
 sanitized via `boundedText` (120/32 chars, max 3 each) and rendered as text only.
+
+## Pane working-directory resolution
+
+Pane worktree resolution ([behavior](../backend/workspace/sessions.md#worktree-resolution)) is an
+internal fixed pipeline, not request-supplied script text. The vendor-neutral host implementation
+lists a process's open files with numeric-PID `/proc/<pid>/fd` `readlink` calls on Linux or literal
+`lsof -a -p <pid> -Fn` on macOS; the SSH form uses one fixed `/proc`/`lsof` fallback command. The
+returned paths are data and are never executed or spliced into a command.
+
+Antigravity CLI's driver accepts only a UUID basename of `presence/<conversation ID>.lock` or
+`conversations/<conversation ID>.db` below the fixed `.gemini/antigravity-cli` path component. The
+desktop application's `.gemini/antigravity` sibling and SQLite `.db-wal`/`.db-shm` names do not
+match. The UUID is rechecked in Go before use. Its workspace query is fixed SQL except for that
+validated UUID: it reads `conversation_summaries.db` through `sqlite3 -readonly` with stdin closed
+(discrete argv locally; a single-quoted query and `</dev/null` over SSH), recursively bounded at
+depth 16. Each row carries its recursive depth and UUID prefix, and the tab-joined rows form one line
+because `SQLiteScalar` keeps only the first line; Go sorts those prefixes rather than relying on SQL
+aggregate input order. SQL removes CR/LF from `workspace_uris`; the JSON is parsed only in Go.
+Only `file:` URIs with an empty or `localhost` authority are used, percent-decoding is done by
+`net/url`, and every resulting
+working directory must be an absolute path matching the shared remote-path allowlist before it can
+influence pane metadata. A missing `sqlite3` yields no recorded workspaces rather than executing a
+fallback parser.
 
 ## Task launch and resume
 

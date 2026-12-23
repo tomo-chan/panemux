@@ -151,11 +151,11 @@ Frontend persistence rules live in
 - Pane headers display live Git/PR context resolved from the pane's active working context (subject
   to the 30-second server cache): normal panes use the pane CWD; local `tmux` and `ssh_tmux` panes
   use only the active tmux pane.
-- When an interactive `claude`, `codex`, or `devin` process (matched by Task rules among
+- When an interactive `claude`, `codex`, `devin`, or `agy` process (matched by Task rules among
   `workdir`-declared agents; see [Detection rules](../agent-registry.md#detection-rules)) works in
   a sibling Git worktree of the same repository, panemux prefers that worktree over the pane base
   directory. Non-interactive runs excluded by those Task rules never override metadata (for
-  example `claude -p`, `codex exec`, `devin -p`, or Devin's non-interactive subcommands).
+  example `claude -p`, `codex exec`, `devin -p`, `agy -p`, or Devin's non-interactive subcommands).
 - Resolution runs per session through the registered driver's `ports.WorkdirResolver` (`Locate`
   then `Workdirs`, including subagents where the agent records them), over `internal/session`'s
   vendor-neutral host-reading implementation. Panemux falls back to the newest differing descendant
@@ -171,6 +171,19 @@ Frontend persistence rules live in
   `sqlite3 -readonly` (locally without a shell; over SSH through the fixed remote script). A missing
   database, missing `sqlite3`, or missing row yields no session-derived worktree. Devin has no
   separate subagent transcript expansion.
+- **Antigravity CLI session resolution**: finds the UUID-named presence lock
+  (`presence/<conversation ID>.lock`) or per-conversation database
+  (`conversations/<conversation ID>.db`) the interactive process holds open (preferring a presence
+  lock when both are open) under
+  `~/.gemini/antigravity-cli`; the desktop application's sibling directory is not read. Only a
+  UUID is accepted as the conversation ID. `conversation_summaries.db` is then queried once with
+  `sqlite3 -readonly` through the workdir host's scalar port: a fixed recursive query combines the
+  conversation's `workspace_uris` with its descendants' (bounded at depth 16), each prefixed by its
+  recursive depth because SQL aggregate input order is unspecified, into one line because the scalar
+  port returns the first line only. `file:` URIs are decoded, the conversation's own
+  workspaces precede subagent workspaces, duplicates collapse, and non-file or unsafe paths are
+  ignored. When no usable workspace is recorded, the already collected process working directory is
+  the fallback.
 - **Claude session & transcript resolution**: reads `~/.claude/sessions/<pid>.json` through the driver-owned exact-case parser inside Claude's
   workdir resolver ([Unreadable state files](../tasks/collection.md#unreadable-state-files)); the
   first matching `pid` decides (wrong-typed `cwd`/`sessionId` is skipped; invalid `sessionId` or
