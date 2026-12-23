@@ -18,7 +18,7 @@ func TestHostSnapshotDetectsBoardAgentsInTheSameCollection(t *testing.T) {
 		}
 		calls++
 		return fullOutput("::panemux-tasks v2", "::now 1000",
-			"::section ps", "10 1 sh", "11 10 gemini", "12 11 opencode", "20 1 cursor-agent", "21 1 devin",
+			"::section ps", "10 1 sh", "11 10 gemini", "12 11 opencode", "13 12 agy-beta", "20 1 cursor-agent", "21 1 devin",
 			"::section tmux", "10 1:1 work", "::section env", "20 plain", "21 devin-pane",
 			"::end"), nil
 	}})
@@ -26,14 +26,17 @@ func TestHostSnapshotDetectsBoardAgentsInTheSameCollection(t *testing.T) {
 	result, _ := svc.CollectHostSnapshot(context.Background(), "")
 	require.Equal(t, HostOK, result.Status)
 	assert.Equal(t, 1, calls)
-	require.Len(t, result.BoardAgents, 4)
+	require.Len(t, result.BoardAgents, 5)
 	assert.Equal(t, agent.Gemini, result.BoardAgents[0].Agent)
 	assert.Equal(t, "work", result.BoardAgents[0].Location.TmuxSession)
 	assert.Equal(t, agent.OpenCode, result.BoardAgents[1].Agent)
-	assert.Equal(t, agent.Cursor, result.BoardAgents[2].Agent)
-	assert.Equal(t, "plain", result.BoardAgents[2].Location.PaneID)
-	assert.Equal(t, agent.Devin, result.BoardAgents[3].Agent)
-	assert.Equal(t, "devin-pane", result.BoardAgents[3].Location.PaneID)
+	assert.Equal(t, agent.ID("agy"), result.BoardAgents[2].Agent)
+	assert.Equal(t, "work", result.BoardAgents[2].Location.TmuxSession)
+	assert.Equal(t, agent.Cursor, result.BoardAgents[3].Agent)
+	assert.Equal(t, "plain", result.BoardAgents[3].Location.PaneID)
+	assert.Equal(t, agent.Devin, result.BoardAgents[4].Agent)
+	assert.Equal(t, "devin-pane", result.BoardAgents[4].Location.PaneID)
+	assert.True(t, strings.Contains(collectScript, "agy"), "agy must enter the env probe")
 	assert.True(t, strings.Contains(collectScript, "cursor-agent"), "board-only agents must enter the env probe")
 	assert.True(t, strings.Contains(collectScript, "devin"), "devin must enter the env probe")
 }

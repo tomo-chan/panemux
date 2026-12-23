@@ -32,35 +32,45 @@ func TestProcessRuleMatch(t *testing.T) {
 
 func TestMatchBoardProcess(t *testing.T) {
 	cases := map[string]string{
-		"claude":                  "claude",
-		"claude-code":             "claude",
-		"claude-beta --model x":   "claude",
-		"codex":                   "codex",
-		"codex-nightly":           "codex",
-		"cursor-agent":            "cursor",
-		"cursor-agent-1":          "cursor",
-		"gemini":                  "gemini",
-		"gemini-2":                "gemini",
-		"/usr/bin/grok":           "grok-build",
-		"grok-build":              "grok-build",
-		"opencode":                "opencode",
-		"opencode-dev":            "opencode",
-		"claude -p hi":            "",
-		"claude --print":          "",
-		"codex exec ls":           "",
-		"cursor":                  "",
-		"python worker.py":        "",
-		"":                        "",
-		"node /opt/claude/cli.js": "",
-		"devin":                   "devin",
-		"/usr/local/bin/devin":    "devin",
-		"devin-beta":              "devin",
-		"devin -p hi":             "",
-		"devin --print":           "",
-		"devin acp":               "",
-		"devin daemon":            "",
-		"devin connect ABC123":    "",
-		"devin worker start":      "",
+		"agy":                      "agy",
+		"/usr/local/bin/agy":       "agy",
+		"agy-beta":                 "agy",
+		"agy --remote-control":     "agy",
+		"agy -p write tests":       "",
+		"agy --print write tests":  "",
+		"agy --prompt write tests": "",
+		"agy acp":                  "",
+		"agy models":               "",
+		"agy remote-control":       "",
+		"claude":                   "claude",
+		"claude-code":              "claude",
+		"claude-beta --model x":    "claude",
+		"codex":                    "codex",
+		"codex-nightly":            "codex",
+		"cursor-agent":             "cursor",
+		"cursor-agent-1":           "cursor",
+		"gemini":                   "gemini",
+		"gemini-2":                 "gemini",
+		"/usr/bin/grok":            "grok-build",
+		"grok-build":               "grok-build",
+		"opencode":                 "opencode",
+		"opencode-dev":             "opencode",
+		"claude -p hi":             "",
+		"claude --print":           "",
+		"codex exec ls":            "",
+		"cursor":                   "",
+		"python worker.py":         "",
+		"":                         "",
+		"node /opt/claude/cli.js":  "",
+		"devin":                    "devin",
+		"/usr/local/bin/devin":     "devin",
+		"devin-beta":               "devin",
+		"devin -p hi":              "",
+		"devin --print":            "",
+		"devin acp":                "",
+		"devin daemon":             "",
+		"devin connect ABC123":     "",
+		"devin worker start":       "",
 	}
 	for command, want := range cases {
 		d, ok := MatchBoardProcess(command)
@@ -156,6 +166,15 @@ func TestMatchInteractiveSessionDevin(t *testing.T) {
 	})
 }
 
+// A detection-only agent's Task rule is registered for the task pipeline, but
+// pane session matching remains limited to agents that declare workdir.
+func TestMatchInteractiveSessionAgyWaitsForWorkdirSupport(t *testing.T) {
+	assertInteractiveSessions(t, map[string]ID{
+		"agy":      "",
+		"agy-beta": "",
+	})
+}
+
 func assertInteractiveSessions(t *testing.T, cases map[string]ID) {
 	t.Helper()
 	for command, want := range cases {
@@ -188,6 +207,13 @@ func TestTaskRules(t *testing.T) {
 	assert.True(t, devin.Detection.Task.Process("devin -p hi", ""))
 	assert.False(t, devin.Detection.Task.Interactive("devin -p hi", ""))
 	assert.True(t, devin.Detection.Task.Interactive("devin", ""))
+
+	agy, ok := Lookup(ID("agy"))
+	require.True(t, ok)
+	require.NotNil(t, agy.Detection.Task)
+	assert.True(t, agy.Detection.Task.Process("agy-beta -p hi", ""))
+	assert.False(t, agy.Detection.Task.Interactive("agy-beta -p hi", ""))
+	assert.True(t, agy.Detection.Task.Interactive("agy-beta --mode plan", ""))
 
 	for _, id := range []ID{Cursor, Gemini, GrokBuild, OpenCode} {
 		d, _ := Lookup(id)
