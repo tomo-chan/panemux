@@ -41,10 +41,11 @@ func (Driver) Locate(h ports.WorkdirHost, pid int) (ports.WorkdirSession, bool, 
 	if len(ids) != 1 {
 		return ports.WorkdirSession{}, false, nil
 	}
-	for sessionID := range ids {
-		return ports.WorkdirSession{Host: h.HostKey(), Agent: AgentID, SessionID: sessionID, PID: pid}, true, nil
+	sessionID := ""
+	for id := range ids {
+		sessionID = id
 	}
-	return ports.WorkdirSession{}, false, nil
+	return ports.WorkdirSession{Host: h.HostKey(), Agent: AgentID, SessionID: sessionID, PID: pid}, true, nil
 }
 
 func agyConversationIDFromOpenPath(path string) (sessionID string, ok bool) {

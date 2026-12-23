@@ -191,6 +191,7 @@ func TestAgyLocateIgnoresOtherAndInvalidOpenFiles(t *testing.T) {
 		"presence/not-a-uuid.lock",
 		"conversations/" + agyConversationA + ".db-wal",
 		"presence/nested/" + agyConversationA + ".lock",
+		"other/" + agyConversationA + ".lock",
 		"presence/" + agyConversationA + ".lock\nforged",
 		"presence.lock",
 	}}}
