@@ -63,8 +63,9 @@ func registrationsWithoutAgy(registrations []ports.AgentRegistration) []ports.Ag
 
 // agy's registration intentionally widens the fixed prefilter so its processes
 // receive the same cwd, argv and environment probes other Board agents receive.
-// Every other byte of the host scripts, and the probe script, stays unchanged.
-func TestAgyOnlyWidensTheCollectionPrefilter(t *testing.T) {
+// Its launch and resume ports widen the fixed CLI probe in registration order;
+// every other byte of the host scripts stays unchanged.
+func TestAgyOnlyWidensTheCollectionPrefilterAndProbe(t *testing.T) {
 	withAgy := mustComposeCollect(agent.Registrations())
 	without := registrationsWithoutAgy(agent.Registrations())
 	withoutAgy := mustComposeCollect(without)
@@ -75,10 +76,9 @@ func TestAgyOnlyWidensTheCollectionPrefilter(t *testing.T) {
 	assert.Equal(t, withoutAgy.prefilterCaseInsensitive, withAgy.prefilterCaseInsensitive)
 	assert.Equal(t, withoutAgy.prefilterSubstringCaseSensitive, withAgy.prefilterSubstringCaseSensitive)
 	assert.Equal(t, withoutAgy.prefilterSubstringCaseInsensitive, withAgy.prefilterSubstringCaseInsensitive)
-	assert.Equal(t,
-		mustComposeProbe(probeAgentIDs(without)),
-		mustComposeProbe(probeAgentIDs(agent.Registrations())),
-	)
+	probeWithoutAgy := mustComposeProbe(probeAgentIDs(without))
+	wantProbe := strings.Replace(probeWithoutAgy, "probe_cli claude\n", "probe_cli agy\nprobe_cli claude\n", 1)
+	assert.Equal(t, wantProbe, mustComposeProbe(probeAgentIDs(agent.Registrations())))
 	assertOnlyPrefilterDiffers(t, withoutAgy.full.script, withAgy.full.script,
 		withoutAgy.prefilterCaseSensitive, withAgy.prefilterCaseSensitive)
 	assertOnlyPrefilterDiffers(t, withoutAgy.live.script, withAgy.live.script,
