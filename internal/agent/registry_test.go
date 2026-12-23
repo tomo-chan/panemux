@@ -23,7 +23,7 @@ func TestRegisteredAgents(t *testing.T) {
 	want := map[ID]struct {
 		caps []Capability
 	}{
-		ID("agy"): {[]Capability{Detect, Collect, Workdir, Board}},
+		ID("agy"): {[]Capability{Detect, Workdir, Board}},
 		Claude:    {[]Capability{Detect, Collect, Launch, Resume, Workdir, Summary, Board}},
 		Codex:     {[]Capability{Detect, Collect, Launch, Resume, Workdir, Summary, Board}},
 		Cursor:    {[]Capability{Detect, Board}},

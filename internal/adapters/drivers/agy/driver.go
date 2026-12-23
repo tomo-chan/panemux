@@ -7,6 +7,5 @@ import "panemux/internal/ports"
 type Driver struct{}
 
 var (
-	_ ports.CollectionDriver = Driver{}
-	_ ports.WorkdirResolver  = Driver{}
+	_ ports.WorkdirResolver = Driver{}
 )

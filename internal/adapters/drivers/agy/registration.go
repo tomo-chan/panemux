@@ -18,6 +18,6 @@ func Registration() ports.AgentRegistration {
 			Process: IsAgyProgram, Interactive: IsInteractiveAgy,
 			CaseSensitiveNames: true, VerifiedWith: agyVerified,
 		},
-		Collection: Driver{}, Workdir: true, WorkdirResolver: Driver{},
+		Workdir: true, WorkdirResolver: Driver{},
 	}
 }

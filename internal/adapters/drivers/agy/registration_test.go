@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRegistrationDeclaresDetectionBoardCollectionAndWorkdir(t *testing.T) {
+func TestRegistrationDeclaresDetectionBoardAndWorkdir(t *testing.T) {
 	registration := Registration()
 
 	assert.Equal(t, AgentID, registration.ID)
@@ -42,7 +42,7 @@ func TestRegistrationDeclaresDetectionBoardCollectionAndWorkdir(t *testing.T) {
 	assert.True(t, registration.Task.CaseSensitiveNames)
 	assert.Equal(t, "interactive process rules checked 2026-12", registration.Task.VerifiedWith)
 
-	assert.NotNil(t, registration.Collection)
+	assert.Nil(t, registration.Collection)
 	assert.Nil(t, registration.Launch)
 	assert.Nil(t, registration.Resume)
 	assert.Nil(t, registration.SummarySource)

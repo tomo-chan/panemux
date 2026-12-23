@@ -15,6 +15,12 @@ import (
 	"panemux/internal/ports"
 )
 
+const (
+	agyConversationA = "11111111-1111-4111-8111-111111111111"
+	agyConversationB = "22222222-2222-4222-8222-222222222222"
+	agyConversationC = "33333333-3333-4333-8333-333333333333"
+)
+
 type agyWorkdirHostFake struct {
 	openFilesErr error
 	sqliteErr    error
