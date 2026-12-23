@@ -13,11 +13,11 @@ import (
 	"panemux/internal/session"
 )
 
-// The stage-5 move must not change the fixed commands a host executes.
-// These hashes pin exact launch scripts composed from main before the move,
-// both without and with the fixture-agent build tag. The inputs are fixed;
-// every variable the script carries is therefore part of the pinned bytes.
-func TestLaunchScriptsMatchThePreMoveHashes(t *testing.T) {
+// These hashes pin the exact launch scripts a host executes, both without
+// and with the fixture-agent build tag, so a change to the fixed commands is
+// explicit in review. The inputs are fixed; every variable the script carries
+// is therefore part of the pinned bytes.
+func TestLaunchScriptsMatchThePinnedHashes(t *testing.T) {
 	composer, err := app.ComposeLaunch(agent.DriverRegistrations(), session.ValidateRemotePath)
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestLaunchScriptsMatchThePreMoveHashes(t *testing.T) {
 			continue
 		}
 		if hash := fmt.Sprintf("%x", sha256.Sum256([]byte(script))); hash != want[name] {
-			t.Errorf("%s script hash %s, want the pre-move %s (length %d)", name, hash, want[name], len(script))
+			t.Errorf("%s script hash %s, want the pinned %s (length %d)", name, hash, want[name], len(script))
 		}
 	}
 }
@@ -50,6 +50,14 @@ func launchHashInputs(tag string) map[string]app.LaunchParams {
 	cwd := "/workspace/user/project"
 	prompt := "fix the tests\ncontinue"
 	return map[string]app.LaunchParams{
+		"agy:new": {
+			Agent: "agy", Mode: app.LaunchNew, TmuxSession: "task-89abcdef",
+			CWD: cwd, Prompt: prompt, Tag: tag,
+		},
+		"agy:resume": {
+			Agent: "agy", Mode: app.LaunchResume, SessionID: "01a0e2b9-d054-4cc2-9278-a5e25ebcc524",
+			TmuxSession: "task-01a0e2b9", CWD: cwd, Tag: tag,
+		},
 		"claude:new": {
 			Agent: "claude", Mode: app.LaunchNew, SessionID: "0a1b2c3d-e4f5-4678-89ab-cdef01234567",
 			TmuxSession: "task-0a1b2c3d", CWD: cwd, Prompt: prompt, Tag: tag,
@@ -79,24 +87,28 @@ func launchHashInputs(tag string) map[string]app.LaunchParams {
 
 func ordinaryLaunchHashes() map[string]string {
 	return map[string]string{
-		"claude:new":    "ceaf5dec8acda0761debb16c721fe4383ac0c647bf9f588dee48a32f40f78fc5",
-		"claude:resume": "b66229a385d2b0baa1ffa1ee2d595ddc9782e6a91840ffdc270c85e7d5868153",
-		"codex:new":     "8c81e877de7b0d1c6e3bef74bd5c553c63a4cba4209dd6534cf4df909addecdd",
-		"codex:resume":  "a91205f9c6aa352d7368d556bf500d49fa03e08c3d357cfd4a695758ed34bb2a",
-		"devin:new":     "c38ef3548a0f29d121a38e1eb3f2ea05e6816a548dd75c58d3aaf9076d480c61",
-		"devin:resume":  "4e45b8dd7aa33fb85d9bca377d13a71871b6b213c712143ca721f2cfc41be52f",
+		"agy:new":       "e15e5fdfcea224f316c155243a16da5935494d2d3211e0b628b6b32e2a88ad1c",
+		"agy:resume":    "8bba34d9dd56aec8f37e1eff75abcd4ef57aa82c20b41dfdb22ba81647716fd3",
+		"claude:new":    "2622f08c5c0ac56d53584bb59236b4d573935c76adb52402556f69d05061cfea",
+		"claude:resume": "2899d5e97498b9cf6d62ca43467eeae6f56f417383e67ed0e363896d984fcb6c",
+		"codex:new":     "29d23486432d3627714dd23aff2586a357d2f5e88b0fb6dcc3b531ba680b4494",
+		"codex:resume":  "821e25793f6698bf75d19f915a515b5a8745003e9286f8ae4f1a973e1efd77c6",
+		"devin:new":     "d9407530587b0301325d0bbcb201a1a5983a971c27f25b7efd4969c60bcb40cf",
+		"devin:resume":  "edf3b4368348b9133354c9183eed90727ac1f291eaef73a35e6127d85c8d04ba",
 	}
 }
 
 func fixtureLaunchHashes() map[string]string {
 	return map[string]string{
-		"claude:new":                "7dd4cddede5a06a49aed286c2fa7040be7e8104ae7d90835c8d0c9bb6a1d94b2",
-		"claude:resume":             "bf3b8458b247832ec222fd14f6f6b53f883ac8742ec4a64ed24e6b0821da5044",
-		"codex:new":                 "78a7f5ffa4f877347fd4717e0d16b09590273eba3cabfdb50648d2468ed1a2eb",
-		"codex:resume":              "d21e6577e2b91154d2bd07ef506e087d29a2b691ea8c4d5b374b128dd246c9be",
-		"devin:new":                 "7c18a2e452fa0d335346a641ae3449287660f1b6392dbea92e52bcd28d487bf3",
-		"devin:resume":              "66e48856ab0931aa8d389c77ef6c1fe2f3ef8a0262432a176ba4154492e6ea70",
-		"panemux-fixture-agent:new": "85640551dcd0825dec9f6dd8d777740b1d4db0115645f7217e1a723f039e25ce",
+		"agy:new":                   "965e91943ebc47d81b82d2c67c1876d60b5c384a1ca6138d411217e5d19f1c6e",
+		"agy:resume":                "57c177d4a2764f1dec3dbe1375a417abd154d33480be1b35bbe48d9e246b768a",
+		"claude:new":                "be07b780f2fcfc6af851f0987af2cddf1f98d2c6b08ae00492f5dce2940e9269",
+		"claude:resume":             "a0e33b6d50aadeb5c4032063350cfd146bd88c578a3b4518dc3acc5100d0d40c",
+		"codex:new":                 "86fa84727494a2b329b552c6a3d1b045139ea27668a0c96f73fd25af19402fb7",
+		"codex:resume":              "a9cf32c80cf64399b7c0f6b10240d4a1e14ba466d7669d16fc37e05bf07e2136",
+		"devin:new":                 "0c777a563cb94c0c42f0863b1ded98a3eb0cfa64eb2a77722b53bb96012df918",
+		"devin:resume":              "e22fe3c087e84d382f6185cffd8aebb2c09fffac74533e1391c034eacee21122",
+		"panemux-fixture-agent:new": "3e7912826ad72904c830f480b7e2bb59e9399526bc0b1e14135019aacdccb54c",
 	}
 }
 

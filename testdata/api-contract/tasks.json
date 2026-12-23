@@ -3,11 +3,15 @@
     {
       "capabilities": [
         "detect",
+        "launch",
+        "resume",
         "board"
       ],
       "display_name": "Antigravity CLI",
       "id": "agy",
-      "notes": {}
+      "notes": {
+        "launch": "Antigravity CLI chooses its conversation ID once it has started its session, so the labels are recorded once agy has started its session. If it stops at a start-up screen, open the task's pane to answer it."
+      }
     },
     {
       "capabilities": [
@@ -96,6 +100,16 @@
     {
       "availability": [
         {
+          "agent": "agy",
+          "capability": "launch",
+          "status": "available"
+        },
+        {
+          "agent": "agy",
+          "capability": "resume",
+          "status": "available"
+        },
+        {
           "agent": "claude",
           "capability": "collect",
           "detail": "invalid_pid 1, not_json 1; e.g. 103.json: unexpected end of JSON input | legacy.json: pid: \"108\"; versions 2.1.0",
@@ -168,6 +182,20 @@
     },
     {
       "availability": [
+        {
+          "agent": "agy",
+          "capability": "launch",
+          "detail": "agy is not on PATH or in a login shell's PATH",
+          "reason": "cli_missing",
+          "status": "unavailable"
+        },
+        {
+          "agent": "agy",
+          "capability": "resume",
+          "detail": "agy is not on PATH or in a login shell's PATH",
+          "reason": "cli_missing",
+          "status": "unavailable"
+        },
         {
           "agent": "claude",
           "capability": "collect",
@@ -243,6 +271,18 @@
     },
     {
       "availability": [
+        {
+          "agent": "agy",
+          "capability": "launch",
+          "reason": "not_probed",
+          "status": "unknown"
+        },
+        {
+          "agent": "agy",
+          "capability": "resume",
+          "reason": "not_probed",
+          "status": "unknown"
+        },
         {
           "agent": "claude",
           "capability": "collect",
