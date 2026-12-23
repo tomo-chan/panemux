@@ -350,20 +350,25 @@ func TestLiveSessions_DistinctOpenConversationsAreAmbiguousNotNewest(t *testing.
 }
 
 func TestStoppedSessions_WorkspaceJSONIsDataWithHostileCharacters(t *testing.T) {
-	json := `["file:///workspace/user/with%20space","file:///workspace/user/ファイル"]`
+	json := `["file:///workspace/user/with%20space","file:///workspace/user/ファイル",` +
+		`"file:///workspace/user/escaped\/slash","file:///workspace/user/unicode\u0020space"]`
 	collected := &Collected{}
 	collected.AddRow(agySectionConversations, agyStoppedLine(1790346600, agyConversationA, "1790346590 10", json))
 
 	stopped := collected.Prepared().StoppedSessions(agyObservation(), nil)
 	require.Len(t, stopped, 1)
 	assert.Equal(t, "/workspace/user/with space", stopped[0].CWD)
-	assert.Equal(t, []string{"/workspace/user/with space", "/workspace/user/ファイル"}, agyWorkspacePaths(json))
+	assert.Equal(t, []string{
+		"/workspace/user/with space", "/workspace/user/ファイル",
+		"/workspace/user/escaped/slash", "/workspace/user/unicode space",
+	}, agyWorkspacePaths(json))
 
 	for name, hostile := range map[string]string{
-		"quote":     `["file:///workspace/user/quote\"x"]`,
-		"backslash": `["file:///workspace/user/backslash\\x"]`,
-		"newline":   `["file:///workspace/user/line\nbreak"]`,
-		"tab":       `["file:///workspace/user/tab\tbreak"]`,
+		"quote":         `["file:///workspace/user/quote\"x"]`,
+		"backslash":     `["file:///workspace/user/backslash\\x"]`,
+		"newline":       `["file:///workspace/user/line\nbreak"]`,
+		"tab":           `["file:///workspace/user/tab\tbreak"]`,
+		"unicode angle": `["file:///workspace/user/\u003cangle\u003e"]`,
 	} {
 		assert.Empty(t, agyWorkspacePaths(hostile), name)
 	}
