@@ -370,8 +370,9 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
   conversation text into the task protocol.
 - **Stopped sessions**: top-level rows modified in the last `7 d`, newest first and at most `100`
   before the shared stopped-task cap, are stopped when no live session has the conversation. As with
-  the other agents, a pid-only live task claims one row in its working directory rather than listing
-  it again. A single harmless `agy -p` probe against agy 1.6.2 left a persistent summary row and
+  the other agents, a pid-only live task that has no conversation yet claims one row in its working
+  directory rather than listing it again; an ambiguous process with several open conversations does
+  not claim one. A single harmless `agy -p` probe against agy 1.6.2 left a persistent summary row and
   transcript, and the inspected schema columns (`source`, `agent_name`, and related fields) gave no
   reliable discriminator from interactive conversations. One-shot `agy -p` records can therefore
   appear as stopped agy tasks until Antigravity records a reliable launch-mode marker; panemux does

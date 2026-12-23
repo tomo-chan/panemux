@@ -285,6 +285,15 @@ func TestLiveSessions_WaitingForAskQuestionUsesTheTranscriptTime(t *testing.T) {
 	), agent.WaitID)
 }
 
+func TestLiveSessions_AskQuestionWithoutATimeIsUnknown(t *testing.T) {
+	session := agyLiveSession(t, agyOpenLine(
+		220, agyConversationA, "1790346600 10", "", "1790346600",
+		"", false, false, "", agyTranscriptLine("PLANNER_RESPONSE", "DONE", "not-a-time", "ask_question"),
+	))
+
+	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(session).Reading)
+}
+
 func TestLiveSessions_ChildConversationRowsDoNotBecomeTopLevelTasks(t *testing.T) {
 	session := agyLiveSession(t, agyOpenLine(
 		220, agyConversationC, "1790346600 10", "CASCADE_RUN_STATUS_IDLE", "1790346600",
@@ -425,11 +434,37 @@ func TestStoppedSessions_PIDOnlyLiveSessionsClaimOneConversationInTheirDirectory
 		1790346400, agyConversationB, "1790346390 20", `["file:///workspace/user/project"]`,
 	))
 
-	stopped := collected.Prepared().StoppedSessions(
-		agyObservation(), []ports.Session{{PID: 220, CWD: "/workspace/user/project"}},
-	)
+	starting := ports.Session{
+		PID: 220, CWD: "/workspace/user/project",
+		Evidence: []domainagent.Evidence{{Source: domainagent.SourceStateFile, Reading: domainagent.ReadingNoSession}},
+	}
+	stopped := collected.Prepared().StoppedSessions(agyObservation(), []ports.Session{starting})
 	require.Len(t, stopped, 1)
 	assert.Equal(t, agyConversationB, stopped[0].SessionID)
+}
+
+func TestStoppedSessions_AmbiguousLiveSessionsDoNotClaimAConversation(t *testing.T) {
+	collected := &Collected{}
+	for _, sessionID := range []string{agyConversationA, agyConversationB} {
+		collected.AddRow(agySectionOpen, agyOpenLine(
+			220, sessionID, "1790346600 10", "CASCADE_RUN_STATUS_IDLE", "1790346600",
+			"", false, false, "", "",
+		))
+	}
+	collected.AddRow(agySectionConversations, agyStoppedLine(
+		1790346500, agyConversationA, "1790346490 20", `["file:///workspace/user/project"]`,
+	))
+	collected.AddRow(agySectionConversations, agyStoppedLine(
+		1790346400, agyConversationC, "1790346390 20", `["file:///workspace/user/project"]`,
+	))
+	ambiguous := ports.Session{
+		PID: 220, CWD: "/workspace/user/project",
+		Evidence: []domainagent.Evidence{{Source: domainagent.SourceStateFile, Reading: domainagent.ReadingUnrecognized}},
+	}
+
+	stopped := collected.Prepared().StoppedSessions(agyObservation(), []ports.Session{ambiguous})
+	require.Len(t, stopped, 1)
+	assert.Equal(t, agyConversationC, stopped[0].SessionID, "the open conversations are not stopped or claimed")
 }
 
 func TestAgyCollectSections(t *testing.T) {

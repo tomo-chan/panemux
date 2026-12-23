@@ -339,19 +339,34 @@ func unknownAgySummaryStatus(status string) bool {
 	return true
 }
 
-// Prepared has no ordering to do: the stopped query is already newest first,
-// and LiveSessions chooses the newest open conversation of each process.
+// Prepared has no ordering to do: the stopped query is already newest first.
 func (c *Collected) Prepared() ports.AgentCollection { return c }
 
-// LiveSessions are the interactive agy processes. A process whose open files
-// name no top-level conversation is still listed by pid while it starts.
-func (c *Collected) LiveSessions(obs ports.HostObservation) []ports.Session {
-	rowsByPID := map[int][]openConversation{}
+// openSessionsByPID keeps the newest row of each top-level conversation a
+// process holds open; duplicate lock and database rows of one conversation
+// are not ambiguity.
+func (c *Collected) openSessionsByPID() map[int]map[string]openConversation {
+	rowsByPID := map[int]map[string]openConversation{}
 	for _, row := range c.Open {
-		if row.Summary.ParentID == "" {
-			rowsByPID[row.PID] = append(rowsByPID[row.PID], row)
+		if row.Summary.ParentID != "" {
+			continue
+		}
+		if rowsByPID[row.PID] == nil {
+			rowsByPID[row.PID] = map[string]openConversation{}
+		}
+		if current, ok := rowsByPID[row.PID][row.SessionID]; !ok || row.ModTime > current.ModTime {
+			rowsByPID[row.PID][row.SessionID] = row
 		}
 	}
+	return rowsByPID
+}
+
+// LiveSessions are the interactive agy processes. A process whose open files
+// name no top-level conversation is still listed by pid while it starts;
+// different open conversations of one process are ambiguous, never a newest
+// guess.
+func (c *Collected) LiveSessions(obs ports.HostObservation) []ports.Session {
+	rowsByPID := c.openSessionsByPID()
 	var sessions []ports.Session
 	for _, process := range obs.Processes {
 		if !IsInteractiveAgy(process.Command, process.Executable, process.Args) {
@@ -359,45 +374,28 @@ func (c *Collected) LiveSessions(obs ports.HostObservation) []ports.Session {
 		}
 		rows := rowsByPID[process.PID]
 		if len(rows) == 0 {
-			sessions = append(sessions, agyProcessOnlySession(obs, process))
+			sessions = append(sessions, agySessionWithoutConversation(obs, process, domainagent.ReadingNoSession))
 			continue
 		}
-		bySession := map[string]openConversation{}
+		if len(rows) != 1 {
+			sessions = append(sessions, agySessionWithoutConversation(obs, process, domainagent.ReadingUnrecognized))
+			continue
+		}
 		for _, row := range rows {
-			if current, ok := bySession[row.SessionID]; !ok || row.ModTime > current.ModTime {
-				bySession[row.SessionID] = row
-			}
-		}
-		if len(bySession) != 1 {
-			sessions = append(sessions, agyAmbiguousOpenSession(obs, process))
-			continue
-		}
-		for _, row := range bySession {
 			sessions = append(sessions, agySessionForOpen(obs, process, row))
 		}
 	}
 	return sessions
 }
 
-func agyProcessOnlySession(obs ports.HostObservation, process ports.Process) ports.Session {
+func agySessionWithoutConversation(
+	obs ports.HostObservation, process ports.Process, reading domainagent.Reading,
+) ports.Session {
 	return ports.Session{
 		CWD: obs.ProcessCWDs[process.PID], PID: process.PID,
 		Evidence: []domainagent.Evidence{
 			{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},
-			{Source: domainagent.SourceStateFile, Reading: domainagent.ReadingNoSession},
-		},
-	}
-}
-
-// agyAmbiguousOpenSession fails closed when one process holds more than one
-// top-level conversation open: choosing the newest file would guess which
-// conversation the terminal shows.
-func agyAmbiguousOpenSession(obs ports.HostObservation, process ports.Process) ports.Session {
-	return ports.Session{
-		CWD: obs.ProcessCWDs[process.PID], PID: process.PID,
-		Evidence: []domainagent.Evidence{
-			{Source: domainagent.SourceProcess, Reading: domainagent.ReadingRunning},
-			{Source: domainagent.SourceStateFile, Reading: domainagent.ReadingUnrecognized},
+			{Source: domainagent.SourceStateFile, Reading: reading},
 		},
 	}
 }
@@ -435,8 +433,12 @@ func agyStateEvidence(row openConversation) domainagent.Evidence {
 	evidence := domainagent.Evidence{Source: domainagent.SourceStateFile, Since: since}
 	plannerDone := entry.Valid && entry.Type == "PLANNER_RESPONSE" && entry.Status == agyTranscriptDone
 	if plannerDone && slices.Contains(entry.ToolNames, "ask_question") {
-		evidence.Reading, evidence.WaitingFor = domainagent.ReadingWaiting, "a question from Antigravity CLI"
-		evidence.WaitKind, evidence.WaitStart = "ask_question", agyTranscriptMillis(entry.CreatedAt)
+		if waitStart := agyTranscriptMillis(entry.CreatedAt); waitStart > 0 {
+			evidence.Reading, evidence.WaitingFor = domainagent.ReadingWaiting, "a question from Antigravity CLI"
+			evidence.WaitKind, evidence.WaitStart = "ask_question", waitStart
+			return evidence
+		}
+		evidence.Reading = domainagent.ReadingUnrecognized
 		return evidence
 	}
 	unknownTranscript := entry.Valid && (!agyKnownTranscriptTypes[entry.Type] ||
@@ -482,13 +484,19 @@ func agyTranscriptMillis(value string) int64 {
 
 // StoppedSessions are the top-level conversations no live session handles.
 func (c *Collected) StoppedSessions(_ ports.HostObservation, live []ports.Session) []ports.StoppedSession {
+	openSessions := c.openSessionsByPID()
 	liveSessions := map[string]bool{}
 	claimedLogs := map[string]int{}
 	for _, session := range live {
 		if session.SessionID != "" {
 			liveSessions[session.SessionID] = true
-		} else if session.PID > 0 && session.CWD != "" {
-			claimedLogs[session.CWD]++
+		} else if session.PID > 0 {
+			for sessionID := range openSessions[session.PID] {
+				liveSessions[sessionID] = true
+			}
+			if session.CWD != "" && len(openSessions[session.PID]) == 0 {
+				claimedLogs[session.CWD]++
+			}
 		}
 	}
 	seen := map[string]bool{}
