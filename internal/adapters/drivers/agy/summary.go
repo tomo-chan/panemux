@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"panemux/internal/cachedir"
 	"panemux/internal/homedir"
 	"panemux/internal/ports"
 )
@@ -155,20 +156,60 @@ func (Driver) UnexpectedModelWarning(model string) string {
 func (Driver) NewSummarizer() ports.SummarizeFunc { return newAgySummarizer() }
 
 func newAgySummarizer() ports.SummarizeFunc {
-	return newAgySummarizerWithDirs(agySummaryDirs{mkdirTemp: os.MkdirTemp, mkdir: os.Mkdir})
+	return newAgySummarizerWithDirs(agySummaryDirs{})
 }
 
 type agySummaryDirs struct {
+	cacheDir  func() (string, error)
+	mkdirAll  func(string, os.FileMode) error
 	mkdirTemp func(string, string) (string, error)
 	mkdir     func(string, os.FileMode) error
 }
 
+func agySummaryBaseDir() (string, error) {
+	cache, err := cachedir.Dir()
+	if err != nil {
+		return "", err
+	}
+	return agySummaryBaseDirFromCache(cache)
+}
+
+func agySummaryBaseDirFromCache(cache string) (string, error) {
+	if !filepath.IsAbs(cache) {
+		return "", errors.New("cache directory is not absolute")
+	}
+	return filepath.Join(cache, "panemux", "agy-summary"), nil
+}
+
 func newAgySummarizerWithDirs(dirs agySummaryDirs) ports.SummarizeFunc {
+	if dirs.cacheDir == nil {
+		dirs.cacheDir = cachedir.Dir
+	}
+	if dirs.mkdirAll == nil {
+		dirs.mkdirAll = os.MkdirAll
+	}
+	if dirs.mkdirTemp == nil {
+		dirs.mkdirTemp = os.MkdirTemp
+	}
+	if dirs.mkdir == nil {
+		dirs.mkdir = os.Mkdir
+	}
 	return func(ctx context.Context, excerpt string) (ports.Summary, error) {
 		if len(excerpt) > maxAgyExcerptBytes {
 			return ports.Summary{}, errors.New("agy summary excerpt is too large")
 		}
-		dir, err := dirs.mkdirTemp("", agySummaryTempDirPrefix)
+		cache, err := dirs.cacheDir()
+		if err != nil {
+			return ports.Summary{}, errors.New("agy summary directory could not be created")
+		}
+		base, err := agySummaryBaseDirFromCache(cache)
+		if err != nil {
+			return ports.Summary{}, errors.New("agy summary directory could not be created")
+		}
+		if err = dirs.mkdirAll(base, 0o700); err != nil {
+			return ports.Summary{}, errors.New("agy summary directory could not be created")
+		}
+		dir, err := dirs.mkdirTemp(base, agySummaryTempDirPrefix)
 		if err != nil {
 			return ports.Summary{}, errors.New("agy summary directory could not be created")
 		}

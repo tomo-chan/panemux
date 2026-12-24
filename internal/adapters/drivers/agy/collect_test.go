@@ -2,7 +2,9 @@ package agy
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"panemux/internal/cachedir"
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/homedir"
 	"panemux/internal/ports"
@@ -632,12 +635,79 @@ func TestAgyCollectSections(t *testing.T) {
 	assert.Contains(t, conversations.Script, `ORDER BY CAST(strftime('%s', last_modified_time) AS INTEGER) DESC LIMIT 100`)
 	assert.Contains(t, conversations.Script, `sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null`)
 	assert.Contains(t, conversations.Script, `sql_json_guard`)
+	assert.Contains(t, conversations.Script, `agy_summary_shape_sql=`)
+	assert.NotContains(t, conversations.Script, `{{`)
 
 	assert.Equal(t, []string{"agy"}, Driver{}.ProcessHints())
 	assert.Contains(t, Driver{}.StateNote(ports.StateNoteInput{State: domainagent.StateRun}), "no conversation")
 	assert.Contains(t, Driver{}.StateNote(ports.StateNoteInput{State: domainagent.StateWait}), "question")
 	assert.Contains(t, Driver{}.StateNote(ports.StateNoteInput{State: domainagent.StateUnknown}), "does not say")
 	assert.Empty(t, Driver{}.StateNote(ports.StateNoteInput{State: domainagent.StateStop}))
+}
+
+func TestAgyShellQuoteAndSQLStringLiteral(t *testing.T) {
+	assert.Equal(t, "'it'\\''s'", agyShellQuote("it's"))
+	assert.Equal(t, "''", agyShellQuote(""))
+	assert.Equal(t, "'it''s'", agySQLStringLiteral("it's"))
+}
+
+func TestAgySummaryURIPrefixesStayWithinTheGoExclusion(t *testing.T) {
+	base := func(cache string) string { return filepath.Join(cache, "panemux", "agy-summary") }
+	assert.Len(t, agySummaryURIPrefixes(base("/workspace/cache 日本@~+")), 4,
+		"raw and standard percent-encoded spellings are accepted for empty and localhost authorities")
+	assert.Len(t, agySummaryURIPrefixes(base("/workspace/cache%percent")), 2,
+		"the raw percent spelling is not canonical, but the properly percent-encoded spelling is")
+	assert.Empty(t, agySummaryURIPrefixes(base("/workspace/cache'quote")),
+		"a path Go refuses to treat as a workspace is never prefiltered")
+	assert.Equal(t, "0", agySummarySQLShape(base("/workspace/cache'quote")))
+}
+
+func TestResolveAgySummaryPath(t *testing.T) {
+	root := t.TempDir()
+	realCache := filepath.Join(root, "real cache")
+	require.NoError(t, os.MkdirAll(filepath.Join(realCache, "panemux", "agy-summary"), 0o700))
+	cacheLink := filepath.Join(root, "cache-link")
+	require.NoError(t, os.Symlink(realCache, cacheLink))
+	base := filepath.Join(cacheLink, "panemux", "agy-summary")
+	resolvedCache, err := filepath.EvalSymlinks(realCache)
+	require.NoError(t, err)
+	want := filepath.Join(resolvedCache, "panemux", "agy-summary")
+	assert.Equal(t, want, resolveAgySummaryPath(base), "an existing base resolves directly")
+
+	missingLeafCache := filepath.Join(root, "missing leaf")
+	require.NoError(t, os.MkdirAll(missingLeafCache, 0o700))
+	missingLink := filepath.Join(root, "missing-link")
+	require.NoError(t, os.Symlink(missingLeafCache, missingLink))
+	resolvedMissingCache, err := filepath.EvalSymlinks(missingLeafCache)
+	require.NoError(t, err)
+	assert.Equal(t,
+		filepath.Join(resolvedMissingCache, "panemux", "agy-summary"),
+		resolveAgySummaryPath(filepath.Join(missingLink, "panemux", "agy-summary")),
+		"a missing leaf resolves through the existing cache root")
+
+	assert.Empty(t, resolveAgySummaryPath(filepath.Join(root, "absent", "panemux", "agy-summary")))
+}
+
+func TestValidAgySummaryURIPrefix(t *testing.T) {
+	want := "/workspace/cache/panemux/agy-summary/panemux-agy-summary-0/cwd"
+	valid := "file:///workspace/cache/panemux/agy-summary/panemux-agy-summary-"
+	assert.True(t, validAgySummaryURIPrefix(valid, want))
+	for _, prefix := range []string{
+		"https:///workspace/cache/panemux/agy-summary/panemux-agy-summary-",
+		"file://evil/workspace/cache/panemux/agy-summary/panemux-agy-summary-",
+		"file://user@localhost/workspace/cache/panemux/agy-summary/panemux-agy-summary-",
+		"file:///workspace/cache/panemux/agy-summary/panemux-agy-summary-%zz",
+		"file:///workspace/cache/panemux/agy-summary/panemux-agy-summary-?x=",
+	} {
+		assert.False(t, validAgySummaryURIPrefix(prefix, want), prefix)
+	}
+}
+
+func TestAgyConversationsScriptWithoutCacheDisablesTheSummaryPrefilter(t *testing.T) {
+	cachedir.SetFailingForTest(t, os.ErrPermission)
+	script := agyConversationsScript()
+	assert.Contains(t, script, "agy_summary_shape_sql='0'")
+	assert.NotContains(t, script, "{{")
 }
 
 func writeAgyTranscript(t *testing.T, home, sessionID, body string) {
@@ -915,7 +985,7 @@ func TestRunLocal_AgyConversationsSectionReadsTheSummaryDatabase(t *testing.T) {
 else
 	mtime() { stat -f '%m %z' "$1"; }
 fi
-` + agyConversationsScript
+` + agyConversationsScriptForTest(t)
 	out, err := runLocal(context.Background(), script)
 	require.NoError(t, err)
 	lines := nonEmptyLines(string(out))
@@ -932,20 +1002,26 @@ fi
 func TestRunLocal_AgyConversationsSectionCountsTheLimitAfterSummaryExclusion(t *testing.T) {
 	home := t.TempDir()
 	homedir.SetForTest(t, home)
+	cache := filepath.Join(t.TempDir(), "cache")
+	cachedir.SetForTest(t, cache)
 	now := time.Now().Unix()
 	createAgySummariesDB(t, home, now)
 	sqlite, err := exec.LookPath("sqlite3")
 	require.NoError(t, err)
 	db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
+	summaryPath := filepath.Join(cache, "panemux", "agy-summary", "panemux-agy-summary-123456", "cwd")
+	workspaceJSON, err := json.Marshal([]string{"file://" + summaryPath})
+	require.NoError(t, err)
+	workspaceSQL := string(workspaceJSON)
 	var inserts strings.Builder
 	for i := 0; i < 100; i++ {
 		id := fmt.Sprintf("55555555-5555-4555-8555-%012d", i)
 		fmt.Fprintf(&inserts, "INSERT INTO conversation_summaries"+
 			"(conversation_id,last_modified_time,workspace_uris,status,parent_conversation_id,nesting_depth,"+
 			"not_fully_idle,killed,last_user_input_time) VALUES "+
-			"('%s',datetime(%d,'unixepoch'),'[\"file:///tmp/panemux-agy-summary-123456/cwd\"]',"+
+			"('%s',datetime(%d,'unixepoch'),'%s',"+
 			"'CASCADE_RUN_STATUS_IDLE','',0,0,0,datetime(%d,'unixepoch'));",
-			id, now+100+int64(i), now+100+int64(i))
+			id, now+100+int64(i), workspaceSQL, now+100+int64(i))
 	}
 	insertCmd := exec.Command(sqlite, db, inserts.String()) //nolint:gosec // test database
 	insertOut, err := insertCmd.CombinedOutput()
@@ -956,7 +1032,7 @@ mtime() { stat -c '%Y %s' "$1"; }
 else
 mtime() { stat -f '%m %z' "$1"; }
 fi
-` + agyConversationsScript
+` + agyConversationsScriptForTest(t)
 	out, err := runLocal(context.Background(), script)
 	require.NoError(t, err)
 	assert.Contains(t, string(out), agyConversationA, "newer summary-only rows must not push user tasks out")
@@ -965,21 +1041,143 @@ fi
 	assert.Len(t, nonEmptyLines(string(out)), 2)
 }
 
-func TestRunLocal_AgyConversationsSectionSummaryPrefilterKeepsMixedAndMalformedVisible(t *testing.T) {
+func agyConversationsScriptForTest(t *testing.T) string {
+	t.Helper()
+	sections := Driver{}.Sections()
+	require.Len(t, sections, 2)
+	return sections[1].Script
+}
+
+func TestRunLocal_AgyConversationsSectionSummaryPrefilterUsesCacheLocationSpellings(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		uri       func(path string) string
+		localhost bool
+	}{
+		{name: "raw", uri: func(path string) string { return "file://" + path }},
+		{name: "percent encoded", uri: func(path string) string {
+			return (&url.URL{Scheme: "file", Path: path}).String()
+		}},
+		{name: "localhost raw", uri: func(path string) string { return "file://localhost" + path }},
+		{name: "localhost percent encoded", uri: func(path string) string {
+			return strings.Replace((&url.URL{Scheme: "file", Path: path}).String(), "file://", "file://localhost", 1)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			homedir.SetForTest(t, home)
+			cache := filepath.Join(t.TempDir(), "cache 日本@~+")
+			cachedir.SetForTest(t, cache)
+			now := time.Now().Unix()
+			createAgySummariesDB(t, home, now)
+			sqlite, err := exec.LookPath("sqlite3")
+			require.NoError(t, err)
+			db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
+			summaryPath := filepath.Join(cache, "panemux", "agy-summary", "panemux-agy-summary-123456", "cwd")
+			workspaceJSON, err := json.Marshal([]string{tt.uri(summaryPath)})
+			require.NoError(t, err)
+			workspaceSQL := strings.ReplaceAll(string(workspaceJSON), "'", "''")
+			var inserts strings.Builder
+			for i := 0; i < 100; i++ {
+				id := fmt.Sprintf("55555555-5555-4555-8555-%012d", i)
+				fmt.Fprintf(&inserts, "INSERT INTO conversation_summaries"+
+					"(conversation_id,last_modified_time,workspace_uris,status,parent_conversation_id,nesting_depth,"+
+					"not_fully_idle,killed,last_user_input_time) VALUES "+
+					"('%s',datetime(%d,'unixepoch'),'%s','CASCADE_RUN_STATUS_IDLE','',0,0,0,datetime(%d,'unixepoch'));",
+					id, now+100+int64(i), workspaceSQL, now+100+int64(i))
+			}
+			insertCmd := exec.Command(sqlite, db, inserts.String()) //nolint:gosec // test database
+			insertOut, err := insertCmd.CombinedOutput()
+			require.NoError(t, err, string(insertOut))
+
+			script := `if stat -c %Y / >/dev/null 2>&1; then
+mtime() { stat -c '%Y %s' "$1"; }
+else
+mtime() { stat -f '%m %z' "$1"; }
+fi
+` + agyConversationsScriptForTest(t)
+			out, err := runLocal(context.Background(), script)
+			require.NoError(t, err)
+			assert.Contains(t, string(out), agyConversationA, "summary rows in panemux's cache location must not evict user tasks")
+			assert.Contains(t, string(out), agyConversationB, "summary rows in panemux's cache location must not evict user tasks")
+			assert.NotContains(t, string(out), "55555555-5555-4555-8555-", "summary rows are excluded before the cap")
+			assert.Len(t, nonEmptyLines(string(out)), 2)
+		})
+	}
+}
+
+func TestRunLocal_AgyConversationsSectionSummaryPrefilterIncludesResolvedCacheSpelling(t *testing.T) {
 	home := t.TempDir()
 	homedir.SetForTest(t, home)
+	root := t.TempDir()
+	realCache := filepath.Join(root, "real cache 日本@~+")
+	require.NoError(t, os.MkdirAll(realCache, 0o700))
+	cacheLink := filepath.Join(root, "cache-link")
+	require.NoError(t, os.Symlink(realCache, cacheLink))
+	cachedir.SetForTest(t, cacheLink)
 	now := time.Now().Unix()
 	createAgySummariesDB(t, home, now)
 	sqlite, err := exec.LookPath("sqlite3")
 	require.NoError(t, err)
 	db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
-	twoSummaryWorkspaces := `["file:///tmp/panemux-agy-summary-123/cwd",` +
-		`"file://localhost/private/tmp/panemux-agy-summary-456/cwd"]`
-	mixedWorkspaces := `["file:///tmp/panemux-agy-summary-123/cwd",` +
+	resolvedCache, err := filepath.EvalSymlinks(realCache)
+	require.NoError(t, err)
+	summaryPath := filepath.Join(resolvedCache, "panemux", "agy-summary", "panemux-agy-summary-123456", "cwd")
+	workspaceJSON, err := json.Marshal([]string{"file://" + summaryPath})
+	require.NoError(t, err)
+	var inserts strings.Builder
+	for i := 0; i < 100; i++ {
+		id := fmt.Sprintf("55555555-5555-4555-8555-%012d", i)
+		fmt.Fprintf(&inserts, "INSERT INTO conversation_summaries"+
+			"(conversation_id,last_modified_time,workspace_uris,status,parent_conversation_id,nesting_depth,"+
+			"not_fully_idle,killed,last_user_input_time) VALUES "+
+			"('%s',datetime(%d,'unixepoch'),'%s','CASCADE_RUN_STATUS_IDLE','',0,0,0,datetime(%d,'unixepoch'));",
+			id, now+100+int64(i), string(workspaceJSON), now+100+int64(i))
+	}
+	insertCmd := exec.Command(sqlite, db, inserts.String()) //nolint:gosec // test database
+	insertOut, err := insertCmd.CombinedOutput()
+	require.NoError(t, err, string(insertOut))
+
+	script := `if stat -c %Y / >/dev/null 2>&1; then
+mtime() { stat -c '%Y %s' "$1"; }
+else
+mtime() { stat -f '%m %z' "$1"; }
+fi
+` + agyConversationsScriptForTest(t)
+	out, err := runLocal(context.Background(), script)
+	require.NoError(t, err)
+	assert.Contains(t, string(out), agyConversationA)
+	assert.Contains(t, string(out), agyConversationB)
+	assert.NotContains(t, string(out), "55555555-5555-4555-8555-")
+}
+
+func TestRunLocal_AgyConversationsSectionSummaryPrefilterKeepsMixedAndMalformedVisible(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	cache := filepath.Join(t.TempDir(), "cache")
+	cachedir.SetForTest(t, cache)
+	now := time.Now().Unix()
+	createAgySummariesDB(t, home, now)
+	sqlite, err := exec.LookPath("sqlite3")
+	require.NoError(t, err)
+	db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
+	summaryPath := func(random string) string {
+		return filepath.Join(cache, "panemux", "agy-summary", "panemux-agy-summary-"+random, "cwd")
+	}
+	twoSummaryWorkspaces := `["file://` + summaryPath("123") + `",` +
+		`"file://localhost` + summaryPath("456") + `"]`
+	mixedWorkspaces := `["file://` + summaryPath("123") + `",` +
 		`"file:///workspace/user/project"]`
+	nearMiss := func(random, leaf string) string {
+		return `["file://` + filepath.Join(cache, "panemux", "agy-summary", "panemux-agy-summary-"+random, leaf) + `"]`
+	}
 	rows := []struct{ id, workspaces string }{
 		{"55555555-5555-4555-8555-555555555551", twoSummaryWorkspaces},
 		{"55555555-5555-4555-8555-555555555552", mixedWorkspaces},
+		{"55555555-5555-4555-8555-555555555561", nearMiss("", "cwd")},
+		{"55555555-5555-4555-8555-555555555562", nearMiss("123x", "cwd")},
+		{"55555555-5555-4555-8555-555555555563", nearMiss("123", "xcwd")},
+		{"55555555-5555-4555-8555-555555555564", nearMiss("123", "cwd/extra")},
 		{"55555555-5555-4555-8555-555555555553", `not json`},
 		{"55555555-5555-4555-8555-555555555554", `[42]`},
 		{"55555555-5555-4555-8555-555555555555", `{"workspace":"file:///tmp/panemux-agy-summary-123/cwd"}`},
@@ -1006,13 +1204,17 @@ mtime() { stat -c '%Y %s' "$1"; }
 else
 mtime() { stat -f '%m %z' "$1"; }
 fi
-` + agyConversationsScript
+` + agyConversationsScriptForTest(t)
 	out, err := runLocal(context.Background(), script)
 	require.NoError(t, err)
 	assert.NotContains(t, string(out), "55555555-5555-4555-8555-555555555551",
 		"every canonical workspace is a summary cwd")
 	for _, id := range []string{
 		"55555555-5555-4555-8555-555555555552",
+		"55555555-5555-4555-8555-555555555561",
+		"55555555-5555-4555-8555-555555555562",
+		"55555555-5555-4555-8555-555555555563",
+		"55555555-5555-4555-8555-555555555564",
 		"55555555-5555-4555-8555-555555555553",
 		"55555555-5555-4555-8555-555555555554",
 		"55555555-5555-4555-8555-555555555555",
@@ -1051,7 +1253,7 @@ func TestRunLocal_AgyConversationsSectionKeepsJSONWhitespaceInOneField(t *testin
 else
 	mtime() { stat -f '%m %z' "$1"; }
 fi
-` + agyConversationsScript
+` + agyConversationsScriptForTest(t)
 	scriptOut, err := runLocal(context.Background(), script)
 	require.NoError(t, err)
 	var row string
@@ -1095,7 +1297,7 @@ func TestRunLocal_AgyConversationsSectionDoesNotJoinCorruptWorkspaceJSON(t *test
 else
 	mtime() { stat -f '%m %z' "$1"; }
 fi
-` + agyConversationsScript
+` + agyConversationsScriptForTest(t)
 	scriptOut, err := runLocal(context.Background(), script)
 	require.NoError(t, err)
 	var row string

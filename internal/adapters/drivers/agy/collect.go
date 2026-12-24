@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/url"
 	pathpkg "path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -42,7 +43,7 @@ const (
 func (Driver) Sections() []ports.CollectSection {
 	return []ports.CollectSection{
 		{Name: agySectionOpen, Stage: ports.StageLive, Script: agyOpenScript},
-		{Name: agySectionConversations, Stage: ports.StageStopped, Script: agyConversationsScript},
+		{Name: agySectionConversations, Stage: ports.StageStopped, Script: agyConversationsScript()},
 	}
 }
 
@@ -159,31 +160,115 @@ if [ -n "$agy_pids" ]; then
 fi
 `
 
-// agyConversationsScript prints
+func agyConversationsScript() string {
+	shape := "0"
+	if base, err := agySummaryBaseDir(); err == nil {
+		shape = agySummarySQLShape(base)
+	}
+	return strings.Replace(agyConversationsScriptTemplate, "{{AGY_SUMMARY_SHAPE_SQL}}", agyShellQuote(shape), 1)
+}
+
+func agySummaryURIPrefixes(base string) []string {
+	var prefixes []string
+	for _, spelling := range agySummaryPathSpellings(base) {
+		slashBase := pathpkg.Clean(filepath.ToSlash(spelling))
+		wantPath := pathpkg.Join(slashBase, agySummaryTempDirPrefix+"0", "cwd")
+		rawBaseURI := "file://" + slashBase
+		encodedBaseURI := (&url.URL{Scheme: "file", Path: slashBase}).String()
+		for _, baseURI := range []string{
+			rawBaseURI,
+			strings.Replace(rawBaseURI, "file://", "file://localhost", 1),
+			encodedBaseURI,
+			strings.Replace(encodedBaseURI, "file://", "file://localhost", 1),
+		} {
+			prefix := strings.TrimSuffix(baseURI, "/") + "/" + agySummaryTempDirPrefix
+			if slices.Contains(prefixes, prefix) || !validAgySummaryURIPrefix(prefix, wantPath) {
+				continue
+			}
+			prefixes = append(prefixes, prefix)
+		}
+	}
+	return prefixes
+}
+
+// agySummaryPathSpellings returns the cache spelling panemux passes to the
+// runner and the physical spelling a process can observe after the kernel
+// resolves symlinks in its cwd. The result is only compared as text in the SQL
+// prefilter, never used for filesystem access.
+func agySummaryPathSpellings(base string) []string {
+	spellings := []string{base}
+	if resolved := resolveAgySummaryPath(base); resolved != "" && !slices.Contains(spellings, resolved) {
+		spellings = append(spellings, resolved)
+	}
+	return spellings
+}
+
+func resolveAgySummaryPath(base string) string {
+	if resolved, err := filepath.EvalSymlinks(base); err == nil {
+		return pathpkg.Clean(filepath.ToSlash(resolved))
+	}
+	cache := filepath.Dir(filepath.Dir(base))
+	resolvedCache, err := filepath.EvalSymlinks(cache)
+	if err != nil {
+		return ""
+	}
+	resolved := filepath.Join(resolvedCache, filepath.Base(filepath.Dir(base)), filepath.Base(base))
+	return pathpkg.Clean(filepath.ToSlash(resolved))
+}
+
+func validAgySummaryURIPrefix(prefix, wantPath string) bool {
+	uri, err := url.Parse(prefix + "0/cwd")
+	return err == nil && uri.Scheme == "file" && (uri.Host == "" || uri.Host == "localhost") &&
+		uri.Opaque == "" && uri.User == nil && uri.RawQuery == "" && !uri.ForceQuery && uri.Fragment == "" &&
+		uri.Path == wantPath && validAgyPaneWorkdirPath.MatchString(uri.Path) && agySummaryWorkspacePath(uri.Path)
+}
+
+func agySQLStringLiteral(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+}
+
+func agyShellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+func agySummarySQLShape(base string) string {
+	var clauses []string
+	for _, prefix := range agySummaryURIPrefixes(base) {
+		literal := agySQLStringLiteral(prefix)
+		clauses = append(clauses,
+			"(substr(value, 1, length("+literal+")) = "+literal+
+				" and substr(value, length(value)-3, 4) = '/cwd'"+
+				" and length(value) - length("+literal+") - 4 > 0"+
+				" and trim(substr(value, length("+literal+") + 1,"+
+				" length(value) - length("+literal+") - 4), '0123456789') = '')",
+		)
+	}
+	if len(clauses) == 0 {
+		return "0"
+	}
+	return "(" + strings.Join(clauses, " or ") + ")"
+}
+
+// agyConversationsScriptTemplate prints
 // "<summary mtime>\t<conversation ID>\t<transcript mtime> <size>\t<workspace JSON>"
 // for top-level conversations modified in the last seven days, newest first,
-// at most 100 of them after conversations consisting only of canonical
-// unencoded panemux summary workspace URI spellings are excluded. The SQL
-// prefilter accepts only raw characters URI decoding cannot change, keeping it
-// narrower than the decoded lexical filter in Go, which remains the
-// conservative display decision. The query is constant; IDs are validated in
-// the shell before they name transcript files, and again in Go.
-const agyConversationsScript = `agy_state=/.gemini/antigravity-cli
+// at most 100 of them after conversations consisting only of panemux summary
+// workspace URIs below the cache location used by the local runner are
+// excluded. Go validates that location once when composing the script, quotes
+// the resulting SQL expression as shell data, and checks both raw and standard
+// percent-encoded file URI spellings. Any spelling Go would not itself hide is
+// left in the SQL result. IDs are validated in the shell before they name
+// transcript files, and again in Go.
+const agyConversationsScriptTemplate = `agy_state=/.gemini/antigravity-cli
 agy_home=$(cd -P "$HOME" 2>/dev/null && pwd -P)
 [ -n "$agy_home" ] || agy_home=$HOME
 db="$agy_home$agy_state/conversation_summaries.db"
 tab=$(printf '\t')
+agy_summary_shape_sql={{AGY_SUMMARY_SHAPE_SQL}}
 if [ -f "$db" ]; then
 	agy_sql_summary_uri_shape() {
-cat <<'SQL'
-instr(value, '?') = 0 and instr(value, '#') = 0
-and trim(value, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/._-:') = ''
-and (value glob 'file:///*' or value glob 'file://localhost/*')
-and substr(value, length(value)-3, 4) = '/cwd'
-and (length(value) - length(replace(value, '/panemux-agy-summary-', ''))) / length('/panemux-agy-summary-') = 1
-and length(value) - instr(value, '/panemux-agy-summary-') - 24 > 0
-and trim(substr(value, instr(value, '/panemux-agy-summary-') + length('/panemux-agy-summary-'),
-	length(value) - instr(value, '/panemux-agy-summary-') - 24), '0123456789') = ''
+cat <<SQL
+$agy_summary_shape_sql
 SQL
 	}
 	sql_json_guard() {

@@ -51,3 +51,4 @@ export PANEMUX_SSHD_KNOWN_HOSTS="$tmp/known_hosts"
 
 go test -count=1 -timeout 2m -race -v -run '^TestSSHD' ./internal/agmsg/
 go test -count=1 -timeout 2m -race -v -run '^TestSSHDRemoteWorkdirOpenHomeFilesIgnoresRCBanner$' ./internal/session/
+go test -count=1 -timeout 2m -race -v -run '^TestSSHDAgyCollectionPrefilterUsesPanemuxCacheLocation$' ./internal/adapters/drivers/agy/

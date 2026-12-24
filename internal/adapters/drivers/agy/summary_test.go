@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"panemux/internal/cachedir"
 	"panemux/internal/homedir"
 	"panemux/internal/ports"
 )
@@ -224,6 +225,9 @@ func fakeAgy(t *testing.T, action string) (recordRoot, home string) {
 	dir := t.TempDir()
 	home = filepath.Join(dir, "home")
 	require.NoError(t, os.Mkdir(home, 0o700))
+	cache := filepath.Join(dir, "cache")
+	require.NoError(t, os.Mkdir(cache, 0o700))
+	cachedir.SetForTest(t, cache)
 	recordRoot = filepath.Join(dir, "record")
 	countFile := filepath.Join(dir, "count")
 	binDir := filepath.Join(dir, "bin")
@@ -236,6 +240,15 @@ fi
 printf '%s' "$count" > "$AGY_FAKE_COUNT"
 {
 	pwd
+	if stat -c %a . >/dev/null 2>&1; then
+		printf 'MODE_CWD:%s\n' "$(stat -c %a .)"
+		printf 'MODE_ROOT:%s\n' "$(stat -c %a ..)"
+		printf 'MODE_BASE:%s\n' "$(stat -c %a ../..)"
+	else
+		printf 'MODE_CWD:%s\n' "$(stat -f %Lp .)"
+		printf 'MODE_ROOT:%s\n' "$(stat -f %Lp ..)"
+		printf 'MODE_BASE:%s\n' "$(stat -f %Lp ../..)"
+	fi
 	for a in "$@"; do printf 'ARG:%s\n' "$a"; done
 	echo STDIN:
 	cat
@@ -298,9 +311,14 @@ func TestAgySummarizer_RunsPrintModeInPrivateTemporaryWorkspace(t *testing.T) {
 	cwd, _, _ := strings.Cut(text, "\n")
 	assert.Equal(t, "cwd", filepath.Base(cwd))
 	assert.Regexp(t, `^panemux-agy-summary-[0-9]+$`, filepath.Base(filepath.Dir(cwd)))
+	cache := filepath.Join(filepath.Dir(recordRoot), "cache")
+	assert.Equal(t, filepath.Join(cache, "panemux", "agy-summary"), filepath.Dir(filepath.Dir(cwd)))
 	assert.True(t, agySummaryWorkspacePath(cwd), "the runner's cwd is the shape collection hides")
 	_, statErr := os.Stat(filepath.Dir(cwd)) //nolint:gosec // test: the path the stand-in recorded
 	assert.True(t, os.IsNotExist(statErr), "the private temporary root is removed afterwards")
+	for _, mode := range []string{"MODE_CWD:700\n", "MODE_ROOT:700\n", "MODE_BASE:700\n"} {
+		assert.Contains(t, text, mode)
+	}
 	for _, fixed := range []string{
 		"ARG:--disable-slash-commands\n", "ARG:--input-format\nARG:stream-json\n",
 		"ARG:--output-format\nARG:stream-json\n",
@@ -602,12 +620,39 @@ func TestAgySummarizer_ContextDeadline(t *testing.T) {
 	require.EqualError(t, err, "agy did not finish summarizing in time")
 }
 
+func TestAgySummarizer_CacheDirectoryFailureStopsBeforeExecution(t *testing.T) {
+	for name, substitute := range map[string]func(*testing.T){
+		"resolution failure": func(t *testing.T) { cachedir.SetFailingForTest(t, os.ErrPermission) },
+		"relative path":      func(t *testing.T) { cachedir.SetForTest(t, "relative-cache") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			recordRoot, _ := fakeAgy(t,
+				`write_transcript "`+agyConversationA+`" "`+agySummaryModel+`"
+`+agySuccessfulStreamOutput(agyConversationA, "Done"))
+			substitute(t)
+
+			got, err := newAgySummarizer()(context.Background(), "x")
+
+			require.EqualError(t, err, "agy summary directory could not be created")
+			assert.Equal(t, Summary{}, got)
+			_, statErr := os.Stat(recordRoot + ".1")
+			assert.True(t, os.IsNotExist(statErr), "agy must not start when the cache directory is unavailable")
+		})
+	}
+}
+
 func TestAgySummarizer_DirectoryFailuresStopBeforeExecution(t *testing.T) {
-	for _, stage := range []string{"temporary root", "private cwd"} {
+	for _, stage := range []string{"cache root", "temporary root", "private cwd"} {
 		t.Run(stage, func(t *testing.T) {
 			recordRoot, _ := fakeAgy(t, "exit 99")
 			root := filepath.Join(t.TempDir(), "private-summary")
 			dirs := agySummaryDirs{
+				mkdirAll: func(path string, mode os.FileMode) error {
+					if stage == "cache root" {
+						return &os.PathError{Op: "mkdir", Path: "/workspace/private/secret", Err: os.ErrPermission}
+					}
+					return os.MkdirAll(path, mode)
+				},
 				mkdirTemp: func(_, _ string) (string, error) {
 					if stage == "temporary root" {
 						return "", &os.PathError{Op: "mkdir", Path: "/workspace/private/secret", Err: os.ErrPermission}
