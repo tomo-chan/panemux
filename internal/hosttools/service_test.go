@@ -273,3 +273,83 @@ func TestServiceCodexAutoSettingsErrors(t *testing.T) {
 	require.Contains(t, got.AutoSettingsError, "parsing codex hook settings file")
 	require.Empty(t, tool.installed)
 }
+
+func TestServiceReportsChangedToolStates(t *testing.T) {
+	tool := &fakeTool{}
+	var changes []Change
+	s := New(Options{
+		Tools:   map[ID]Tool{AgmsgTool: tool},
+		Changed: func(change Change) { changes = append(changes, change) },
+	})
+	defer s.Close()
+
+	got, err := s.Check(context.Background(), AgmsgTool, host.Local)
+	require.NoError(t, err)
+	require.Equal(t, Missing, got.Status)
+	require.Len(t, changes, 1)
+	require.Equal(t, Change{ID: AgmsgTool, Host: host.Local, Revision: 0, State: State{Status: Missing}}, changes[0])
+
+	_, err = s.Check(context.Background(), AgmsgTool, host.Local)
+	require.NoError(t, err)
+	require.Len(t, changes, 1, "a repeated answer is not another change")
+
+	tool.installState = &State{Status: Installed, Version: "1.2.3"}
+	got, err = s.Install(context.Background(), AgmsgTool, host.Local)
+	require.NoError(t, err)
+	require.Equal(t, Installed, got.Status)
+	require.Len(t, changes, 2)
+	require.Equal(t, uint64(1), changes[1].Revision)
+	require.Equal(t, State{Status: Installed, Version: "1.2.3"}, changes[1].State)
+
+	tool.fail = errors.New("write refused")
+	tool.installState = nil
+	_, err = s.Install(context.Background(), AgmsgTool, host.Local)
+	require.Error(t, err)
+	require.Len(t, changes, 3)
+	require.Equal(t, uint64(2), changes[2].Revision)
+	require.Equal(t, Unknown, changes[2].State.Status)
+	require.Contains(t, changes[2].State.Error, "write refused")
+}
+
+func TestSetCodexHookAutoReportsTheChangedCachedState(t *testing.T) {
+	tool := &fakeTool{}
+	var changes []Change
+	s := New(Options{
+		Tools:         map[ID]Tool{CodexHookTool: tool},
+		CodexHookAuto: NewCodexHookAutoStore(filepath.Join(t.TempDir(), "codex-hook.json")),
+		Changed:       func(change Change) { changes = append(changes, change) },
+	})
+	defer s.Close()
+
+	_, err := s.Check(context.Background(), CodexHookTool, host.Local)
+	require.NoError(t, err)
+	require.Len(t, changes, 1)
+	require.NoError(t, s.SetCodexHookAuto("", true))
+	require.Len(t, changes, 2)
+	require.Equal(t, State{Status: Missing, AutoUpdate: true}, changes[1].State)
+}
+
+func TestRefreshGlobalAutoReportsChangedCachedStates(t *testing.T) {
+	tool := &fakeTool{}
+	enabled := false
+	var changes []Change
+	s := New(Options{
+		Hosts:      func() []string { return []string{"build-box"} },
+		Tools:      map[ID]Tool{AgmsgTool: tool},
+		GlobalAuto: map[ID]func() bool{AgmsgTool: func() bool { return enabled }},
+		Changed:    func(change Change) { changes = append(changes, change) },
+	})
+	defer s.Close()
+
+	for _, target := range []host.Host{host.Local, "build-box"} {
+		_, err := s.Check(context.Background(), AgmsgTool, target)
+		require.NoError(t, err)
+	}
+	enabled = true
+	s.RefreshGlobalAuto(AgmsgTool)
+
+	require.Len(t, changes, 4, "the first checks and both setting changes are reported")
+	require.True(t, changes[2].State.AutoUpdate)
+	require.True(t, changes[3].State.AutoUpdate)
+	require.NotEqual(t, changes[2].Host, changes[3].Host)
+}
