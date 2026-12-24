@@ -27,13 +27,16 @@ const (
 )
 
 const (
-	agyTranscriptDone         = "DONE"
-	agyTranscriptTruncated    = "#truncated"
-	agyMetadataInvalid        = "__agy_invalid__"
-	agySummaryStatusIdle      = "CASCADE_RUN_STATUS_IDLE"
-	agySummaryStatusBusy      = "CASCADE_RUN_STATUS_BUSY"
-	agySummaryStatusRunning   = "CASCADE_RUN_STATUS_RUNNING"
-	agySummaryStatusCanceling = "CASCADE_RUN_STATUS_CANCELING"
+	agyTranscriptDone                = "DONE"
+	agyTranscriptTruncated           = "#truncated"
+	agyTranscriptTypeUserInput       = "USER_INPUT"
+	agyTranscriptTypePlannerResponse = "PLANNER_RESPONSE"
+	agyTranscriptStatusError         = "ERROR"
+	agyMetadataInvalid               = "__agy_invalid__"
+	agySummaryStatusIdle             = "CASCADE_RUN_STATUS_IDLE"
+	agySummaryStatusBusy             = "CASCADE_RUN_STATUS_BUSY"
+	agySummaryStatusRunning          = "CASCADE_RUN_STATUS_RUNNING"
+	agySummaryStatusCanceling        = "CASCADE_RUN_STATUS_CANCELING"
 )
 
 func (Driver) Sections() []ports.CollectSection {
@@ -387,11 +390,11 @@ func (c *Collected) parseTranscript(line string) agyTranscript {
 }
 
 var agyKnownTranscriptTypes = map[string]bool{
-	"GENERIC": true, "PLANNER_RESPONSE": true, "SYSTEM_MESSAGE": true,
-	"USER_INPUT": true, "ERROR_MESSAGE": true, "CHECKPOINT": true,
+	"GENERIC": true, agyTranscriptTypePlannerResponse: true, "SYSTEM_MESSAGE": true,
+	agyTranscriptTypeUserInput: true, "ERROR_MESSAGE": true, "CHECKPOINT": true,
 }
 var agyKnownTranscriptStatuses = map[string]bool{
-	agyTranscriptDone: true, "RUNNING": true, "ERROR": true, "CANCELED": true, "INVALID": true,
+	agyTranscriptDone: true, "RUNNING": true, agyTranscriptStatusError: true, "CANCELED": true, "INVALID": true,
 }
 
 func unknownAgySummaryStatus(status string) bool {
@@ -491,7 +494,9 @@ func agySummaryWorkspaceOnly(workspaceURIs string) bool {
 	for _, raw := range uris {
 		uri, err := url.Parse(raw)
 		if err != nil || uri.Scheme != "file" || uri.Host != "" && uri.Host != "localhost" ||
-			!validAgyPaneWorkdirPath.MatchString(uri.Path) || !agySummaryWorkspacePath(uri.Path) {
+			!validAgyPaneWorkdirPath.MatchString(uri.Path) ||
+			!agySummaryWorkspacePath(uri.Path) {
+
 			return false
 		}
 	}
@@ -527,7 +532,8 @@ func agyStateEvidence(row openConversation) domainagent.Evidence {
 		evidence.Reading = domainagent.ReadingUnrecognized
 		return evidence
 	}
-	plannerDone := entry.Valid && entry.Type == "PLANNER_RESPONSE" && entry.Status == agyTranscriptDone
+	plannerDone := entry.Valid && entry.Type == agyTranscriptTypePlannerResponse &&
+		entry.Status == agyTranscriptDone
 	if plannerDone && slices.Contains(entry.ToolNames, "ask_question") {
 		if waitStart := agyTranscriptMillis(entry.CreatedAt); waitStart > 0 {
 			evidence.Reading, evidence.WaitingFor = domainagent.ReadingWaiting, "a question from Antigravity CLI"
@@ -538,13 +544,13 @@ func agyStateEvidence(row openConversation) domainagent.Evidence {
 		return evidence
 	}
 	busyTranscript := entry.Valid && (entry.Status == "RUNNING" ||
-		entry.Type == "USER_INPUT" && entry.Status == agyTranscriptDone ||
+		entry.Type == agyTranscriptTypeUserInput && entry.Status == agyTranscriptDone ||
 		plannerDone && len(entry.ToolNames) > 0)
 	// Only endings real transcripts show are idle: a final planner answer
 	// without another tool call, a terminal system message, and canceled or
 	// error steps. A GENERIC step that is done can be one tool result in a
 	// turn that continues, so it is not read as idle by itself.
-	terminalTranscript := entry.Valid && (entry.Status == "CANCELED" || entry.Status == "ERROR" ||
+	terminalTranscript := entry.Valid && (entry.Status == "CANCELED" || entry.Status == agyTranscriptStatusError ||
 		entry.Status == agyTranscriptDone && (entry.Type == "SYSTEM_MESSAGE" || plannerDone && len(entry.ToolNames) == 0))
 	switch {
 	case row.Summary.NotFullyIdle || row.Summary.Status == agySummaryStatusRunning ||

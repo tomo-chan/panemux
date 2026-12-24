@@ -113,9 +113,9 @@ func parseAgySummaryLogMessages(chunk []byte, dropFirst, dropLast bool) []ports.
 		}
 		role := ""
 		switch line.Type {
-		case "USER_INPUT":
+		case agyTranscriptTypeUserInput:
 			role = ports.LogRoleUser
-		case "PLANNER_RESPONSE":
+		case agyTranscriptTypePlannerResponse:
 			role = ports.LogRoleAssistant
 		default:
 			continue
@@ -144,8 +144,10 @@ func (Driver) RunnerVersion() string {
 }
 
 func (Driver) UnexpectedModelWarning(model string) string {
-	return fmt.Sprintf("agy answered with %s, not %s; the lightweight model was unavailable and agy's default model was used",
-		model, agySummaryModel)
+	return fmt.Sprintf(
+		"agy answered with %s, not %s; the lightweight model was unavailable and agy's default model was used",
+		model, agySummaryModel,
+	)
 }
 
 func (Driver) NewSummarizer() ports.SummarizeFunc { return newAgySummarizer() }
@@ -256,7 +258,7 @@ func agyModelSelectionRefused(out []byte) bool {
 		Status string `json:"status"`
 		Error  string `json:"error"`
 	}
-	return json.Unmarshal(out, &result) == nil && result.Status == "ERROR" &&
+	return json.Unmarshal(out, &result) == nil && result.Status == agyTranscriptStatusError &&
 		strings.Contains(result.Error, "invalid model selection")
 }
 
@@ -339,7 +341,9 @@ func readAgySummaryModel(conversationID string) (string, error) {
 			Type  string `json:"type"`
 			Model string `json:"model"`
 		}
-		if json.Unmarshal(scanner.Bytes(), &line) == nil && line.Type == "PLANNER_RESPONSE" && line.Model != "" {
+		if json.Unmarshal(scanner.Bytes(), &line) == nil &&
+			line.Type == agyTranscriptTypePlannerResponse && line.Model != "" {
+
 			model = line.Model
 		}
 	}

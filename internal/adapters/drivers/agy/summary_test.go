@@ -106,12 +106,15 @@ func TestAgySummarySource_ExcerptKeepsOnlyConversationText(t *testing.T) {
 	body := strings.Join([]string{
 		agySummaryLine("USER_INPUT", "Fix the flaky test", nil),
 		agySummaryLine("PLANNER_RESPONSE", "I found the race.", map[string]any{
-			"thinking": "secret-thinking", "tool_calls": []any{map[string]any{"name": "run_command", "args": "secret-tool-call"}},
+			"thinking":   "secret-thinking",
+			"tool_calls": []any{map[string]any{"name": "run_command", "args": "secret-tool-call"}},
 		}),
 		agySummaryLine("GENERIC", "secret-tool-output", nil),
 		agySummaryLine("SYSTEM_MESSAGE", "secret-system", nil),
 		agySummaryLine("ERROR_MESSAGE", "secret-error", nil),
-		`{"type":"USER_INPUT","content":[{"type":"text","text":"first part"},{"type":"tool_result","content":"secret-result"},{"type":"text","text":"second part"}]}`,
+		`{"type":"USER_INPUT","content":[{"type":"text","text":"first part"},` +
+			`{"type":"tool_result","content":"secret-result"},` +
+			`{"type":"text","text":"second part"}]}`,
 		"not json",
 		`{"type":"PLANNER_RESPONSE","content":"  "}`,
 	}, "\n") + "\n"
@@ -218,7 +221,9 @@ printf '%s' "$count" > "$AGY_FAKE_COUNT"
 write_transcript() {
 	dir="$AGY_FAKE_HOME/.gemini/antigravity-cli/brain/$1/.system_generated/logs"
 	mkdir -p "$dir" || exit 90
-	printf '%s\n' "{\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"model\":\"$2\",\"content\":\"recorded\"}" > "$dir/transcript.jsonl" || exit 91
+	transcript_json="{\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\","
+	transcript_json="${transcript_json}\"model\":\"$2\",\"content\":\"recorded\"}"
+	printf '%s\n' "$transcript_json" > "$dir/transcript.jsonl" || exit 91
 }
 ` + action + "\n"
 	writeExecutable(t, filepath.Join(binDir, "agy"), script)
@@ -240,6 +245,12 @@ func agyRecordedText(t *testing.T, recordRoot string, invocation int) string {
 func agySuccessfulPrintOutput(conversationID, summary string) string {
 	return `printf '%s\n' '{"conversation_id":"` + conversationID + `","status":"SUCCESS","response":"{}",` +
 		`"duration_seconds":1,"num_turns":1,"structured_output":{"summary":"` + summary + `","remaining":[" Check ",""]}}'`
+}
+
+func agyFailingPrintOutput(errorText string) string {
+	return `printf '%s\n' '{"conversation_id":"","status":"ERROR","response":"",` +
+		`"error":"` + errorText + `","duration_seconds":0,"num_turns":0}'
+exit 1`
 }
 
 func TestAgySummarizer_RunsPrintModeInPrivateTemporaryWorkspace(t *testing.T) {
@@ -284,9 +295,10 @@ func TestAgySummarizer_UnexpectedModelIsReported(t *testing.T) {
 }
 
 func TestAgySummarizer_ModelRefusalFallsBackToDefaultOnce(t *testing.T) {
+	modelSelectionError := `invalid model selection (--model \"flash\" --effort \"\"): ` +
+		`model flash is not recognized as a known model or custom model in settings`
 	recordRoot, _ := fakeAgy(t, `if [ "$count" -eq 1 ]; then
-	printf '%s\n' '{"conversation_id":"","status":"ERROR","response":"","error":"invalid model selection (--model \"flash\" --effort \"\"): model flash is not recognized as a known model or custom model in settings","duration_seconds":0,"num_turns":0}'
-	exit 1
+`+agyFailingPrintOutput(modelSelectionError)+`
 fi
 write_transcript "`+agyConversationB+`" "gemini-helium-low"
 `+agySuccessfulPrintOutput(agyConversationB, "Fallback answer"))
@@ -304,8 +316,7 @@ write_transcript "`+agyConversationB+`" "gemini-helium-low"
 }
 
 func TestAgySummarizer_DoesNotFallbackForOrdinaryFailure(t *testing.T) {
-	recordRoot, _ := fakeAgy(t, `printf '%s\n' '{"conversation_id":"","status":"ERROR","response":"","error":"quota exhausted"}'
-exit 1`)
+	recordRoot, _ := fakeAgy(t, agyFailingPrintOutput("quota exhausted"))
 	_, err := newAgySummarizer()(context.Background(), "x")
 	require.EqualError(t, err, "agy could not run while summarizing")
 	_, statErr := os.Stat(recordRoot + ".2")
@@ -338,14 +349,19 @@ func TestParseAgySummaryOutput_IsBounded(t *testing.T) {
 
 func TestParseAgySummaryOutput_FixedErrors(t *testing.T) {
 	for name, out := range map[string]string{
-		"not json":           "Invalid API key",
-		"status error":       `{"conversation_id":"","status":"ERROR","error":"quoted secret"}`,
-		"no structure":       `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS"}`,
-		"no summary":         `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":{"summary":" ","remaining":[]}}`,
-		"missing remaining":  `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":{"summary":"Done"}}`,
-		"extra answer field": `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":{"summary":"Done","remaining":[],"extra":"x"}}`,
-		"wrong types":        `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":{"summary":1,"remaining":"x"}}`,
-		"bad id":             `{"conversation_id":"bad;id","status":"SUCCESS","structured_output":{"summary":"Done","remaining":[]}}`,
+		"not json":     "Invalid API key",
+		"status error": `{"conversation_id":"","status":"ERROR","error":"quoted secret"}`,
+		"no structure": `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS"}`,
+		"no summary": `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":` +
+			`{"summary":" ","remaining":[]}}`,
+		"missing remaining": `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":` +
+			`{"summary":"Done"}}`,
+		"extra answer field": `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":` +
+			`{"summary":"Done","remaining":[],"extra":"x"}}`,
+		"wrong types": `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":` +
+			`{"summary":1,"remaining":"x"}}`,
+		"bad id": `{"conversation_id":"bad;id","status":"SUCCESS","structured_output":` +
+			`{"summary":"Done","remaining":[]}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseAgySummaryOutput([]byte(out))
