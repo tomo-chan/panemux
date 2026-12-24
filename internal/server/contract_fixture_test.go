@@ -1222,7 +1222,7 @@ func assertNoMachinePaths(t *testing.T, name, written string) {
 	}
 }
 
-// captureTaskEventFrames records GET /ws/tasks/events (issue #293): a
+// captureTaskEventFrames records GET /ws/events (issue #293): a
 // snapshot, and each kind of task and host frame. The panemux host answers
 // fixtureLocalTaskCollection first and then the same collection with its
 // waiting task busy, its outside-tmux task waiting and its codex process 104
@@ -1262,14 +1262,14 @@ func captureTaskEventFrames(t *testing.T) ([]byte, map[string]string) {
 	later = strings.Replace(later, "104 1 codex\n", "", 1)
 	useChangingTaskCollection(e, later, &observations)
 
-	conn, _ := e.dial(t, "/ws/tasks/events")
+	conn, _ := e.dial(t, "/ws/events")
 	require.NotNil(t, conn)
 	first := readRawControl(t, conn)
 
 	picked, epoch := pickTaskEventFrames(t, conn)
 
 	// A second subscriber's snapshot, once every host has answered.
-	second, _ := e.dial(t, "/ws/tasks/events")
+	second, _ := e.dial(t, "/ws/events")
 	require.NotNil(t, second)
 	snapshot := readRawControl(t, second)
 
