@@ -517,7 +517,10 @@ func TestAvailability_AFinishedProbeIsReported(t *testing.T) {
 func TestAvailability_AFullCollectionIsReported(t *testing.T) {
 	host := &probeHost{collection: minimalOutput("s"), probe: probeAnswer("cli claude found")}
 	var reported []string
-	svc := newTestService(testOptions{RunLocal: host.run, AvailabilityObserved: func(host string) { reported = append(reported, host) }})
+	svc := newTestService(testOptions{
+		RunLocal:             host.run,
+		AvailabilityObserved: func(host string) { reported = append(reported, host) },
+	})
 	defer svc.Close()
 
 	svc.CollectHostSnapshot(context.Background(), "")

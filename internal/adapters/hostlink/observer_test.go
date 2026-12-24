@@ -233,7 +233,8 @@ func TestObserverProbeReportsOnlyChangedAnswers(t *testing.T) {
 	pool := hostexec.New(hostexec.Options{RunLocal: runner.run})
 	var reported []string
 	observer := New(Options{
-		Execution: pool, Registrations: agent.Registrations(), ProbeChanged: func(host string) { reported = append(reported, host) },
+		Execution: pool, Registrations: agent.Registrations(),
+		ProbeChanged: func(host string) { reported = append(reported, host) },
 	})
 	defer func() {
 		observer.Close()

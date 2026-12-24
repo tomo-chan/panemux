@@ -1252,7 +1252,8 @@ func useChangingTaskCollection(e *wsEnv, later string, observations *atomic.Int3
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-			return []byte(fixtureProbeHeader + "\ncli agy found\ncli claude found\ncli codex found\ncli devin found\n::end\n"), nil
+			return []byte(fixtureProbeHeader +
+				"\ncli agy found\ncli claude found\ncli codex found\ncli devin found\n::end\n"), nil
 		}
 		if observations.Add(1) == 1 {
 			return []byte(fixtureLocalTaskCollection), nil
@@ -1345,16 +1346,16 @@ type taskEventFrameShape struct {
 		Capability string `json:"capability"`
 		Status     string `json:"status"`
 	} `json:"availability"`
-	// host is an object on host frames and the host name on availability frames.
-	Host json.RawMessage `json:"host"`
-	Task *struct {
-		ID    string `json:"id"`
-		State string `json:"state"`
-	} `json:"task"`
 	Type      string `json:"type"`
 	Epoch     string `json:"epoch"`
 	Op        string `json:"op"`
 	PrevState string `json:"prev_state"`
+	Task      *struct {
+		ID    string `json:"id"`
+		State string `json:"state"`
+	} `json:"task"`
+	// host is an object on host frames and the host name on availability frames.
+	Host json.RawMessage `json:"host"`
 }
 
 func (f taskEventFrameShape) hostView() taskEventHostShape {

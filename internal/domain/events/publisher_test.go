@@ -372,7 +372,8 @@ func TestFrame_MarshalJSONWritesOnlyItsTypesFields(t *testing.T) {
 	since := time.Date(2026, 10, 2, 9, 59, 58, 0, time.UTC)
 	snap, err := json.Marshal(Frame{Type: FrameSnapshot, Epoch: testEpoch, Seq: 0})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"type":"snapshot","epoch":"`+testEpoch+`","seq":0,"hosts":[],"tasks":[],"availability":[]}`, string(snap))
+	assert.JSONEq(t, `{"type":"snapshot","epoch":"`+testEpoch+`","seq":0,"hosts":[],"tasks":[],`+
+		`"availability":[]}`, string(snap))
 
 	task, err := json.Marshal(Frame{Type: FrameTask, Epoch: testEpoch, Seq: 5, Op: OpChanged, PrevState: agent.StateBusy,
 		Task: &TaskView{ID: "local:claude:a", Agent: "claude", State: agent.StateWait, WaitingFor: "input needed",
@@ -395,7 +396,8 @@ func TestFrame_MarshalJSONWritesOnlyItsTypesFields(t *testing.T) {
 		}}}})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"type":"availability","epoch":"`+testEpoch+`","seq":7,"host":"gpu-box",
-		"availability":[{"agent":"claude","capability":"resume","status":"unavailable","reason":"cli_missing"}]}`, string(availability))
+		"availability":[{"agent":"claude","capability":"resume","status":"unavailable",`+
+		`"reason":"cli_missing"}]}`, string(availability))
 }
 
 func TestNew_DefaultsAnUnsetOrInvalidIntervalAndBuffer(t *testing.T) {
@@ -538,7 +540,9 @@ func TestPublisher_TouchesForASubscriberThatLeftAreDropped(t *testing.T) {
 func TestPublisher_DerivedValueBeforeSubscriptionIsInTheSnapshot(t *testing.T) {
 	src := newFakeSource()
 	p := newTestPublisher(t, src)
-	items := []agent.Availability{{Agent: agent.ID("codex"), Capability: agent.Resume, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing}}
+	items := []agent.Availability{{
+		Agent: agent.ID("codex"), Capability: agent.Resume, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing,
+	}}
 	p.PublishAvailability("", items)
 	snap, frames, cancel := p.Subscribe()
 	defer cancel()

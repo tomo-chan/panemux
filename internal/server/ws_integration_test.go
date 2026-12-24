@@ -432,7 +432,8 @@ func TestWSIntegration_TaskEventsRoute_PublishesAvailability(t *testing.T) {
 	e := newWSEnv(t)
 	runLocal := func(_ context.Context, script string) ([]byte, error) {
 		if strings.Contains(script, fixtureProbeHeader) {
-			return []byte(fixtureProbeHeader + "\ncli agy found\ncli claude found\ncli codex missing\ncli devin found\n::end\n"), nil
+			return []byte(fixtureProbeHeader +
+				"\ncli agy found\ncli claude found\ncli codex missing\ncli devin found\n::end\n"), nil
 		}
 		return []byte(fixtureLocalTaskCollection), nil
 	}

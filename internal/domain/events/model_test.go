@@ -302,12 +302,15 @@ func TestEventModel_AvailabilityIsPublishedOnceAndSnapshotted(t *testing.T) {
 	assert.Equal(t, items, frames[0].AvailabilityView.Availability)
 	assert.Equal(t, uint64(2), frames[0].Seq)
 
-	assert.Empty(t, m.applyAvailability("", append([]agent.Availability(nil), items...)), "the same answer is not a change")
+	same := append([]agent.Availability(nil), items...)
+	assert.Empty(t, m.applyAvailability("", same), "the same answer is not a change")
 	snap := m.snapshot()
 	require.Len(t, snap.Availability, 1)
 	assert.Equal(t, items, snap.Availability[0].Availability)
 
-	changed := []agent.Availability{{Agent: agent.ID("claude"), Capability: agent.Launch, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing}}
+	changed := []agent.Availability{{
+		Agent: agent.ID("claude"), Capability: agent.Launch, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing,
+	}}
 	frames = m.applyAvailability("", changed)
 	require.Len(t, frames, 1)
 	assert.Equal(t, uint64(3), frames[0].Seq)
@@ -317,13 +320,17 @@ func TestEventModel_AvailabilityIsPublishedOnceAndSnapshotted(t *testing.T) {
 func TestEventModel_RemovingAHostDropsItsDerivedValuesFromTheSnapshot(t *testing.T) {
 	m := newEventModel(testEpoch)
 	m.syncHosts([]string{"", "gpu-box"})
-	m.applyAvailability("gpu-box", []agent.Availability{{Agent: agent.ID("claude"), Capability: agent.Resume, Status: agent.Available}})
+	m.applyAvailability("gpu-box", []agent.Availability{{
+		Agent: agent.ID("claude"), Capability: agent.Resume, Status: agent.Available,
+	}})
 	m.syncHosts([]string{""})
 
 	snap := m.snapshot()
 	assert.Empty(t, snap.Availability)
 
-	late := []agent.Availability{{Agent: agent.ID("claude"), Capability: agent.Resume, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing}}
+	late := []agent.Availability{{
+		Agent: agent.ID("claude"), Capability: agent.Resume, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing,
+	}}
 	assert.Empty(t, m.applyAvailability("gpu-box", late), "a probe that answers after the removal stays dropped")
 	m.syncHosts([]string{"", "gpu-box"})
 	assert.Empty(t, m.snapshot().Availability, "a re-added host waits for a fresh answer")

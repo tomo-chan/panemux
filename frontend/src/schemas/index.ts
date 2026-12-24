@@ -587,7 +587,7 @@ export const TaskEventHostSchema = z.object({
 
 export type TaskEventHost = z.infer<typeof TaskEventHostSchema>
 
-// One host's probe answers, keyed by agent and capability. availability has
+// One host's availability answer, keyed by agent and capability. availability has
 // the same shape as hosts[].availability in GET /api/tasks.
 export const TaskEventAvailabilitySchema = z.object({
   host: z.string(),
