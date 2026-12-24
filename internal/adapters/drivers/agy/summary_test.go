@@ -280,7 +280,8 @@ func TestAgySummarizer_RunsPrintModeInPrivateTemporaryWorkspace(t *testing.T) {
 		`write_transcript "`+agyConversationA+`" "`+agySummaryModel+`"
 `+agySuccessfulPrintOutput(agyConversationA, " Done "))
 
-	got, err := newAgySummarizer()(context.Background(), "[user] hello")
+	excerpt := "[user] whitespace tab\tnewline\nquote'\" backslash\\ non-ASCII 日\x00"
+	got, err := newAgySummarizer()(context.Background(), excerpt)
 	require.NoError(t, err)
 	assert.Equal(t, Summary{Text: "Done", Remaining: []string{"Check"}}, got)
 
@@ -297,7 +298,7 @@ func TestAgySummarizer_RunsPrintModeInPrivateTemporaryWorkspace(t *testing.T) {
 		assert.Contains(t, text, fixed)
 	}
 	assert.Equal(t, 1, strings.Count(text, "ARG:-p="), "the prompt is attached to -p")
-	assert.Contains(t, text, agySummaryInstruction+"\n\nConversation excerpt:\n[user] hello")
+	assert.Contains(t, text, agySummaryInstruction+"\n\nConversation excerpt:\n"+strings.ReplaceAll(excerpt, "\x00", ""))
 	assert.NotContains(t, text, "ARG:--print\n", "-p is print mode; no separate boolean flag is needed")
 	assert.True(t, strings.HasSuffix(text, "STDIN:\n"), "agy gets no stdin when the prompt is argv: %q", text)
 }

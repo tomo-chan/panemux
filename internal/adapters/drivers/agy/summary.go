@@ -164,6 +164,7 @@ type agySummaryDirs struct {
 
 func newAgySummarizerWithDirs(dirs agySummaryDirs) ports.SummarizeFunc {
 	return func(ctx context.Context, excerpt string) (ports.Summary, error) {
+		excerpt = strings.ReplaceAll(excerpt, "\x00", "")
 		if len(excerpt) > maxAgyExcerptBytes {
 			return ports.Summary{}, errors.New("agy summary excerpt is too large")
 		}

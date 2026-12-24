@@ -257,7 +257,9 @@ system/error rows, malformed rows, and partial rows at a head/tail cut never ent
 a private `panemux-agy-summary-<random digits>` temporary directory removed after the run. Fixed
 argv is `--disable-slash-commands --output-format json --json-schema <schema> [--model
 gemini-4-hydrogen-low] -p=<instruction and excerpt>`; the prompt is attached to `-p` so the next
-flag cannot be taken as the prompt. Standard input is the null device, stderr is discarded, stdout
+flag cannot be taken as the prompt. NUL bytes, the one byte argv cannot carry, are removed from the
+excerpt; whitespace, quotes, backslashes and non-ASCII text stay argument bytes, never shell syntax.
+Standard input is the null device, stderr is discarded, stdout
 is bounded at 64 KiB + 1, cancellation kills the process group, and failures expose fixed messages
 that never echo agy's output. agy keeps the operator's sign-in and settings. Slash commands are
 disabled, but panemux adds no filesystem, network, or tool sandbox; the instruction not to use tools is

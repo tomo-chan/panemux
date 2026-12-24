@@ -493,7 +493,7 @@ func agySummaryWorkspaceOnly(workspaceURIs string) bool {
 	}
 	for _, raw := range uris {
 		uri, err := url.Parse(raw)
-		if err != nil || uri.Scheme != "file" || uri.Host != "" && uri.Host != "localhost" ||
+		if err != nil || uri.Scheme != "file" || (uri.Host != "" && uri.Host != "localhost") ||
 			!validAgyPaneWorkdirPath.MatchString(uri.Path) ||
 			!agySummaryWorkspacePath(uri.Path) {
 
