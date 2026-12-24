@@ -13,7 +13,7 @@ export interface TaskEventStore {
   seq: number
   tasks: ReadonlyMap<string, TaskEventTask>
   hosts: ReadonlyMap<string, TaskEventHost>
-  /** Each host's latest probe answers, by host name. */
+  /** Each host's latest availability answer, by host name. */
   availability: ReadonlyMap<string, AgentAvailability[]>
 }
 
@@ -234,7 +234,7 @@ export function overlayTaskEvents(
   })
 }
 
-/** The collected hosts with the newest probe answers the stream has. */
+/** The collected hosts with the newest availability answers the stream has. */
 export function overlayHostAvailability(
   hosts: TaskHost[],
   availability: ReadonlyMap<string, AgentAvailability[]>,

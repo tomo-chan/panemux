@@ -314,6 +314,8 @@ agents return `400`):
   connection), looking up absolute executable paths on exec then login-shell `PATH`
   ([Task agent probe](../../security/tasks.md#task-agent-probe)). Probe failures never affect
   collection or connections; stale results after shutdown/reconnect/host removal are discarded.
+  A changed answer is published as an `availability` frame on `/ws/events`
+  ([Availability](events.md#availability)).
 - **Unknown formats**: counted per live session (deduplicated across multiple FDs for one rollout),
   covering unreadable Claude JSON, malformed agy or `codex/open`/`codex/rollouts` rows (live Codex
   with malformed open row becomes `unknown`, not `run`), unknown Claude `status` (omitted accepted as
