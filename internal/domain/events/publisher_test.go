@@ -556,3 +556,19 @@ func TestPublisher_DerivedValueBeforeSubscriptionIsInTheSnapshot(t *testing.T) {
 	assert.Equal(t, snap.Seq+1, f.Seq)
 	assert.Equal(t, items, f.AvailabilityView.Availability)
 }
+
+// A probe can finish as the server shuts down: publishing into a closed
+// publisher is dropped without blocking or panicking, the way Touch is.
+func TestPublisher_PublishAvailabilityAfterCloseIsDropped(t *testing.T) {
+	src := newFakeSource()
+	p := New(src, Options{Interval: time.Millisecond})
+	p.Close()
+	p.PublishAvailability("", []agent.Availability{{
+		Agent: agent.ID("codex"), Capability: agent.Resume, Status: agent.Available,
+	}})
+
+	_, closed, cancel := p.Subscribe()
+	defer cancel()
+	_, open := <-closed
+	assert.False(t, open, "the close, not the late publish, is what a subscriber sees")
+}
