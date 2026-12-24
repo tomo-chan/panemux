@@ -211,6 +211,11 @@ func (s *Service) RequestSummary(host, sessionID string) (*SummaryView, error) {
 // point's original agent without naming a vendor in the application core.
 func (s *Service) defaultSummaryAgent() string {
 	for _, registration := range s.registrations {
+		if registration.SummarySource != nil && registration.DefaultSummary {
+			return registration.ID
+		}
+	}
+	for _, registration := range s.registrations {
 		if registration.SummarySource != nil {
 			return registration.ID
 		}

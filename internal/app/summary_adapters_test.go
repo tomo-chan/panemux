@@ -216,6 +216,15 @@ func devinMessageForSummaryContract(text string) string {
 	return string(raw)
 }
 
+func agySummaryContractTranscript(text string) []byte {
+	raw, err := json.Marshal(map[string]any{"type": "USER_INPUT", "content": text, "status": "DONE"})
+	if err != nil {
+		panic(err)
+	}
+	body := string(raw) + "\n"
+	return transcriptOutput(len(body), body)
+}
+
 // summaryContractIDs are session IDs checked against every adapter: the
 // malformed ones no adapter may accept, and well-formed ones of several
 // shapes, each refused by some adapter's own rule.
@@ -226,10 +235,11 @@ var summaryContractIDs = []string{
 
 func TestSummaryAdapters_Contract(t *testing.T) {
 	samples := map[agent.ID]summaryContractSample{
-		agent.Claude: {sessionID: "s10", log: conversationLog("Fix the test")},
-		agent.Codex:  {sessionID: summarySessionID, log: codexTranscript("Fix the test")},
-		agent.Devin:  {sessionID: "persistent-boursin", log: devinSummaryContractTranscript("Fix the test")},
-		thirdAgent:   {sessionID: "t-1", log: []byte("Fix the test")},
+		agent.ID("agy"): {sessionID: "11111111-1111-4111-8111-111111111111", log: agySummaryContractTranscript("Fix the test")},
+		agent.Claude:    {sessionID: "s10", log: conversationLog("Fix the test")},
+		agent.Codex:     {sessionID: summarySessionID, log: codexTranscript("Fix the test")},
+		agent.Devin:     {sessionID: "persistent-boursin", log: devinSummaryContractTranscript("Fix the test")},
+		thirdAgent:      {sessionID: "t-1", log: []byte("Fix the test")},
 	}
 	maps.Copy(samples, fixtureSummaryContractSamples)
 	// Every registered adapter is checked, so one added without a sample

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"panemux/internal/agent"
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/ports"
 )
@@ -189,6 +190,20 @@ func TestDefaultSummaryAgentIsTheFirstSummaryRegistration(t *testing.T) {
 	}}
 	assert.Equal(t, "first", service.defaultSummaryAgent())
 	assert.Empty(t, (&Service{}).defaultSummaryAgent())
+}
+
+func TestDefaultSummaryAgentPrefersTheDeclaredLegacyDefault(t *testing.T) {
+	legacy := registrationWithSummary("second")
+	legacy.DefaultSummary = true
+	service := &Service{registrations: []ports.AgentRegistration{
+		registrationWithSummary("first"), legacy,
+	}}
+	assert.Equal(t, "second", service.defaultSummaryAgent())
+}
+
+func TestIntegratedDefaultSummaryAgentRemainsTheLegacyAgent(t *testing.T) {
+	service := &Service{registrations: agent.Registrations()}
+	assert.Equal(t, string(agent.Claude), service.defaultSummaryAgent())
 }
 
 func TestRunHostScriptShapesExecutionErrors(t *testing.T) {

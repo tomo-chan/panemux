@@ -48,4 +48,7 @@ type AgentRegistration struct {
 	DisplayName     string
 	Aliases         []string
 	Workdir         bool
+	// DefaultSummary marks the agent the legacy unqualified summary request uses.
+	// Composition sets it on at most one registration.
+	DefaultSummary bool
 }
