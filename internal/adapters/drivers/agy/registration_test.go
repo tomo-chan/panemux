@@ -45,8 +45,8 @@ func TestRegistrationDeclaresDetectionBoardCollectionLaunchResumeAndWorkdir(t *t
 	assert.NotNil(t, registration.Collection)
 	assert.NotNil(t, registration.Launch)
 	assert.NotNil(t, registration.Resume)
-	assert.Nil(t, registration.SummarySource)
-	assert.Nil(t, registration.SummaryRunner)
+	assert.NotNil(t, registration.SummarySource)
+	assert.NotNil(t, registration.SummaryRunner)
 	assert.NotNil(t, registration.WorkdirResolver)
 	assert.True(t, registration.Workdir)
 }
