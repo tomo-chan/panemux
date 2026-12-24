@@ -95,7 +95,6 @@ linters:
             - panemux/internal/requestsecurity
             - panemux/internal/session
             - panemux/internal/sshconfig
-            - panemux/internal/taskevents
     dupl:
       threshold: 100
     forbidigo:
