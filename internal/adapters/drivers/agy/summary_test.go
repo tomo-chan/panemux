@@ -289,6 +289,7 @@ func TestAgySummarizer_RunsPrintModeInPrivateTemporaryWorkspace(t *testing.T) {
 	cwd, _, _ := strings.Cut(text, "\n")
 	assert.Equal(t, "cwd", filepath.Base(cwd))
 	assert.Regexp(t, `^panemux-agy-summary-[0-9]+$`, filepath.Base(filepath.Dir(cwd)))
+	assert.True(t, agySummaryWorkspacePath(cwd), "the runner's cwd is the shape collection hides")
 	_, statErr := os.Stat(filepath.Dir(cwd)) //nolint:gosec // test: the path the stand-in recorded
 	assert.True(t, os.IsNotExist(statErr), "the private temporary root is removed afterwards")
 	for _, fixed := range []string{

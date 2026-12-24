@@ -72,6 +72,12 @@ func registrationWithSummary(id string) ports.AgentRegistration {
 	}
 }
 
+func defaultRegistrationWithSummary(id string) ports.AgentRegistration {
+	registration := registrationWithSummary(id)
+	registration.DefaultSummary = true
+	return registration
+}
+
 func TestValidateRegistrationSet(t *testing.T) {
 	for _, tt := range []struct {
 		name          string
@@ -105,13 +111,25 @@ func TestValidateRegistrationSet(t *testing.T) {
 			},
 			want: `agent registration "first" has only half of its summary capability`,
 		},
+		{
+			name:          "default without summary",
+			registrations: []ports.AgentRegistration{{ID: "first", DefaultSummary: true}},
+			want:          `agent registration "first" marks the default summary without the summary capability`,
+		},
+		{
+			name: "two defaults",
+			registrations: []ports.AgentRegistration{
+				defaultRegistrationWithSummary("first"), defaultRegistrationWithSummary("second"),
+			},
+			want: `agent registrations "first" and "second" both mark the default summary`,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.EqualError(t, validateRegistrationSet(tt.registrations), tt.want)
 		})
 	}
 	assert.NoError(t, validateRegistrationSet([]ports.AgentRegistration{
-		{ID: "board-only"}, registrationWithSummary("first"),
+		{ID: "board-only"}, defaultRegistrationWithSummary("first"),
 	}))
 }
 
@@ -193,8 +211,7 @@ func TestDefaultSummaryAgentIsTheFirstSummaryRegistration(t *testing.T) {
 }
 
 func TestDefaultSummaryAgentPrefersTheDeclaredLegacyDefault(t *testing.T) {
-	legacy := registrationWithSummary("second")
-	legacy.DefaultSummary = true
+	legacy := defaultRegistrationWithSummary("second")
 	service := &Service{registrations: []ports.AgentRegistration{
 		registrationWithSummary("first"), legacy,
 	}}

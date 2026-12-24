@@ -28,8 +28,9 @@ import (
 // fixed instruction and excerpt are attached to -p; that exposure is recorded
 // in docs/security/tasks.md.
 const (
-	agySummaryBin       = "agy"
-	agySummaryWaitDelay = time.Second
+	agySummaryBin           = "agy"
+	agySummaryTempDirPrefix = "panemux-agy-summary-"
+	agySummaryWaitDelay     = time.Second
 	// agySummaryModel is the current flash-lite-class lightweight model ID
 	// listed by agy models. The tier name flash is not accepted by --model.
 	agySummaryModel       = "gemini-4-hydrogen-low"
@@ -168,7 +169,7 @@ func newAgySummarizerWithDirs(dirs agySummaryDirs) ports.SummarizeFunc {
 		if len(excerpt) > maxAgyExcerptBytes {
 			return ports.Summary{}, errors.New("agy summary excerpt is too large")
 		}
-		dir, err := dirs.mkdirTemp("", "panemux-agy-summary-")
+		dir, err := dirs.mkdirTemp("", agySummaryTempDirPrefix)
 		if err != nil {
 			return ports.Summary{}, errors.New("agy summary directory could not be created")
 		}

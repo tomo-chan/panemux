@@ -60,6 +60,7 @@ func validateRegistrationSet(registrations []ports.AgentRegistration) error {
 		return errors.New("no agent registrations")
 	}
 	seen := map[string]bool{}
+	defaultSummary := ""
 	for _, registration := range registrations {
 		if !domainagent.ValidAgentID(registration.ID) {
 			return fmt.Errorf("invalid agent registration ID %q", registration.ID)
@@ -70,6 +71,15 @@ func validateRegistrationSet(registrations []ports.AgentRegistration) error {
 		seen[registration.ID] = true
 		if (registration.SummarySource == nil) != (registration.SummaryRunner == nil) {
 			return fmt.Errorf("agent registration %q has only half of its summary capability", registration.ID)
+		}
+		if registration.DefaultSummary {
+			if registration.SummarySource == nil {
+				return fmt.Errorf("agent registration %q marks the default summary without the summary capability", registration.ID)
+			}
+			if defaultSummary != "" {
+				return fmt.Errorf("agent registrations %q and %q both mark the default summary", defaultSummary, registration.ID)
+			}
+			defaultSummary = registration.ID
 		}
 	}
 	return nil

@@ -480,7 +480,7 @@ func agySessionForOpen(obs ports.HostObservation, process ports.Process, row ope
 	}
 }
 
-var agySummaryTempDirName = regexp.MustCompile(`^panemux-agy-summary-[0-9]+$`)
+var agySummaryTempDirName = regexp.MustCompile(`^` + regexp.QuoteMeta(agySummaryTempDirPrefix) + `[0-9]+$`)
 
 // agySummaryWorkspaceOnly reports whether every workspace is exactly the
 // private cwd shape of a panemux summary run. The judgment uses only the path
