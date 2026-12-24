@@ -454,6 +454,7 @@ func TestStoppedSessions_ExcludeLiveAndDuplicateConversations(t *testing.T) {
 	assert.Equal(t, &ports.LogVersion{ModTime: 1790346490, Size: 20}, version)
 	current := &ports.LogVersion{ModTime: 1, Size: 1}
 	assert.Same(t, current, prepared.LogVersionFor(agyConversationB, current))
+	assert.Nil(t, prepared.LogVersionFor(agyConversationC, nil))
 }
 
 func TestStoppedSessions_PIDOnlyLiveSessionsClaimOneConversationInTheirDirectory(t *testing.T) {
