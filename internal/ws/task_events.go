@@ -22,7 +22,7 @@ var taskEventsUpgrader = websocket.Upgrader{
 	CheckOrigin:     checkOrigin,
 }
 
-// TaskEventsHandler serves the task event stream, GET /ws/tasks/events
+// TaskEventsHandler serves the task event stream, GET /ws/events
 // (issue #293): a snapshot of the running tasks on every host, then a frame
 // per change. See docs/api/tasks.md and docs/backend/tasks/events.md.
 type TaskEventsHandler struct {

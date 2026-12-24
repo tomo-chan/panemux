@@ -549,7 +549,7 @@ export const TasksResponseSchema = z.object({
 
 export type TasksResponse = z.infer<typeof TasksResponseSchema>
 
-// ── Task events: GET /ws/tasks/events ──────────────────────────────────────
+// ── Task events: GET /ws/events ──────────────────────────────────────
 //
 // The task event stream (docs/api/tasks.md and docs/backend/tasks/events.md): a snapshot, then one
 // frame per change. A frame that fails these schemas is treated like a gap

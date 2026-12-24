@@ -1048,3 +1048,34 @@ they had before. This lets a new agent be added without an exception in the adap
   package initialization, before flag handling, session startup, or task composition. Placing the
   call at that composition root keeps `internal/agmsg` independent of `internal/agent` without
   making the registry depend on the messaging adapter.
+
+## The event stream moves to `/ws/events` (2026-12-24)
+
+Stage 6 begins by moving the existing task-event publisher into the domain and giving the stream
+its canonical event-service path. This supersedes the earlier stage-4 decision to keep only
+`/ws/tasks/events`: that decision predated the stage-6 plan to gather task and non-task changes on
+one event stream. The move is deliberately narrower than the finished EventBus.
+
+- **`internal/taskevents` is now `internal/domain/events`**: the publisher, frame model, epoch/seq
+  ordering, snapshot-on-subscribe behavior, and unsigned wait IDs moved without a behavioral
+  redesign. It already consumes reducer-derived task state: `internal/app` turns host evidence into
+  agent state through `domain/agent.Reduce`, and the event model publishes changes in the resulting
+  running-task views. No new frame envelope or per-agent version was added in this step; epoch and
+  seq remain the stream positions a receiver uses, and any finer-grained agent versioning belongs to
+  the later change-notification work that needs it.
+- **The wire contract did not change**: frames, fields, schemas, and the API contract fixture keep
+  the same shape. The fixture capture now dials the canonical path, while the old contract fixture
+  itself did not need regeneration because no wire bytes changed.
+- **`GET /ws/events` is canonical and `GET /ws/tasks/events` is an alias**: both paths reach the
+  same handler so existing clients and tests remain compatible. The frontend uses the canonical
+  path. Since `/ws/events` is one path segment beside `/ws/{sessionID}`, `events` is reserved as a
+  pane ID; without that rule a pane named `events` would be unreachable. A pane named `tasks` still
+  cannot capture either event route because the exact routes are registered before the parameter
+  route.
+- **Recovery remains snapshot-based**: the server retains no replay history. A reconnect discards
+  incomplete receiver state and applies the first fresh snapshot. The browser's first retry is two
+  seconds after the close, so when the server is reachable the latest epoch/seq state is restored
+  within the required three seconds; later retries continue with the existing uncapped backoff.
+- **Touch-topic narrowing is not part of this step**: `touch` still carries only `tasks` and
+  `sessions`, and Git, availability, and host-tool changes are not eventized here. Those are the
+  second stage-6 PR's scope.

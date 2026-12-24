@@ -7,10 +7,10 @@ description: "Task event model, wait IDs, per-host observation lifecycle, subscr
 # Task Events Observation and Receiver
 
 Panemux observes running agent sessions on the panemux host and every `ssh_connections` host and
-publishes every state change over `/ws/tasks/events`. The server only observes and publishes; each
-receiver decides notifications, attention frames, and dashboard projections. Wire frames, schemas,
-and `epoch`/`seq` ordering live in [`GET /ws/tasks/events`](../../api/tasks.md#get-wstasksevents);
-visual presentation lives in [Task Dashboard and Attention UI](../../ui/tasks.md#attention-indicators-and-browser-notifications).
+publishes every state change over `/ws/events` (`/ws/tasks/events` remains the same stream as a
+compatibility alias). The server only observes and publishes; each receiver decides notifications,
+attention frames, and dashboard projections. Wire frames, schemas, and `epoch`/`seq` ordering live
+in [`GET /ws/events`](../../api/tasks.md#get-wsevents); visual presentation lives in [Task Dashboard and Attention UI](../../ui/tasks.md#attention-indicators-and-browser-notifications).
 
 ## Observation model
 
@@ -113,7 +113,7 @@ none, so a new route cannot be left out silently.
 
 ## Receiver
 
-Each browser tab owns one `/ws/tasks/events` connection and one store feeding attention, browser
+Each browser tab owns one `/ws/events` connection and one store feeding attention, browser
 notifications, and dashboard live states.
 
 ### Store and connection
@@ -124,7 +124,9 @@ notifications, and dashboard live states.
   a type, or a `touch` of a topic, this build does not know (a newer server's) still takes its
   place in `seq` and is otherwise skipped, so adding one does not disconnect older tabs.
 - Reconnects after close with `2–30 s` backoff and **no attempt limit** so notifications recover
-  across server restarts. Stays open while the tab is hidden.
+  across server restarts. The first retry is `2 s` after the close; when the server is reachable,
+  applying the fresh snapshot restores the latest `epoch`/`seq` state within `3 s` of reconnecting.
+  Stays open while the tab is hidden.
 - After applying a frame it tells the screens which topics it touched: a `touch` frame its own
   topic, a `host` frame `tasks`, and a `task` frame `sessions` (an agent may have switched a pane's
   branch). A task that is `added`, `removed`, or `changed` to

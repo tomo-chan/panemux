@@ -1,13 +1,13 @@
 ---
 type: Specification
 title: "Task Dashboard REST and Event Stream API"
-description: "Task and host terminal REST routes, Codex hook endpoints, and the /ws/tasks/events wire protocol."
+description: "Task and host terminal REST routes, Codex hook endpoints, and the /ws/events wire protocol."
 ---
 
 # Task Dashboard REST and Event Stream API
 
 Wire contracts for the [task dashboard](../backend/tasks/index.md): task and host-terminal REST routes,
-Codex hook endpoints, and the `/ws/tasks/events` event stream. Collection, state derivation,
+Codex hook endpoints, and the `/ws/events` event stream. Collection, state derivation,
 availability, and navigation rules live in [task collection](../backend/tasks/collection.md),
 [task lifecycle and navigation](../backend/tasks/lifecycle.md), and [task events](../backend/tasks/events.md).
 
@@ -29,7 +29,7 @@ not fail the request (`200` even if all fail).
   ([Unreadable state files](../backend/tasks/collection.md#unreadable-state-files)). `reason` is
   `not_json`, `invalid_pid`, or `invalid_session_id`; `detail` is omitted when empty; `pid` and
   `location` are the live Claude process named by the file (omitted when none). Reported only on
-  this route, never on `/ws/tasks/events`.
+  this route, never on `/ws/events`.
 - `availability`: host [agent availability](../backend/tasks/collection.md#agent-availability) for
   each agent's declared `collect`, `launch`, and `resume` capabilities in registry order, present
   even on failed hosts (`reason`, `detail`, and `observed_version` omitted when empty).
@@ -263,11 +263,14 @@ Opens a temporary host terminal ([Opening a host](../backend/tasks/lifecycle.md#
 `DELETE /api/hosts/terminal/{session_id}` ends the terminal immediately (`204`; `404` for non-host
 terminal IDs including task attaches and pane sessions; `403` cross-site).
 
-## `GET /ws/tasks/events`
+## `GET /ws/events`
 
-The live stream of running agent task state changes. The server sends JSON text frames; anything
-the client sends is ignored. Observation lifecycle and browser receiver rules live in
-[Task events](../backend/tasks/events.md).
+The live stream of running agent task state changes. `GET /ws/tasks/events` is the same stream
+under its compatibility alias; new clients use `/ws/events`. Because the canonical path is one
+path segment beside `/ws/{sessionID}`, `events` is reserved and cannot be a pane ID
+([configuration rules](../backend/workspace/sessions.md#configuration-rules)). The server sends
+JSON text frames; anything the client sends is ignored. Observation lifecycle and browser receiver
+rules live in [Task events](../backend/tasks/events.md).
 
 - **Requires the token** as its WebSocket subprotocol, like every WebSocket
   ([authentication](workspace.md#authentication)).
@@ -386,4 +389,4 @@ other task routes do.
 
 The [backend lifecycle contract](../backend/tasks/collection.md#optional-resident-host-agent)
 describes automatic fallback and idle shutdown. Agent NDJSON is internal to the SSH connection;
-public task snapshots and `/ws/tasks/events` keep their existing schemas.
+public task snapshots and `/ws/events` keep their existing schemas.

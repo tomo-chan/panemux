@@ -30,7 +30,7 @@ type Server struct {
 	manager  *session.Manager
 	httpSrv  *http.Server
 	forwards *portforward.Registry
-	// taskEvents publishes the task event stream, /ws/tasks/events.
+	// taskEvents publishes the task event stream, /ws/events.
 	taskEvents *events.Publisher
 	// watchCtx scopes watchSessionStates, which Start begins; stopWatch
 	// ends it. Both are set in New, before any goroutine reads them.

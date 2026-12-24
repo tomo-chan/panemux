@@ -95,7 +95,8 @@ storage.
 ## Shared browser request guard
 
 `internal/requestsecurity` guards every `/api/*` route (including
-`/api/auth/exchange`) and both WebSockets (`/ws/{sessionID}`, `/ws/tasks/events`) before CORS, `OPTIONS`, routing, authentication, and side effects:
+`/api/auth/exchange`) and every WebSocket route (`/ws/{sessionID}`, `/ws/events`, and its
+compatibility alias `/ws/tasks/events`) before CORS, `OPTIONS`, routing, authentication, and side effects:
 
 - `Sec-Fetch-Site: same-site` or `cross-site` returns `403`.
 - When `Origin` is present, it must be a single `http`/`https` origin without credentials, path,

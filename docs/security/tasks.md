@@ -85,7 +85,8 @@ every `ssh_connections` host without letting request, config, or host text becom
   session IDs Go revalidates, embedded transcript cwd values are JSON strings Go decodes (malformed
   fragments decode to empty), and Devin CLI working directories are the final tab-separated field
   after SQL removes carriage returns and line feeds.
-- All task routes and `/ws/tasks/events` apply the [shared browser request guard](auth.md#shared-browser-request-guard).
+- All task routes, `/ws/events`, and its compatibility alias `/ws/tasks/events` apply the
+  [shared browser request guard](auth.md#shared-browser-request-guard).
   Task records write `~/.config/panemux/tasks.json` via `fileops.AtomicWrite` and render labels as
   plain text; event frames omit conversations, prompts, command lines, and PIDs.
 - Host output is untrusted: `parseCollectOutput` requires `^[a-zA-Z0-9_-]+$` for session IDs and

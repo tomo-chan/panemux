@@ -343,7 +343,8 @@ block.
 
 ## Related endpoint groups
 
-- Task and host terminal REST routes plus `/ws/tasks/events`: [Task API](tasks.md).
+- Task and host terminal REST routes plus `/ws/events` (whose compatibility alias is
+  `/ws/tasks/events`): [Task API](tasks.md).
 - Manual and global automatic agmsg host tool routes (`GET`/`POST /api/hosts/agmsg`,
   `POST /api/hosts/agmsg/auto-update`): [Host tool coordination](../backend/agent-board/agmsg.md#host-tool-coordination-and-agmsg-management).
 

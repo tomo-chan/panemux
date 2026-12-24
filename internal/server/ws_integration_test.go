@@ -24,7 +24,7 @@ import (
 // issue #191's item (a). api_integration_test.go closed the /api half: every
 // HTTP route is driven through the router server.New() actually builds. The
 // two WebSocket routes had nothing equivalent — route_table_test.go reported
-// that /ws/{sessionID} and /ws/tasks/events were *registered*, but no test
+// that /ws/{sessionID} and /ws/events were *registered*, but no test
 // ever completed a handshake or exchanged a frame through the production
 // wiring.
 //
@@ -32,7 +32,7 @@ import (
 // handler on a router they build themselves. That is exactly the shape issue
 // #178 found: 161 tests passing against a router that does not exist in
 // production. A handler test cannot see the middleware stack or the separation
-// between /ws/tasks/events and /ws/{sessionID}.
+// between /ws/events and /ws/{sessionID}.
 //
 // Everything here goes through httptest.NewServer over a real TCP listener
 // rather than httptest.ResponseRecorder: a WebSocket upgrade needs
@@ -373,7 +373,7 @@ func TestWSIntegration_TerminalRoute_ReportsFinalStateWhenThePaneExits(t *testin
 	assert.Equal(t, map[string]any{"type": "status", "state": "exited"}, readControl(t, conn))
 }
 
-// ── /ws/tasks/events ──────────────────────────────────────────────────────
+// ── /ws/events ──────────────────────────────────────────────────────
 
 // useLocalTaskCollection points the server's task collector at a canned
 // panemux-host collection, so the stream does not read the machine running

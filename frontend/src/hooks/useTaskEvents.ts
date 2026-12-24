@@ -24,7 +24,7 @@ const FIRST_RETRY_MS = 2_000
 const LAST_RETRY_MS = 30_000
 
 /**
- * The tab's one connection to /ws/tasks/events (issue #279,
+ * The tab's one connection to /ws/events (issue #279,
  * docs/backend/tasks/events.md#store-and-connection). Every frame goes through
  * applyTaskEventFrame; one it refuses discards what the tab holds and the
  * stream is opened again for a fresh snapshot. A lost connection is retried

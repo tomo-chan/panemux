@@ -44,8 +44,9 @@ accepted at load time, normalized to one `default` workspace, and saved in `work
 next write. `~/` in SSH key paths and pane working directories is expanded at load time.
 
 - **Layout rules**: `direction` is `horizontal` or `vertical`; sibling `size` values sum to `100`
-  within a small tolerance; pane IDs are globally unique across workspaces; `ssh`/`ssh_tmux` panes
-  reference a defined SSH connection; `tmux`/`ssh_tmux` panes define `tmux_session`; workspace IDs
+  within a small tolerance; pane IDs are globally unique across workspaces; `events` is reserved
+  because `/ws/events` is the event-stream route beside terminal `/ws/{sessionID}`; `ssh`/`ssh_tmux`
+  panes reference a defined SSH connection; `tmux`/`ssh_tmux` panes define `tmux_session`; workspace IDs
   are unique; `workspaces.active` (when set) names an existing workspace; `workspaces.tab_position`
   is `top`, `bottom`, `left`, or `right`.
 - **`display.task_dashboard_shortcut`**: one ASCII letter `A`–`Z` (any case) for
