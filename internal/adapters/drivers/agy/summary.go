@@ -23,10 +23,9 @@ import (
 // Antigravity CLI task summaries (issue #590). The transcript reader keeps
 // only user input and planner response text: thinking, tool calls and tool
 // output are data panemux does not need for a summary. The runner uses the
-// operator's signed-in agy and settings. Unlike Claude, this CLI has no
-// documented non-argv one-shot prompt channel in JSON print mode, so the
-// fixed instruction and excerpt are attached to -p; that exposure is recorded
-// in docs/security/tasks.md.
+// operator's signed-in agy and settings. The documented stream-json print
+// protocol carries the fixed instruction and excerpt as one JSON user event on
+// stdin, so conversation text is not exposed in process argv.
 const (
 	agySummaryBin           = "agy"
 	agySummaryTempDirPrefix = "panemux-agy-summary-"
@@ -165,7 +164,6 @@ type agySummaryDirs struct {
 
 func newAgySummarizerWithDirs(dirs agySummaryDirs) ports.SummarizeFunc {
 	return func(ctx context.Context, excerpt string) (ports.Summary, error) {
-		excerpt = strings.ReplaceAll(excerpt, "\x00", "")
 		if len(excerpt) > maxAgyExcerptBytes {
 			return ports.Summary{}, errors.New("agy summary excerpt is too large")
 		}
@@ -217,17 +215,30 @@ func newAgySummarizerWithDirs(dirs agySummaryDirs) ports.SummarizeFunc {
 func runAgySummaryCommand(ctx context.Context, cwd, model, prompt string) ([]byte, error) {
 	args := []string{
 		"--disable-slash-commands",
-		"--output-format", "json",
+		"--input-format", "stream-json",
+		"--output-format", "stream-json",
 		"--json-schema", ports.SummarySchema,
 	}
 	if model != "" {
 		args = append(args, "--model", model)
 	}
-	args = append(args, "-p="+prompt)
+	// json.Marshal cannot fail for this fixed struct of strings.
+	input, _ := json.Marshal(struct {
+		Event   string `json:"event"`
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	}{
+		Event: "user",
+		Message: struct {
+			Content string `json:"content"`
+		}{Content: prompt},
+	})
+	input = append(input, '\n')
 	// G204: agySummaryBin is a literal and args are argv, not a shell command line.
 	cmd := exec.CommandContext(ctx, agySummaryBin, args...) //nolint:gosec // see above
 	cmd.Dir = cwd
-	cmd.Stdin = nil
+	cmd.Stdin = bytes.NewReader(input)
 	stdout := &boundedAgyOutput{limit: maxAgyAnswerBytes + 1}
 	cmd.Stdout = stdout
 	cmd.Stderr = io.Discard
@@ -256,12 +267,57 @@ func (w *boundedAgyOutput) Write(p []byte) (int, error) {
 
 func (w *boundedAgyOutput) Bytes() []byte { return w.buf.Bytes() }
 
-func agyModelSelectionRefused(out []byte) bool {
-	var result struct {
-		Status string `json:"status"`
-		Error  string `json:"error"`
+type agyResultEnvelope struct {
+	ConversationID   string          `json:"conversation_id"`
+	Status           string          `json:"status"`
+	Error            string          `json:"error"`
+	StructuredOutput json.RawMessage `json:"structured_output"`
+}
+
+// parseAgyStreamResult reads the one terminal result event of agy's documented
+// stream-json protocol. Progress events are data for the CLI user, not the
+// structured answer, and are ignored; malformed lines and missing or repeated
+// results fail closed.
+func parseAgyStreamResult(out []byte) (agyResultEnvelope, error) {
+	scanner := bufio.NewScanner(bytes.NewReader(out))
+	scanner.Buffer(make([]byte, 64<<10), maxAgyAnswerBytes+1)
+	results := 0
+	var result agyResultEnvelope
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var event struct {
+			Event  string          `json:"event"`
+			Result json.RawMessage `json:"result"`
+		}
+		if json.Unmarshal(line, &event) != nil {
+			return agyResultEnvelope{}, errors.New("agy's answer was not JSON")
+		}
+		if event.Event != "result" {
+			continue
+		}
+		results++
+		if results > 1 {
+			return agyResultEnvelope{}, errors.New("agy's answer had no usable result")
+		}
+		if len(event.Result) == 0 || json.Unmarshal(event.Result, &result) != nil {
+			return agyResultEnvelope{}, errors.New("agy's answer had no usable result")
+		}
 	}
-	return json.Unmarshal(out, &result) == nil && result.Status == agyTranscriptStatusError &&
+	if scanner.Err() != nil {
+		return agyResultEnvelope{}, errors.New("agy's answer was not JSON")
+	}
+	if results != 1 {
+		return agyResultEnvelope{}, errors.New("agy's answer had no usable result")
+	}
+	return result, nil
+}
+
+func agyModelSelectionRefused(out []byte) bool {
+	result, err := parseAgyStreamResult(out)
+	return err == nil && result.Status == agyTranscriptStatusError &&
 		strings.Contains(result.Error, "invalid model selection")
 }
 
@@ -271,13 +327,9 @@ type agyParsedSummary struct {
 }
 
 func parseAgySummaryOutput(out []byte) (agyParsedSummary, error) {
-	var result struct {
-		ConversationID   string          `json:"conversation_id"`
-		Status           string          `json:"status"`
-		StructuredOutput json.RawMessage `json:"structured_output"`
-	}
-	if err := json.Unmarshal(out, &result); err != nil {
-		return agyParsedSummary{}, errors.New("agy's answer was not JSON")
+	result, err := parseAgyStreamResult(out)
+	if err != nil {
+		return agyParsedSummary{}, err
 	}
 	if result.Status != "SUCCESS" {
 		return agyParsedSummary{}, errors.New("agy reported an error while summarizing")

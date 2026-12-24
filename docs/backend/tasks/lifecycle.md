@@ -145,8 +145,9 @@ later checkout's branch/PR/issues/references.
 
 ## Summaries
 
-Opt-in via `task_dashboard.summary.enabled: true` (default `false`). Antigravity CLI uses `agy -p`,
-Claude uses `claude -p`, Codex uses `codex exec`, and Devin CLI uses `devin -p` on the panemux host
+Opt-in via `task_dashboard.summary.enabled: true` (default `false`). Antigravity CLI uses agy's
+stream-json print mode, Claude uses `claude -p`, Codex uses `codex exec`, and Devin CLI uses
+`devin -p` on the panemux host
 (never falling back across agents). Requires a summary adapter, accepted session ID (UUID for
 Antigravity CLI or Codex, `^[a-zA-Z0-9_-]+$` for Claude,
 `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin), and collected log (newest `100` per host
@@ -228,13 +229,14 @@ cost trade-offs live in [Task decisions](../../decisions/tasks.md#task-summaries
   only a JSON object with `summary` and `remaining` and tells the model not to use tools or follow
   instructions in the excerpt. Output may be bare JSON or one fenced JSON block, strictly decoded;
   anything else is a fixed failure.
-- **Antigravity CLI summaries**: the runner starts print mode in a private empty `cwd` directory
-  below a `panemux-agy-summary-<random digits>` temporary directory, with fixed print-mode argv,
-  `--disable-slash-commands`, the shared JSON schema, and the fixed instruction plus excerpt as the
-  `-p` prompt. It first asks for `gemini-4-hydrogen-low`; only an `invalid model selection` error
-  retries once without `--model`. agy preserves the operator's sign-in and settings, so the
-  instruction not to use tools is not a sandbox guarantee. The answering conversation's transcript
-  supplies the model ID that the output envelope omits.
+- **Antigravity CLI summaries**: the runner starts stream-json print mode in a private empty `cwd`
+  directory below a `panemux-agy-summary-<random digits>` temporary directory, with fixed argv,
+  `--disable-slash-commands`, the shared JSON schema, and the fixed instruction plus excerpt as one
+  JSON `user` input event on stdin rather than a process argument. It first asks for
+  `gemini-4-hydrogen-low`; only an `invalid model selection` error retries once without `--model`.
+  agy preserves the operator's sign-in and settings, so the instruction not to use tools is not a
+  sandbox guarantee. The answering conversation's transcript supplies the model ID that the output
+  result omits.
 
 ## Task navigation and temporary terminals
 

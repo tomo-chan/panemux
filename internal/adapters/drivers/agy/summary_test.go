@@ -264,21 +264,25 @@ func agyRecordedText(t *testing.T, recordRoot string, invocation int) string {
 	return string(raw)
 }
 
-func agySuccessfulPrintOutput(conversationID, summary string) string {
-	return `printf '%s\n' '{"conversation_id":"` + conversationID + `","status":"SUCCESS","response":"{}",` +
-		`"duration_seconds":1,"num_turns":1,"structured_output":{"summary":"` + summary + `","remaining":[" Check ",""]}}'`
+func agySuccessfulStreamOutput(conversationID, summary string) string {
+	return `printf '%s\n' '{"event":"init","conversation_id":"` + conversationID + `","init":{"cwd":"."}}'
+printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"` + conversationID +
+		`","step_index":0,"state":"DONE","step_type":"user_input"}}'
+printf '%s\n' '{"event":"result","result":{"conversation_id":"` + conversationID +
+		`","status":"SUCCESS","response":"{}",` +
+		`"duration_seconds":1,"num_turns":1,"structured_output":{"summary":"` + summary + `","remaining":[" Check ",""]}}}'`
 }
 
-func agyFailingPrintOutput(errorText string) string {
-	return `printf '%s\n' '{"conversation_id":"","status":"ERROR","response":"",` +
-		`"error":"` + errorText + `","duration_seconds":0,"num_turns":0}'
+func agyFailingStreamOutput(errorText string) string {
+	return `printf '%s\n' '{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"",` +
+		`"error":"` + errorText + `","duration_seconds":0,"num_turns":0}}'
 exit 1`
 }
 
 func TestAgySummarizer_RunsPrintModeInPrivateTemporaryWorkspace(t *testing.T) {
 	recordRoot, _ := fakeAgy(t,
 		`write_transcript "`+agyConversationA+`" "`+agySummaryModel+`"
-`+agySuccessfulPrintOutput(agyConversationA, " Done "))
+`+agySuccessfulStreamOutput(agyConversationA, " Done "))
 
 	excerpt := "[user] whitespace tab\tnewline\nquote'\" backslash\\ non-ASCII 日\x00"
 	got, err := newAgySummarizer()(context.Background(), excerpt)
@@ -293,21 +297,32 @@ func TestAgySummarizer_RunsPrintModeInPrivateTemporaryWorkspace(t *testing.T) {
 	_, statErr := os.Stat(filepath.Dir(cwd)) //nolint:gosec // test: the path the stand-in recorded
 	assert.True(t, os.IsNotExist(statErr), "the private temporary root is removed afterwards")
 	for _, fixed := range []string{
-		"ARG:--disable-slash-commands\n", "ARG:--output-format\nARG:json\n",
+		"ARG:--disable-slash-commands\n", "ARG:--input-format\nARG:stream-json\n",
+		"ARG:--output-format\nARG:stream-json\n",
 		"ARG:--json-schema\nARG:" + ports.SummarySchema + "\n", "ARG:--model\nARG:" + agySummaryModel + "\n",
 	} {
 		assert.Contains(t, text, fixed)
 	}
-	assert.Equal(t, 1, strings.Count(text, "ARG:-p="), "the prompt is attached to -p")
-	assert.Contains(t, text, agySummaryInstruction+"\n\nConversation excerpt:\n"+strings.ReplaceAll(excerpt, "\x00", ""))
-	assert.NotContains(t, text, "ARG:--print\n", "-p is print mode; no separate boolean flag is needed")
-	assert.True(t, strings.HasSuffix(text, "STDIN:\n"), "agy gets no stdin when the prompt is argv: %q", text)
+	argvText, stdinText, foundStdin := strings.Cut(text, "\nSTDIN:\n")
+	require.True(t, foundStdin, "the stand-in records stdin: %q", text)
+	assert.NotContains(t, argvText, "ARG:-p", "stream-json reads the prompt from stdin, not argv")
+	assert.NotContains(t, argvText, "ARG:--print\n", "stream-json print mode does not need a prompt flag")
+	assert.NotContains(t, argvText, "Conversation excerpt:", "the excerpt is not process argv")
+	var input struct {
+		Event   string `json:"event"`
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(stdinText)), &input))
+	assert.Equal(t, "user", input.Event)
+	assert.Equal(t, agySummaryInstruction+"\n\nConversation excerpt:\n"+excerpt, input.Message.Content)
 }
 
 func TestAgySummarizer_UnexpectedModelIsReported(t *testing.T) {
 	fakeAgy(t,
 		`write_transcript "`+agyConversationA+`" "gemini-helium-low"
-`+agySuccessfulPrintOutput(agyConversationA, "Done"))
+`+agySuccessfulStreamOutput(agyConversationA, "Done"))
 
 	got, err := newAgySummarizer()(context.Background(), "x")
 	require.NoError(t, err)
@@ -322,10 +337,10 @@ func TestAgySummarizer_ModelRefusalFallsBackToDefaultOnce(t *testing.T) {
 	modelSelectionError := `invalid model selection (--model \"flash\" --effort \"\"): ` +
 		`model flash is not recognized as a known model or custom model in settings`
 	recordRoot, _ := fakeAgy(t, `if [ "$count" -eq 1 ]; then
-`+agyFailingPrintOutput(modelSelectionError)+`
+`+agyFailingStreamOutput(modelSelectionError)+`
 fi
 write_transcript "`+agyConversationB+`" "gemini-helium-low"
-`+agySuccessfulPrintOutput(agyConversationB, "Fallback answer"))
+`+agySuccessfulStreamOutput(agyConversationB, "Fallback answer"))
 
 	got, err := newAgySummarizer()(context.Background(), "x")
 	require.NoError(t, err)
@@ -336,21 +351,30 @@ write_transcript "`+agyConversationB+`" "gemini-helium-low"
 	second := agyRecordedText(t, recordRoot, 2)
 	assert.Contains(t, first, "ARG:--model\nARG:"+agySummaryModel+"\n")
 	assert.NotContains(t, second, "ARG:--model\n", "the fallback uses agy's default model")
-	assert.Contains(t, second, "ARG:-p=")
+	assert.NotContains(t, second, "ARG:-p", "the fallback prompt also stays out of argv")
+	assert.Contains(t, second, "STDIN:\n{\"event\":\"user\"", "the fallback prompt is one stream-json user event")
 }
 
 func TestAgySummarizer_DoesNotFallbackForOrdinaryFailure(t *testing.T) {
-	recordRoot, _ := fakeAgy(t, agyFailingPrintOutput("quota exhausted"))
+	recordRoot, _ := fakeAgy(t, agyFailingStreamOutput("quota exhausted"))
 	_, err := newAgySummarizer()(context.Background(), "x")
 	require.EqualError(t, err, "agy could not run while summarizing")
 	_, statErr := os.Stat(recordRoot + ".2")
 	assert.True(t, os.IsNotExist(statErr), "only a model-selection refusal retries")
 }
 
+func agyStreamResultForTest(result string) string {
+	return `{"event":"init","conversation_id":"` + agyConversationA + `","init":{"cwd":"."}}` + "\n" +
+		`{"event":"step_update","step_update":{"conversation_id":"` + agyConversationA +
+		`","step_index":0,"state":"DONE","step_type":"user_input"}}` + "\n" +
+		"\n" +
+		`{"event":"result","result":` + result + `}` + "\n"
+}
+
 func TestParseAgySummaryOutput(t *testing.T) {
-	out := `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":` +
+	result := `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":` +
 		`{"summary":"  Fixed the race.  ","remaining":[" Run make check ","","Update docs"]}}`
-	got, err := parseAgySummaryOutput([]byte(out))
+	got, err := parseAgySummaryOutput([]byte(agyStreamResultForTest(result)))
 	require.NoError(t, err)
 	assert.Equal(t, agyConversationA, got.conversationID)
 	assert.Equal(t, Summary{Text: "Fixed the race.", Remaining: []string{"Run make check", "Update docs"}}, got.summary)
@@ -361,9 +385,9 @@ func TestParseAgySummaryOutput_IsBounded(t *testing.T) {
 	for range ports.MaxSummaryRemaining + 5 {
 		items = append(items, `"`+strings.Repeat("r", 2*ports.MaxSummaryItemBytes)+`"`)
 	}
-	out := `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":{"summary":"` +
+	result := `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":{"summary":"` +
 		strings.Repeat("日", ports.MaxSummaryTextBytes) + `","remaining":[` + strings.Join(items, ",") + `]}}`
-	got, err := parseAgySummaryOutput([]byte(out))
+	got, err := parseAgySummaryOutput([]byte(agyStreamResultForTest(result)))
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(got.summary.Text), ports.MaxSummaryTextBytes+len("…"))
 	assert.True(t, utf8.ValidString(got.summary.Text))
@@ -372,20 +396,37 @@ func TestParseAgySummaryOutput_IsBounded(t *testing.T) {
 }
 
 func TestParseAgySummaryOutput_FixedErrors(t *testing.T) {
+	validResult := `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":` +
+		`{"summary":"Done","remaining":[]}}`
+	validStream := agyStreamResultForTest(validResult)
 	for name, out := range map[string]string{
-		"not json":     "Invalid API key",
-		"status error": `{"conversation_id":"","status":"ERROR","error":"quoted secret"}`,
-		"no structure": `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS"}`,
-		"no summary": `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":` +
-			`{"summary":" ","remaining":[]}}`,
-		"missing remaining": `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":` +
-			`{"summary":"Done"}}`,
-		"extra answer field": `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":` +
-			`{"summary":"Done","remaining":[],"extra":"x"}}`,
-		"wrong types": `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":` +
-			`{"summary":1,"remaining":"x"}}`,
-		"bad id": `{"conversation_id":"bad;id","status":"SUCCESS","structured_output":` +
-			`{"summary":"Done","remaining":[]}}`,
+		"not json":              "Invalid API key",
+		"malformed stream line": `{"event":"init"` + "\n" + validStream,
+		"no result":             `{"event":"init","conversation_id":"` + agyConversationA + `","init":{"cwd":"."}}` + "\n",
+		"second result":         validStream + validStream,
+		"result wrong type":     `{"event":"result","result":[]}` + "\n",
+		"status error":          agyStreamResultForTest(`{"conversation_id":"","status":"ERROR","error":"quoted secret"}`),
+		"no structure":          agyStreamResultForTest(`{"conversation_id":"` + agyConversationA + `","status":"SUCCESS"}`),
+		"no summary": agyStreamResultForTest(
+			`{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":` +
+				`{"summary":" ","remaining":[]}}`,
+		),
+		"missing remaining": agyStreamResultForTest(
+			`{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":` +
+				`{"summary":"Done"}}`,
+		),
+		"extra answer field": agyStreamResultForTest(
+			`{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":` +
+				`{"summary":"Done","remaining":[],"extra":"x"}}`,
+		),
+		"wrong types": agyStreamResultForTest(
+			`{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":` +
+				`{"summary":1,"remaining":"x"}}`,
+		),
+		"bad id": agyStreamResultForTest(
+			`{"conversation_id":"bad;id","status":"SUCCESS","structured_output":` +
+				`{"summary":"Done","remaining":[]}}`,
+		),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseAgySummaryOutput([]byte(out))
@@ -399,7 +440,7 @@ func TestParseAgySummaryOutput_FixedErrors(t *testing.T) {
 func TestAgySummarizer_ExcerptByteBoundary(t *testing.T) {
 	fakeAgy(t,
 		`write_transcript "`+agyConversationA+`" "`+agySummaryModel+`"
-`+agySuccessfulPrintOutput(agyConversationA, "Done"))
+`+agySuccessfulStreamOutput(agyConversationA, "Done"))
 	_, err := newAgySummarizer()(context.Background(), strings.Repeat("s", maxAgyExcerptBytes+1))
 	require.EqualError(t, err, "agy summary excerpt is too large")
 
@@ -426,7 +467,7 @@ func TestAgySummarizer_FixedFailures(t *testing.T) {
 		require.EqualError(t, err, "agy's answer could not be read")
 	})
 	t.Run("model cannot be determined", func(t *testing.T) {
-		fakeAgy(t, agySuccessfulPrintOutput(agyConversationA, "Done"))
+		fakeAgy(t, agySuccessfulStreamOutput(agyConversationA, "Done"))
 		_, err := newAgySummarizer()(context.Background(), "x")
 		require.EqualError(t, err, "agy summary model could not be determined")
 	})
@@ -495,7 +536,7 @@ func TestAgySummarizer_CancellationKillsProcessGroup(t *testing.T) {
 func TestAgySummarizer_FallbackCancellationHasTheSameFixedError(t *testing.T) {
 	secondFile := filepath.Join(t.TempDir(), "second-started")
 	fakeAgy(t, `if [ "$count" -eq 1 ]; then
-	printf '%s\n' '{"conversation_id":"","status":"ERROR","error":"invalid model selection: unavailable"}'
+	printf '%s\n' '{"event":"result","result":{"conversation_id":"","status":"ERROR","error":"invalid model selection"}}'
 	exit 1
 fi
 printf started > '`+secondFile+`'

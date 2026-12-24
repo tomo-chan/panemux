@@ -259,28 +259,25 @@ system/error rows, malformed rows, and partial rows at a head/tail cut never ent
 
 `newAgySummarizer` executes literal `agy` (no shell) in an empty `cwd` directory, mode `0700`, below
 a private `panemux-agy-summary-<random digits>` temporary directory removed after the run. Fixed
-argv is `--disable-slash-commands --output-format json --json-schema <schema> [--model
-gemini-4-hydrogen-low] -p=<instruction and excerpt>`; the prompt is attached to `-p` so the next
-flag cannot be taken as the prompt. NUL bytes, the one byte argv cannot carry, are removed from the
-excerpt; whitespace, quotes, backslashes and non-ASCII text stay argument bytes, never shell syntax.
-Standard input is the null device, stderr is discarded, stdout
+argv is `--disable-slash-commands --input-format stream-json --output-format stream-json
+--json-schema <schema> [--model gemini-4-hydrogen-low]`; no prompt appears in argv. Standard input
+carries exactly one stream-json `user` event whose `message.content` is the fixed instruction plus
+excerpt, so whitespace, quotes, backslashes, NUL bytes, and non-ASCII text remain JSON string data,
+never shell syntax. stderr is discarded, stdout
 is bounded at 64 KiB + 1, cancellation kills the process group, and failures expose fixed messages
 that never echo agy's output. agy keeps the operator's sign-in and settings. Slash commands are
 disabled, but panemux adds no filesystem, network, or tool sandbox; the instruction not to use tools is
 not a security guarantee.
 
 The first run asks for `gemini-4-hydrogen-low`. panemux retries once without `--model` only when the
-JSON envelope is `status: "ERROR"` and its error contains `invalid model selection`; an ordinary
-failure never retries. The output envelope must be JSON with `status: "SUCCESS"`, a UUID
-`conversation_id`, and structured output containing `summary` and `remaining`; the shared output
-bounds then apply. Because the envelope omits the model, Go validates that conversation ID and reads
-only `model` fields of `PLANNER_RESPONSE` rows in that conversation's transcript, bounded at 1 MiB.
-Only a validated model ID is stored, displayed, or logged as the unexpected model.
-
-**Accepted residual exposure**: agy's JSON print mode has no documented non-argv one-shot prompt
-channel, so the fixed instruction and excerpt are present in agy's argv while it runs. They are
-never joined into a shell command line, but same-user process inspection can read them, as it can
-with a manual `agy -p` invocation.
+terminal stream-json `result` object is `status: "ERROR"` and its error contains `invalid model
+selection`; an ordinary failure never retries. Output events before that result are ignored rather
+than interpreted, exactly one terminal result is required, and every output line must be JSON. The
+result must have `status: "SUCCESS"`, a UUID `conversation_id`, and structured output containing
+`summary` and `remaining`; the shared output bounds then apply. Because the result omits the model,
+Go validates that conversation ID and reads only `model` fields of `PLANNER_RESPONSE` rows in that
+conversation's transcript, bounded at 1 MiB. Only a validated model ID is stored, displayed, or
+logged as the unexpected model.
 
 ### Codex summary runner and rollout reader
 
