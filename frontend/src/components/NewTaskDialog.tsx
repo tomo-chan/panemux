@@ -72,8 +72,9 @@ export const NewTaskDialog: React.FC<NewTaskDialogProps> = ({
 
   if (!isOpen) return null
 
-  // The default is the first launchable agent collection can list, so a task
-  // the dashboard cannot collect is never chosen merely by registry order.
+  // The default keeps claude while it can be collected, then uses the first
+  // launchable agent collection can list; a task the dashboard cannot collect
+  // is never chosen merely by registry order.
   const offered = launchableAgents(agents)
   const current = offered.find((a) => a.id === chosenAgent) ?? defaultLaunchAgent(offered)
   const agent = current?.id ?? ''

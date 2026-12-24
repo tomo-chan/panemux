@@ -13,11 +13,11 @@ import (
 	"panemux/internal/ports"
 )
 
-// The stage-5 move must not change the fixed commands a host executes.
-// These hashes pin the exact scripts composed from main before the move,
-// both without and with the fixture-agent build tag (fixture composition is
-// detected from the registrations rather than from a test-only build API).
-func TestComposedScriptsMatchThePreMoveHashes(t *testing.T) {
+// The fixed commands a host executes change only by deliberate review. These
+// hashes pin the exact scripts both without and with the fixture-agent build
+// tag (fixture composition is detected from the registrations rather than
+// from a test-only build API).
+func TestComposedScriptsMatchThePinnedHashes(t *testing.T) {
 	registrations := registrationsWithoutAgy(agent.Registrations())
 	plans := mustComposeCollect(registrations)
 	probe := mustComposeProbe(probeAgentIDs(registrations))
@@ -28,14 +28,14 @@ func TestComposedScriptsMatchThePreMoveHashes(t *testing.T) {
 		}
 	}
 	want := map[string]string{
-		"collect":   "6dfaf69ff24d51dcd41720bd1943c8050d76b6c1c9db2982a9847d561c65dc77",
-		"attention": "6ff161b71c04d2d788f87e1e4428a69da28410e26c6a939b101c7e4b7ef2d7c1",
+		"collect":   "16870913e1ce5dc55bc7bfbdccc8b5568722e254232a3801319dc979d3dcdc31",
+		"attention": "05b00ee7f3d82ea9d253d1e9ec84b2bd361da26b753dda2ee45c12ff463bae19",
 		"probe":     "e9ff1971591d8e687eb439d71f1a5c756aac186804f04aaa474c555ccdf8ae8f",
 	}
 	if fixture {
 		want = map[string]string{
-			"collect":   "da20590319b999afdf1fb9326ca985e24c252563be5131cfaa65692670cd71c0",
-			"attention": "0dc487a3bf6a6f49408d98b2466c9ee748951ebaf844ffa746c1cf5d531ff1bb",
+			"collect":   "f278ce3c229f8cdd8f221bd7e8375c2e01e85b229e3ca11b698baf04c042c3d5",
+			"attention": "232c9fa6796c91fcaddd9920572fe9498796aad408998f50281dfb3a0bcd52a8",
 			"probe":     "eda48f918fb162e64f9be7c514e115bb5a5ddaed3d28daf38b738924e59ddfc4",
 		}
 	}
@@ -46,7 +46,7 @@ func TestComposedScriptsMatchThePreMoveHashes(t *testing.T) {
 	}
 	for name, script := range got {
 		if hash := fmt.Sprintf("%x", sha256.Sum256([]byte(script))); hash != want[name] {
-			t.Errorf("%s script hash %s, want the pre-move %s (length %d)", name, hash, want[name], len(script))
+			t.Errorf("%s script hash %s, want the pinned %s (length %d)", name, hash, want[name], len(script))
 		}
 	}
 }
@@ -61,28 +61,50 @@ func registrationsWithoutAgy(registrations []ports.AgentRegistration) []ports.Ag
 	return out
 }
 
-// agy's registration intentionally widens the fixed prefilter so its processes
-// receive the same cwd, argv and environment probes other Board agents receive.
+// agy's registration widens the fixed prefilter so its processes receive the
+// same cwd, argv and environment probes other Board agents receive. Collection
+// moves its hint with the adapter to the front of that alternation, which does
+// not change what the alternation matches, and adds only agy's own sections.
 // Its launch and resume ports widen the fixed CLI probe in registration order;
 // every other byte of the host scripts stays unchanged.
-func TestAgyOnlyWidensTheCollectionPrefilterAndProbe(t *testing.T) {
+func TestAgyOnlyAddsItsCollectionSectionsAndMovesItsPrefilterHint(t *testing.T) {
 	withAgy := mustComposeCollect(agent.Registrations())
 	without := registrationsWithoutAgy(agent.Registrations())
 	withoutAgy := mustComposeCollect(without)
 
-	require.Contains(t, withoutAgy.prefilterCaseSensitive, "|claude-code")
-	wantCaseSensitive := strings.Replace(withoutAgy.prefilterCaseSensitive, "|claude-code", "|agy|claude-code", 1)
-	assert.Equal(t, wantCaseSensitive, withAgy.prefilterCaseSensitive)
+	assert.Equal(t, "agy|"+withoutAgy.prefilterCaseSensitive, withAgy.prefilterCaseSensitive)
 	assert.Equal(t, withoutAgy.prefilterCaseInsensitive, withAgy.prefilterCaseInsensitive)
 	assert.Equal(t, withoutAgy.prefilterSubstringCaseSensitive, withAgy.prefilterSubstringCaseSensitive)
 	assert.Equal(t, withoutAgy.prefilterSubstringCaseInsensitive, withAgy.prefilterSubstringCaseInsensitive)
 	probeWithoutAgy := mustComposeProbe(probeAgentIDs(without))
 	wantProbe := strings.Replace(probeWithoutAgy, "probe_cli claude\n", "probe_cli agy\nprobe_cli claude\n", 1)
 	assert.Equal(t, wantProbe, mustComposeProbe(probeAgentIDs(agent.Registrations())))
-	assertOnlyPrefilterDiffers(t, withoutAgy.full.script, withAgy.full.script,
+	require.Contains(t, withAgy.full.script, "echo '::section agy/open'\n")
+	require.Contains(t, withAgy.full.script, "echo '::section agy/conversations'\n")
+	assertOnlyPrefilterDiffers(t, withoutAgy.full.script, withoutAgyCollectionSections(withAgy.full.script),
 		withoutAgy.prefilterCaseSensitive, withAgy.prefilterCaseSensitive)
-	assertOnlyPrefilterDiffers(t, withoutAgy.live.script, withAgy.live.script,
+	assertOnlyPrefilterDiffers(t, withoutAgy.live.script, withoutAgyCollectionSections(withAgy.live.script),
 		withoutAgy.prefilterCaseSensitive, withAgy.prefilterCaseSensitive)
+}
+
+// withoutAgyCollectionSections removes agy's two section blocks, which the
+// registration order puts before claude's live and stopped sections.
+func withoutAgyCollectionSections(script string) string {
+	for _, pair := range [][2]string{
+		{"echo '::section agy/open'\n", "echo '::section claude/state'\n"},
+		{"echo '::section agy/conversations'\n", "echo '::section claude/transcripts'\n"},
+	} {
+		start := strings.Index(script, pair[0])
+		end := strings.Index(script, pair[1])
+		if start < 0 && end < 0 {
+			continue
+		}
+		if start < 0 || end < 0 || end < start {
+			panic("agy collection section not found in composed script")
+		}
+		script = script[:start] + script[end:]
+	}
+	return script
 }
 
 func assertOnlyPrefilterDiffers(t *testing.T, before, after, beforeHints, afterHints string) {

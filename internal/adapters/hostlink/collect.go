@@ -90,7 +90,7 @@ import (
 // protocol).
 const collectPreamble = `LC_ALL=C
 export LC_ALL
-echo '::panemux-tasks v2'
+printf '\n::panemux-tasks v2\n'
 echo "::now $(date +%s)"
 uid=$(id -u)
 if stat -c %Y / >/dev/null 2>&1; then

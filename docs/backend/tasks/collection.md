@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: "Task Collection, States, and Codex Permission Hook"
-description: "Task identity, host pooling, collection protocol, state derivation, unreadable-state diagnostics, agent availability, wait signatures, Codex and Devin CLI sessions, and Codex permission hook."
+description: "Task identity, host pooling, collection protocol, state derivation, unreadable-state diagnostics, agent availability, wait signatures, Codex, Antigravity CLI and Devin CLI sessions, and Codex permission hook."
 ---
 
 # Task Collection, States, and Codex Permission Hook
@@ -164,18 +164,21 @@ identity, state, availability, and actions:
 | `tmux list-panes -a` with pane PID, session name, window-active and pane-active fields | Tmux session mapping and selected-pane Board detection |
 | Working directory of candidate agent PIDs | Fallback CWD when no state file or session row supplies one |
 | `PANEMUX_PANE_ID` in candidate process env (`/proc/<pid>/environ` Linux, `ps -E` macOS) | Pane lookup for agents outside tmux ([below](lifecycle.md#the-pane-of-an-agent-outside-tmux)) |
-| `ps -U <own uid> -o pid=,etime=,command=` + open files (`/proc/<pid>/fd` or `lsof`) | Codex process age and open rollouts |
+| `ps -U <own uid> -o pid=,etime=,command=` + open files (`/proc/<pid>/fd` or `lsof`) | Codex process age and open rollouts; Antigravity CLI open conversation files |
 | Each open Codex rollout (mtime, size, first-line `cwd`, last non-`turn_diff` `task_*`/`turn_*` event, last `response_item` with `timestamp` in final `1 MiB`) + newest `thread_turns` row in `~/.codex/thread_history_1.sqlite` via `sqlite3 -readonly` | Live Codex session state |
 | `~/.codex/sessions/*/*/*/rollout-*.jsonl` changed in last `7 d` with `originator == "codex-tui"` (newest `100`), first-line `cwd` & `cli_version` | Stopped Codex sessions and version |
+| UUID-shaped `presence/<conversation ID>.lock` or `conversations/<conversation ID>.db` open below `~/.gemini/antigravity-cli` by an interactive `agy`, joined with its `conversation_summaries.db` row and bounded transcript tail | Live Antigravity CLI sessions: pid, conversation ID, summary status/times/flags, working directory, transcript mtime & size, final step |
+| Top-level (`parent_conversation_id` empty) rows of `~/.gemini/antigravity-cli/conversation_summaries.db` modified in last `7 d` (newest `100`) via `sqlite3 -readonly`, with transcript mtime & size | Stopped Antigravity CLI sessions |
 | `~/.local/share/devin/cli/session_locks/*.lock`, joined with each valid session's row in `~/.local/share/devin/cli/sessions.db` via `sqlite3 -readonly` | Live Devin CLI sessions: lock PID, session ID, created/last-activity times, transcript version signals, working directory |
 | Visible (`hidden = 0`) rows of `~/.local/share/devin/cli/sessions.db` active in last `7 d` (newest `100`) via `sqlite3 -readonly`, with their `message_nodes` version signals | Stopped Devin CLI sessions |
 
 Line protocol: `::panemux-tasks v2`. Common sections: `ps`, `exe`, `tmux`, `cwd`, `argv`, `env`; agent sections
 namespaced by [registry ID](../agent-registry.md): `claude/state`, `claude/transcripts`,
-`codex/open`, `codex/permission` (emitted even without a hook), `codex/rollouts`, `devin/locks`,
-`devin/sessions`. Live sections
+`agy/open`, `agy/conversations`, `codex/open`, `codex/permission` (emitted even without a hook),
+`codex/rollouts`, `devin/locks`, `devin/sessions`. Live sections
 precede `ps` so exiting processes are omitted. Missing requested sections or terminator fail that
-host's collection; login-shell output before the header is ignored. Missing probes (`tmux`, agent
+host's collection. The script puts a newline before the header, so login-shell output before it—even
+output without a trailing newline—is ignored. Missing probes (`tmux`, agent
 dirs, `sqlite3`, compatible `stat`) emit zero rows—or, for Devin CLI locks without `sqlite3`, rows
 without database metadata—rather than failing. Codex files are read under
 `$HOME/.codex`, ignoring custom `CODEX_HOME` (open rollouts still identify live sessions, but
@@ -189,7 +192,7 @@ it when it contains a control character. macOS `lsof -F` does not print a raw ne
 name: it uses printable C-style, caret, or hexadecimal escapes (a newline is the two characters
 `\n`), with literal backslashes doubled. The collector recognizes escape forms representing control
 characters and omits such a cwd row; caret notation is indistinguishable from the same printable
-characters and fails closed. Codex's open-rollout probe follows the same rule: a Linux
+characters and fails closed. Codex's open-rollout and Antigravity CLI's open-conversation probes follow the same rule: a Linux
 `/proc/<pid>/fd` target containing a control character is dropped before the path is read or
 printed, and macOS `lsof` names pass through the same escaped-control filter. The Linux `argv`
 section is hex-encoded exact argv for candidate agent processes only and is limited to complete
@@ -199,12 +202,12 @@ NUL-terminated vectors of at most 64 KiB.
 
 | State | Meaning | Derivation |
 |---|---|---|
-| `wait` | Running, waiting for input | Live Claude `status: "waiting"` (`waitingFor` reason), or Codex waiting on `request_user_input` / unanswered permission hook |
-| `busy` | Running and working | Live Claude `status: "busy"`, or live Codex `inProgress`/`task_started` without a wait |
-| `idle` | Running, awaiting next instruction | Live Claude `status: "idle"`, or live Codex completed/aborted/leftover turn |
-| `run` | Live process with no detailed state | Interactive `codex` holding no rollout ([Codex sessions](#codex-sessions)); every live Devin CLI process, because Devin CLI records no turn state ([Devin CLI sessions](#devin-cli-sessions)) |
-| `unknown` | Live process with unreadable/unknown state | Live Claude with missing/unreadable state or unknown `status`; live Codex with no turn info or unknown turn status/event |
-| `stop` | No live process handling session | Conversation log / `codex-tui` rollout / visible Devin CLI session row with no live process |
+| `wait` | Running, waiting for input | Live Claude `status: "waiting"` (`waitingFor` reason), Codex waiting on `request_user_input` / unanswered permission hook, or Antigravity CLI's final planner `ask_question` |
+| `busy` | Running and working | Live Claude `status: "busy"`, live Codex `inProgress`/`task_started` without a wait, or Antigravity CLI summary/transcript evidence of continuing work |
+| `idle` | Running, awaiting next instruction | Live Claude `status: "idle"`, live Codex completed/aborted/leftover turn, or Antigravity CLI terminal summary/transcript evidence |
+| `run` | Live process with no detailed state | Interactive `codex` holding no rollout ([Codex sessions](#codex-sessions)); interactive `agy` holding no conversation file yet; every live Devin CLI process, because Devin CLI records no turn state ([Devin CLI sessions](#devin-cli-sessions)) |
+| `unknown` | Live process with unreadable/unknown state | Live Claude with missing/unreadable state or unknown `status`; live Codex with no turn info or unknown turn status/event; live Antigravity CLI with missing metadata or an unknown summary/transcript value |
+| `stop` | No live process handling session | Conversation log / `codex-tui` rollout / Antigravity CLI conversation row / visible Devin CLI session row with no live process |
 
 - Claude matching requires an exact lower-case path component `claude` or `claude-code` in the
   host-reported executable value, or in the first script argument a `node`/`bun`/`deno` executable
@@ -236,7 +239,7 @@ The collection code of each agent reads its files into evidence and decides no s
 | Source | What it reads | What it decides |
 |---|---|---|
 | Process | Whether the session's process runs | `stop` when it exited (since the log's last write); nothing else |
-| State file | Claude's `status`, Codex's newest turn, Devin CLI's session evidence (which carries no turn state), the fixture agent's `status` | `busy`, `wait`, `idle`, `run` (no detailed state) or `unknown` (a status this build does not know) |
+| State file | Claude's `status`, Codex's newest turn, Antigravity CLI's summary status and transcript ending, Devin CLI's session evidence (which carries no turn state), the fixture agent's `status` | `busy`, `wait`, `idle`, `run` (no detailed state) or `unknown` (a status this build does not know) |
 | Hook | An unanswered Codex permission request of the turn in progress | Turns `busy` into `wait`; never wakes an `idle` session or decides without a state file |
 
 - A running process with no state-file evidence is `unknown`; a state-file source can instead
@@ -312,12 +315,12 @@ agents return `400`):
   ([Task agent probe](../../security/tasks.md#task-agent-probe)). Probe failures never affect
   collection or connections; stale results after shutdown/reconnect/host removal are discarded.
 - **Unknown formats**: counted per live session (deduplicated across multiple FDs for one rollout),
-  covering unreadable Claude JSON / malformed `codex/open` or `codex/rollouts` rows (live Codex
-  with malformed open row becomes `unknown`, not `run`) and unknown Claude `status` (omitted
-  accepted as older release) / `thread_turns` status (outside `inProgress`, `completed`,
-  `interrupted`, `failed`) / tail turn events. Detail summarizes counts, up to `3` sanitized
-  `120`-char examples, and up to `3` newest observed versions (`version` / `cli_version`, never
-  compared).
+  covering unreadable Claude JSON, malformed agy or `codex/open`/`codex/rollouts` rows (live Codex
+  with malformed open row becomes `unknown`, not `run`), unknown Claude `status` (omitted accepted as
+  older release), unknown agy summary or transcript statuses/events, unknown `thread_turns` status
+  (outside `inProgress`, `completed`, `interrupted`, `failed`), and unknown tail turn events. Detail
+  summarizes counts, up to `3` sanitized `120`-char examples, and up to `3` newest observed versions
+  (`version` / `cli_version`, never compared).
 
 ## Wait signature
 
@@ -329,8 +332,58 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
 - **Codex**: `timestamp` prefix of the last `request_user_input` `response_item` line, or hook
   timestamp for permission requests—so a second question or permission request in the same turn gets
   a fresh signature.
+- **Antigravity CLI**: `created_at` of the final `PLANNER_RESPONSE` transcript step whose
+  `ask_question` tool call started the wait.
 - Never derived from panemux clock, collection time, rollout mtime, or turn start alone; a `wait`
   without a valid wait start omits `wait_signature`.
+
+## Antigravity CLI sessions
+
+- **Open conversation file = live session**: an interactive `agy` process holds a UUID-named
+  `presence/<conversation ID>.lock` or `conversations/<conversation ID>.db` under
+  `~/.gemini/antigravity-cli` (compared after the home symlink is resolved, as `/proc` and `lsof`
+  report the physical path; macOS `lsof`'s printable escaping of non-ASCII bytes and backslashes is
+  normalized too). Repeated open files of one conversation are one session. When one
+  process holds different top-level conversations open, panemux cannot tell which one its pane shows
+  and reports the process as `unknown` rather than choosing one. A process holding none is still a
+  pid-only `run` task
+  while it starts or waits for its first instruction; print mode and non-interactive subcommands are
+  filtered out by the driver-owned interactive rule. Child conversations (`parent_conversation_id`
+  set) never become top-level tasks.
+- **Conversation metadata**: the live row joins the open conversation with
+  `conversation_summaries.db` through `sqlite3 -readonly`. The row supplies the vendor run status,
+  modification time, parent ID, `not_fully_idle`, `killed`, and `workspace_uris`; the first file URI
+  is the working directory, with the process CWD as fallback. Scalar metadata containing a protocol
+  delimiter becomes a fixed invalid sentinel and makes the row malformed/`unknown`; valid workspace
+  JSON is normalized, while invalid workspace JSON uses the same sentinel instead of being joined
+  into a trusted path. Without the database, `sqlite3`, or a row, the open conversation still names
+  the session and its state is `unknown` unless the transcript establishes one.
+- **State**: a final `PLANNER_RESPONSE`/`DONE` transcript step invoking `ask_question` is `wait`
+  (`"a question from Antigravity CLI"`) and its `created_at` starts and signs the wait. A summary
+  status of `CASCADE_RUN_STATUS_RUNNING`, `CASCADE_RUN_STATUS_BUSY`, or
+  `CASCADE_RUN_STATUS_CANCELING`, `not_fully_idle`, a transcript step still `RUNNING`, a final
+  `USER_INPUT` marked `DONE`, or a final planner step invoking another tool is `busy`. `killed`,
+  `CASCADE_RUN_STATUS_IDLE`, a final planner answer without another tool, a final `SYSTEM_MESSAGE`
+  marked `DONE`, and terminal `CANCELED` or `ERROR` transcript steps are `idle`. Anything else,
+  malformed data, or an unknown status/event is `unknown` and counted as `unknown_format`. Tool
+  permission prompts cannot yet be distinguished from other work, and a final `GENERIC`/`DONE` step
+  is not idle by itself because it may be one tool result in a turn that continues.
+- **Transcript fingerprint**: live and stopped sessions use the transcript file's mtime and size as
+  the summary log version. Collection reads only the bounded final line for state; it does not read
+  conversation text into the task protocol. The line is carried complete up to `64 KiB`; a longer
+  final record becomes the fixed `#truncated` sentinel and makes the session `unknown` rather than
+  being cut into malformed partial JSON.
+- **Stopped sessions**: top-level rows modified in the last `7 d`, newest first and at most `100`
+  before the shared stopped-task cap, are stopped when no live session has the conversation. Invalid
+  workspace JSON is withheld from the stopped row's working directory and recorded as malformed, but
+  does not hide the identifiable conversation. As with the other agents, a pid-only live task
+  that has no conversation yet claims one row in its working directory rather than listing it
+  again; an ambiguous process with several open conversations does
+  not claim one. A single harmless `agy -p` probe against agy 1.6.2 left a persistent summary row and
+  transcript, and the inspected schema columns (`source`, `agent_name`, and related fields) gave no
+  reliable discriminator from interactive conversations. One-shot `agy -p` records can therefore
+  appear as stopped agy tasks until Antigravity records a reliable launch-mode marker; panemux does
+  not invent one from conversation content.
 
 ## Devin CLI sessions
 

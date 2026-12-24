@@ -953,6 +953,22 @@ describe('TaskDashboard new tasks and resume', () => {
     expect(screen.getByRole('status').textContent).toBe(message)
   })
 
+  it('waits for a launched agy task once agy declares collection', async () => {
+    const agy = { id: 'agy', display_name: 'Antigravity CLI', capabilities: ['detect', 'collect', 'launch', 'resume', 'board'], notes: {} }
+    const data = { ...base, agents: [agy, ...agents] }
+    const launch = vi.fn().mockResolvedValue({
+      ok: true, launched: { tmux_session: 'task-0a1b2c3d', pending_labels: ['infra'] },
+    })
+    const state = tasksState({ data, launch })
+    renderDashboard(state)
+    await startTask('infra', 'agy')
+
+    expect(screen.getByRole('status').textContent).toBe(
+      'Started tmux task-0a1b2c3d on dev-server. It is selected here once agy has started; ' +
+        'its labels are recorded once agy has started its session.',
+    )
+  })
+
   it('stops waiting for a started task once another is selected', async () => {
     const launch = vi.fn().mockResolvedValue({
       ok: true, launched: { id: NEW_ID, session_id: launchedTask.session_id, tmux_session: 'task-0f0e0d0c' },

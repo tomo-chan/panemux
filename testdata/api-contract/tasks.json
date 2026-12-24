@@ -3,6 +3,7 @@
     {
       "capabilities": [
         "detect",
+        "collect",
         "launch",
         "resume",
         "workdir",
@@ -11,7 +12,7 @@
       "display_name": "Antigravity CLI",
       "id": "agy",
       "notes": {
-        "launch": "Antigravity CLI chooses its conversation ID once it has started its session. Until collection support for this agent arrives, panemux cannot list the task, attach its labels to a session, or open its pane."
+        "launch": "Antigravity CLI chooses its conversation ID once it has started its session. Until collection identifies that conversation, panemux holds its labels; once exactly one agy session appears, it records them."
       }
     },
     {
@@ -102,6 +103,11 @@
       "availability": [
         {
           "agent": "agy",
+          "capability": "collect",
+          "status": "available"
+        },
+        {
+          "agent": "agy",
           "capability": "launch",
           "status": "available"
         },
@@ -183,6 +189,11 @@
     },
     {
       "availability": [
+        {
+          "agent": "agy",
+          "capability": "collect",
+          "status": "available"
+        },
         {
           "agent": "agy",
           "capability": "launch",
@@ -272,6 +283,13 @@
     },
     {
       "availability": [
+        {
+          "agent": "agy",
+          "capability": "collect",
+          "detail": "connect to gpu-box: dial tcp: i/o timeout",
+          "reason": "probe_failed",
+          "status": "unknown"
+        },
         {
           "agent": "agy",
           "capability": "launch",

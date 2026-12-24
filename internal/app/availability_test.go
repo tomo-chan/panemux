@@ -95,17 +95,17 @@ func TestAvailability_BeforeAnyCollectionNothingIsProbed(t *testing.T) {
 	svc := newTestService(testOptions{RunLocal: (&probeHost{}).run})
 	defer svc.Close()
 	list := svc.Availability("")
-	require.Len(t, list, 11, "launch and resume of agy, plus collect, launch and resume of claude, codex and devin")
+	require.Len(t, list, 12, "collect, launch and resume of agy, claude, codex and devin")
 	for _, a := range list {
 		assert.Equal(t, AvailabilityUnknown, a.Status, "%+v", a)
 		assert.Equal(t, ReasonNotProbed, a.Reason, "%+v", a)
 	}
 	assert.Equal(t, agent.ID("agy"), list[0].Agent)
-	assert.Equal(t, []agent.Capability{agent.Launch, agent.Resume},
-		[]agent.Capability{list[0].Capability, list[1].Capability})
-	assert.Equal(t, agent.Claude, list[2].Agent)
 	assert.Equal(t, []agent.Capability{agent.Collect, agent.Launch, agent.Resume},
-		[]agent.Capability{list[2].Capability, list[3].Capability, list[4].Capability})
+		[]agent.Capability{list[0].Capability, list[1].Capability, list[2].Capability})
+	assert.Equal(t, agent.Claude, list[3].Agent)
+	assert.Equal(t, []agent.Capability{agent.Collect, agent.Launch, agent.Resume},
+		[]agent.Capability{list[3].Capability, list[4].Capability, list[5].Capability})
 }
 
 // A missing CLI makes launch and resume unavailable and leaves collect

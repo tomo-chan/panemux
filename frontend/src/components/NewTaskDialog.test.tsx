@@ -83,6 +83,16 @@ describe('NewTaskDialog', () => {
     expect(agentOptions).toEqual(['claude', 'codex', 'devin'])
   })
 
+  it('keeps claude as the initial agent when registry order puts another collecting agent first', () => {
+    const ordered = [
+      { id: 'agy', display_name: 'Antigravity CLI', capabilities: ['detect', 'collect', 'launch'], notes: {} },
+      { id: 'claude', display_name: 'Claude Code', capabilities: ['detect', 'collect', 'launch'], notes: {} },
+    ]
+    render(<NewTaskDialog isOpen hosts={hosts} agents={ordered} onLaunch={vi.fn()} onLaunched={vi.fn()} onClose={vi.fn()} />)
+
+    expect((screen.getByLabelText('Agent') as HTMLSelectElement).value).toBe('claude')
+  })
+
   it('defaults to the first launchable agent that also collects, with the contract fixture order unchanged', () => {
     const fixtureAgents = contractAgents()
     expect(fixtureAgents.filter((agent) => agent.capabilities.includes('launch')).map((agent) => agent.id))

@@ -23,6 +23,7 @@ const fixtureAgentSessionID = "11111111-2222-4333-8444-555555555501"
 // agents' sections are there and empty, as a host without them prints them.
 const fixtureAgentCollection = `::panemux-tasks v2
 ::now 1790000000
+::section agy/open
 ::section claude/state
 ::section codex/open
 ::section codex/permission
@@ -40,6 +41,7 @@ const fixtureAgentCollection = `::panemux-tasks v2
 ::section cwd
 ::section argv
 ::section env
+::section agy/conversations
 ::section claude/transcripts
 ::section codex/rollouts
 ::section devin/sessions

@@ -183,6 +183,7 @@ func TestAgents_AgyLaunchNote(t *testing.T) {
 	for _, info := range Agents(agent.Registrations()) {
 		if string(info.ID) == agydriver.AgentID {
 			assert.Contains(t, info.Notes.Launch, "Antigravity CLI chooses its conversation ID")
+			assert.NotContains(t, info.Notes.Launch, "cannot list the task")
 			return
 		}
 	}

@@ -19,7 +19,7 @@ enumerating the vendor packages itself. Design rationale lives in
 
 | ID | Display name | Aliases | Capabilities |
 |---|---|---|---|
-| `agy` | Antigravity CLI | — | detect, launch, resume, workdir, board |
+| `agy` | Antigravity CLI | — | detect, collect, launch, resume, workdir, board |
 | `claude` | Claude Code | `claude-code` | detect, collect, launch, resume, workdir, summary, board |
 | `codex` | Codex | — | detect, collect, launch, resume, workdir, summary, board |
 | `cursor` | Cursor | — | detect, board |

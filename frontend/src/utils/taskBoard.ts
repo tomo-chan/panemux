@@ -121,9 +121,17 @@ export function launchableAgents(agents: AgentInfo[] | undefined): AgentInfo[] {
   return (agents ?? []).filter((a) => a.capabilities.includes('launch'))
 }
 
-/** The launch agent a form uses until one is chosen: the first that collection can list, else the first launchable one. */
+/**
+ * The launch agent a form uses until one is chosen. Claude remains the
+ * compatibility default while it can be collected; otherwise the first agent
+ * collection can list is used, else the first launchable one.
+ */
 export function defaultLaunchAgent(offered: AgentInfo[]): AgentInfo | undefined {
-  return offered.find((a) => a.capabilities.includes('collect')) ?? offered[0]
+  return (
+    offered.find((a) => a.id === 'claude' && a.capabilities.includes('collect')) ??
+    offered.find((a) => a.capabilities.includes('collect')) ??
+    offered[0]
+  )
 }
 
 /**

@@ -1,7 +1,7 @@
 ---
 type: Security Requirement
 title: "Task dashboard security"
-description: "Fixed task collection and probe scripts, pane working-directory resolution, launch/resume shell handover, Claude, Codex, and Devin CLI summary runners, and the Codex permission hook."
+description: "Fixed task collection and probe scripts, pane working-directory resolution, launch/resume shell handover, Claude, Codex, Antigravity CLI, and Devin CLI summary runners, and the Codex permission hook."
 ---
 
 # Task dashboard security
@@ -19,8 +19,10 @@ every `ssh_connections` host without letting request, config, or host text becom
   patterns are normalized to — or a slash-led command path fragment (`/[A-Za-z0-9@/._-]+`, matched
   only up to a whitespace or end boundary). Neither shape can carry shell quoting or regex
   controls into the script. Executable paths are data read by fixed
-  `readlink`/`ps` invocations and are never executed or spliced into a command. Periodic attention
-  collection runs with active
+  `readlink`/`ps` invocations and are never executed or spliced into a command. The protocol emits
+  a newline before its exact header line, so even startup stdout without a trailing newline cannot
+  merge into the header; the parser accepts only an exact header line and ignores earlier stdout.
+  Periodic attention collection runs with active
   subscribers or Board pane demand, at most once concurrently and 5 seconds after completion per
   host. REST full collection and explicit refresh use the same loop without overlapping scripts.
 - Execution runs `sh -s` with the script on stdin (local `HOME` from `internal/homedir` and
@@ -48,6 +50,26 @@ every `ssh_connections` host without letting request, config, or host text becom
   interpolated SQLite value in `sqlite3 -readonly ~/.codex/thread_history_1.sqlite` is the stripped
   session ID restricted to lowercase hex and `-` (`stdin` `/dev/null`, double-quoted query; Go
   additionally requires a UUID).
+- Antigravity CLI collection applies the same process-path and open-fd control-character rules,
+  resolves the home with `cd -P`/`pwd -P` before comparing because `/proc` and `lsof` report the
+  physical path, also comparing the printable spelling `LC_ALL=C` lsof gives bytes ≥`0x80` and
+  backslashes, keeps only exact `presence/<ID>.lock` or `conversations/<ID>.db` paths below
+  `.gemini/antigravity-cli`, and restricts the ID to the UUID-shaped hex/dash form in the shell
+  before the one place it is interpolated into SQL; Go reparses the full UUID before using a row.
+  `sqlite3 -readonly` reads `conversation_summaries.db` with `stdin` `/dev/null`; the stopped-session
+  query is constant. A scalar metadata value containing tab or CR/LF becomes the fixed
+  `__agy_invalid__` sentinel rather than having the delimiter deleted; Go treats a live row as
+  malformed and `unknown`, and withholds a stopped row's corrupt workspace. Deleting the delimiter
+  could otherwise concatenate corrupt text into a trusted vendor status. For `workspace_uris`,
+  nonempty valid JSON is normalized with SQLite's `json()`; invalid JSON is the same sentinel in
+  both live and stopped queries, so insignificant JSON whitespace cannot split a protocol row and
+  corrupt JSON cannot concatenate into a trusted path. The transcript path is formed only from the
+  validated ID; the shell reads at most the final
+  `1 MiB`, discards the window's first physical line when the file is larger because it may be a
+  partial record, and carries one complete final nonempty line up to `64 KiB` after deleting control
+  bytes. A longer final record, or a window too short to prove one complete record, becomes the fixed
+  `#truncated` sentinel rather than partial JSON. The shell never executes or interprets transcript
+  content; Go alone JSON-decodes that bounded line.
 - Devin collection validates each `<session ID>.lock` filename in the shell (leading ASCII
   alphanumeric, then only ASCII alphanumeric/`_`/`-`, at most 128 characters) before interpolating
   it into the SQLite query. `sqlite3 -readonly` reads `sessions.db` with `stdin` `/dev/null`;
