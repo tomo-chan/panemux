@@ -93,6 +93,9 @@ type Publisher struct {
 
 type eventSubscriber struct {
 	frames chan Frame
+	// ready is false only while Subscribe synchronizes the hosts whose state
+	// its initial snapshot will already include.
+	ready bool
 }
 
 // New makes a publisher. Subscribe, Collect, or Observe starts observation.
@@ -147,6 +150,10 @@ func (p *Publisher) Subscribe() (Frame, <-chan Frame, func()) {
 	}
 	p.subs[sub] = struct{}{}
 	p.syncHostsLocked()
+	// The publisher lock keeps every later frame behind this snapshot, so the
+	// subscriber can start listening once the synchronization it must not see
+	// has finished.
+	sub.ready = true
 	var once sync.Once
 	return p.model.snapshot(), sub.frames, func() { once.Do(func() { p.unsubscribe(sub) }) }
 }
@@ -373,6 +380,9 @@ func (p *Publisher) publishLocked(frames []Frame) {
 	dropped := false
 	for _, f := range frames {
 		for sub := range p.subs {
+			if !sub.ready {
+				continue
+			}
 			select {
 			case sub.frames <- f:
 			default:

@@ -174,6 +174,45 @@ func TestPublisher_OneObservationServesEverySubscriber(t *testing.T) {
 	assert.Equal(t, 2, src.callCount(""), "two subscribers do not double the observation")
 }
 
+func TestPublisher_ResubscriptionAfterHostMembershipChangeStartsAfterSnapshot(t *testing.T) {
+	tests := []struct {
+		name    string
+		initial []string
+		after   []string
+		want    []HostView
+	}{
+		{
+			name:  "addition",
+			after: []string{"new"},
+			want:  []HostView{{Name: "", Status: HostPending}, {Name: "new", Status: HostPending}},
+		},
+		{
+			name:    "removal",
+			initial: []string{"old"},
+			want:    []HostView{{Name: "", Status: HostPending}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := newFakeSource(tt.initial...)
+			p := newTestPublisher(t, src)
+			_, _, keepObserving := p.Subscribe()
+			defer keepObserving()
+
+			src.setHosts(tt.after...)
+			snap, frames, cancel := p.Subscribe()
+			defer cancel()
+
+			assert.Equal(t, tt.want, snap.Hosts, "the membership change is already part of the snapshot")
+			select {
+			case f := <-frames:
+				assert.Greater(t, f.Seq, snap.Seq, "a frame already included in the snapshot repeats its seq")
+			case <-time.After(20 * time.Millisecond):
+			}
+		})
+	}
+}
+
 func TestPublisher_SlowHostDoesNotHoldUpOthers(t *testing.T) {
 	src := newFakeSource("slow")
 	p := newTestPublisher(t, src)
