@@ -267,12 +267,9 @@ type agyParsedSummary struct {
 
 func parseAgySummaryOutput(out []byte) (agyParsedSummary, error) {
 	var result struct {
-		ConversationID   string `json:"conversation_id"`
-		Status           string `json:"status"`
-		StructuredOutput *struct {
-			Summary   string   `json:"summary"`
-			Remaining []string `json:"remaining"`
-		} `json:"structured_output"`
+		ConversationID   string          `json:"conversation_id"`
+		Status           string          `json:"status"`
+		StructuredOutput json.RawMessage `json:"structured_output"`
 	}
 	if err := json.Unmarshal(out, &result); err != nil {
 		return agyParsedSummary{}, errors.New("agy's answer was not JSON")
@@ -283,15 +280,28 @@ func parseAgySummaryOutput(out []byte) (agyParsedSummary, error) {
 	if !validAgyConversationID.MatchString(result.ConversationID) {
 		return agyParsedSummary{}, errors.New("agy's answer had no usable conversation ID")
 	}
-	if result.StructuredOutput == nil {
+	if len(result.StructuredOutput) == 0 {
 		return agyParsedSummary{}, errors.New("agy's answer had no summary")
 	}
-	text := strings.TrimSpace(result.StructuredOutput.Summary)
+	var structured struct {
+		Summary   *string   `json:"summary"`
+		Remaining *[]string `json:"remaining"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(result.StructuredOutput))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&structured); err != nil {
+		return agyParsedSummary{}, errors.New("agy's answer was not a summary")
+	}
+	var trailing any
+	if decoder.Decode(&trailing) != io.EOF || structured.Summary == nil || structured.Remaining == nil {
+		return agyParsedSummary{}, errors.New("agy's answer was not a summary")
+	}
+	text := strings.TrimSpace(*structured.Summary)
 	if text == "" {
 		return agyParsedSummary{}, errors.New("agy's answer had no summary")
 	}
 	summary := ports.Summary{Text: ports.TruncateUTF8(text, ports.MaxSummaryTextBytes), Remaining: []string{}}
-	for _, item := range result.StructuredOutput.Remaining {
+	for _, item := range *structured.Remaining {
 		if len(summary.Remaining) == ports.MaxSummaryRemaining {
 			break
 		}

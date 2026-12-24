@@ -338,12 +338,14 @@ func TestParseAgySummaryOutput_IsBounded(t *testing.T) {
 
 func TestParseAgySummaryOutput_FixedErrors(t *testing.T) {
 	for name, out := range map[string]string{
-		"not json":     "Invalid API key",
-		"status error": `{"conversation_id":"","status":"ERROR","error":"quoted secret"}`,
-		"no structure": `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS"}`,
-		"no summary":   `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":{"summary":" ","remaining":[]}}`,
-		"wrong types":  `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":{"summary":1,"remaining":"x"}}`,
-		"bad id":       `{"conversation_id":"bad;id","status":"SUCCESS","structured_output":{"summary":"Done","remaining":[]}}`,
+		"not json":           "Invalid API key",
+		"status error":       `{"conversation_id":"","status":"ERROR","error":"quoted secret"}`,
+		"no structure":       `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS"}`,
+		"no summary":         `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":{"summary":" ","remaining":[]}}`,
+		"missing remaining":  `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":{"summary":"Done"}}`,
+		"extra answer field": `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":{"summary":"Done","remaining":[],"extra":"x"}}`,
+		"wrong types":        `{"conversation_id":"` + agyConversationA + `","status":"SUCCESS","structured_output":{"summary":1,"remaining":"x"}}`,
+		"bad id":             `{"conversation_id":"bad;id","status":"SUCCESS","structured_output":{"summary":"Done","remaining":[]}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseAgySummaryOutput([]byte(out))
