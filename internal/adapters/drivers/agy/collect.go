@@ -65,7 +65,9 @@ func (Driver) StateNote(input ports.StateNoteInput) string {
 // The ID is restricted to the UUID shape in the shell before entering SQL;
 // sqlite3 reads the summaries database read-only with stdin closed. The
 // transcript line is bounded, stripped of control bytes and decoded as JSON
-// in Go; it is never executed or interpreted by the shell.
+// in Go; it is never executed or interpreted by the shell. A final record over
+// 64 KiB is not cut inside its JSON: the fixed #truncated sentinel makes the
+// session unknown instead.
 const agyOpenScript = `agy_state=/.gemini/antigravity-cli
 agy_home=$(cd -P "$HOME" 2>/dev/null && pwd -P)
 [ -n "$agy_home" ] || agy_home=$HOME

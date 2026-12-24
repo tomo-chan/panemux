@@ -368,7 +368,9 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
   is not idle by itself because it may be one tool result in a turn that continues.
 - **Transcript fingerprint**: live and stopped sessions use the transcript file's mtime and size as
   the summary log version. Collection reads only the bounded final line for state; it does not read
-  conversation text into the task protocol.
+  conversation text into the task protocol. The line is carried complete up to `64 KiB`; a longer
+  final record becomes the fixed `#truncated` sentinel and makes the session `unknown` rather than
+  being cut into malformed partial JSON.
 - **Stopped sessions**: top-level rows modified in the last `7 d`, newest first and at most `100`
   before the shared stopped-task cap, are stopped when no live session has the conversation. As with
   the other agents, a pid-only live task that has no conversation yet claims one row in its working
