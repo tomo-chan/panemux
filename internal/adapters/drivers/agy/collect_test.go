@@ -733,13 +733,16 @@ func TestRunLocal_AgyOpenSectionMarksAnOverlongFinalTranscriptRecord(t *testing.
 	require.Len(t, lines, 1, string(out))
 	parts := strings.Split(lines[0], "\t")
 	require.Len(t, parts, 10, lines[0])
-	assert.Equal(t, "#truncated", parts[9])
+	assert.Equal(t, agyTranscriptTruncated, parts[9])
 
 	collected := &Collected{}
 	collected.AddRow(agySectionOpen, lines[0])
 	sessions := collected.Prepared().LiveSessions(agyObservation(agyProcess(220)))
 	require.Len(t, sessions, 1)
 	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(sessions[0]).Reading)
+	assert.Equal(t, []ports.FormatObservation{{
+		Kind: ports.FormatMalformedRow, Example: "agy/open transcript: over 64 KiB",
+	}}, collected.InspectFormats(agyObservation()).Observations)
 }
 
 func TestRunLocal_AgyConversationsSectionReadsTheSummaryDatabase(t *testing.T) {

@@ -25,6 +25,7 @@ const (
 
 const (
 	agyTranscriptDone         = "DONE"
+	agyTranscriptTruncated    = "#truncated"
 	agySummaryStatusIdle      = "CASCADE_RUN_STATUS_IDLE"
 	agySummaryStatusBusy      = "CASCADE_RUN_STATUS_BUSY"
 	agySummaryStatusRunning   = "CASCADE_RUN_STATUS_RUNNING"
@@ -324,6 +325,10 @@ func parseAgyBool(field string) (bool, bool) {
 func (c *Collected) parseTranscript(line string) agyTranscript {
 	if line == "" {
 		return agyTranscript{}
+	}
+	if line == agyTranscriptTruncated {
+		c.addFormat(ports.FormatMalformedRow, "agy/open transcript: over 64 KiB")
+		return agyTranscript{Malformed: true}
 	}
 	var wire struct {
 		Type      string `json:"type"`
