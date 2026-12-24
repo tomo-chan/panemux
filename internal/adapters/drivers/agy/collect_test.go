@@ -691,7 +691,7 @@ func TestRunLocal_AgyOpenSectionFindsOnlyOwnHomeConversationFiles(t *testing.T) 
 	assert.Contains(t, parts[9], `"type":"PLANNER_RESPONSE"`)
 }
 
-func TestRunLocal_AgyOpenSectionSanitizesEveryMetadataField(t *testing.T) {
+func TestRunLocal_AgyOpenSectionMarksEveryDelimitedMetadataFieldInvalid(t *testing.T) {
 	script, db := agyOpenScriptFixture(
 		t, agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")+"\n",
 	)
@@ -701,7 +701,8 @@ func TestRunLocal_AgyOpenSectionSanitizesEveryMetadataField(t *testing.T) {
 		"status = 'CASCADE_RUN_STATUS_RUNNING' || char(10) || 'trailing' || char(9) || 'tab', " +
 		"parent_conversation_id = 'parent' || char(13) || 'x', " +
 		"not_fully_idle = '1' || char(10) || 'x', " +
-		"killed = '0' || char(9) || 'x' " +
+		"killed = '0' || char(9) || 'x', " +
+		"workspace_uris = '[\"file:///workspace/user/project' || char(10) || 'x\"]' " +
 		"WHERE conversation_id = '" + agyConversationA + "';"
 	updateOut, err := exec.Command(sqlite, db, update).CombinedOutput() //nolint:gosec // this test's own database
 	require.NoError(t, err, string(updateOut))
@@ -713,12 +714,10 @@ func TestRunLocal_AgyOpenSectionSanitizesEveryMetadataField(t *testing.T) {
 	parts := strings.Split(lines[0], "\t")
 	require.Len(t, parts, 10, lines[0])
 	assert.Equal(t, agyConversationA, parts[1])
-	for _, field := range parts[3:9] {
-		assert.NotContains(t, field, "\n")
-		assert.NotContains(t, field, "\r")
-		assert.NotContains(t, field, "\t")
+	for _, index := range []int{3, 5, 6, 7, 8} {
+		assert.Equal(t, "__agy_invalid__", parts[index], "metadata field %d", index)
 	}
-	assert.Equal(t, "CASCADE_RUN_STATUS_RUNNINGtrailingtab", parts[3])
+	assert.NotEmpty(t, parts[4], "the valid modification time stays intact")
 
 	collected := &Collected{}
 	collected.AddRow(agySectionOpen, lines[0])
@@ -726,6 +725,43 @@ func TestRunLocal_AgyOpenSectionSanitizesEveryMetadataField(t *testing.T) {
 	require.Len(t, sessions, 1)
 	assert.Equal(t, agyConversationA, sessions[0].SessionID)
 	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(sessions[0]).Reading)
+}
+
+func TestRunLocal_AgyOpenSectionDelimiterInStatusCannotBecomeAKnownStatus(t *testing.T) {
+	for name, statusSQL := range map[string]string{
+		"middle newline":   "'CASCADE_RUN_STATUS_RUNN' || char(10) || 'ING'",
+		"trailing newline": "'CASCADE_RUN_STATUS_IDLE' || char(10)",
+		"embedded tab":     "'CASCADE_RUN_STATUS_RUNN' || char(9) || 'ING'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			script, db := agyOpenScriptFixture(
+				t, agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")+"\n",
+			)
+			sqlite, err := exec.LookPath("sqlite3")
+			require.NoError(t, err)
+			update := "UPDATE conversation_summaries SET status = " + statusSQL +
+				" WHERE conversation_id = '" + agyConversationA + "';"
+			updateOut, err := exec.Command(sqlite, db, update).CombinedOutput() //nolint:gosec // this test's own database
+			require.NoError(t, err, string(updateOut))
+
+			out, err := runLocal(context.Background(), script)
+			require.NoError(t, err)
+			lines := nonEmptyLines(string(out))
+			require.Len(t, lines, 1, string(out))
+			parts := strings.Split(lines[0], "\t")
+			require.Len(t, parts, 10, lines[0])
+			assert.Equal(t, "__agy_invalid__", parts[3])
+
+			collected := &Collected{}
+			collected.AddRow(agySectionOpen, lines[0])
+			sessions := collected.Prepared().LiveSessions(agyObservation(agyProcess(220)))
+			require.Len(t, sessions, 1)
+			assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(sessions[0]).Reading)
+			assert.Equal(t, []ports.FormatObservation{{
+				Kind: ports.FormatMalformedRow, Example: "agy/open: malformed row",
+			}}, collected.InspectFormats(agyObservation()).Observations)
+		})
+	}
 }
 
 func TestRunLocal_AgyOpenSectionMarksAnOverlongFinalTranscriptRecord(t *testing.T) {
