@@ -233,10 +233,11 @@ cost trade-offs live in [Task decisions](../../decisions/tasks.md#task-summaries
   directory below a `panemux-agy-summary-<random digits>` temporary directory, with fixed argv,
   `--disable-slash-commands`, the shared JSON schema, and the fixed instruction plus excerpt as one
   JSON `user` input event on stdin rather than a process argument. It first asks for
-  `gemini-4-hydrogen-low`; only evidence that the model, effort, or mode is unknown, invalid,
-  unsupported, or unavailable retries once without `--model`, never an authentication, quota,
-  rate-limit, network, or ordinary failure. agy preserves the operator's sign-in and settings, so
-  the instruction not to use tools is not a sandbox guarantee. The answering conversation's
+  `gemini-4-hydrogen-low`; only documented evidence that the selected model is unknown,
+  unrecognized, no longer available, unavailable in the account or location, or using an
+  unsupported thinking/effort level retries once without `--model`, never an authentication,
+  quota, rate-limit, network, or ordinary failure. agy preserves the operator's sign-in and
+  settings, so the instruction not to use tools is not a sandbox guarantee. The answering conversation's
   transcript supplies the model ID that the output result omits.
 
 ## Task navigation and temporary terminals

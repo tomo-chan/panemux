@@ -980,6 +980,8 @@ func TestRunLocal_AgyConversationsSectionSummaryPrefilterKeepsMixedAndMalformedV
 		{"55555555-5555-4555-8555-555555555553", `not json`},
 		{"55555555-5555-4555-8555-555555555554", `[42]`},
 		{"55555555-5555-4555-8555-555555555555", `{"workspace":"file:///tmp/panemux-agy-summary-123/cwd"}`},
+		{"55555555-5555-4555-8555-555555555556", `["file:///tmp/panemux-agy-summary-123/%63%77%64"]`},
+		{"55555555-5555-4555-8555-555555555557", `["file:///tmp/panemux-agy-summary-123/cwd?x=1"]`},
 	}
 	var inserts strings.Builder
 	for i, row := range rows {
@@ -1008,8 +1010,10 @@ fi
 		"55555555-5555-4555-8555-555555555553",
 		"55555555-5555-4555-8555-555555555554",
 		"55555555-5555-4555-8555-555555555555",
+		"55555555-5555-4555-8555-555555555556",
+		"55555555-5555-4555-8555-555555555557",
 	} {
-		assert.Contains(t, string(out), id, "mixed, malformed, and non-array metadata fail visible")
+		assert.Contains(t, string(out), id, "mixed, malformed, and non-canonical metadata fail visible")
 	}
 }
 

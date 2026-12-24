@@ -318,16 +318,15 @@ func parseAgyStreamResult(out []byte) (agyResultEnvelope, error) {
 }
 
 func agyModelSelectionRefused(out, stderrText []byte) bool {
+	evidence := string(stderrText)
 	result, err := parseAgyStreamResult(out)
 	if err == nil {
 		if result.Status != agyTranscriptStatusError {
 			return false
 		}
-		if agyModelSelectionErrorText(agyJSONErrorText(result.Error)) {
-			return true
-		}
+		evidence = agyJSONErrorText(result.Error) + evidence
 	}
-	return agyModelSelectionErrorText(string(stderrText))
+	return agyModelSelectionErrorText(evidence)
 }
 
 func agyJSONErrorText(raw json.RawMessage) string {
@@ -335,8 +334,10 @@ func agyJSONErrorText(raw json.RawMessage) string {
 		return ""
 	}
 	var value any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
 	// result.Error was already validated as JSON when its stream event was decoded.
-	_ = json.Unmarshal(raw, &value)
+	_ = decoder.Decode(&value)
 	var text strings.Builder
 	appendAgyJSONErrorText(&text, value)
 	return text.String()
@@ -359,13 +360,19 @@ func appendAgyJSONErrorText(text *strings.Builder, value any) {
 }
 
 // agyModelSelectionErrorText is the single acceptance point for retrying with
-// agy's default model. It accepts only evidence that the selected model,
-// effort, or mode cannot be used; account, quota, and transport failures are
-// ordinary failures and must not be masked by a second run. Structured error
-// values are judged one string at a time so unrelated fields cannot combine
-// into false evidence.
+// agy's default model. It accepts only documented evidence that the selected
+// model or its effort cannot be used; account, quota, and transport failures are
+// ordinary failures and must not be masked by a second run. Positive evidence
+// in structured errors is judged one string at a time so unrelated fields
+// cannot combine into false evidence; ordinary failure evidence anywhere vetoes retry.
 func agyModelSelectionErrorText(text string) bool {
-	for _, line := range strings.Split(strings.ToLower(text), "\n") {
+	lines := strings.Split(strings.ToLower(text), "\n")
+	for _, line := range lines {
+		if agyModelSelectionOrdinaryLine(strings.TrimSpace(line)) {
+			return false
+		}
+	}
+	for _, line := range lines {
 		if agyModelSelectionErrorLine(strings.TrimSpace(line)) {
 			return true
 		}
@@ -373,40 +380,33 @@ func agyModelSelectionErrorText(text string) bool {
 	return false
 }
 
-func agyModelSelectionErrorLine(line string) bool {
-	for _, ordinary := range []string{
+func agyModelSelectionOrdinaryLine(line string) bool {
+	return agyContainsAny(line,
 		"quota", "rate limit", "resource_exhausted", "resource exhausted", "credits balance",
 		"authentication", "unauthenticated", "unauthorized", "sign in", "sign-in", "signed out",
 		"signed-out", "api key", "api_key", "bearer", "network", "connection", "timed out",
 		"timeout", "deadline exceeded", "dns", "tls", "proxy", "eof", "service unavailable",
-		"backend unavailable",
-	} {
-		if strings.Contains(line, ordinary) {
-			return false
-		}
-	}
-	if strings.Contains(line, "invalid model selection") ||
-		strings.Contains(line, "invalid model or mode combination") ||
-		strings.Contains(line, "user location is not supported") ||
-		strings.Contains(line, "unknown model") || strings.Contains(line, "invalid model") {
+		"backend unavailable")
+}
+
+func agyModelSelectionErrorLine(line string) bool {
+	if agyContainsAny(line,
+		"invalid model selection",
+		"selected model is not supported in the selected location",
+		"user location is not supported",
+		"is not recognized as a known model or custom model in settings",
+		"model is no longer available",
+		"thinking level is unsupported",
+		"is not supported for model") {
 
 		return true
 	}
-
-	modelish := strings.Contains(line, "model")
-	if modelish && agyContainsAny(line,
-		"not recognized", "unsupported", "not supported", "not available", "unavailable",
-		"no longer available", "does not support", "not found", "model is invalid") {
+	if strings.Contains(line, "publisher model") &&
+		strings.Contains(line, "was not found or your project does not have access") {
 
 		return true
 	}
-
-	effortish := strings.Contains(line, "effort") || strings.Contains(line, "thinking level") ||
-		strings.Contains(line, "thinking_level")
-	if effortish && agyContainsAny(line, "unsupported", "not supported") {
-		return true
-	}
-	return strings.Contains(line, "mode") && agyContainsAny(line, "unsupported", "not supported")
+	return strings.Contains(line, "unknown model key") && strings.Contains(line, "model not found")
 }
 
 func agyContainsAny(text string, needles ...string) bool {

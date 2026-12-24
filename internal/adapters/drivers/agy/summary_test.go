@@ -319,7 +319,11 @@ func TestAgySummarizer_RunsPrintModeInPrivateTemporaryWorkspace(t *testing.T) {
 			Content string `json:"content"`
 		} `json:"message"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(stdinText)), &input))
+	require.True(t, strings.HasSuffix(stdinText, "\n"), "the input event is newline-terminated")
+	inputLine := strings.TrimSuffix(stdinText, "\n")
+	assert.NotContains(t, inputLine, "\n", "exactly one input event is sent")
+	assert.NotContains(t, inputLine, "\x00", "JSON encoding carries NUL as an escape")
+	require.NoError(t, json.Unmarshal([]byte(inputLine), &input))
 	assert.Equal(t, "user", input.Event)
 	assert.Equal(t, agySummaryInstruction+"\n\nConversation excerpt:\n"+excerpt, input.Message.Content)
 }
@@ -362,7 +366,7 @@ write_transcript "`+agyConversationB+`" "gemini-helium-low"
 
 func TestAgySummarizer_StructuredModelRefusalFallsBackToDefault(t *testing.T) {
 	recordRoot, _ := fakeAgy(t, `if [ "$count" -eq 1 ]; then
-`+agyFailingStreamErrorValue(`{"code":123,"message":"Invalid model or mode combination"}`)+`
+`+agyFailingStreamErrorValue(`{"code":123,"message":"Selected model is not supported in the selected location."}`)+`
 fi
 write_transcript "`+agyConversationB+`" "gemini-helium-low"
 `+agySuccessfulStreamOutput(agyConversationB, "Fallback answer"))
@@ -370,7 +374,7 @@ write_transcript "`+agyConversationB+`" "gemini-helium-low"
 	got, err := newAgySummarizer()(context.Background(), "x")
 	require.NoError(t, err)
 	assert.Equal(t, "Fallback answer", got.Text)
-	assert.FileExists(t, recordRoot+".2", "a structured model/mode refusal retries without --model")
+	assert.FileExists(t, recordRoot+".2", "a structured model-availability refusal retries without --model")
 }
 
 func TestAgySummarizer_StderrModelRefusalFallsBackToDefault(t *testing.T) {
@@ -412,11 +416,26 @@ func agyStreamErrorResultForTest(errorJSON string) string {
 		errorField + `"duration_seconds":0,"num_turns":0}`)
 }
 
+const (
+	thinkingLevelError        = `"INVALID_ARGUMENT (code 400): Thinking level is unsupported: THINKING_LEVEL_LOW"`
+	locationRefusal           = "Selected model is not supported in the selected location."
+	locationRefusalJSON       = `"Selected model is not supported in the selected location."`
+	unknownModelStderr        = "error: model x is not recognized as a known model or custom model in settings"
+	separateInvalidAndMode    = `{"status":"invalid_argument","message":"bad input","mode":"default"}`
+	structuredInvalidArgument = `{"status":"INVALID_ARGUMENT",` +
+		`"message":"Thinking level is unsupported: THINKING_LEVEL_LOW"}`
+	invalidSelectionMultiline = `"invalid model selection: unavailable model\n` +
+		`Available models:\n  Gemini"`
+	structuredOrdinaryModelError = `{"status":"RESOURCE_EXHAUSTED",` +
+		`"message":"Selected model is not supported in the selected location."}`
+	structuredStderrModelRefusal = `AGY_ERROR: {"short_error":"failed to construct executor: ` +
+		`unknown model key X: model not found","status":"UNKNOWN"}`
+	publisherModelRefusal = `AGY_ERROR: {"short_error":"NOT_FOUND (code 404): Publisher model ` +
+		`projects/p/locations/l/publishers/google/models/m was not found or your project does not ` +
+		`have access to it.","retryable":false}`
+)
+
 func TestAgyModelSelectionRefused(t *testing.T) {
-	thinkingLevelError := `"INVALID_ARGUMENT (code 400): Thinking level is unsupported: THINKING_LEVEL_LOW"`
-	structuredInvalidArgument := `{"status":"INVALID_ARGUMENT","message":"Model x does not support effort low"}`
-	unknownModelStderr := "error: model x is not recognized as a known model or custom model in settings"
-	separateInvalidAndMode := `{"status":"invalid_argument","message":"bad input","mode":"default"}`
 	for _, tt := range []struct {
 		name      string
 		errorJSON string
@@ -424,30 +443,46 @@ func TestAgyModelSelectionRefused(t *testing.T) {
 		want      bool
 	}{
 		{"invalid selection", `"invalid model selection: unavailable model"`, "", true},
-		{"structured mode combination", `{"code":123,"message":"Invalid model or mode combination"}`, "", true},
+		{"multiline invalid selection", invalidSelectionMultiline, "", true},
+		{"stderr noise before model refusal", "", "warning noise\n" + unknownModelStderr, true},
+		{"unconfirmed mode combination", `{"code":123,"message":"Invalid model or mode combination"}`, "", false},
+		{"huge structured error code", `{"code":1e9999,"message":` + locationRefusalJSON + `}`, "", true},
 		{"invalid argument thinking level", thinkingLevelError, "", true},
 		{"structured invalid argument", structuredInvalidArgument, "", true},
 		{"array error", `["invalid model selection"]`, "", true},
+		{"unknown model key", `"failed to construct executor: unknown model key X: model not found"`, "", true},
+		{"model no longer available", `"the model is no longer available"`, "", true},
+		{"measured location refusal", locationRefusalJSON, "", true},
 		{"missing error", ``, "", false},
 		{"unknown model on stderr", "", unknownModelStderr, true},
-		{"model availability on stderr", "", "Error: Model 'x' is not available in 'us' region", true},
-		{"unsupported mode on stderr", "", "error: mode agent is unsupported for model x", true},
+		{"structured stderr model refusal", "", structuredStderrModelRefusal, true},
+		{"publisher model access refusal", "", publisherModelRefusal, true},
+		{"model availability on stderr", "", "error: " + locationRefusal, true},
+		{"unsupported effort for model", "", `--effort=low is not supported for model "x"`, true},
 		{"quota", `"quota exhausted"`, "", false},
 		{"rate limit on stderr", "", "rate limit exceeded", false},
 		{"authentication on stderr", "", "authentication required", false},
 		{"network on stderr", "", "network connection timed out", false},
 		{"ordinary invalid argument", `"invalid_argument: bad argument"`, "", false},
 		{"ordinary mode mention", "", "mode default", false},
+		{"unsupported mode without model evidence", "", "mode agent is unsupported", false},
 		{"separate invalid and mode fields", separateInvalidAndMode, "", false},
-		{"quota overrides availability", `"model x is unavailable because quota exhausted"`, "", false},
-		{"authentication overrides invalid model", `"authentication error: model x is invalid"`, "", false},
-		{"network overrides unknown model", "", "network error: model x is not recognized", false},
+		{"quota overrides availability", `"invalid model selection because quota exhausted"`, "", false},
+		{"authentication overrides invalid model", `"authentication error: invalid model selection"`, "", false},
+		{"network overrides unknown model", "", "network error: " + unknownModelStderr, false},
+		{"structured ordinary evidence vetoes retry", structuredOrdinaryModelError, "", false},
+		{"stderr quota vetoes stdout model refusal", `"invalid model selection"`, "quota exhausted", false},
+		{"stdout quota vetoes stderr model refusal", `"quota exhausted"`, unknownModelStderr, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			out := agyStreamErrorResultForTest(tt.errorJSON)
 			assert.Equal(t, tt.want, agyModelSelectionRefused([]byte(out), []byte(tt.stderr)))
 		})
 	}
+
+	success := agyStreamResultForTest(`{"conversation_id":"` + agyConversationA + `","status":"SUCCESS"}`)
+	assert.False(t, agyModelSelectionRefused([]byte(success), []byte(unknownModelStderr)),
+		"stderr noise never turns a successful terminal result into a model refusal")
 }
 
 func TestParseAgySummaryOutput(t *testing.T) {

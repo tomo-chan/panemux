@@ -270,13 +270,14 @@ commands are disabled, but panemux adds no filesystem, network, or tool sandbox;
 to use tools is not a security guarantee.
 
 The first run asks for `gemini-4-hydrogen-low`. panemux retries once without `--model` only when the
-terminal stream-json `result` error (a string or structured JSON values) or stderr says the selected
-model, effort, or mode cannot be used: an unknown, unrecognized, or invalid model, an invalid
-model-or-mode combination, an unsupported effort, thinking level, or mode, or model unavailability
-from policy or region. One acceptance point rejects authentication, quota, rate-limit, credit, and
-transport evidence even when it appears beside model text; an ordinary failure never retries.
-Output events before that result are ignored rather
-than interpreted, exactly one terminal result is required, and every output line must be JSON. The
+terminal stream-json `result` error (a string or structured JSON values) or stderr matches the
+bounded set of documented selection refusals: agy's `invalid model selection` validation, a model
+not recognized as a known or custom model, an unknown model key whose model is not found, a model
+no longer available, the documented selected-model/location refusal, the publisher-model region or
+project-access refusal, or an unsupported thinking/effort level for the model. One acceptance point
+rejects authentication, quota, rate-limit, credit, and transport evidence even when it appears
+beside model text; an ordinary failure never retries. Output events before that result are ignored
+rather than interpreted, exactly one terminal result is required, and every output line must be JSON. The
 result must have `status: "SUCCESS"`, a UUID `conversation_id`, and structured output containing
 `summary` and `remaining`; the shared output bounds then apply. Because the result omits the model,
 Go validates that conversation ID and reads only `model` fields of `PLANNER_RESPONSE` rows in that
