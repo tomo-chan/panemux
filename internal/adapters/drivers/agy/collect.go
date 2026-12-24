@@ -2,6 +2,9 @@ package agy
 
 import (
 	"encoding/json"
+	"net/url"
+	pathpkg "path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -474,6 +477,32 @@ func agySessionForOpen(obs ports.HostObservation, process ports.Process, row ope
 	}
 }
 
+var agySummaryTempDirName = regexp.MustCompile(`^panemux-agy-summary-[0-9]+$`)
+
+// agySummaryWorkspaceOnly reports whether every workspace is exactly the
+// private cwd shape of a panemux summary run. The judgment uses only the path
+// shape, never conversation content. Because no fixed tmp ancestor is
+// compared, /tmp and its physical /private/tmp spelling are equivalent here.
+func agySummaryWorkspaceOnly(workspaceURIs string) bool {
+	var uris []string
+	if json.Unmarshal([]byte(workspaceURIs), &uris) != nil || len(uris) == 0 {
+		return false
+	}
+	for _, raw := range uris {
+		uri, err := url.Parse(raw)
+		if err != nil || uri.Scheme != "file" || uri.Host != "" && uri.Host != "localhost" ||
+			!validAgyPaneWorkdirPath.MatchString(uri.Path) || !agySummaryWorkspacePath(uri.Path) {
+			return false
+		}
+	}
+	return true
+}
+
+func agySummaryWorkspacePath(path string) bool {
+	clean := pathpkg.Clean(path)
+	return pathpkg.Base(clean) == "cwd" && agySummaryTempDirName.MatchString(pathpkg.Base(pathpkg.Dir(clean)))
+}
+
 func firstAgyWorkspace(workspaceURIs string) string {
 	if paths := agyWorkspacePaths(workspaceURIs); len(paths) > 0 {
 		return paths[0]
@@ -565,6 +594,9 @@ func (c *Collected) StoppedSessions(_ ports.HostObservation, live []ports.Sessio
 	seen := map[string]bool{}
 	var stopped []ports.StoppedSession
 	for _, row := range c.Conversations {
+		if agySummaryWorkspaceOnly(row.WorkspaceURIs) {
+			continue
+		}
 		if liveSessions[row.SessionID] || seen[row.SessionID] {
 			continue
 		}
