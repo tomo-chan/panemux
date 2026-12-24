@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"panemux/internal/agent"
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/ports"
 )
@@ -71,6 +72,12 @@ func registrationWithSummary(id string) ports.AgentRegistration {
 	}
 }
 
+func defaultRegistrationWithSummary(id string) ports.AgentRegistration {
+	registration := registrationWithSummary(id)
+	registration.DefaultSummary = true
+	return registration
+}
+
 func TestValidateRegistrationSet(t *testing.T) {
 	for _, tt := range []struct {
 		name          string
@@ -104,13 +111,25 @@ func TestValidateRegistrationSet(t *testing.T) {
 			},
 			want: `agent registration "first" has only half of its summary capability`,
 		},
+		{
+			name:          "default without summary",
+			registrations: []ports.AgentRegistration{{ID: "first", DefaultSummary: true}},
+			want:          `agent registration "first" marks the default summary without the summary capability`,
+		},
+		{
+			name: "two defaults",
+			registrations: []ports.AgentRegistration{
+				defaultRegistrationWithSummary("first"), defaultRegistrationWithSummary("second"),
+			},
+			want: `agent registrations "first" and "second" both mark the default summary`,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.EqualError(t, validateRegistrationSet(tt.registrations), tt.want)
 		})
 	}
 	assert.NoError(t, validateRegistrationSet([]ports.AgentRegistration{
-		{ID: "board-only"}, registrationWithSummary("first"),
+		{ID: "board-only"}, defaultRegistrationWithSummary("first"),
 	}))
 }
 
@@ -189,6 +208,19 @@ func TestDefaultSummaryAgentIsTheFirstSummaryRegistration(t *testing.T) {
 	}}
 	assert.Equal(t, "first", service.defaultSummaryAgent())
 	assert.Empty(t, (&Service{}).defaultSummaryAgent())
+}
+
+func TestDefaultSummaryAgentPrefersTheDeclaredLegacyDefault(t *testing.T) {
+	legacy := defaultRegistrationWithSummary("second")
+	service := &Service{registrations: []ports.AgentRegistration{
+		registrationWithSummary("first"), legacy,
+	}}
+	assert.Equal(t, "second", service.defaultSummaryAgent())
+}
+
+func TestIntegratedDefaultSummaryAgentRemainsTheLegacyAgent(t *testing.T) {
+	service := &Service{registrations: agent.DriverRegistrations()}
+	assert.Equal(t, string(agent.Claude), service.defaultSummaryAgent())
 }
 
 func TestRunHostScriptShapesExecutionErrors(t *testing.T) {

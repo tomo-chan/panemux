@@ -224,6 +224,37 @@ func TestPostTaskSummary_CodexIdentityAndRouting(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, postTaskSummary(t, h, `{"host":"","agent":"codex","session_id":"abc"}`).Code)
 }
 
+func TestPostTaskSummary_AgyIdentityAndRouting(t *testing.T) {
+	const sid = "11111111-1111-4111-8111-111111111111"
+	h, _ := summaryHandler(t, true)
+	agy, claude := &countingSummarizer{}, &countingSummarizer{}
+	body := `{"type":"USER_INPUT","content":"request","status":"DONE"}` + "\n"
+	options := taskServiceTestOptions{
+		Hosts: h.taskHostNames,
+		Summarizers: map[agent.ID]ports.SummarizeFunc{
+			agent.ID("agy"): agy.summarize,
+			agent.Claude:    claude.summarize,
+		},
+	}
+	runLocal := func(_ context.Context, script string) ([]byte, error) {
+		if strings.Contains(script, "::panemux-transcript") {
+			return []byte("::panemux-transcript v1 " + strconv.Itoa(len(body)) + "\n" + body + "\n::end\n"), nil
+		}
+		collection := "::panemux-tasks v2\n::now 1000\n::section agy/conversations\n" +
+			"999\t" + sid + "\t900 120\t" + `["file:///workspace/user/project"]` + "\n::end\n"
+		return withAllSections([]byte(collection)), nil
+	}
+	h.SetTaskService(composedTaskService(options, nil, runLocal, nil))
+	getTasks(t, h)
+	rec := postTaskSummary(t, h, `{"host":"","agent":"agy","session_id":"`+sid+`"}`)
+	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
+	require.Eventually(t, func() bool { return agy.count() == 1 }, 5*time.Second, 20*time.Millisecond)
+	assert.Zero(t, claude.count())
+	assert.Equal(t, http.StatusBadRequest, postTaskSummary(t, h, `{"host":"","agent":"agy","session_id":"bad;id"}`).Code)
+	assert.Equal(t, http.StatusNotFound,
+		postTaskSummary(t, h, `{"host":"","agent":"agy","session_id":"22222222-2222-4222-8222-222222222222"}`).Code)
+}
+
 func TestPostTaskSummary_DevinIdentityAndRouting(t *testing.T) {
 	const sid = "persistent-boursin"
 	h, _ := summaryHandler(t, true)

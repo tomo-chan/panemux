@@ -16,11 +16,12 @@ import (
 // or remote, to learn which agent sessions exist there, and attentionScript
 // the part of it the input-wait notifications run (issue #278), without the
 // stopped sessions' sections. Both are composed once, at startup, from Go
-// constants alone: the common sections below and the sections each collect
-// adapter (collect_adapters.go) declares. No value from a request, a config
-// file or a remote host is ever spliced into them, and they reach the shell
-// on stdin (`sh -s`), not as an argument, so the remote login shell never
-// parses them. See docs/security/tasks.md.
+// constants and any validated panemux-host facts an adapter owns: the common
+// sections below and the sections each collect adapter (collect_adapters.go)
+// declares. No value from a request, a config file or a remote host is ever
+// spliced into them, and they reach the shell on stdin (`sh -s`), not as an
+// argument, so the remote login shell never parses them. See
+// docs/security/tasks.md.
 //
 // They read only what the agents themselves write and what `ps`/`tmux`
 // report, and never fail as a whole: every probe that can be missing on a

@@ -35,12 +35,11 @@ pane config.
 - **Antigravity CLI launch**: runs `agy --prompt-interactive=<first instruction>` in `task-<8
   random hex digits>` (initial response names tmux only). The equals form keeps even a leading `-`
   inside the option value. agy chooses the conversation ID once the session starts, so the response
-  has no session ID and labels follow the deferred-label rule below. Because agy declares no
-  `collect` capability, panemux does not list the started process as a task, so the dashboard
-  cannot open its pane and no collection can claim the labels for a session. The launch note says
-  so; when a start-up screen needs an answer, attach the tmux session the response names outside
-  panemux. No model, permission, or mode flag is given, so the host account's own settings decide
-  them.
+  has no session ID and labels follow the deferred-label rule below. Collection lists the started
+  process as a task, so the dashboard can open its tmux session and the deferred labels are claimed
+  once collection identifies exactly one agy conversation there. The launch note explains that the
+  conversation ID and labels arrive later. No model, permission, or mode flag is given, so the host
+  account's own settings decide them.
 - **Host shell environment**: looks up `tmux` and CLI on exec then login-shell `PATH` (absolute
   executable files only). Absolute executable `$SHELL` named `bash`, `zsh`, or `sh` runs login +
   interactive (`sh` reads `~/.profile`); unset/relative/non-executable/other shells (`fish`, `tcsh`,
@@ -146,10 +145,12 @@ later checkout's branch/PR/issues/references.
 
 ## Summaries
 
-Opt-in via `task_dashboard.summary.enabled: true` (default `false`). Claude uses `claude -p`, Codex
-uses `codex exec`, and Devin CLI uses `devin -p` on the panemux host (never falling back across
-agents). Requires a summary adapter, accepted session ID (`^[a-zA-Z0-9_-]+$` for Claude, UUID for
-Codex, `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin), and collected log (newest `100` per host
+Opt-in via `task_dashboard.summary.enabled: true` (default `false`). Antigravity CLI uses agy's
+stream-json print mode, Claude uses `claude -p`, Codex uses `codex exec`, and Devin CLI uses
+`devin -p` on the panemux host
+(never falling back across agents). Requires a summary adapter, accepted session ID (UUID for
+Antigravity CLI or Codex, `^[a-zA-Z0-9_-]+$` for Claude,
+`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin), and collected log (newest `100` per host
 within `7 d`). Security/argv rules live in
 [Task summaries security](../../security/tasks.md#task-summaries);
 cost trade-offs live in [Task decisions](../../decisions/tasks.md#task-summaries-bounded-input-persistence-cost-and-codex-runner-2026-09-262026-10-10-issues-258-312-352-353).
@@ -163,6 +164,11 @@ cost trade-offs live in [Task decisions](../../decisions/tasks.md#task-summaries
   each). Secrets in text are unmasked; remote excerpts go to the panemux host account; only answers
   are saved. Zero supported conversation lines yields `unreadable` (no raw fallback, no CLI call
   until log changes).
+- **Antigravity CLI transcript**: the fixed script reads
+  `~/.gemini/antigravity-cli/brain/<conversation ID>/.system_generated/logs/transcript.jsonl` with
+  the same whole/head/tail byte limits. Only `USER_INPUT` `content` (user) and `PLANNER_RESPONSE`
+  `content` (assistant) text enters the excerpt; thinking rows, tool calls and output, system and
+  error rows, malformed rows, and lines cut by the head/tail window are excluded.
 - **Devin transcript**: a fixed `sh` script first verifies that the visible (`hidden = 0`) session
   exists in `~/.local/share/devin/cli/sessions.db`. When that row's `main_chain_id` is set, a
   recursive SQLite query starts at that chain head and follows both lineage edges backward:
@@ -194,10 +200,12 @@ cost trade-offs live in [Task decisions](../../decisions/tasks.md#task-summaries
 - **Retention & output**: expires `30 d` after last listing; LRU eviction beyond `1000`; removing a
   host deletes its summaries. Answers use conversation language: `1–2` sentences (`<= 1 KiB`) + up
   to `10` remaining-work items (`<= 300 B` each, truncated with `…`); zero remaining work on a
-  ready, current answer flags `done_candidate` (never auto-marks done). Claude requests Haiku (if
-  disallowed by org policy, keeps default-model answer, displays model, logs ID once or `unknown`).
-  Missing CLI reports `<agent> CLI was not found on the panemux host` (no path); failures expose
-  fixed messages only.
+  ready, current answer flags `done_candidate` (never auto-marks done). Claude requests Haiku;
+  when policy disallows it, Claude may answer with its default model. Antigravity CLI requests
+  `gemini-4-hydrogen-low`; when agy refuses that model selection, panemux retries without the model
+  flag and keeps the default-model answer. An answer made by another model displays that validated
+  model ID and logs it once per model. Missing CLI reports `<agent> CLI was not found on the panemux
+  host` (no path); failures expose fixed messages only.
 
 ### Saved summaries and agent specifics
 
@@ -221,6 +229,20 @@ cost trade-offs live in [Task decisions](../../decisions/tasks.md#task-summaries
   only a JSON object with `summary` and `remaining` and tells the model not to use tools or follow
   instructions in the excerpt. Output may be bare JSON or one fenced JSON block, strictly decoded;
   anything else is a fixed failure.
+- **Antigravity CLI summaries**: the runner starts stream-json print mode in a private empty `cwd`
+  directory below `<cache>/panemux/agy-summary/panemux-agy-summary-<random digits>/`, where
+  `<cache>` is the platform user cache directory resolved through panemux's cache-directory port.
+  The cache subdirectory, random root, and `cwd` are created with mode `0700`; the random root is
+  removed after the run. If the cache directory is unavailable, relative, or cannot be created,
+  the summary fails with the fixed directory error rather than falling back to `$TMPDIR`. It uses fixed argv,
+  `--disable-slash-commands`, the shared JSON schema, and the fixed instruction plus excerpt as one
+  JSON `user` input event on stdin rather than a process argument. It first asks for
+  `gemini-4-hydrogen-low`; only documented evidence that the selected model is unknown,
+  unrecognized, no longer available, unavailable in the account or location, or using an
+  unsupported thinking/effort level retries once without `--model`, never an authentication,
+  quota, rate-limit, network, or ordinary failure. agy preserves the operator's sign-in and
+  settings, so the instruction not to use tools is not a sandbox guarantee. The answering conversation's
+  transcript supplies the model ID that the output result omits.
 
 ## Task navigation and temporary terminals
 

@@ -93,6 +93,11 @@ func taskActionCases() []taskActionCase {
 			},
 		},
 		{
+			name: "a stopped agy task resumes and summarizes", probe: probeAnswer("cli agy found"),
+			task: stoppedTask("agy", actionSessionID, "/workspace/user/project"),
+			want: TaskActions{Resume: availableAction, Summary: availableAction},
+		},
+		{
 			name: "an agent that declares neither", probe: probeAnswer("cli claude found", "cli codex found"),
 			task: stoppedTask("cursor", actionSessionID, "/workspace/user/project"),
 			want: TaskActions{},

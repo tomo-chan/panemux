@@ -19,7 +19,7 @@ enumerating the vendor packages itself. Design rationale lives in
 
 | ID | Display name | Aliases | Capabilities |
 |---|---|---|---|
-| `agy` | Antigravity CLI | — | detect, collect, launch, resume, workdir, board |
+| `agy` | Antigravity CLI | — | detect, collect, launch, resume, workdir, summary, board |
 | `claude` | Claude Code | `claude-code` | detect, collect, launch, resume, workdir, summary, board |
 | `codex` | Codex | — | detect, collect, launch, resume, workdir, summary, board |
 | `cursor` | Cursor | — | detect, board |
@@ -178,7 +178,9 @@ implements only the vendor-neutral host-reading port and dispatch.
   (runs the agent's own CLI on the panemux host). Common code owns scheduling, excerpt-hash reuse,
   retries, concurrency, timeouts, persistence orchestration, and `tasks[].actions.summary` without
   branching on agent ID; `internal/adapters/store` owns the persisted file. Each part folds its version into summary identity (`""` adds nothing). A runner reports
-  an unexpected answer model or nothing.
+  an unexpected answer model or nothing. Registration order is agent matching order, not the legacy
+  unqualified summary endpoint's agent: composition marks Claude `DefaultSummary`, and a new summary
+  registration does not set that mark.
 - **Board participation (`internal/board` ports implemented by `internal/agmsg`)**: session
   detection returns `agent.ID` from Board rules. The same Board registration carries the agent's
   agmsg transport type ([Agent type mapping](agent-board/agmsg.md#agent-type-mapping)); entry

@@ -25,9 +25,14 @@ func Registrations() []ports.AgentRegistration {
 // the composition point; init-time self-registration would hide both in the
 // program's import graph.
 func shippedRegistrations() []ports.AgentRegistration {
+	claudeRegistration := claude.Registration()
+	// The legacy unqualified summary endpoint predates the other summary
+	// adapters; registration order is agent matching and display order, so the
+	// endpoint's agent is an explicit composition fact instead.
+	claudeRegistration.DefaultSummary = true
 	return []ports.AgentRegistration{
 		agy.Registration(),
-		claude.Registration(),
+		claudeRegistration,
 		codex.Registration(),
 		boardOnly("cursor", "Cursor", "cursor", "cursor-agent", "cursor-agent-*"),
 		devin.Registration(),

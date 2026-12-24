@@ -3,6 +3,9 @@ package agy
 import (
 	"testing"
 
+	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/ports"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -43,10 +46,13 @@ func TestRegistrationDeclaresDetectionBoardCollectionLaunchResumeAndWorkdir(t *t
 	assert.Equal(t, "interactive process rules checked 2026-12", registration.Task.VerifiedWith)
 
 	assert.NotNil(t, registration.Collection)
+	assert.Equal(t, []string{AgentID}, registration.Collection.ProcessHints())
+	note := registration.Collection.StateNote(ports.StateNoteInput{State: domainagent.StateRun})
+	assert.Contains(t, note, "conversation")
 	assert.NotNil(t, registration.Launch)
 	assert.NotNil(t, registration.Resume)
-	assert.Nil(t, registration.SummarySource)
-	assert.Nil(t, registration.SummaryRunner)
+	assert.NotNil(t, registration.SummarySource)
+	assert.NotNil(t, registration.SummaryRunner)
 	assert.NotNil(t, registration.WorkdirResolver)
 	assert.True(t, registration.Workdir)
 }

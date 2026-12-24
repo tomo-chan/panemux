@@ -2,9 +2,14 @@ package agy
 
 import (
 	"encoding/json"
+	"net/url"
+	pathpkg "path"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	domainagent "panemux/internal/domain/agent"
@@ -24,25 +29,67 @@ const (
 )
 
 const (
-	agyTranscriptDone         = "DONE"
-	agyTranscriptTruncated    = "#truncated"
-	agyMetadataInvalid        = "__agy_invalid__"
-	agySummaryStatusIdle      = "CASCADE_RUN_STATUS_IDLE"
-	agySummaryStatusBusy      = "CASCADE_RUN_STATUS_BUSY"
-	agySummaryStatusRunning   = "CASCADE_RUN_STATUS_RUNNING"
-	agySummaryStatusCanceling = "CASCADE_RUN_STATUS_CANCELING"
+	agyTranscriptDone                = "DONE"
+	agyTranscriptTruncated           = "#truncated"
+	agyTranscriptTypeUserInput       = "USER_INPUT"
+	agyTranscriptTypePlannerResponse = "PLANNER_RESPONSE"
+	agyTranscriptStatusError         = "ERROR"
+	agyMetadataInvalid               = "__agy_invalid__"
+	agySummaryStatusIdle             = "CASCADE_RUN_STATUS_IDLE"
+	agySummaryStatusBusy             = "CASCADE_RUN_STATUS_BUSY"
+	agySummaryStatusRunning          = "CASCADE_RUN_STATUS_RUNNING"
+	agySummaryStatusCanceling        = "CASCADE_RUN_STATUS_CANCELING"
 )
 
 func (Driver) Sections() []ports.CollectSection {
+	return agySectionsForSpellings(agySummaryCacheSpellings())
+}
+
+func agySectionsForSpellings(spellings []string) []ports.CollectSection {
 	return []ports.CollectSection{
 		{Name: agySectionOpen, Stage: ports.StageLive, Script: agyOpenScript},
-		{Name: agySectionConversations, Stage: ports.StageStopped, Script: agyConversationsScript},
+		{Name: agySectionConversations, Stage: ports.StageStopped, Script: agyConversationsScriptWithSpellings(spellings)},
 	}
 }
 
 func (Driver) ProcessHints() []string { return []string{AgentID} }
 
-func (Driver) NewCollection() ports.AgentCollection { return &Collected{} }
+func (Driver) NewCollection() ports.AgentCollection {
+	return &Collected{summaryCacheSpellings: agySummaryCacheSpellings()}
+}
+
+// collectionDriver is the registered collection adapter. hostlink composes
+// scripts synchronously at startup but parses their output later beside other
+// work, so the mutable cachedir test seam cannot be consulted again in
+// NewCollection without racing a later substitution. Sections therefore
+// captures the spellings it embedded; every parsed collection reuses exactly
+// those immutable spellings. Driver itself remains stateless for direct,
+// synchronous use.
+type collectionDriver struct {
+	summaryCacheSpellings atomic.Pointer[[]string]
+}
+
+func newCollectionDriver() *collectionDriver { return &collectionDriver{} }
+
+func (d *collectionDriver) Sections() []ports.CollectSection {
+	spellings := slices.Clone(agySummaryCacheSpellings())
+	d.summaryCacheSpellings.Store(&spellings)
+	return agySectionsForSpellings(spellings)
+}
+
+func (d *collectionDriver) NewCollection() ports.AgentCollection {
+	var spellings []string
+	if captured := d.summaryCacheSpellings.Load(); captured != nil {
+		spellings = slices.Clone(*captured)
+	}
+	return &Collected{summaryCacheSpellings: spellings}
+}
+
+func (d *collectionDriver) ProcessHints() []string { return (Driver{}).ProcessHints() }
+
+func (d *collectionDriver) StateNote(input ports.StateNoteInput) string {
+	return (Driver{}).StateNote(input)
+}
 
 func (Driver) StateNote(input ports.StateNoteInput) string {
 	switch input.State {
@@ -153,26 +200,164 @@ if [ -n "$agy_pids" ]; then
 fi
 `
 
-// agyConversationsScript prints
+func agyConversationsScript() string {
+	return agyConversationsScriptWithSpellings(agySummaryCacheSpellings())
+}
+
+func agyConversationsScriptWithSpellings(spellings []string) string {
+	shape := agySummarySQLShapeForSpellings(spellings)
+	return strings.Replace(agyConversationsScriptTemplate, "{{AGY_SUMMARY_SHAPE_SQL}}", agyShellQuote(shape), 1)
+}
+
+func agySummaryURIPrefixes(base string) []string {
+	return agySummaryURIPrefixesForSpellings(agySummaryPathSpellings(base))
+}
+
+func agySummaryURIPrefixesForSpellings(spellings []string) []string {
+	var prefixes []string
+	for _, spelling := range spellings {
+		slashBase := pathpkg.Clean(filepath.ToSlash(spelling))
+		wantPath := pathpkg.Join(slashBase, agySummaryTempDirPrefix+"0", "cwd")
+		rawBaseURI := "file://" + slashBase
+		encodedBaseURI := (&url.URL{Scheme: agyFileURIScheme, Path: slashBase}).String()
+		for _, baseURI := range []string{
+			rawBaseURI,
+			strings.Replace(rawBaseURI, "file://", "file://localhost", 1),
+			encodedBaseURI,
+			strings.Replace(encodedBaseURI, "file://", "file://localhost", 1),
+		} {
+			prefix := strings.TrimSuffix(baseURI, "/") + "/" + agySummaryTempDirPrefix
+			if slices.Contains(prefixes, prefix) || !validAgySummaryURIPrefix(prefix, wantPath) {
+				continue
+			}
+			prefixes = append(prefixes, prefix)
+		}
+	}
+	return prefixes
+}
+
+// agySummaryPathSpellings returns the cache spelling panemux passes to the
+// runner and the physical spelling a process can observe after the kernel
+// resolves symlinks in its cwd. The result is only compared as text in the SQL
+// prefilter, never used for filesystem access.
+func agySummaryPathSpellings(base string) []string {
+	spellings := []string{base}
+	if resolved := resolveAgySummaryPath(base); resolved != "" && !slices.Contains(spellings, resolved) {
+		spellings = append(spellings, resolved)
+	}
+	return spellings
+}
+
+func resolveAgySummaryPath(base string) string {
+	if !filepath.IsAbs(base) {
+		return ""
+	}
+	cleanBase := filepath.Clean(base)
+	resolved := cleanBase
+	if direct, err := filepath.EvalSymlinks(cleanBase); err == nil {
+		resolved = direct
+	} else {
+		for candidate := filepath.Dir(cleanBase); ; candidate = filepath.Dir(candidate) {
+			if resolvedCandidate, err := filepath.EvalSymlinks(candidate); err == nil {
+				if suffix, relErr := filepath.Rel(candidate, cleanBase); relErr == nil {
+					resolved = filepath.Join(resolvedCandidate, suffix)
+				}
+				break
+			}
+			//coverage:exempt the filesystem root exists on every supported host, so the walk never reaches it unresolved
+			if parent := filepath.Dir(candidate); parent == candidate {
+				break
+			}
+		}
+	}
+	resolved = pathpkg.Clean(filepath.ToSlash(resolved))
+	if resolved == pathpkg.Clean(filepath.ToSlash(cleanBase)) {
+		return ""
+	}
+	return resolved
+}
+
+func validAgySummaryURIPrefix(prefix, wantPath string) bool {
+	uri, err := url.Parse(prefix + "0/cwd")
+	return err == nil && uri.Scheme == agyFileURIScheme && (uri.Host == "" || uri.Host == agyLocalhostURIHost) &&
+		uri.Opaque == "" && uri.User == nil && uri.RawQuery == "" && !uri.ForceQuery && uri.Fragment == "" &&
+		uri.Path == wantPath && agySummaryWorkspacePath(uri.Path)
+}
+
+func agySQLStringLiteral(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+}
+
+func agyShellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+func agySummarySQLShape(base string) string {
+	return agySummarySQLShapeForSpellings(agySummaryPathSpellings(base))
+}
+
+func agySummarySQLShapeForSpellings(spellings []string) string {
+	var clauses []string
+	for _, prefix := range agySummaryURIPrefixesForSpellings(spellings) {
+		literal := agySQLStringLiteral(prefix)
+		clauses = append(clauses,
+			"(substr(value, 1, length("+literal+")) = "+literal+
+				" and substr(value, length(value)-3, 4) = '/cwd'"+
+				" and length(value) - length("+literal+") - 4 > 0"+
+				" and trim(substr(value, length("+literal+") + 1,"+
+				" length(value) - length("+literal+") - 4), '0123456789') = '')",
+		)
+	}
+	if len(clauses) == 0 {
+		return "0"
+	}
+	return "(" + strings.Join(clauses, " or ") + ")"
+}
+
+// agyConversationsScriptTemplate prints
 // "<summary mtime>\t<conversation ID>\t<transcript mtime> <size>\t<workspace JSON>"
 // for top-level conversations modified in the last seven days, newest first,
-// at most 100 of them. The query is constant; IDs are validated in the shell
-// before they name transcript files, and again in Go.
-const agyConversationsScript = `agy_state=/.gemini/antigravity-cli
+// at most 100 of them after conversations consisting only of panemux summary
+// workspace URIs below the cache location used by the local runner are
+// excluded. Go validates that location once when composing the script, quotes
+// the resulting SQL expression as shell data, and checks both raw and standard
+// percent-encoded file URI spellings. Any spelling Go would not itself hide is
+// left in the SQL result. IDs are validated in the shell before they name
+// transcript files, and again in Go.
+const agyConversationsScriptTemplate = `agy_state=/.gemini/antigravity-cli
 agy_home=$(cd -P "$HOME" 2>/dev/null && pwd -P)
 [ -n "$agy_home" ] || agy_home=$HOME
 db="$agy_home$agy_state/conversation_summaries.db"
 tab=$(printf '\t')
+agy_summary_shape_sql={{AGY_SUMMARY_SHAPE_SQL}}
 if [ -f "$db" ]; then
+	agy_sql_summary_uri_shape() {
+cat <<SQL
+$agy_summary_shape_sql
+SQL
+	}
 	sql_json_guard() {
 		printf 'case when %s = %s then %s' "$1" "''" "''"
 		printf ' when json_valid(%s) then json(%s)' "$1" "$1"
 		printf ' else %s end' "'__agy_invalid__'"
 	}
-	q="select coalesce(strftime('%s', last_modified_time), '') || char(9) || conversation_id || char(9)"
-	q="$q || $(sql_json_guard "coalesce(workspace_uris, '')")"
-	q="$q from conversation_summaries where parent_conversation_id = ''"
+	q="with rows as (select coalesce(strftime('%s', last_modified_time), '') as modified,"
+	q="$q conversation_id, parent_conversation_id, last_modified_time,"
+	q="$q case when json_valid(coalesce(workspace_uris, '')) then"
+	q="$q case when json_type(workspace_uris) = 'array' then 1 else 0 end else 0 end as workspace_is_array,"
+	q="$q case when json_valid(coalesce(workspace_uris, '')) then"
+	q="$q case when json_type(workspace_uris) = 'array'"
+	q="$q then json_array_length(workspace_uris) else 0 end else 0 end as workspace_count,"
+	q="$q case when json_valid(coalesce(workspace_uris, '')) then"
+	q="$q case when json_type(workspace_uris) = 'array'"
+	q="$q then workspace_uris else '[]' end else '[]' end as workspace_array,"
+	q="$q $(sql_json_guard "coalesce(workspace_uris, '')") as workspaces from conversation_summaries)"
+	q="$q select modified || char(9) || conversation_id || char(9) || workspaces from rows"
+	q="$q where parent_conversation_id = ''"
 	q="$q and CAST(strftime('%s', last_modified_time) AS INTEGER) >= strftime('%s', 'now') - 604800"
+	q="$q and (workspace_is_array = 0 or workspace_count = 0 or exists ("
+	q="$q select 1 from json_each(workspace_array) where type != 'text' or not ($(agy_sql_summary_uri_shape))"
+	q="$q ))"
 	q="$q ORDER BY CAST(strftime('%s', last_modified_time) AS INTEGER) DESC LIMIT 100"
 	sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null |
 	while IFS="$tab" read -r modified id workspaces; do
@@ -213,10 +398,11 @@ type stoppedConversation struct {
 
 // Collected is Antigravity CLI's part of one host's output.
 type Collected struct {
-	Open          []openConversation
-	Conversations []stoppedConversation
-	seenFormats   map[string]bool
-	malformed     []ports.FormatObservation
+	Open                  []openConversation
+	Conversations         []stoppedConversation
+	summaryCacheSpellings []string
+	seenFormats           map[string]bool
+	malformed             []ports.FormatObservation
 }
 
 func (c *Collected) AddRow(section, line string) {
@@ -384,11 +570,11 @@ func (c *Collected) parseTranscript(line string) agyTranscript {
 }
 
 var agyKnownTranscriptTypes = map[string]bool{
-	"GENERIC": true, "PLANNER_RESPONSE": true, "SYSTEM_MESSAGE": true,
-	"USER_INPUT": true, "ERROR_MESSAGE": true, "CHECKPOINT": true,
+	"GENERIC": true, agyTranscriptTypePlannerResponse: true, "SYSTEM_MESSAGE": true,
+	agyTranscriptTypeUserInput: true, "ERROR_MESSAGE": true, "CHECKPOINT": true,
 }
 var agyKnownTranscriptStatuses = map[string]bool{
-	agyTranscriptDone: true, "RUNNING": true, "ERROR": true, "CANCELED": true, "INVALID": true,
+	agyTranscriptDone: true, "RUNNING": true, agyTranscriptStatusError: true, "CANCELED": true, "INVALID": true,
 }
 
 func unknownAgySummaryStatus(status string) bool {
@@ -474,6 +660,64 @@ func agySessionForOpen(obs ports.HostObservation, process ports.Process, row ope
 	}
 }
 
+var agySummaryTempDirName = regexp.MustCompile(`^` + regexp.QuoteMeta(agySummaryTempDirPrefix) + `[0-9]+$`)
+
+// agySummaryWorkspaceOnly reports whether every workspace is exactly the
+// private cwd of a panemux summary run below the cache location panemux itself
+// uses (including that location's symlink-resolved spelling). The judgment uses
+// only the path, never conversation content. Because hidden rows never supply
+// pane metadata, the pane-workdir allowlist does not apply to the exact cache
+// location; the same shape anywhere else remains a visible user conversation.
+func agySummaryWorkspaceOnly(workspaceURIs string, cacheSpellings []string) bool {
+	var uris []string
+	if json.Unmarshal([]byte(workspaceURIs), &uris) != nil || len(uris) == 0 {
+		return false
+	}
+	for _, raw := range uris {
+		uri, err := url.Parse(raw)
+		validURI := err == nil && uri.Scheme == agyFileURIScheme &&
+			(uri.Host == "" || uri.Host == agyLocalhostURIHost) &&
+			uri.Opaque == "" && uri.User == nil && uri.RawQuery == "" && !uri.ForceQuery && uri.Fragment == ""
+		if !validURI {
+			return false
+		}
+
+		if !agySummaryWorkspaceBelowCache(uri.Path, cacheSpellings) {
+			return false
+		}
+	}
+	return true
+}
+
+func agySummaryCacheSpellings() []string {
+	base, err := agySummaryBaseDir()
+	if err != nil {
+		return nil
+	}
+	return agySummaryPathSpellings(base)
+}
+
+func agySummaryWorkspaceBelowCache(path string, cacheSpellings []string) bool {
+	clean := pathpkg.Clean(path)
+	for _, spelling := range cacheSpellings {
+		base := strings.TrimSuffix(pathpkg.Clean(filepath.ToSlash(spelling)), "/")
+		rest, found := strings.CutPrefix(clean, base+"/")
+		if !found {
+			continue
+		}
+		parts := strings.Split(rest, "/")
+		if len(parts) == 2 && agySummaryTempDirName.MatchString(parts[0]) && parts[1] == "cwd" {
+			return true
+		}
+	}
+	return false
+}
+
+func agySummaryWorkspacePath(path string) bool {
+	clean := pathpkg.Clean(path)
+	return pathpkg.Base(clean) == "cwd" && agySummaryTempDirName.MatchString(pathpkg.Base(pathpkg.Dir(clean)))
+}
+
 func firstAgyWorkspace(workspaceURIs string) string {
 	if paths := agyWorkspacePaths(workspaceURIs); len(paths) > 0 {
 		return paths[0]
@@ -498,7 +742,8 @@ func agyStateEvidence(row openConversation) domainagent.Evidence {
 		evidence.Reading = domainagent.ReadingUnrecognized
 		return evidence
 	}
-	plannerDone := entry.Valid && entry.Type == "PLANNER_RESPONSE" && entry.Status == agyTranscriptDone
+	plannerDone := entry.Valid && entry.Type == agyTranscriptTypePlannerResponse &&
+		entry.Status == agyTranscriptDone
 	if plannerDone && slices.Contains(entry.ToolNames, "ask_question") {
 		if waitStart := agyTranscriptMillis(entry.CreatedAt); waitStart > 0 {
 			evidence.Reading, evidence.WaitingFor = domainagent.ReadingWaiting, "a question from Antigravity CLI"
@@ -509,13 +754,13 @@ func agyStateEvidence(row openConversation) domainagent.Evidence {
 		return evidence
 	}
 	busyTranscript := entry.Valid && (entry.Status == "RUNNING" ||
-		entry.Type == "USER_INPUT" && entry.Status == agyTranscriptDone ||
+		entry.Type == agyTranscriptTypeUserInput && entry.Status == agyTranscriptDone ||
 		plannerDone && len(entry.ToolNames) > 0)
 	// Only endings real transcripts show are idle: a final planner answer
 	// without another tool call, a terminal system message, and canceled or
 	// error steps. A GENERIC step that is done can be one tool result in a
 	// turn that continues, so it is not read as idle by itself.
-	terminalTranscript := entry.Valid && (entry.Status == "CANCELED" || entry.Status == "ERROR" ||
+	terminalTranscript := entry.Valid && (entry.Status == "CANCELED" || entry.Status == agyTranscriptStatusError ||
 		entry.Status == agyTranscriptDone && (entry.Type == "SYSTEM_MESSAGE" || plannerDone && len(entry.ToolNames) == 0))
 	switch {
 	case row.Summary.NotFullyIdle || row.Summary.Status == agySummaryStatusRunning ||
@@ -565,6 +810,9 @@ func (c *Collected) StoppedSessions(_ ports.HostObservation, live []ports.Sessio
 	seen := map[string]bool{}
 	var stopped []ports.StoppedSession
 	for _, row := range c.Conversations {
+		if agySummaryWorkspaceOnly(row.WorkspaceURIs, c.summaryCacheSpellings) {
+			continue
+		}
 		if liveSessions[row.SessionID] || seen[row.SessionID] {
 			continue
 		}

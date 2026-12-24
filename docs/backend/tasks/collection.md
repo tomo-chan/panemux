@@ -303,7 +303,7 @@ agents return `400`):
 |---|---|---|
 | `resume` | `unavailable` / `session_info_missing` | Session ID rejected by resume adapter, or CWD unrecorded |
 | `resume` | host `resume` status | Otherwise (`available`, `unavailable`/`cli_missing`, `unknown`/`not_probed` or `probe_failed`) |
-| `summary` | `unavailable` / `session_info_missing` | No valid session ID (`^[a-zA-Z0-9_-]+$` for Claude, UUID for Codex, `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin), or conversation record not found |
+| `summary` | `unavailable` / `session_info_missing` | No valid session ID (UUID for Antigravity CLI or Codex, `^[a-zA-Z0-9_-]+$` for Claude, `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin), or conversation record not found |
 | `summary` | `available` | Otherwise (`summaries_enabled` is separate from the action) |
 
 - Cached `cli_missing` refuses launch/resume with `409` before execution (before recollection on
@@ -374,16 +374,34 @@ reconnects, `GET /api/tasks`, and `/ws/events` ([The wait ID](events.md#the-wait
   final record becomes the fixed `#truncated` sentinel and makes the session `unknown` rather than
   being cut into malformed partial JSON.
 - **Stopped sessions**: top-level rows modified in the last `7 d`, newest first and at most `100`
-  before the shared stopped-task cap, are stopped when no live session has the conversation. Invalid
+  before the shared stopped-task cap, are stopped when no live session has the conversation. The SQL
+  query applies that newest-row cap after excluding rows whose workspaces are all exact `file:` URI
+  spellings below the panemux host's summary cache location
+  (`<cache>/panemux/agy-summary/panemux-agy-summary-<random digits>/cwd`), so routine summary runs
+  cannot push eligible user conversations out before Go sees them. At startup Go validates the cache
+  spelling it gives the runner and the symlink-resolved spelling a process can observe, and compares
+  both the raw spelling and the standard percent-encoded spelling, with an empty or `localhost`
+  authority. A spelling Go would not itself hide is not put into SQL; mixed, malformed, or otherwise
+  unrecognized raw spellings stay in the SQL result for Go's conservative judgment. Invalid
   workspace JSON is withheld from the stopped row's working directory and recorded as malformed, but
   does not hide the identifiable conversation. As with the other agents, a pid-only live task
   that has no conversation yet claims one row in its working directory rather than listing it
   again; an ambiguous process with several open conversations does
-  not claim one. A single harmless `agy -p` probe against agy 1.6.2 left a persistent summary row and
-  transcript, and the inspected schema columns (`source`, `agent_name`, and related fields) gave no
-  reliable discriminator from interactive conversations. One-shot `agy -p` records can therefore
-  appear as stopped agy tasks until Antigravity records a reliable launch-mode marker; panemux does
-  not invent one from conversation content.
+  not claim one. panemux's own summary runs are the exception: a row is left out only when every
+  valid file workspace URI without userinfo, query, or fragment has a cleaned path below the exact
+  cache location panemux uses, `<cache>/panemux/agy-summary/`, and ends in the trailing shape
+  `panemux-agy-summary-<random digits>/cwd`. Both the cache spelling panemux passes to the runner
+  and the symlink-resolved spelling a process can observe count as that location. Those spellings
+  are captured when the collection script is composed and the same immutable facts are used when its
+  output is later parsed. Because hidden rows never supply pane metadata, valid POSIX characters in
+  the cache path do not disable the
+  exclusion even when the shared pane-workdir allowlist would reject them elsewhere. The final Go
+  judgment is lexical path shape after URI decoding and path cleaning, never conversation content.
+  The same shape outside panemux's cache, mixed workspaces, a missing or malformed workspace value,
+  and lookalike paths keep the row visible with the existing unknown/corrupt-workspace handling. A
+  one-shot `agy -p` a person or another program runs in any
+  other directory still appears as a stopped agy task: the summary table has no reliable launch-mode
+  discriminator, and panemux does not invent one from conversation content.
 
 ## Devin CLI sessions
 

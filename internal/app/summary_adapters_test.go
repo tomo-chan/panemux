@@ -7,16 +7,19 @@ import (
 	"fmt"
 	"maps"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	agydriver "panemux/internal/adapters/drivers/agy"
 	claudedriver "panemux/internal/adapters/drivers/claude"
 	codexdriver "panemux/internal/adapters/drivers/codex"
 	devindriver "panemux/internal/adapters/drivers/devin"
 	"panemux/internal/agent"
+	"panemux/internal/cachedir"
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/ports"
 )
@@ -216,6 +219,15 @@ func devinMessageForSummaryContract(text string) string {
 	return string(raw)
 }
 
+func agySummaryContractTranscript(text string) []byte {
+	raw, err := json.Marshal(map[string]any{"type": "USER_INPUT", "content": text, "status": "DONE"})
+	if err != nil {
+		panic(err)
+	}
+	body := string(raw) + "\n"
+	return transcriptOutput(len(body), body)
+}
+
 // summaryContractIDs are session IDs checked against every adapter: the
 // malformed ones no adapter may accept, and well-formed ones of several
 // shapes, each refused by some adapter's own rule.
@@ -226,6 +238,10 @@ var summaryContractIDs = []string{
 
 func TestSummaryAdapters_Contract(t *testing.T) {
 	samples := map[agent.ID]summaryContractSample{
+		agent.ID("agy"): {
+			sessionID: "11111111-1111-4111-8111-111111111111",
+			log:       agySummaryContractTranscript("Fix the test"),
+		},
 		agent.Claude: {sessionID: "s10", log: conversationLog("Fix the test")},
 		agent.Codex:  {sessionID: summarySessionID, log: codexTranscript("Fix the test")},
 		agent.Devin:  {sessionID: "persistent-boursin", log: devinSummaryContractTranscript("Fix the test")},
@@ -418,8 +434,14 @@ func TestSummaries_UseTheAgentsOwnRunnerWithoutAnOverride(t *testing.T) {
 // A CLI missing on the panemux host is said so, in fixed words naming no
 // path, for each agent's runner.
 func TestSummarizers_ACLIMissingOnThePanemuxHost(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "cache")
+	cachedir.SetForTest(t, cache)
 	t.Setenv("PATH", t.TempDir())
-	_, err := claudedriver.Driver{}.NewSummarizer()(context.Background(), "excerpt")
+	_, err := agydriver.Driver{}.NewSummarizer()(context.Background(), "excerpt")
+	assert.EqualError(t, err, "agy CLI was not found on the panemux host")
+	assert.NoDirExists(t, filepath.Join(cache, "panemux", "agy-summary"),
+		"the registered agy runner reports a missing CLI before making its cache directory")
+	_, err = claudedriver.Driver{}.NewSummarizer()(context.Background(), "excerpt")
 	assert.EqualError(t, err, "claude CLI was not found on the panemux host")
 	_, err = codexdriver.Driver{}.NewSummarizer()(context.Background(), "excerpt")
 	assert.EqualError(t, err, "codex CLI was not found on the panemux host")

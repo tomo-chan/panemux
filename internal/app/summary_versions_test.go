@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	agydriver "panemux/internal/adapters/drivers/agy"
 	claudedriver "panemux/internal/adapters/drivers/claude"
 	codexdriver "panemux/internal/adapters/drivers/codex"
 	devindriver "panemux/internal/adapters/drivers/devin"
@@ -16,13 +17,16 @@ import (
 
 // Each agent's summarizer version is made from what that agent's summarizer
 // is given besides the excerpt: for Claude the instruction, the system
-// prompt and the model (issue #353), for Codex and Devin the instruction.
+// prompt and the model (issue #353), for Antigravity CLI the instruction and
+// model, and for Codex and Devin the instruction.
 func TestSummarizerVersion_FollowsTheAgentsInstruction(t *testing.T) {
 	version := func(agent, instruction string) string {
 		sum := sha256.Sum256(fmt.Appendf(nil, "%d\x00%s\x00%s\x00%s",
 			summaryPipelineVersion, agent, instruction, summarySchema))
 		return hex.EncodeToString(sum[:])
 	}
+	agyID := string(agent.ID("agy"))
+	assert.Equal(t, version(agyID, agydriver.Driver{}.RunnerVersion()), summaryPlan.summarizerVersion(agyID))
 	assert.Equal(t,
 		version(AgentClaude, claudedriver.Driver{}.RunnerVersion()),
 		summaryPlan.summarizerVersion(AgentClaude),

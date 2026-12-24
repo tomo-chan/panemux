@@ -1260,7 +1260,7 @@ describe('TaskDashboard summaries', () => {
     expect(within(workSection()).getByText('No remaining work found.')).toBeInTheDocument()
   })
 
-  it('says when a model other than Haiku made the summary, and says nothing when Haiku did', () => {
+  it('says when a model other than the requested lightweight model made the summary, and says nothing when that model did', () => {
     const data = {
       ...summarized,
       tasks: summarized.tasks.map((t) => (t.id === 'idle-s' && t.summary
@@ -1270,7 +1270,7 @@ describe('TaskDashboard summaries', () => {
     renderDashboard(tasksState({ data }))
     selectCard('idle-s')
     expect(within(workSection()).getByTestId('task-summary-model')).toHaveTextContent(
-      'Summarized by claude-opus-5-5, not Haiku, at many times the cost: this account may not use Haiku.',
+      'Summarized by claude-opus-5-5, not the lightweight model requested for summaries.',
     )
     selectCard('wait-s')
     expect(within(workSection()).queryByTestId('task-summary-model')).toBeNull()

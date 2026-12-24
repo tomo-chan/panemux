@@ -11,4 +11,6 @@ var (
 	_ ports.LaunchDriver     = Driver{}
 	_ ports.ResumeDriver     = Driver{}
 	_ ports.WorkdirResolver  = Driver{}
+	_ ports.SummarySource    = Driver{}
+	_ ports.SummaryRunner    = Driver{}
 )

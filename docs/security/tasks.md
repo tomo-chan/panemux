@@ -56,8 +56,9 @@ every `ssh_connections` host without letting request, config, or host text becom
   backslashes, keeps only exact `presence/<ID>.lock` or `conversations/<ID>.db` paths below
   `.gemini/antigravity-cli`, and restricts the ID to the UUID-shaped hex/dash form in the shell
   before the one place it is interpolated into SQL; Go reparses the full UUID before using a row.
-  `sqlite3 -readonly` reads `conversation_summaries.db` with `stdin` `/dev/null`; the stopped-session
-  query is constant. A scalar metadata value containing tab or CR/LF becomes the fixed
+  `sqlite3 -readonly` reads `conversation_summaries.db` with `stdin` `/dev/null`. Apart from the
+  startup-composed summary-location predicate described below, the stopped-session query is constant.
+  A scalar metadata value containing tab or CR/LF becomes the fixed
   `__agy_invalid__` sentinel rather than having the delimiter deleted; Go treats a live row as
   malformed and `unknown`, and withholds a stopped row's corrupt workspace. Deleting the delimiter
   could otherwise concatenate corrupt text into a trusted vendor status. For `workspace_uris`,
@@ -70,6 +71,26 @@ every `ssh_connections` host without letting request, config, or host text becom
   bytes. A longer final record, or a window too short to prove one complete record, becomes the fixed
   `#truncated` sentinel rather than partial JSON. The shell never executes or interprets transcript
   content; Go alone JSON-decodes that bounded line.
+- Stopped Antigravity CLI rows for panemux's own summary runs are excluded only when every decoded
+  workspace is a valid local `file:` URI without userinfo, query, or fragment whose cleaned path is
+  below the exact summary cache location panemux uses, `<cache>/panemux/agy-summary/`, and ends in
+  the trailing shape `panemux-agy-summary-<random digits>/cwd`. Both the cache spelling panemux
+  passes to the runner and the symlink-resolved spelling a process can observe count as that
+  location. Because a hidden row never supplies pane metadata, valid POSIX cache characters such as
+  apostrophes or shell metacharacters cannot disable the exclusion there; the same shape outside
+  that exact cache location remains visible. Before applying its newest-row cap, SQL excludes rows
+  matching those same cache spellings. Go composes that predicate once at startup and the collection
+  adapter keeps the same immutable spellings for later asynchronous parsing, so the SQL and final Go
+  judgments cannot diverge if process-level test substitution changes after composition: each
+  candidate must parse as a local `file:` URI prefix that decodes to the same location and that Go's own
+  summary-workspace predicate would hide. Both the raw spelling and the standard percent-encoded
+  spelling, with empty or `localhost` authority, are embedded as SQL string literals with `'`
+  doubled; the complete predicate is shell-quoted as data before the script expands it into the
+  fixed here-doc. SQL therefore cannot exclude a spelling outside Go's final display filter, while
+  encoded, mixed, malformed, or unrecognized metadata stays visible for that judgment. This is a
+  lexical path-shape judgment, never a read of conversation content. Empty, malformed, non-file,
+  mixed, or merely lookalike workspace values do not match and keep their existing visible or
+  `unknown` handling.
 - Devin collection validates each `<session ID>.lock` filename in the shell (leading ASCII
   alphanumeric, then only ASCII alphanumeric/`_`/`-`, at most 128 characters) before interpolating
   it into the SQLite query. `sqlite3 -readonly` reads `sessions.db` with `stdin` `/dev/null`;
@@ -237,6 +258,45 @@ excerpt on stdin, compile-time instruction after `--`) with:
 - The summary store adapter (`internal/adapters/store`) writes metadata + answer (never
   logs/excerpts) to `~/.config/panemux/task-summaries.json` mode `0600` via `fileops.AtomicWrite`,
   renaming unparseable or invalid files aside unread.
+
+### Antigravity CLI summary runner and transcript reader
+
+`agyTranscriptScriptTemplate` in `internal/adapters/drivers/agy/summary.go` runs as `sh -s` with
+constant byte counts. Go admits only a UUID-shaped conversation ID before composing it; that ID is
+the sole interpolated value and is single-quoted in the fixed path below
+`$HOME/.gemini/antigravity-cli/brain`. The framed body is read with the shared whole/head/tail
+limits. Go extracts only `USER_INPUT` and `PLANNER_RESPONSE` `content` text; `GENERIC` tool output,
+system/error rows, malformed rows, and partial rows at a head/tail cut never enter the excerpt.
+
+`newAgySummarizer` executes literal `agy` (no shell) in an empty `cwd` directory, mode `0700`, below
+a private `panemux-agy-summary-<random digits>` root removed after the run. That root is created
+through `internal/cachedir` below `<cache>/panemux/agy-summary/` with mode `0700`; an unavailable,
+non-absolute, or uncreatable cache directory is the fixed directory-creation error and never falls
+back to `$TMPDIR`.
+Fixed argv is `--disable-slash-commands --input-format stream-json --output-format stream-json
+--json-schema <schema> [--model gemini-4-hydrogen-low]`; no prompt appears in argv. Standard input
+carries exactly one stream-json `user` event whose `message.content` is the fixed instruction plus
+excerpt, so whitespace, quotes, backslashes, NUL bytes, and non-ASCII text remain JSON string data,
+never shell syntax. stderr is bounded at 4 KiB + 1 and read only for the fixed model-fallback
+judgment; stdout is bounded at 64 KiB + 1, cancellation kills the process group, and failures expose
+fixed messages that never echo agy's output. agy keeps the operator's sign-in and settings. Slash
+commands are disabled, but panemux adds no filesystem, network, or tool sandbox; the instruction not
+to use tools is not a security guarantee.
+
+The first run asks for `gemini-4-hydrogen-low`. panemux retries once without `--model` only when the
+terminal stream-json `result` error (a string or structured JSON values) or stderr matches the
+bounded set of documented selection refusals: agy's `invalid model selection` validation, a model
+not recognized as a known or custom model, an unknown model key whose model is not found, a model
+no longer available, the documented selected-model/location refusal, the publisher-model region or
+project-access refusal, or an unsupported thinking/effort level for the model. One acceptance point
+rejects authentication, quota, rate-limit, credit, and transport evidence even when it appears
+beside model text; an ordinary failure never retries. Output events before that result are ignored
+rather than interpreted, exactly one terminal result is required, and every output line must be JSON. The
+result must have `status: "SUCCESS"`, a UUID `conversation_id`, and structured output containing
+`summary` and `remaining`; the shared output bounds then apply. Because the result omits the model,
+Go validates that conversation ID and reads only `model` fields of `PLANNER_RESPONSE` rows in that
+conversation's transcript, bounded at 1 MiB. Only a validated model ID is stored, displayed, or
+logged as the unexpected model.
 
 ### Codex summary runner and rollout reader
 

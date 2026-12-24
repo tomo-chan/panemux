@@ -1749,7 +1749,7 @@ const WorkSection: React.FC<WorkSectionProps> = ({ task, enabled, onRequest }) =
         )}
         {summary?.text && summary.unexpected_model && (
           <p className="td-note" data-testid="task-summary-model">
-            Summarized by {summary.unexpected_model}, not Haiku, at many times the cost: this account may not use Haiku.
+            Summarized by {summary.unexpected_model}, not the lightweight model requested for summaries.
           </p>
         )}
         {summary?.state === 'ready' && summary.text && !summary.outdated && (summary.remaining ?? []).length === 0 && (
