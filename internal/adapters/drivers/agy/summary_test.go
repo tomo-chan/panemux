@@ -591,6 +591,22 @@ func TestAgySummarizer_FixedFailures(t *testing.T) {
 		assert.NoDirExists(t, filepath.Join(cache, "panemux", "agy-summary"),
 			"a missing agy binary is reported before any summary cache directory is made")
 	})
+	t.Run("binary disappears before execution", func(t *testing.T) {
+		binDir := t.TempDir()
+		binary := filepath.Join(binDir, "agy")
+		writeExecutable(t, binary, "exit 0\n")
+		t.Setenv("PATH", binDir)
+		cache := filepath.Join(t.TempDir(), "cache")
+		dirs := agySummaryDirs{
+			cacheDir: func() (string, error) { return cache, nil },
+			mkdirAll: func(path string, mode os.FileMode) error {
+				require.NoError(t, os.Remove(binary))
+				return os.MkdirAll(path, mode)
+			},
+		}
+		_, err := newAgySummarizerWithDirs(dirs)(context.Background(), "x")
+		require.EqualError(t, err, "agy CLI was not found on the panemux host")
+	})
 	t.Run("malformed output", func(t *testing.T) {
 		fakeAgy(t, `printf '%s' 'secret-malformed'`)
 		_, err := newAgySummarizer()(context.Background(), "x")
