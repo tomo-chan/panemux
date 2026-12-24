@@ -197,22 +197,33 @@ func (dirs agySummaryDirs) withDefaults() agySummaryDirs {
 	return dirs
 }
 
+func prepareAgySummaryBase(dirs agySummaryDirs) (string, error) {
+	if _, err := exec.LookPath(agySummaryBin); errors.Is(err, exec.ErrNotFound) {
+		return "", errors.New("agy CLI was not found on the panemux host")
+	}
+	cache, err := dirs.cacheDir()
+	if err != nil {
+		return "", errors.New("agy summary directory could not be created")
+	}
+	base, err := agySummaryBaseDirFromCache(cache)
+	if err != nil {
+		return "", errors.New("agy summary directory could not be created")
+	}
+	if err = dirs.mkdirAll(base, 0o700); err != nil {
+		return "", errors.New("agy summary directory could not be created")
+	}
+	return base, nil
+}
+
 func newAgySummarizerWithDirs(dirs agySummaryDirs) ports.SummarizeFunc {
 	dirs = dirs.withDefaults()
 	return func(ctx context.Context, excerpt string) (ports.Summary, error) {
 		if len(excerpt) > maxAgyExcerptBytes {
 			return ports.Summary{}, errors.New("agy summary excerpt is too large")
 		}
-		cache, err := dirs.cacheDir()
+		base, err := prepareAgySummaryBase(dirs)
 		if err != nil {
-			return ports.Summary{}, errors.New("agy summary directory could not be created")
-		}
-		base, err := agySummaryBaseDirFromCache(cache)
-		if err != nil {
-			return ports.Summary{}, errors.New("agy summary directory could not be created")
-		}
-		if err = dirs.mkdirAll(base, 0o700); err != nil {
-			return ports.Summary{}, errors.New("agy summary directory could not be created")
+			return ports.Summary{}, err
 		}
 		dir, err := dirs.mkdirTemp(base, agySummaryTempDirPrefix)
 		if err != nil {

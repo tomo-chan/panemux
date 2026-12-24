@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	codexdriver "panemux/internal/adapters/drivers/codex"
 	devindriver "panemux/internal/adapters/drivers/devin"
 	"panemux/internal/agent"
+	"panemux/internal/cachedir"
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/ports"
 )
@@ -432,9 +434,13 @@ func TestSummaries_UseTheAgentsOwnRunnerWithoutAnOverride(t *testing.T) {
 // A CLI missing on the panemux host is said so, in fixed words naming no
 // path, for each agent's runner.
 func TestSummarizers_ACLIMissingOnThePanemuxHost(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "cache")
+	cachedir.SetForTest(t, cache)
 	t.Setenv("PATH", t.TempDir())
 	_, err := agydriver.Driver{}.NewSummarizer()(context.Background(), "excerpt")
 	assert.EqualError(t, err, "agy CLI was not found on the panemux host")
+	assert.NoDirExists(t, filepath.Join(cache, "panemux", "agy-summary"),
+		"the registered agy runner reports a missing CLI before making its cache directory")
 	_, err = claudedriver.Driver{}.NewSummarizer()(context.Background(), "excerpt")
 	assert.EqualError(t, err, "claude CLI was not found on the panemux host")
 	_, err = codexdriver.Driver{}.NewSummarizer()(context.Background(), "excerpt")

@@ -583,9 +583,13 @@ func TestAgySummarizer_ExcerptByteBoundary(t *testing.T) {
 
 func TestAgySummarizer_FixedFailures(t *testing.T) {
 	t.Run("missing binary", func(t *testing.T) {
+		cache := filepath.Join(t.TempDir(), "cache")
+		cachedir.SetForTest(t, cache)
 		t.Setenv("PATH", t.TempDir())
 		_, err := newAgySummarizer()(context.Background(), "x")
 		require.EqualError(t, err, "agy CLI was not found on the panemux host")
+		assert.NoDirExists(t, filepath.Join(cache, "panemux", "agy-summary"),
+			"a missing agy binary is reported before any summary cache directory is made")
 	})
 	t.Run("malformed output", func(t *testing.T) {
 		fakeAgy(t, `printf '%s' 'secret-malformed'`)
@@ -646,7 +650,9 @@ func TestAgySummarizer_DirectoryFailuresStopBeforeExecution(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			recordRoot, _ := fakeAgy(t, "exit 99")
 			root := filepath.Join(t.TempDir(), "private-summary")
+			cache := filepath.Join(t.TempDir(), "cache")
 			dirs := agySummaryDirs{
+				cacheDir: func() (string, error) { return cache, nil },
 				mkdirAll: func(path string, mode os.FileMode) error {
 					if stage == "cache root" {
 						return &os.PathError{Op: "mkdir", Path: "/workspace/private/secret", Err: os.ErrPermission}
