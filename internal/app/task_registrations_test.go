@@ -219,7 +219,7 @@ func TestDefaultSummaryAgentPrefersTheDeclaredLegacyDefault(t *testing.T) {
 }
 
 func TestIntegratedDefaultSummaryAgentRemainsTheLegacyAgent(t *testing.T) {
-	service := &Service{registrations: agent.Registrations()}
+	service := &Service{registrations: agent.DriverRegistrations()}
 	assert.Equal(t, string(agent.Claude), service.defaultSummaryAgent())
 }
 

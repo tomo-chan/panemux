@@ -147,7 +147,7 @@ func (Driver) RunnerVersion() string {
 
 func (Driver) UnexpectedModelWarning(model string) string {
 	return fmt.Sprintf(
-		"agy answered with %s, not %s; the lightweight model was unavailable and agy's default model was used",
+		"agy answered with %s, not the requested lightweight model %s",
 		model, agySummaryModel,
 	)
 }
