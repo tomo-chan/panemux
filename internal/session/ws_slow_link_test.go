@@ -35,13 +35,12 @@ func readWSFrame(t *testing.T, conn *websocket.Conn, within time.Duration) wsFra
 	return wsFrame{control: control}
 }
 
-func readWSControl(t *testing.T, conn *websocket.Conn, within time.Duration, controlType string) map[string]any {
+func waitForWSControl(t *testing.T, conn *websocket.Conn, within time.Duration, controlType string) {
 	t.Helper()
 	deadline := time.Now().Add(within)
 	for {
-		frame := readWSFrame(t, conn, time.Until(deadline))
-		if frame.control["type"] == controlType {
-			return frame.control
+		if readWSFrame(t, conn, time.Until(deadline)).control["type"] == controlType {
+			return
 		}
 	}
 }
@@ -125,7 +124,7 @@ func TestWSOverSlowSSHLinkKeepsTheSocketAndTerminalLive(t *testing.T) {
 		echoed.WriteString(readWSFrame(t, conn, frameTimeout).data)
 	}
 	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"pause"}`)))
-	require.Equal(t, "pause", readWSControl(t, conn, frameTimeout, "pause")["type"])
+	waitForWSControl(t, conn, frameTimeout, "pause")
 
 	attachesBeforeResume := attachExecs.Load()
 	require.Positive(t, attachesBeforeResume, "the SSH harness must observe attach execution")
