@@ -597,8 +597,8 @@ func TestAgySummarizer_FixedFailures(t *testing.T) {
 		writeExecutable(t, binary, "exit 0\n")
 		t.Setenv("PATH", binDir)
 		cache := filepath.Join(t.TempDir(), "cache")
+		cachedir.SetForTest(t, cache)
 		dirs := agySummaryDirs{
-			cacheDir: func() (string, error) { return cache, nil },
 			mkdirAll: func(path string, mode os.FileMode) error {
 				require.NoError(t, os.Remove(binary))
 				return os.MkdirAll(path, mode)
