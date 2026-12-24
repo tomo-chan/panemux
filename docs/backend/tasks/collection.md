@@ -303,7 +303,7 @@ agents return `400`):
 |---|---|---|
 | `resume` | `unavailable` / `session_info_missing` | Session ID rejected by resume adapter, or CWD unrecorded |
 | `resume` | host `resume` status | Otherwise (`available`, `unavailable`/`cli_missing`, `unknown`/`not_probed` or `probe_failed`) |
-| `summary` | `unavailable` / `session_info_missing` | No valid session ID (`^[a-zA-Z0-9_-]+$` for Claude, UUID for Codex, `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin), or conversation record not found |
+| `summary` | `unavailable` / `session_info_missing` | No valid session ID (UUID for Antigravity CLI or Codex, `^[a-zA-Z0-9_-]+$` for Claude, `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin), or conversation record not found |
 | `summary` | `available` | Otherwise (`summaries_enabled` is separate from the action) |
 
 - Cached `cli_missing` refuses launch/resume with `409` before execution (before recollection on
@@ -379,10 +379,15 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
   does not hide the identifiable conversation. As with the other agents, a pid-only live task
   that has no conversation yet claims one row in its working directory rather than listing it
   again; an ambiguous process with several open conversations does
-  not claim one. A single harmless `agy -p` probe against agy 1.6.2 left a persistent summary row and
-  transcript, and the inspected schema columns (`source`, `agent_name`, and related fields) gave no
-  reliable discriminator from interactive conversations. One-shot `agy -p` records can therefore
-  appear as stopped agy tasks until Antigravity records a reliable launch-mode marker; panemux does
+  not claim one. panemux's own summary runs are the exception: a row is left out only when every
+  valid file workspace URI has the exact trailing shape `panemux-agy-summary-<random digits>/cwd`
+  used for the private empty summary working directory. The judgment is lexical path shape after URI
+  decoding and path cleaning, never conversation content; because no fixed temporary-directory
+  ancestor is compared, spellings differing only by a symlinked ancestor such as `/tmp` and
+  `/private/tmp` are the same shape. Mixed workspaces, a missing or malformed workspace value, and
+  lookalike paths keep the row visible with the existing unknown/corrupt-workspace handling. A
+  one-shot `agy -p` a person or another program runs in any other directory still appears as a
+  stopped agy task: the summary table has no reliable launch-mode discriminator, and panemux does
   not invent one from conversation content.
 
 ## Devin CLI sessions

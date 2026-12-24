@@ -70,6 +70,13 @@ every `ssh_connections` host without letting request, config, or host text becom
   bytes. A longer final record, or a window too short to prove one complete record, becomes the fixed
   `#truncated` sentinel rather than partial JSON. The shell never executes or interprets transcript
   content; Go alone JSON-decodes that bounded line.
+- Stopped Antigravity CLI rows for panemux's own summary runs are excluded only when every decoded
+  workspace is a valid local `file:` URI whose cleaned path ends in the exact trailing shape
+  `panemux-agy-summary-<random digits>/cwd`. This is a lexical path-shape judgment, never a read of
+  conversation content. No fixed temporary-directory ancestor is compared, so a symlinked spelling
+  of that ancestor cannot either hide or expose a different row. Empty, malformed, non-file,
+  mixed, or merely lookalike workspace values do not match and keep their existing visible or
+  `unknown` handling.
 - Devin collection validates each `<session ID>.lock` filename in the shell (leading ASCII
   alphanumeric, then only ASCII alphanumeric/`_`/`-`, at most 128 characters) before interpolating
   it into the SQLite query. `sqlite3 -readonly` reads `sessions.db` with `stdin` `/dev/null`;
@@ -236,6 +243,38 @@ excerpt on stdin, compile-time instruction after `--`) with:
 - The summary store adapter (`internal/adapters/store`) writes metadata + answer (never
   logs/excerpts) to `~/.config/panemux/task-summaries.json` mode `0600` via `fileops.AtomicWrite`,
   renaming unparseable or invalid files aside unread.
+
+### Antigravity CLI summary runner and transcript reader
+
+`agyTranscriptScriptTemplate` in `internal/adapters/drivers/agy/summary.go` runs as `sh -s` with
+constant byte counts. Go admits only a UUID-shaped conversation ID before composing it; that ID is
+the sole interpolated value and is single-quoted in the fixed path below
+`$HOME/.gemini/antigravity-cli/brain`. The framed body is read with the shared whole/head/tail
+limits. Go extracts only `USER_INPUT` and `PLANNER_RESPONSE` `content` text; `GENERIC` tool output,
+system/error rows, malformed rows, and partial rows at a head/tail cut never enter the excerpt.
+
+`newAgySummarizer` executes literal `agy` (no shell) in an empty `cwd` directory, mode `0700`, below
+a private `panemux-agy-summary-<random digits>` temporary directory removed after the run. Fixed
+argv is `--disable-slash-commands --output-format json --json-schema <schema> [--model
+gemini-4-hydrogen-low] -p=<instruction and excerpt>`; the prompt is attached to `-p` so the next
+flag cannot be taken as the prompt. Standard input is the null device, stderr is discarded, stdout
+is bounded at 64 KiB + 1, cancellation kills the process group, and failures expose fixed messages
+that never echo agy's output. agy keeps the operator's sign-in and settings. Slash commands are
+disabled, but panemux adds no filesystem, network, or tool sandbox; the instruction not to use tools is
+not a security guarantee.
+
+The first run asks for `gemini-4-hydrogen-low`. panemux retries once without `--model` only when the
+JSON envelope is `status: "ERROR"` and its error contains `invalid model selection`; an ordinary
+failure never retries. The output envelope must be JSON with `status: "SUCCESS"`, a UUID
+`conversation_id`, and structured output containing `summary` and `remaining`; the shared output
+bounds then apply. Because the envelope omits the model, Go validates that conversation ID and reads
+only `model` fields of `PLANNER_RESPONSE` rows in that conversation's transcript, bounded at 1 MiB.
+Only a validated model ID is stored, displayed, or logged as the unexpected model.
+
+**Accepted residual exposure**: agy's JSON print mode has no documented non-argv one-shot prompt
+channel, so the fixed instruction and excerpt are present in agy's argv while it runs. They are
+never joined into a shell command line, but same-user process inspection can read them, as it can
+with a manual `agy -p` invocation.
 
 ### Codex summary runner and rollout reader
 

@@ -63,7 +63,7 @@ not fail the request (`200` even if all fail).
   is `pending`, `ready`, `error` (with `error`), or `unreadable`; `text`, `remaining` (omitted when
   empty), and `summarized_at` retain the last answer regardless of `state`; `outdated` is true when
   the log changed since that answer/attempt; `done_candidate` is true when ready, current, and
-  nothing remains; `unexpected_model` names a non-Haiku answer model (omitted otherwise).
+  nothing remains; `unexpected_model` names an answer model other than the lightweight model the agent requested (omitted otherwise).
 - `records_error`: present only when the record file could not be read (tasks listed without
   records).
 - `known_labels`: deduplicated labels in the record file in case-insensitive alphabetical order
@@ -181,8 +181,8 @@ Requests a summary for one task:
 { "host": "", "agent": "codex", "session_id": "5d7e3a90-1b2c-4d3e-8f40-51627384a5b6" }
 ```
 
-- `agent` accepts an agent declaring `summary` (`claude` default when omitted, `codex`, or
-  `devin`) and applies that adapter's own session-ID rule (UUID-only for Codex,
+- `agent` accepts an agent declaring `summary` (`claude` default when omitted, `agy`, `codex`, or
+  `devin`) and applies that adapter's own session-ID rule (UUID-only for Antigravity CLI or Codex,
   `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$` for Devin). Starts a summary unless ready or running for the
   current log; retries failed attempts. Does not collect (session must be in the host's last collection with a log).
 - `202` immediately with the task's `summary` object (usually `pending`); the result arrives via
