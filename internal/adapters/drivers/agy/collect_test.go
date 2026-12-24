@@ -493,6 +493,67 @@ func TestStoppedSessions_ExcludeLiveAndDuplicateConversations(t *testing.T) {
 	assert.Nil(t, prepared.LogVersionFor(agyConversationC, nil))
 }
 
+func TestStoppedSessions_ExcludePanemuxSummaryTemporaryConversations(t *testing.T) {
+	summaryA := "44444444-4444-4444-8444-444444444444"
+	summaryB := "55555555-5555-4555-8555-555555555555"
+	userTask := "66666666-6666-4666-8666-666666666666"
+	lookalike := "77777777-7777-4777-8777-777777777777"
+	mixed := "88888888-8888-4888-8888-888888888888"
+	broken := "99999999-9999-4999-8999-999999999999"
+
+	collected := &Collected{}
+	for _, row := range [][2]string{
+		{summaryA, `["file:///tmp/panemux-agy-summary-123456/cwd"]`},
+		{summaryB, `["file:///private/tmp/panemux-agy-summary-987/cwd"]`},
+		{userTask, `["file:///workspace/user/project"]`},
+		{lookalike, `["file:///tmp/panemux-agy-summary-123456/cwd2"]`},
+		{mixed, `["file:///tmp/panemux-agy-summary-123456/cwd","file:///workspace/user/project"]`},
+		{broken, `["file:///tmp/panemux-agy-summary-123456/cwd"`},
+	} {
+		collected.AddRow(agySectionConversations, agyStoppedLine(1790346600, row[0], "1790346590 8192", row[1]))
+	}
+
+	stopped := collected.Prepared().StoppedSessions(agyObservation(), nil)
+	var ids []string
+	cwds := map[string]string{}
+	for _, session := range stopped {
+		ids = append(ids, session.SessionID)
+		cwds[session.SessionID] = session.CWD
+	}
+	assert.NotContains(t, ids, summaryA, "panemux's own summary run is not a stopped user task")
+	assert.NotContains(t, ids, summaryB, "the physical /private/tmp spelling is the same shape")
+	assert.Contains(t, ids, userTask)
+	assert.Contains(t, ids, lookalike, "only the exact temporary cwd shape is excluded")
+	assert.Contains(t, ids, mixed, "a conversation with any user workspace is not panemux's empty summary run")
+	assert.Contains(t, ids, broken, "broken workspace metadata keeps the existing unknown handling")
+	assert.Empty(t, cwds[broken])
+}
+
+func TestStoppedSessions_SummaryWorkspacePathShape(t *testing.T) {
+	for _, workspaceJSON := range []string{
+		`["file:///tmp/panemux-agy-summary-1/cwd"]`,
+		`["file://localhost/var/folders/x/T/panemux-agy-summary-123/cwd/"]`,
+		`["file:///tmp//panemux-agy-summary-123/./cwd"]`,
+		`["file:///tmp/panemux-agy-summary-123/cwd","file:///private/tmp/panemux-agy-summary-456/cwd"]`,
+	} {
+		assert.True(t, agySummaryWorkspaceOnly(workspaceJSON), workspaceJSON)
+	}
+	for _, workspaceJSON := range []string{
+		``,
+		`[]`,
+		`["file:///tmp/panemux-agy-summary-123"]`,
+		`["file:///tmp/panemux-agy-summary-123/cwd2"]`,
+		`["file:///tmp/panemux-agy-summary-/cwd"]`,
+		`["file:///tmp/panemux-agy-summary-abc/cwd"]`,
+		`["file:///tmp/x-panemux-agy-summary-123/cwd"]`,
+		`["https://example.invalid/tmp/panemux-agy-summary-123/cwd"]`,
+		`["file:///tmp/panemux-agy-summary-123/cwd",42]`,
+		`not json`,
+	} {
+		assert.False(t, agySummaryWorkspaceOnly(workspaceJSON), workspaceJSON)
+	}
+}
+
 func TestStoppedSessions_PIDOnlyLiveSessionsClaimOneConversationInTheirDirectory(t *testing.T) {
 	collected := &Collected{}
 	collected.AddRow(agySectionConversations, agyStoppedLine(
