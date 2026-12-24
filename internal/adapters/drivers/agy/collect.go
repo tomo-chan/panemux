@@ -49,7 +49,9 @@ func (Driver) Sections() []ports.CollectSection {
 
 func (Driver) ProcessHints() []string { return []string{AgentID} }
 
-func (Driver) NewCollection() ports.AgentCollection { return &Collected{} }
+func (Driver) NewCollection() ports.AgentCollection {
+	return &Collected{summaryCacheSpellings: agySummaryCacheSpellings()}
+}
 
 func (Driver) StateNote(input ports.StateNoteInput) string {
 	switch input.State {
@@ -220,7 +222,7 @@ func validAgySummaryURIPrefix(prefix, wantPath string) bool {
 	uri, err := url.Parse(prefix + "0/cwd")
 	return err == nil && uri.Scheme == agyFileURIScheme && (uri.Host == "" || uri.Host == agyLocalhostURIHost) &&
 		uri.Opaque == "" && uri.User == nil && uri.RawQuery == "" && !uri.ForceQuery && uri.Fragment == "" &&
-		uri.Path == wantPath && validAgyPaneWorkdirPath.MatchString(uri.Path) && agySummaryWorkspacePath(uri.Path)
+		uri.Path == wantPath && agySummaryWorkspacePath(uri.Path)
 }
 
 func agySQLStringLiteral(value string) string {
@@ -333,10 +335,11 @@ type stoppedConversation struct {
 
 // Collected is Antigravity CLI's part of one host's output.
 type Collected struct {
-	Open          []openConversation
-	Conversations []stoppedConversation
-	seenFormats   map[string]bool
-	malformed     []ports.FormatObservation
+	Open                  []openConversation
+	Conversations         []stoppedConversation
+	summaryCacheSpellings []string
+	seenFormats           map[string]bool
+	malformed             []ports.FormatObservation
 }
 
 func (c *Collected) AddRow(section, line string) {
@@ -597,25 +600,54 @@ func agySessionForOpen(obs ports.HostObservation, process ports.Process, row ope
 var agySummaryTempDirName = regexp.MustCompile(`^` + regexp.QuoteMeta(agySummaryTempDirPrefix) + `[0-9]+$`)
 
 // agySummaryWorkspaceOnly reports whether every workspace is exactly the
-// private cwd shape of a panemux summary run. The judgment uses only the path
-// shape, never conversation content. Because no fixed tmp ancestor is
-// compared, /tmp and its physical /private/tmp spelling are equivalent here.
-func agySummaryWorkspaceOnly(workspaceURIs string) bool {
+// private cwd of a panemux summary run below the cache location panemux itself
+// uses (including that location's symlink-resolved spelling). The judgment uses
+// only the path, never conversation content. Because hidden rows never supply
+// pane metadata, the pane-workdir allowlist does not apply to the exact cache
+// location; the same shape anywhere else remains a visible user conversation.
+func agySummaryWorkspaceOnly(workspaceURIs string, cacheSpellings []string) bool {
 	var uris []string
 	if json.Unmarshal([]byte(workspaceURIs), &uris) != nil || len(uris) == 0 {
 		return false
 	}
 	for _, raw := range uris {
 		uri, err := url.Parse(raw)
-		if err != nil || uri.Scheme != agyFileURIScheme || (uri.Host != "" && uri.Host != agyLocalhostURIHost) ||
-			uri.Opaque != "" || uri.User != nil || uri.RawQuery != "" || uri.ForceQuery || uri.Fragment != "" ||
-			!validAgyPaneWorkdirPath.MatchString(uri.Path) ||
-			!agySummaryWorkspacePath(uri.Path) {
+		validURI := err == nil && uri.Scheme == agyFileURIScheme &&
+			(uri.Host == "" || uri.Host == agyLocalhostURIHost) &&
+			uri.Opaque == "" && uri.User == nil && uri.RawQuery == "" && !uri.ForceQuery && uri.Fragment == ""
+		if !validURI {
+			return false
+		}
 
+		if !agySummaryWorkspaceBelowCache(uri.Path, cacheSpellings) {
 			return false
 		}
 	}
 	return true
+}
+
+func agySummaryCacheSpellings() []string {
+	base, err := agySummaryBaseDir()
+	if err != nil {
+		return nil
+	}
+	return agySummaryPathSpellings(base)
+}
+
+func agySummaryWorkspaceBelowCache(path string, cacheSpellings []string) bool {
+	clean := pathpkg.Clean(path)
+	for _, spelling := range cacheSpellings {
+		base := strings.TrimSuffix(pathpkg.Clean(filepath.ToSlash(spelling)), "/")
+		rest, found := strings.CutPrefix(clean, base+"/")
+		if !found {
+			continue
+		}
+		parts := strings.Split(rest, "/")
+		if len(parts) == 2 && agySummaryTempDirName.MatchString(parts[0]) && parts[1] == "cwd" {
+			return true
+		}
+	}
+	return false
 }
 
 func agySummaryWorkspacePath(path string) bool {
@@ -715,7 +747,7 @@ func (c *Collected) StoppedSessions(_ ports.HostObservation, live []ports.Sessio
 	seen := map[string]bool{}
 	var stopped []ports.StoppedSession
 	for _, row := range c.Conversations {
-		if agySummaryWorkspaceOnly(row.WorkspaceURIs) {
+		if agySummaryWorkspaceOnly(row.WorkspaceURIs, c.summaryCacheSpellings) {
 			continue
 		}
 		if liveSessions[row.SessionID] || seen[row.SessionID] {

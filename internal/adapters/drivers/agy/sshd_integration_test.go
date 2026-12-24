@@ -55,7 +55,7 @@ const agySummariesSchemaForSSHTest = "CREATE TABLE conversation_summaries (" +
 // remote command or filename. A real sshd exec channel checks that its shell
 // and SQL quoting survive login-shell output and dash exactly as composed.
 func TestSSHDAgyCollectionPrefilterUsesPanemuxCacheLocation(t *testing.T) {
-	cache := "/tmp/panemux cache 日本@~+"
+	cache := "/tmp/panemux cache 日本@~+';$`x`"
 	cachedir.SetForTest(t, cache)
 	conn, err := session.DialCommandConn(agySSHDConfigFromEnv(t))
 	require.NoError(t, err)

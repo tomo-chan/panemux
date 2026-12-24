@@ -388,13 +388,16 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
   that has no conversation yet claims one row in its working directory rather than listing it
   again; an ambiguous process with several open conversations does
   not claim one. panemux's own summary runs are the exception: a row is left out only when every
-  valid file workspace URI without userinfo, query, or fragment has the exact trailing shape
-  `panemux-agy-summary-<random digits>/cwd` used for the private empty summary working directory.
-  The final Go judgment is lexical path shape after URI decoding and path cleaning, never conversation
-  content; because that judgment compares no fixed cache or temporary-directory ancestor, spellings
-  differing only by a symlinked ancestor are the same shape. Mixed workspaces, a missing or malformed
-  workspace value, and lookalike paths keep the row visible with the existing
-  unknown/corrupt-workspace handling. A one-shot `agy -p` a person or another program runs in any
+  valid file workspace URI without userinfo, query, or fragment has a cleaned path below the exact
+  cache location panemux uses, `<cache>/panemux/agy-summary/`, and ends in the trailing shape
+  `panemux-agy-summary-<random digits>/cwd`. Both the cache spelling panemux passes to the runner
+  and the symlink-resolved spelling a process can observe count as that location. Because hidden
+  rows never supply pane metadata, valid POSIX characters in the cache path do not disable the
+  exclusion even when the shared pane-workdir allowlist would reject them elsewhere. The final Go
+  judgment is lexical path shape after URI decoding and path cleaning, never conversation content.
+  The same shape outside panemux's cache, mixed workspaces, a missing or malformed workspace value,
+  and lookalike paths keep the row visible with the existing unknown/corrupt-workspace handling. A
+  one-shot `agy -p` a person or another program runs in any
   other directory still appears as a stopped agy task: the summary table has no reliable launch-mode
   discriminator, and panemux does not invent one from conversation content.
 

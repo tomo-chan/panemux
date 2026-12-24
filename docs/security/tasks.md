@@ -72,21 +72,23 @@ every `ssh_connections` host without letting request, config, or host text becom
   `#truncated` sentinel rather than partial JSON. The shell never executes or interprets transcript
   content; Go alone JSON-decodes that bounded line.
 - Stopped Antigravity CLI rows for panemux's own summary runs are excluded only when every decoded
-  workspace is a valid local `file:` URI without userinfo, query, or fragment whose cleaned path
-  ends in the exact trailing shape `panemux-agy-summary-<random digits>/cwd`. Before applying its
-  newest-row cap, SQL also excludes rows whose every workspace exactly matches the summary cache
-  location panemux uses, `<cache>/panemux/agy-summary/`, in either the cache spelling or the
-  symlink-resolved spelling a process can observe. Go composes that predicate once at startup: each
-  candidate must parse as a local `file:` URI prefix that decodes to the same location and that Go's
-  own summary-workspace predicate would hide. Both the raw spelling and the standard percent-encoded
-  spelling, with empty or `localhost` authority, are embedded as SQL string literals with `'` doubled;
-  the complete predicate is shell-quoted as data before the script expands it into the fixed here-doc.
-  SQL therefore cannot exclude a spelling outside Go's final display filter, while encoded, mixed,
-  malformed, or unrecognized metadata stays visible for that judgment. This is a lexical path-shape
-  judgment, never a read of conversation content. The final Go judgment compares no fixed cache or
-  temporary-directory ancestor, so a symlinked spelling of that ancestor cannot either hide or expose
-  a different row. Empty, malformed, non-file, mixed, or merely lookalike workspace values do not
-  match and keep their existing visible or `unknown` handling.
+  workspace is a valid local `file:` URI without userinfo, query, or fragment whose cleaned path is
+  below the exact summary cache location panemux uses, `<cache>/panemux/agy-summary/`, and ends in
+  the trailing shape `panemux-agy-summary-<random digits>/cwd`. Both the cache spelling panemux
+  passes to the runner and the symlink-resolved spelling a process can observe count as that
+  location. Because a hidden row never supplies pane metadata, valid POSIX cache characters such as
+  apostrophes or shell metacharacters cannot disable the exclusion there; the same shape outside
+  that exact cache location remains visible. Before applying its newest-row cap, SQL excludes rows
+  matching those same cache spellings. Go composes that predicate once at startup: each candidate
+  must parse as a local `file:` URI prefix that decodes to the same location and that Go's own
+  summary-workspace predicate would hide. Both the raw spelling and the standard percent-encoded
+  spelling, with empty or `localhost` authority, are embedded as SQL string literals with `'`
+  doubled; the complete predicate is shell-quoted as data before the script expands it into the
+  fixed here-doc. SQL therefore cannot exclude a spelling outside Go's final display filter, while
+  encoded, mixed, malformed, or unrecognized metadata stays visible for that judgment. This is a
+  lexical path-shape judgment, never a read of conversation content. Empty, malformed, non-file,
+  mixed, or merely lookalike workspace values do not match and keep their existing visible or
+  `unknown` handling.
 - Devin collection validates each `<session ID>.lock` filename in the shell (leading ASCII
   alphanumeric, then only ASCII alphanumeric/`_`/`-`, at most 128 characters) before interpolating
   it into the SQLite query. `sqlite3 -readonly` reads `sessions.db` with `stdin` `/dev/null`;

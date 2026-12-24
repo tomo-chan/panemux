@@ -497,6 +497,22 @@ func TestStoppedSessions_ExcludeLiveAndDuplicateConversations(t *testing.T) {
 }
 
 func TestStoppedSessions_ExcludePanemuxSummaryTemporaryConversations(t *testing.T) {
+	root := t.TempDir()
+	realCache := filepath.Join(root, "real cache")
+	linkCache := filepath.Join(root, "link cache")
+	require.NoError(t, os.MkdirAll(realCache, 0o700))
+	require.NoError(t, os.Symlink(realCache, linkCache))
+	cachedir.SetForTest(t, linkCache)
+	summaryPath := func(cache, digits string) string {
+		return filepath.Join(cache, "panemux", "agy-summary", "panemux-agy-summary-"+digits, "cwd")
+	}
+	resolvedRealCache, err := filepath.EvalSymlinks(realCache)
+	require.NoError(t, err)
+	logical := "file://" + summaryPath(linkCache, "123456")
+	physical := "file://" + summaryPath(resolvedRealCache, "987")
+	mixedJSON, err := json.Marshal([]string{logical, "file:///workspace/user/project"})
+	require.NoError(t, err)
+
 	summaryA := "44444444-4444-4444-8444-444444444444"
 	summaryB := "55555555-5555-4555-8555-555555555555"
 	userTask := "66666666-6666-4666-8666-666666666666"
@@ -504,14 +520,14 @@ func TestStoppedSessions_ExcludePanemuxSummaryTemporaryConversations(t *testing.
 	mixed := "88888888-8888-4888-8888-888888888888"
 	broken := "99999999-9999-4999-8999-999999999999"
 
-	collected := &Collected{}
+	collected := Driver{}.NewCollection()
 	for _, row := range [][2]string{
-		{summaryA, `["file:///tmp/panemux-agy-summary-123456/cwd"]`},
-		{summaryB, `["file:///private/tmp/panemux-agy-summary-987/cwd"]`},
+		{summaryA, `["` + logical + `"]`},
+		{summaryB, `["` + physical + `"]`},
 		{userTask, `["file:///workspace/user/project"]`},
-		{lookalike, `["file:///tmp/panemux-agy-summary-123456/cwd2"]`},
-		{mixed, `["file:///tmp/panemux-agy-summary-123456/cwd","file:///workspace/user/project"]`},
-		{broken, `["file:///tmp/panemux-agy-summary-123456/cwd"`},
+		{lookalike, `["` + logical + `2"]`},
+		{mixed, string(mixedJSON)},
+		{broken, `["` + logical + `"`},
 	} {
 		collected.AddRow(agySectionConversations, agyStoppedLine(1790346600, row[0], "1790346590 8192", row[1]))
 	}
@@ -524,43 +540,79 @@ func TestStoppedSessions_ExcludePanemuxSummaryTemporaryConversations(t *testing.
 		cwds[session.SessionID] = session.CWD
 	}
 	assert.NotContains(t, ids, summaryA, "panemux's own summary run is not a stopped user task")
-	assert.NotContains(t, ids, summaryB, "the physical /private/tmp spelling is the same shape")
+	assert.NotContains(t, ids, summaryB, "the symlink-resolved spelling of panemux's cache is the same location")
 	assert.Contains(t, ids, userTask)
-	assert.Contains(t, ids, lookalike, "only the exact temporary cwd shape is excluded")
+	assert.Contains(t, ids, lookalike, "only the exact cache temporary cwd shape is excluded")
 	assert.Contains(t, ids, mixed, "a conversation with any user workspace is not panemux's empty summary run")
 	assert.Contains(t, ids, broken, "broken workspace metadata keeps the existing unknown handling")
 	assert.Empty(t, cwds[broken])
 }
 
+func TestStoppedSessions_SummaryShapedDirectoryOutsideCacheStaysVisible(t *testing.T) {
+	cachedir.SetForTest(t, filepath.Join(t.TempDir(), "cache"))
+	collected := Driver{}.NewCollection()
+	collected.AddRow(agySectionConversations, agyStoppedLine(
+		1790346600, agyConversationA, "1790346590 8192",
+		`["file:///tmp/panemux-agy-summary-123456/cwd"]`,
+	))
+
+	stopped := collected.Prepared().StoppedSessions(agyObservation(), nil)
+	require.Len(t, stopped, 1)
+	assert.Equal(t, agyConversationA, stopped[0].SessionID,
+		"fix3 limits the exclusion to panemux's actual cache location; a hand-run lookalike elsewhere stays visible")
+}
+
+func TestStoppedSessions_ExactSummaryCacheLocationIgnoresThePaneAllowlist(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "cache 日本@~+';$`x`")
+	summaryPath := filepath.Join(cache, "panemux", "agy-summary", "panemux-agy-summary-123456", "cwd")
+	workspaceJSON, err := json.Marshal([]string{"file://" + summaryPath})
+	require.NoError(t, err)
+	locations := []string{filepath.Join(cache, "panemux", "agy-summary")}
+
+	assert.True(t, agySummaryWorkspaceOnly(string(workspaceJSON), locations))
+	outsideExactCache := `["file:///workspace/a;b/panemux/agy-summary/panemux-agy-summary-123/cwd"]`
+	assert.False(t, agySummaryWorkspaceOnly(outsideExactCache, locations),
+		"the exact-cache judgment does not widen the same shape elsewhere")
+
+	cachedir.SetForTest(t, cache)
+	collected := Driver{}.NewCollection()
+	collected.AddRow(agySectionConversations,
+		agyStoppedLine(1790346600, agyConversationA, "1790346590 8192", string(workspaceJSON)))
+	assert.Empty(t, collected.Prepared().StoppedSessions(agyObservation(), nil))
+}
+
 func TestStoppedSessions_SummaryWorkspacePathShape(t *testing.T) {
+	locations := []string{"/cache/panemux/agy-summary", "/private/cache/panemux/agy-summary"}
 	for _, workspaceJSON := range []string{
-		`["file:///tmp/panemux-agy-summary-1/cwd"]`,
-		`["file://localhost/var/folders/x/T/panemux-agy-summary-123/cwd/"]`,
-		`["file:///tmp//panemux-agy-summary-123/./cwd"]`,
-		`["file:///tmp/panemux-agy-summary-123/%63%77%64"]`,
-		`["file:///tmp/panemux-agy-summary-123/cwd","file:///private/tmp/panemux-agy-summary-456/cwd"]`,
+		`["file:///cache/panemux/agy-summary/panemux-agy-summary-1/cwd"]`,
+		`["file://localhost/private/cache/panemux/agy-summary/panemux-agy-summary-123/cwd/"]`,
+		`["file:///cache//panemux/agy-summary/panemux-agy-summary-123/./cwd"]`,
+		`["file:///cache/panemux/agy-summary/panemux-agy-summary-123/%63%77%64"]`,
+		`["file:///cache/panemux/agy-summary/panemux-agy-summary-123/cwd",` +
+			`"file:///private/cache/panemux/agy-summary/panemux-agy-summary-456/cwd"]`,
 	} {
-		assert.True(t, agySummaryWorkspaceOnly(workspaceJSON), workspaceJSON)
+		assert.True(t, agySummaryWorkspaceOnly(workspaceJSON, locations), workspaceJSON)
 	}
 	for _, workspaceJSON := range []string{
 		``,
 		`[]`,
-		`["file:///tmp/panemux-agy-summary-123"]`,
-		`["file:///tmp/panemux-agy-summary-123/cwd2"]`,
-		`["file:///tmp/panemux-agy-summary-/cwd"]`,
-		`["file:///tmp/panemux-agy-summary-abc/cwd"]`,
-		`["file:///tmp/x-panemux-agy-summary-123/cwd"]`,
-		`["file:///workspace/a;b/panemux-agy-summary-123/cwd"]`,
-		`["file:///workspace/a%3Bb/panemux-agy-summary-123/cwd"]`,
-		`["file:///workspace/%zz/panemux-agy-summary-123/cwd"]`,
-		`["https://example.invalid/tmp/panemux-agy-summary-123/cwd"]`,
-		`["file:///tmp/panemux-agy-summary-123/cwd?x=1"]`,
-		`["file:///tmp/panemux-agy-summary-123/cwd#x"]`,
-		`["file://user@localhost/tmp/panemux-agy-summary-123/cwd"]`,
-		`["file:///tmp/panemux-agy-summary-123/cwd",42]`,
+		`["file:///cache/panemux-agy-summary-123/cwd"]`,
+		`["file:///other/panemux/agy-summary/panemux-agy-summary-123/cwd"]`,
+		`["file:///cache/panemux/agy-summary/panemux-agy-summary-123"]`,
+		`["file:///cache/panemux/agy-summary/panemux-agy-summary-123/cwd2"]`,
+		`["file:///cache/panemux/agy-summary/panemux-agy-summary-/cwd"]`,
+		`["file:///cache/panemux/agy-summary/panemux-agy-summary-abc/cwd"]`,
+		`["file:///cache/panemux/agy-summary/x-panemux-agy-summary-123/cwd"]`,
+		`["file:///workspace/a;b/panemux/agy-summary/panemux-agy-summary-123/cwd"]`,
+		`["file:///cache/panemux/agy-summary/panemux-agy-summary-123/%zz/cwd"]`,
+		`["https://example.invalid/cache/panemux/agy-summary/panemux-agy-summary-123/cwd"]`,
+		`["file:///cache/panemux/agy-summary/panemux-agy-summary-123/cwd?x=1"]`,
+		`["file:///cache/panemux/agy-summary/panemux-agy-summary-123/cwd#x"]`,
+		`["file://user@localhost/cache/panemux/agy-summary/panemux-agy-summary-123/cwd"]`,
+		`["file:///cache/panemux/agy-summary/panemux-agy-summary-123/cwd",42]`,
 		`not json`,
 	} {
-		assert.False(t, agySummaryWorkspaceOnly(workspaceJSON), workspaceJSON)
+		assert.False(t, agySummaryWorkspaceOnly(workspaceJSON, locations), workspaceJSON)
 	}
 }
 
@@ -657,9 +709,25 @@ func TestAgySummaryURIPrefixesStayWithinTheGoExclusion(t *testing.T) {
 		"raw and standard percent-encoded spellings are accepted for empty and localhost authorities")
 	assert.Len(t, agySummaryURIPrefixes(base("/workspace/cache%percent")), 2,
 		"the raw percent spelling is not canonical, but the properly percent-encoded spelling is")
-	assert.Empty(t, agySummaryURIPrefixes(base("/workspace/cache'quote")),
-		"a path Go refuses to treat as a workspace is never prefiltered")
-	assert.Equal(t, "0", agySummarySQLShape(base("/workspace/cache'quote")))
+	quoteShape := agySummarySQLShape(base("/workspace/cache'quote"))
+	assert.Len(t, agySummaryURIPrefixes(base("/workspace/cache'quote")), 4,
+		"the exact cache location is hidden even when its characters are outside the pane allowlist")
+	assert.Contains(t, quoteShape, "cache''quote", "SQL apostrophes are doubled")
+	assert.Contains(t, quoteShape, "cache%27quote", "the standard percent-encoded spelling is present")
+	assert.Equal(t, "0", agySummarySQLShape(""), "a base that cannot form a file URI still fails closed")
+}
+
+func TestAgySummaryCacheSpellingsWithoutCache(t *testing.T) {
+	cachedir.SetFailingForTest(t, assert.AnError)
+	collected := Driver{}.NewCollection()
+	workspaceJSON := `["file:///workspace/cache'quote/panemux/agy-summary/panemux-agy-summary-123/cwd"]`
+	collected.AddRow(agySectionConversations,
+		agyStoppedLine(1790346600, agyConversationA, "1790346590 8192", workspaceJSON))
+
+	stopped := collected.Prepared().StoppedSessions(agyObservation(), nil)
+	require.Len(t, stopped, 1)
+	assert.Equal(t, agyConversationA, stopped[0].SessionID,
+		"when panemux cannot resolve its cache, no exact-cache exception applies")
 }
 
 func TestResolveAgySummaryPath(t *testing.T) {
@@ -1126,6 +1194,32 @@ func TestRunLocal_AgyConversationsSectionSummaryPrefilterIncludesResolvedCacheSp
 	resolvedCache, err := filepath.EvalSymlinks(realCache)
 	require.NoError(t, err)
 	summaryPath := filepath.Join(resolvedCache, "panemux", "agy-summary", "panemux-agy-summary-123456", "cwd")
+	workspaceJSON, err := json.Marshal([]string{"file://" + summaryPath})
+	require.NoError(t, err)
+	insertAgyWorkspaceRows(t, db, agySummaryCapRows(string(workspaceJSON), now))
+
+	script := `if stat -c %Y / >/dev/null 2>&1; then
+mtime() { stat -c '%Y %s' "$1"; }
+else
+mtime() { stat -f '%m %z' "$1"; }
+fi
+` + agyConversationsScriptForTest(t)
+	out, err := runLocal(context.Background(), script)
+	require.NoError(t, err)
+	assert.Contains(t, string(out), agyConversationA)
+	assert.Contains(t, string(out), agyConversationB)
+	assert.NotContains(t, string(out), "55555555-5555-4555-8555-")
+}
+
+func TestRunLocal_AgyConversationsSectionSummaryPrefilterMatchesCacheSpecialCharacters(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	cache := filepath.Join(t.TempDir(), "cache 日本@~+';$`x`")
+	cachedir.SetForTest(t, cache)
+	now := time.Now().Unix()
+	createAgySummariesDB(t, home, now)
+	db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
+	summaryPath := filepath.Join(cache, "panemux", "agy-summary", "panemux-agy-summary-123456", "cwd")
 	workspaceJSON, err := json.Marshal([]string{"file://" + summaryPath})
 	require.NoError(t, err)
 	insertAgyWorkspaceRows(t, db, agySummaryCapRows(string(workspaceJSON), now))
