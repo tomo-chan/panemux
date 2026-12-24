@@ -59,10 +59,13 @@ type Options struct {
 	// collection so a connection added or removed in the config is picked up.
 	Hosts func() []string
 	// ListChanged runs, outside any lock, after background work changes what
-	// the task list shows: a summary run ending, or a host's availability
-	// probe finishing.
+	// the task list shows: a summary run ending.
 	ListChanged func()
-	Now         func() time.Time
+	// AvailabilityObserved runs after a full host collection, whose result can
+	// change the availability REST would compute. The publisher suppresses an
+	// unchanged answer.
+	AvailabilityObserved func(string)
+	Now                  func() time.Time
 	// Observe supplies optional host-agent observations; errors transparently use exec.
 	Observe func(context.Context, string, bool) (HostResult, []Task, error)
 	// Logf writes a server log line. It defaults to log.Printf.
@@ -248,10 +251,14 @@ func (s *Service) CollectHostLive(ctx context.Context, name string) (HostResult,
 
 // CollectHostSnapshot supplies both full dashboard records and live observations.
 func (s *Service) CollectHostSnapshot(ctx context.Context, name string) (HostResult, []Task) {
-	if result, list, ok := s.agentObservation(ctx, name, true); ok {
-		return result, list
+	result, list, ok := s.agentObservation(ctx, name, true)
+	if !ok {
+		result, list = s.collectHostAndProbe(ctx, name)
 	}
-	return s.collectHostAndProbe(ctx, name)
+	if s.opts.AvailabilityObserved != nil {
+		s.opts.AvailabilityObserved(name)
+	}
+	return result, list
 }
 
 // ObservationRevision identifies the host version read by the shared observer.

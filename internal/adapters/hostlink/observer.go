@@ -21,10 +21,12 @@ const defaultHostTimeout = 15 * time.Second
 // The observer does not close Execution, which is shared with the other host
 // consumers; Close only stops and waits for its own probe work.
 type Options struct {
-	Execution     *hostexec.Pool
-	Now           func() time.Time
-	Logf          func(format string, args ...any)
-	ListChanged   func()
+	Execution *hostexec.Pool
+	Now       func() time.Time
+	Logf      func(format string, args ...any)
+	// ProbeChanged runs, outside the observer's locks, when a host's probe
+	// answer changes. The host is "" for the panemux host.
+	ProbeChanged  func(string)
 	Registrations []ports.AgentRegistration
 	HostTimeout   time.Duration
 	ProbeTimeout  time.Duration
@@ -179,8 +181,8 @@ func (o *Observer) probeHost(name string, conn hostexec.Conn, at time.Time) {
 	previous, known := o.probes[name]
 	o.probes[name] = entry
 	o.mu.Unlock()
-	if o.opts.ListChanged != nil && (!known || !sameProbeResult(previous, entry)) {
-		o.opts.ListChanged()
+	if o.opts.ProbeChanged != nil && (!known || !sameProbeResult(previous, entry)) {
+		o.opts.ProbeChanged(name)
 	}
 
 	where := hostName(name)

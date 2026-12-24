@@ -763,5 +763,5 @@ func TestSummaries_FinishedRunIsReported(t *testing.T) {
 	collectAndSummarize(svc)
 	waitProbes(svc)
 
-	assert.Equal(t, int32(2), finished.Load(), "the summary, and the availability probe the collection started")
+	assert.Equal(t, int32(1), finished.Load(), "the availability probe now reaches the event stream directly")
 }

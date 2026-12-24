@@ -86,6 +86,8 @@ func New(
 	// Changes outside task observation reach every tab as touch frames, so
 	// no screen polls for them. See docs/backend/tasks/events.md.
 	apiHandler.SetTouch(taskEvents.Touch)
+	apiHandler.SetAvailabilityPublisher(taskEvents.PublishAvailability)
+	apiHandler.SetHostToolPublisher(taskEvents.PublishHostTool)
 	taskEventsHandler := ws.NewTaskEventsHandler(taskEvents)
 	registerRoutes(r, apiHandler, wsHandler, taskEventsHandler, frontendFS, cfg.Server.AuthToken)
 

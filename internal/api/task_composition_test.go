@@ -32,25 +32,29 @@ func newTestHandler(cfg *config.Config, manager *session.Manager) *Handler {
 // API tests substitute. It keeps the former test composition shape without
 // re-exporting application construction through a production package.
 type taskServiceTestOptions struct {
-	SummaryStore    ports.TaskSummaryStore
-	AfterCollection func(host.Host)
-	Now             func() time.Time
-	Hosts           func() []string
-	Logf            func(format string, args ...any)
-	Summarizers     map[agent.ID]ports.SummarizeFunc
-	ListChanged     func()
-	HostTimeout     time.Duration
-	SummaryTimeout  time.Duration
+	SummaryStore         ports.TaskSummaryStore
+	AfterCollection      func(host.Host)
+	Now                  func() time.Time
+	Hosts                func() []string
+	Logf                 func(format string, args ...any)
+	Summarizers          map[agent.ID]ports.SummarizeFunc
+	ListChanged          func()
+	AvailabilityObserved func(string)
+	ProbeChanged         func(string)
+	HostTimeout          time.Duration
+	SummaryTimeout       time.Duration
 }
 
 // taskServiceOptions is the production-shaped collector configuration for
 // tests that exercise the handler's integration with host-tool maintenance.
 func taskServiceOptions(h *Handler) taskServiceTestOptions {
 	return taskServiceTestOptions{
-		Hosts:           h.taskHostNames,
-		SummaryStore:    store.NewSummaryStore(""),
-		AfterCollection: func(target host.Host) { h.hostTools.AfterCollection(target) },
-		ListChanged:     func() { h.touched(events.TopicTasks) },
+		Hosts:                h.taskHostNames,
+		SummaryStore:         store.NewSummaryStore(""),
+		AfterCollection:      func(target host.Host) { h.hostTools.AfterCollection(target) },
+		ListChanged:          func() { h.touched(events.TopicTasks) },
+		AvailabilityObserved: h.PublishAvailability,
+		ProbeChanged:         h.PublishAvailability,
 	}
 }
 
@@ -103,7 +107,7 @@ func composedTaskServiceWithExecution(
 		Execution:     execution,
 		Now:           opts.Now,
 		Logf:          opts.Logf,
-		ListChanged:   opts.ListChanged,
+		ProbeChanged:  opts.ProbeChanged,
 		HostTimeout:   opts.HostTimeout,
 	})
 	link := &taskLaunchLink{}
@@ -128,19 +132,20 @@ func composedTaskServiceWithExecution(
 		after = func(name string) { opts.AfterCollection(host.Host(name)) }
 	}
 	service := app.New(app.Options{
-		Execution:       hostlink.NewHostExecution(execution),
-		Observer:        observer,
-		TaskLauncher:    launcher,
-		Registrations:   registrations,
-		Hosts:           opts.Hosts,
-		Now:             opts.Now,
-		Summarizers:     opts.Summarizers,
-		Logf:            opts.Logf,
-		SummaryStore:    opts.SummaryStore,
-		ListChanged:     opts.ListChanged,
-		AfterCollection: after,
-		HostTimeout:     opts.HostTimeout,
-		SummaryTimeout:  opts.SummaryTimeout,
+		Execution:            hostlink.NewHostExecution(execution),
+		Observer:             observer,
+		TaskLauncher:         launcher,
+		Registrations:        registrations,
+		Hosts:                opts.Hosts,
+		Now:                  opts.Now,
+		Summarizers:          opts.Summarizers,
+		Logf:                 opts.Logf,
+		SummaryStore:         opts.SummaryStore,
+		ListChanged:          opts.ListChanged,
+		AvailabilityObserved: opts.AvailabilityObserved,
+		AfterCollection:      after,
+		HostTimeout:          opts.HostTimeout,
+		SummaryTimeout:       opts.SummaryTimeout,
 	})
 	link.service = service
 	return NewTaskApplication(service, hostlink.NewGitInspector(execution))

@@ -231,9 +231,9 @@ func TestObserverProbeTimeoutHasItsOwnBudget(t *testing.T) {
 func TestObserverProbeReportsOnlyChangedAnswers(t *testing.T) {
 	runner := &probeRunner{}
 	pool := hostexec.New(hostexec.Options{RunLocal: runner.run})
-	reported := 0
+	var reported []string
 	observer := New(Options{
-		Execution: pool, Registrations: agent.Registrations(), ListChanged: func() { reported++ },
+		Execution: pool, Registrations: agent.Registrations(), ProbeChanged: func(host string) { reported = append(reported, host) },
 	})
 	defer func() {
 		observer.Close()
@@ -243,16 +243,16 @@ func TestObserverProbeReportsOnlyChangedAnswers(t *testing.T) {
 
 	observer.StartProbe("")
 	observer.probeRuns.Wait()
-	assert.Equal(t, 1, reported)
+	assert.Equal(t, []string{""}, reported)
 
 	observer.Reprobe("")
 	observer.probeRuns.Wait()
-	assert.Equal(t, 1, reported, "the same answer again changes nothing")
+	assert.Equal(t, []string{""}, reported, "the same answer again changes nothing")
 
 	runner.setProbe(probeAnswerFor(observer.probeAgents, observer.probeAgents[0]), nil)
 	observer.Reprobe("")
 	observer.probeRuns.Wait()
-	assert.Equal(t, 2, reported)
+	assert.Equal(t, []string{"", ""}, reported)
 }
 
 func TestObserverRetainHostsDropsOnlyRemoteProbeState(t *testing.T) {

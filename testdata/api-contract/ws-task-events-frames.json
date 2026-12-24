@@ -1,6 +1,8 @@
 [
   {
+    "availability": [],
     "epoch": "0000000000000000",
+    "host_tools": [],
     "hosts": [
       {
         "name": "",
@@ -16,7 +18,9 @@
     "type": "snapshot"
   },
   {
+    "availability": [],
     "epoch": "0000000000000000",
+    "host_tools": [],
     "hosts": [
       {
         "name": "",

@@ -21,6 +21,7 @@ type serverTaskTestOptions struct {
 	Now            func() time.Time
 	Logf           func(format string, args ...any)
 	ListChanged    func()
+	ProbeChanged   func(string)
 	Summarizers    map[agent.ID]ports.SummarizeFunc
 	HostTimeout    time.Duration
 	SummaryTimeout time.Duration
@@ -41,7 +42,7 @@ func composedTaskService(
 	registrations := agent.Registrations()
 	observer := hostlink.New(hostlink.Options{
 		Registrations: registrations, Execution: execution, Now: opts.Now, Logf: opts.Logf,
-		ListChanged: opts.ListChanged, HostTimeout: opts.HostTimeout,
+		ProbeChanged: opts.ProbeChanged, HostTimeout: opts.HostTimeout,
 	})
 	link := &taskLaunchLink{}
 	launcher, err := app.NewTaskLauncher(app.TaskLauncherOptions{

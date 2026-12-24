@@ -492,11 +492,11 @@ func TestAvailability_AFailedCollectionMakesCollectUnknown(t *testing.T) {
 }
 
 // A probe finishes after the collection that started it was answered, so its
-// result reaches the task list only through ListChanged.
+// result reaches the event stream through ProbeChanged.
 func TestAvailability_AFinishedProbeIsReported(t *testing.T) {
 	host := &probeHost{collection: minimalOutput("s"), probe: probeAnswer("cli claude found", "cli codex found")}
 	reported := 0
-	svc := newTestService(testOptions{RunLocal: host.run, ListChanged: func() { reported++ }})
+	svc := newTestService(testOptions{RunLocal: host.run, ProbeChanged: func(string) { reported++ }})
 	defer svc.Close()
 
 	collectAndProbe(svc)
@@ -512,4 +512,14 @@ func TestAvailability_AFinishedProbeIsReported(t *testing.T) {
 	svc.reprobe("")
 	waitProbes(svc)
 	assert.Equal(t, 2, reported)
+}
+
+func TestAvailability_AFullCollectionIsReported(t *testing.T) {
+	host := &probeHost{collection: minimalOutput("s"), probe: probeAnswer("cli claude found")}
+	var reported []string
+	svc := newTestService(testOptions{RunLocal: host.run, AvailabilityObserved: func(host string) { reported = append(reported, host) }})
+	defer svc.Close()
+
+	svc.CollectHostSnapshot(context.Background(), "")
+	require.Equal(t, []string{""}, reported)
 }
