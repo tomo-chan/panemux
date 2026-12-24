@@ -257,7 +257,8 @@ func TestValidate_PaneEmptyID_Error(t *testing.T) {
 func TestValidate_EventsPaneID_Allowed(t *testing.T) {
 	cfg := validConfig()
 	cfg.Layout.Children[0].Pane.ID = "events"
-	assert.NoError(t, cfg.Validate(), "an existing pane named events still loads; its terminal uses the collision-free route")
+	assert.NoError(t, cfg.Validate(),
+		"an existing pane named events still loads; its terminal uses the collision-free route")
 }
 
 func TestLoad_EventsPaneIDFromAnExistingConfig(t *testing.T) {
