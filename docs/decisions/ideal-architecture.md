@@ -1060,9 +1060,9 @@ one event stream. The move is deliberately narrower than the finished EventBus.
   ordering, snapshot-on-subscribe behavior, and unsigned wait IDs moved without a behavioral
   redesign. It already consumes reducer-derived task state: `internal/app` turns host evidence into
   agent state through `domain/agent.Reduce`, and the event model publishes changes in the resulting
-  running-task views. No new frame envelope or per-agent version was added in this step; epoch and
-  seq remain the stream positions a receiver uses, and any finer-grained agent versioning belongs to
-  the later change-notification work that needs it.
+  running-task views. No new frame envelope was added in this step; epoch and seq remain the
+  stream positions a receiver uses. The plan's rejection of per-agent versions for stale-action
+  `409`s is unchanged.
 - **The wire contract did not change**: frames, fields, schemas, and the API contract fixture keep
   the same shape. The fixture capture now dials the canonical path, while the old contract fixture
   itself did not need regeneration because no wire bytes changed.
