@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	agydriver "panemux/internal/adapters/drivers/agy"
 	claudedriver "panemux/internal/adapters/drivers/claude"
 	codexdriver "panemux/internal/adapters/drivers/codex"
 	devindriver "panemux/internal/adapters/drivers/devin"
@@ -432,7 +433,9 @@ func TestSummaries_UseTheAgentsOwnRunnerWithoutAnOverride(t *testing.T) {
 // path, for each agent's runner.
 func TestSummarizers_ACLIMissingOnThePanemuxHost(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	_, err := claudedriver.Driver{}.NewSummarizer()(context.Background(), "excerpt")
+	_, err := agydriver.Driver{}.NewSummarizer()(context.Background(), "excerpt")
+	assert.EqualError(t, err, "agy CLI was not found on the panemux host")
+	_, err = claudedriver.Driver{}.NewSummarizer()(context.Background(), "excerpt")
 	assert.EqualError(t, err, "claude CLI was not found on the panemux host")
 	_, err = codexdriver.Driver{}.NewSummarizer()(context.Background(), "excerpt")
 	assert.EqualError(t, err, "codex CLI was not found on the panemux host")
