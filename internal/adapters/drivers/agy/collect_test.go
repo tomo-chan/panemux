@@ -146,7 +146,7 @@ func TestCollected_KeepsOnlyIdentifiableMalformedOpenRowsAndReportsThemWithoutHo
 		collected.AddRow(agySectionConversations, line)
 	}
 
-	require.Len(t, collected.Open, 4, "bad metadata stays attached to its pid and conversation as unknown")
+	require.Len(t, collected.Open, 5, "bad metadata stays attached to its pid and conversation as unknown")
 	for _, row := range collected.Open {
 		assert.True(t, row.Malformed)
 	}
@@ -318,6 +318,35 @@ func TestLiveSessions_AskQuestionWithoutATimeIsUnknown(t *testing.T) {
 	))
 
 	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(session).Reading)
+}
+
+func TestLiveSessions_MalformedTranscriptIsUnknownEvenWhenSummaryIsIdle(t *testing.T) {
+	session := agyLiveSession(t, agyOpenLine(
+		220, agyConversationA, "1790346600 10", "CASCADE_RUN_STATUS_IDLE", "1790346600",
+		"", false, false, "", `{"type":`,
+	))
+
+	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(session).Reading)
+}
+
+func TestLiveSessions_UnknownSummaryStatusIsUnknownEvenWhenAskQuestionWaits(t *testing.T) {
+	session := agyLiveSession(t, agyOpenLine(
+		220, agyConversationA, "1790346600 10", "CASCADE_RUN_STATUS_FUTURE", "1790346600",
+		"", false, false, "", agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z", "ask_question"),
+	))
+
+	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(session).Reading)
+}
+
+func TestLiveSessions_MetadataArityCorruptionStaysAttachedUnknown(t *testing.T) {
+	line := strings.Join([]string{"220", agyConversationA, "1790346600 10", "CASCADE_RUN_STATUS_IDLE"}, "\t")
+	collected := &Collected{}
+	collected.AddRow(agySectionOpen, line)
+	sessions := collected.Prepared().LiveSessions(agyObservation(agyProcess(220)))
+
+	require.Len(t, sessions, 1)
+	assert.Equal(t, agyConversationA, sessions[0].SessionID)
+	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(sessions[0]).Reading)
 }
 
 func TestLiveSessions_ChildConversationRowsDoNotBecomeTopLevelTasks(t *testing.T) {
@@ -515,7 +544,8 @@ func TestAgyCollectSections(t *testing.T) {
 	assert.Contains(t, open.Script, `case $id in`)
 	assert.Contains(t, open.Script, `parent_conversation_id`)
 	assert.Contains(t, open.Script, `not_fully_idle`)
-	assert.Contains(t, open.Script, `char(9), '')`)
+	assert.Contains(t, open.Script, `sql_clean`)
+	assert.Contains(t, open.Script, `coalesce(workspace_uris, '')`)
 	assert.Contains(t, open.Script, `meta="$tab$tab${tab}0${tab}0$tab"`)
 
 	conversations := sections[1]
@@ -594,7 +624,8 @@ func lsofPrintablePath(path string) string {
 	return out.String()
 }
 
-func TestRunLocal_AgyOpenSectionFindsOnlyOwnHomeConversationFiles(t *testing.T) {
+func agyOpenScriptFixture(t *testing.T, transcriptBody string) (script, db string) {
+	t.Helper()
 	realHome := filepath.Join(t.TempDir(), "home-ファイル-\back-[glob]*?")
 	require.NoError(t, os.Mkdir(realHome, 0o700))
 	home := filepath.Join(t.TempDir(), "home-link")
@@ -602,10 +633,7 @@ func TestRunLocal_AgyOpenSectionFindsOnlyOwnHomeConversationFiles(t *testing.T) 
 	homedir.SetForTest(t, home)
 	now := time.Now().Unix()
 	createAgySummariesDB(t, home, now)
-	writeAgyTranscript(
-		t, home, agyConversationA,
-		agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")+"\n",
-	)
+	writeAgyTranscript(t, home, agyConversationA, transcriptBody)
 
 	bin := filepath.Join(t.TempDir(), "bin")
 	require.NoError(t, os.MkdirAll(bin, 0o700))
@@ -616,17 +644,17 @@ func TestRunLocal_AgyOpenSectionFindsOnlyOwnHomeConversationFiles(t *testing.T) 
 	canonicalHome, err := filepath.EvalSymlinks(home)
 	require.NoError(t, err)
 	printableHome := lsofPrintablePath(canonicalHome)
-	writeCommand("ps", "#!/bin/sh\nprintf '  220 agy\\n'\n")
-	writeCommand("uname", "#!/bin/sh\nprintf 'Darwin\\n'\n")
+	writeCommand("ps", "#!/bin/sh\nprintf '  220 agy\n'\n")
+	writeCommand("uname", "#!/bin/sh\nprintf 'Darwin\n'\n")
 	writeCommand("lsof", "#!/bin/sh\n"+
-		"printf 'p220\\n'\n"+
-		"printf 'n%s/.gemini/antigravity-cli/presence/"+agyConversationA+".lock\\n' '"+printableHome+"'\n"+
-		"printf 'n%s/.gemini/antigravity-cli/other/"+agyConversationA+".lock\\n' '"+printableHome+"'\n"+
-		"printf 'n%s/.gemini/antigravity-cli/presence/nested/"+agyConversationB+".lock\\n' '"+printableHome+"'\n"+
-		"printf 'n/not-the-home/.gemini/antigravity-cli/conversations/"+agyConversationB+".db\\n'\n")
+		"printf 'p220\n'\n"+
+		"printf 'n%s/.gemini/antigravity-cli/presence/"+agyConversationA+".lock\n' '"+printableHome+"'\n"+
+		"printf 'n%s/.gemini/antigravity-cli/other/"+agyConversationA+".lock\n' '"+printableHome+"'\n"+
+		"printf 'n%s/.gemini/antigravity-cli/presence/nested/"+agyConversationB+".lock\n' '"+printableHome+"'\n"+
+		"printf 'n/not-the-home/.gemini/antigravity-cli/conversations/"+agyConversationB+".db\n'\n")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	script := `uid=501
+	script = `uid=501
 exe_value_safe() { printf '%s\n' "$1"; }
 lsof_names_without_controls() { cat; }
 if stat -c %Y / >/dev/null 2>&1; then
@@ -635,6 +663,14 @@ else
 	mtime() { stat -f '%m %z' "$1"; }
 fi
 ` + agyOpenScript
+	return script, filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
+}
+
+func TestRunLocal_AgyOpenSectionFindsOnlyOwnHomeConversationFiles(t *testing.T) {
+	script, _ := agyOpenScriptFixture(
+		t, agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")+"\n",
+	)
+
 	out, err := runLocal(context.Background(), script)
 	require.NoError(t, err)
 	lines := nonEmptyLines(string(out))
@@ -646,6 +682,64 @@ fi
 	assert.Equal(t, "CASCADE_RUN_STATUS_IDLE", parts[3])
 	assert.Equal(t, `["file:///workspace/user/project"]`, parts[8])
 	assert.Contains(t, parts[9], `"type":"PLANNER_RESPONSE"`)
+}
+
+func TestRunLocal_AgyOpenSectionSanitizesEveryMetadataField(t *testing.T) {
+	script, db := agyOpenScriptFixture(
+		t, agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")+"\n",
+	)
+	sqlite, err := exec.LookPath("sqlite3")
+	require.NoError(t, err)
+	update := "UPDATE conversation_summaries SET " +
+		"status = 'CASCADE_RUN_STATUS_RUNNING' || char(10) || 'trailing' || char(9) || 'tab', " +
+		"parent_conversation_id = 'parent' || char(13) || 'x', " +
+		"not_fully_idle = '1' || char(10) || 'x', " +
+		"killed = '0' || char(9) || 'x' " +
+		"WHERE conversation_id = '" + agyConversationA + "';"
+	updateOut, err := exec.Command(sqlite, db, update).CombinedOutput() //nolint:gosec // this test's own database
+	require.NoError(t, err, string(updateOut))
+
+	out, err := runLocal(context.Background(), script)
+	require.NoError(t, err)
+	lines := nonEmptyLines(string(out))
+	require.Len(t, lines, 1, string(out))
+	parts := strings.Split(lines[0], "\t")
+	require.Len(t, parts, 10, lines[0])
+	assert.Equal(t, agyConversationA, parts[1])
+	for _, field := range parts[3:9] {
+		assert.NotContains(t, field, "\n")
+		assert.NotContains(t, field, "\r")
+		assert.NotContains(t, field, "\t")
+	}
+	assert.Equal(t, "CASCADE_RUN_STATUS_RUNNINGtrailingtab", parts[3])
+
+	collected := &Collected{}
+	collected.AddRow(agySectionOpen, lines[0])
+	sessions := collected.Prepared().LiveSessions(agyObservation(agyProcess(220)))
+	require.Len(t, sessions, 1)
+	assert.Equal(t, agyConversationA, sessions[0].SessionID)
+	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(sessions[0]).Reading)
+}
+
+func TestRunLocal_AgyOpenSectionMarksAnOverlongFinalTranscriptRecord(t *testing.T) {
+	payload := strings.Repeat("x", 70000)
+	transcript := `{"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-23T01:02:03Z",` +
+		`"tool_calls":[{"name":"ask_question","args":{"question":"` + payload + `"}}]}` + "\n"
+	script, _ := agyOpenScriptFixture(t, transcript)
+
+	out, err := runLocal(context.Background(), script)
+	require.NoError(t, err)
+	lines := nonEmptyLines(string(out))
+	require.Len(t, lines, 1, string(out))
+	parts := strings.Split(lines[0], "\t")
+	require.Len(t, parts, 10, lines[0])
+	assert.Equal(t, "#truncated", parts[9])
+
+	collected := &Collected{}
+	collected.AddRow(agySectionOpen, lines[0])
+	sessions := collected.Prepared().LiveSessions(agyObservation(agyProcess(220)))
+	require.Len(t, sessions, 1)
+	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(sessions[0]).Reading)
 }
 
 func TestRunLocal_AgyConversationsSectionReadsTheSummaryDatabase(t *testing.T) {
