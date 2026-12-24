@@ -56,8 +56,9 @@ every `ssh_connections` host without letting request, config, or host text becom
   backslashes, keeps only exact `presence/<ID>.lock` or `conversations/<ID>.db` paths below
   `.gemini/antigravity-cli`, and restricts the ID to the UUID-shaped hex/dash form in the shell
   before the one place it is interpolated into SQL; Go reparses the full UUID before using a row.
-  `sqlite3 -readonly` reads `conversation_summaries.db` with `stdin` `/dev/null`; the stopped-session
-  query is constant. A scalar metadata value containing tab or CR/LF becomes the fixed
+  `sqlite3 -readonly` reads `conversation_summaries.db` with `stdin` `/dev/null`. Apart from the
+  startup-composed summary-location predicate described below, the stopped-session query is constant.
+  A scalar metadata value containing tab or CR/LF becomes the fixed
   `__agy_invalid__` sentinel rather than having the delimiter deleted; Go treats a live row as
   malformed and `unknown`, and withholds a stopped row's corrupt workspace. Deleting the delimiter
   could otherwise concatenate corrupt text into a trusted vendor status. For `workspace_uris`,
@@ -72,15 +73,20 @@ every `ssh_connections` host without letting request, config, or host text becom
   content; Go alone JSON-decodes that bounded line.
 - Stopped Antigravity CLI rows for panemux's own summary runs are excluded only when every decoded
   workspace is a valid local `file:` URI without userinfo, query, or fragment whose cleaned path
-  ends in the exact trailing shape `panemux-agy-summary-<random digits>/cwd`. The constant SQL query
-  also recognizes only the canonical unencoded ASCII-safe spelling of that shape before applying
-  its newest-row cap, while the decoded and cleaned Go judgment remains the final display filter;
-  encoded, mixed, malformed, or unrecognized metadata stays visible for that judgment. This is a
-  lexical path-shape judgment, never a read of conversation content. No fixed temporary-directory
-  ancestor is compared, so a symlinked spelling of that ancestor cannot either hide or expose a different
-  row. Empty, malformed, non-file,
-  mixed, or merely lookalike workspace values do not match and keep their existing visible or
-  `unknown` handling.
+  ends in the exact trailing shape `panemux-agy-summary-<random digits>/cwd`. Before applying its
+  newest-row cap, SQL also excludes rows whose every workspace exactly matches the summary cache
+  location panemux uses, `<cache>/panemux/agy-summary/`, in either the cache spelling or the
+  symlink-resolved spelling a process can observe. Go composes that predicate once at startup: each
+  candidate must parse as a local `file:` URI prefix that decodes to the same location and that Go's
+  own summary-workspace predicate would hide. Both the raw spelling and the standard percent-encoded
+  spelling, with empty or `localhost` authority, are embedded as SQL string literals with `'` doubled;
+  the complete predicate is shell-quoted as data before the script expands it into the fixed here-doc.
+  SQL therefore cannot exclude a spelling outside Go's final display filter, while encoded, mixed,
+  malformed, or unrecognized metadata stays visible for that judgment. This is a lexical path-shape
+  judgment, never a read of conversation content. The final Go judgment compares no fixed cache or
+  temporary-directory ancestor, so a symlinked spelling of that ancestor cannot either hide or expose
+  a different row. Empty, malformed, non-file, mixed, or merely lookalike workspace values do not
+  match and keep their existing visible or `unknown` handling.
 - Devin collection validates each `<session ID>.lock` filename in the shell (leading ASCII
   alphanumeric, then only ASCII alphanumeric/`_`/`-`, at most 128 characters) before interpolating
   it into the SQLite query. `sqlite3 -readonly` reads `sessions.db` with `stdin` `/dev/null`;
@@ -258,8 +264,11 @@ limits. Go extracts only `USER_INPUT` and `PLANNER_RESPONSE` `content` text; `GE
 system/error rows, malformed rows, and partial rows at a head/tail cut never enter the excerpt.
 
 `newAgySummarizer` executes literal `agy` (no shell) in an empty `cwd` directory, mode `0700`, below
-a private `panemux-agy-summary-<random digits>` temporary directory removed after the run. Fixed
-argv is `--disable-slash-commands --input-format stream-json --output-format stream-json
+a private `panemux-agy-summary-<random digits>` root removed after the run. That root is created
+through `internal/cachedir` below `<cache>/panemux/agy-summary/` with mode `0700`; an unavailable,
+non-absolute, or uncreatable cache directory is the fixed directory-creation error and never falls
+back to `$TMPDIR`.
+Fixed argv is `--disable-slash-commands --input-format stream-json --output-format stream-json
 --json-schema <schema> [--model gemini-4-hydrogen-low]`; no prompt appears in argv. Standard input
 carries exactly one stream-json `user` event whose `message.content` is the fixed instruction plus
 excerpt, so whitespace, quotes, backslashes, NUL bytes, and non-ASCII text remain JSON string data,

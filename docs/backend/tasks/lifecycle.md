@@ -230,7 +230,11 @@ cost trade-offs live in [Task decisions](../../decisions/tasks.md#task-summaries
   instructions in the excerpt. Output may be bare JSON or one fenced JSON block, strictly decoded;
   anything else is a fixed failure.
 - **Antigravity CLI summaries**: the runner starts stream-json print mode in a private empty `cwd`
-  directory below a `panemux-agy-summary-<random digits>` temporary directory, with fixed argv,
+  directory below `<cache>/panemux/agy-summary/panemux-agy-summary-<random digits>/`, where
+  `<cache>` is the platform user cache directory resolved through panemux's cache-directory port.
+  The cache subdirectory, random root, and `cwd` are created with mode `0700`; the random root is
+  removed after the run. If the cache directory is unavailable, relative, or cannot be created,
+  the summary fails with the fixed directory error rather than falling back to `$TMPDIR`. It uses fixed argv,
   `--disable-slash-commands`, the shared JSON schema, and the fixed instruction plus excerpt as one
   JSON `user` input event on stdin rather than a process argument. It first asks for
   `gemini-4-hydrogen-low`; only documented evidence that the selected model is unknown,

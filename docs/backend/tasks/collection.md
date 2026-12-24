@@ -375,9 +375,13 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
   being cut into malformed partial JSON.
 - **Stopped sessions**: top-level rows modified in the last `7 d`, newest first and at most `100`
   before the shared stopped-task cap, are stopped when no live session has the conversation. The SQL
-  query applies that newest-row cap after excluding rows whose workspaces are all the canonical
-  unencoded ASCII-safe `file:` spelling of panemux's summary `cwd` shape, so routine summary runs
-  cannot push eligible user conversations out before Go sees them. Encoded, malformed, or otherwise
+  query applies that newest-row cap after excluding rows whose workspaces are all exact `file:` URI
+  spellings below the panemux host's summary cache location
+  (`<cache>/panemux/agy-summary/panemux-agy-summary-<random digits>/cwd`), so routine summary runs
+  cannot push eligible user conversations out before Go sees them. At startup Go validates the cache
+  spelling it gives the runner and the symlink-resolved spelling a process can observe, and compares
+  both the raw spelling and the standard percent-encoded spelling, with an empty or `localhost`
+  authority. A spelling Go would not itself hide is not put into SQL; mixed, malformed, or otherwise
   unrecognized raw spellings stay in the SQL result for Go's conservative judgment. Invalid
   workspace JSON is withheld from the stopped row's working directory and recorded as malformed, but
   does not hide the identifiable conversation. As with the other agents, a pid-only live task
@@ -386,14 +390,13 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
   not claim one. panemux's own summary runs are the exception: a row is left out only when every
   valid file workspace URI without userinfo, query, or fragment has the exact trailing shape
   `panemux-agy-summary-<random digits>/cwd` used for the private empty summary working directory.
-  The judgment is lexical path shape after URI decoding and path cleaning, never conversation
-  content; because no fixed temporary-directory
-  ancestor is compared, spellings differing only by a symlinked ancestor such as `/tmp` and
-  `/private/tmp` are the same shape. Mixed workspaces, a missing or malformed workspace value, and
-  lookalike paths keep the row visible with the existing unknown/corrupt-workspace handling. A
-  one-shot `agy -p` a person or another program runs in any other directory still appears as a
-  stopped agy task: the summary table has no reliable launch-mode discriminator, and panemux does
-  not invent one from conversation content.
+  The final Go judgment is lexical path shape after URI decoding and path cleaning, never conversation
+  content; because that judgment compares no fixed cache or temporary-directory ancestor, spellings
+  differing only by a symlinked ancestor are the same shape. Mixed workspaces, a missing or malformed
+  workspace value, and lookalike paths keep the row visible with the existing
+  unknown/corrupt-workspace handling. A one-shot `agy -p` a person or another program runs in any
+  other directory still appears as a stopped agy task: the summary table has no reliable launch-mode
+  discriminator, and panemux does not invent one from conversation content.
 
 ## Devin CLI sessions
 
