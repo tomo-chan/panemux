@@ -166,7 +166,7 @@ Opens the board's temporary attach
   { "session_id": "board-0123456789abcdef", "tmux_session": "task-7c21" }
   ```
 
-  Terminal streams on `/ws/{session_id}`; not listed by `GET /api/sessions`.
+  Terminal streams on `/ws/terminal/{session_id}`; not listed by `GET /api/sessions`.
 - `400` invalid body or empty `id`; `404` task no longer reported or unknown host; `409` task
   outside tmux or unattachable session; `502` collection/attach failure; `403` cross-site.
 
@@ -255,7 +255,7 @@ Opens a temporary host terminal ([Opening a host](../backend/tasks/lifecycle.md#
 - `type` is `ssh` or `ssh_tmux`. `tmux_session` is valid for `ssh_tmux` only and must pass
   [tmux session rules](../security/process-and-ssh.md#tmux-sessions) (generated when omitted).
 - `201` `{ "session_id": "board-…", "tmux_session": "gpu-box-1a2b3c4d" }` (`tmux_session` is `""`
-  for `ssh`); streams on `/ws/{session_id}`.
+  for `ssh`); streams on `/ws/terminal/{session_id}`.
 - `400` invalid body, empty `connection`, invalid `type`, `tmux_session` on `ssh`, or invalid name;
   `404` unknown connection; `502` start failure; `403` cross-site; `429` when `4` active (non-exited)
   host terminals are already open on that connection.
@@ -266,11 +266,12 @@ terminal IDs including task attaches and pane sessions; `403` cross-site).
 ## `GET /ws/events`
 
 The live stream of running agent task state changes. `GET /ws/tasks/events` is the same stream
-under its compatibility alias; new clients use `/ws/events`. Because the canonical path is one
-path segment beside `/ws/{sessionID}`, `events` is reserved and cannot be a pane ID
-([configuration rules](../backend/workspace/sessions.md#configuration-rules)). The server sends
-JSON text frames; anything the client sends is ignored. Observation lifecycle and browser receiver
-rules live in [Task events](../backend/tasks/events.md).
+under its compatibility alias; new clients use `/ws/events`. The canonical path shares the legacy
+`/ws/{sessionID}` alias's one-segment namespace, so that alias cannot address a terminal session
+named `events`; terminal clients use the collision-free `/ws/terminal/{sessionID}` path instead
+([Terminal WebSocket protocol](workspace.md#terminal-websocket-protocol)), and no pane ID is rejected
+for the collision. The server sends JSON text frames; anything the client sends is ignored.
+Observation lifecycle and browser receiver rules live in [Task events](../backend/tasks/events.md).
 
 - **Requires the token** as its WebSocket subprotocol, like every WebSocket
   ([authentication](workspace.md#authentication)).

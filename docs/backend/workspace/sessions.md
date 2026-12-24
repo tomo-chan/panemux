@@ -44,11 +44,13 @@ accepted at load time, normalized to one `default` workspace, and saved in `work
 next write. `~/` in SSH key paths and pane working directories is expanded at load time.
 
 - **Layout rules**: `direction` is `horizontal` or `vertical`; sibling `size` values sum to `100`
-  within a small tolerance; pane IDs are globally unique across workspaces; `events` is reserved
-  because `/ws/events` is the event-stream route beside terminal `/ws/{sessionID}`; `ssh`/`ssh_tmux`
+  within a small tolerance; pane IDs are globally unique across workspaces; `ssh`/`ssh_tmux`
   panes reference a defined SSH connection; `tmux`/`ssh_tmux` panes define `tmux_session`; workspace IDs
   are unique; `workspaces.active` (when set) names an existing workspace; `workspaces.tab_position`
-  is `top`, `bottom`, `left`, or `right`.
+  is `top`, `bottom`, `left`, or `right`. No pane ID is reserved for WebSocket routing: terminal
+  streams use the collision-free `/ws/terminal/{sessionID}` route, so `events` remains valid even
+  though `/ws/events` is the event stream. The legacy `/ws/{sessionID}` alias cannot address that
+  one ID, since the exact event route wins there.
 - **`display.task_dashboard_shortcut`**: one ASCII letter `A`–`Z` (any case) for
   `Cmd/Ctrl+Shift+<letter>`.
   Omitted defaults to `S` (`GET /api/display` reports upper case) and is never written back on save.

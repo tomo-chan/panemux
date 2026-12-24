@@ -24,7 +24,7 @@ import (
 // issue #191's item (a). api_integration_test.go closed the /api half: every
 // HTTP route is driven through the router server.New() actually builds. The
 // two WebSocket routes had nothing equivalent — route_table_test.go reported
-// that /ws/{sessionID} and /ws/events were *registered*, but no test
+// that the terminal and event-stream routes were *registered*, but no test
 // ever completed a handshake or exchanged a frame through the production
 // wiring.
 //
@@ -32,7 +32,7 @@ import (
 // handler on a router they build themselves. That is exactly the shape issue
 // #178 found: 161 tests passing against a router that does not exist in
 // production. A handler test cannot see the middleware stack or the separation
-// between /ws/events and /ws/{sessionID}.
+// between /ws/events and the terminal routes.
 //
 // Everything here goes through httptest.NewServer over a real TCP listener
 // rather than httptest.ResponseRecorder: a WebSocket upgrade needs
@@ -253,7 +253,7 @@ func (e *wsEnv) waitForBufferedOutput(t *testing.T, id string) {
 	}, wsReadTimeout, 10*time.Millisecond, "the manager never buffered the pane's output")
 }
 
-// ── /ws/{sessionID} ───────────────────────────────────────────────────────
+// ── terminal WebSockets ──────────────────────────────────────────────────
 
 func TestWSIntegration_TerminalRoute_UnknownPane_404(t *testing.T) {
 	e := newWSEnv(t)
@@ -389,7 +389,7 @@ func (e *wsEnv) useLocalTaskCollection(out string) {
 
 // The stream is reachable through the real router on its canonical path and
 // its legacy alias, and starts with a snapshot. A pane whose id is "tasks"
-// cannot take the alias: /ws/{sessionID} matches one segment, and the alias's
+// cannot take the alias: the legacy terminal route matches one segment, and the alias's
 // path has two.
 func TestWSIntegration_TaskEventsRoute_StreamsASnapshotBesideAPaneNamedTasks(t *testing.T) {
 	e := newWSEnv(t)
@@ -406,6 +406,23 @@ func TestWSIntegration_TaskEventsRoute_StreamsASnapshotBesideAPaneNamedTasks(t *
 
 	pane, _ := e.dial(t, "/ws/tasks")
 	require.NotNil(t, pane, "the pane route still serves the pane named tasks")
+}
+
+// A pane named events predates the event stream's canonical one-segment
+// route. Its terminal uses the collision-free terminal route, while the
+// event stream keeps /ws/events.
+func TestWSIntegration_TerminalRoute_ServesAPaneNamedEvents(t *testing.T) {
+	e := newWSEnv(t)
+	e.useLocalTaskCollection(fixtureLocalTaskCollection)
+	e.addFakePane(t, "events")
+
+	pane, _ := e.dial(t, "/ws/terminal/events")
+	require.NotNil(t, pane)
+	assert.Equal(t, "connected", readControl(t, pane)["state"])
+
+	stream, _ := e.dial(t, "/ws/events")
+	require.NotNil(t, stream)
+	assert.Equal(t, "snapshot", readControl(t, stream)["type"])
 }
 
 // Cross-site requests are refused before upgrading, through the real router.
@@ -431,7 +448,7 @@ func TestWSIntegration_AllStreams_OriginGuard(t *testing.T) {
 	e := newWSEnv(t)
 	e.addFakePane(t, "pane-demo")
 	e.useLocalTaskCollection(fixtureLocalTaskCollection)
-	for _, path := range []string{"/ws/pane-demo", "/ws/events", "/ws/tasks/events"} {
+	for _, path := range []string{"/ws/terminal/pane-demo", "/ws/pane-demo", "/ws/events", "/ws/tasks/events"} {
 		for name, headers := range map[string]http.Header{
 			"own":                               {"Origin": {e.http.URL}},
 			"CLI":                               {},

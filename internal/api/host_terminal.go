@@ -18,7 +18,7 @@ import (
 // A host terminal (issue #314): an ssh or ssh_tmux session the task
 // dashboard opens on one of ssh_connections when a host chip's "Type in
 // pane" is pressed. It is a board attach in every other respect — served by
-// /ws/{id}, never part of the layout, destroyed by DELETE or after
+// /ws/terminal/{id}, never part of the layout, destroyed by DELETE or after
 // boardAttachGrace with no WebSocket reading it — except that every request
 // opens a new one.
 

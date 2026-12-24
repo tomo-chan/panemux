@@ -75,6 +75,7 @@ var expectedRoutes = []string{
 	"GET /preview/{token}/*",
 	"GET /ws/events",
 	"GET /ws/tasks/events",
+	"GET /ws/terminal/{sessionID}",
 	"GET /ws/{sessionID}",
 	"POST /api/auth/codes",
 	"POST /api/auth/exchange",

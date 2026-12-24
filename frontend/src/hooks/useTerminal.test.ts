@@ -462,7 +462,7 @@ describe('useTerminal', () => {
     const container = makeContainer()
     renderHook(() => useTerminal({ sessionId: 'mysession', container }))
     expect(MockWebSocket.instances).toHaveLength(1)
-    expect(MockWebSocket.instances[0].url).toContain('mysession')
+    expect(MockWebSocket.instances[0].url).toBe(`ws://${location.host}/ws/terminal/mysession`)
   })
 
   it('sends resize on WebSocket open when terminal is ready', () => {

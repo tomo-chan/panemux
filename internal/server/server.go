@@ -118,11 +118,14 @@ func registerRoutes(
 	// authMiddleware already requires the token on every /api and /ws path.
 	apiHandler.Mount(r)
 	// /ws/events is the canonical event stream; /ws/tasks/events is its
-	// compatibility alias. Both are exact routes beside the one-segment pane
-	// route. The pane configuration reserves "events" so the canonical route
-	// cannot hide a pane. See docs/api/tasks.md.
+	// compatibility alias. Terminal sessions use the collision-free
+	// /ws/terminal/{sessionID} route; /ws/{sessionID} remains their
+	// compatibility alias. The exact /ws/events route necessarily wins that
+	// legacy alias for a session named events, so new terminal clients use
+	// the terminal route. See docs/api/workspace.md and docs/api/tasks.md.
 	r.Get("/ws/events", taskEventsHandler.ServeHTTP)
 	r.Get("/ws/tasks/events", taskEventsHandler.ServeHTTP)
+	r.Get("/ws/terminal/{sessionID}", wsHandler.ServeHTTP)
 	r.Get("/ws/{sessionID}", wsHandler.ServeHTTP)
 	registerFrontend(r, frontendFS)
 }

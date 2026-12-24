@@ -213,7 +213,7 @@ export function useTerminal({
     applyMessageToTerminal(data, isBinary)
   }, [applyMessageToTerminal])
 
-  const wsUrl = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws/${sessionId}`
+  const wsUrl = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws/terminal/${sessionId}`
   const { send, connected, exhausted, reconnect } = useWebSocket(wsUrl, {
     onMessage: handleMessage,
     onOpen: () => {

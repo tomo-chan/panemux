@@ -19,7 +19,7 @@ import (
 )
 
 // The board's temporary attach (issue #283): a tmux client the task dashboard
-// opens on a task's running tmux session, served by /ws/{id} like a pane but
+// opens on a task's running tmux session, served by /ws/terminal/{id} like a pane but
 // never part of the layout. It is destroyed by DELETE, or once no WebSocket
 // has read it for boardAttachGrace; destroying it ends only that client.
 

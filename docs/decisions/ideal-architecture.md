@@ -1068,10 +1068,12 @@ one event stream. The move is deliberately narrower than the finished EventBus.
   itself did not need regeneration because no wire bytes changed.
 - **`GET /ws/events` is canonical and `GET /ws/tasks/events` is an alias**: both paths reach the
   same handler so existing clients and tests remain compatible. The frontend uses the canonical
-  path. Since `/ws/events` is one path segment beside `/ws/{sessionID}`, `events` is reserved as a
-  pane ID; without that rule a pane named `events` would be unreachable. A pane named `tasks` still
-  cannot capture either event route because the exact routes are registered before the parameter
-  route.
+  path. Terminal sessions use the collision-free `GET /ws/terminal/{sessionID}` path, with
+  `GET /ws/{sessionID}` kept as their compatibility alias, so `events` remains a valid pane ID.
+  The legacy alias cannot carry that one ID because the exact `/ws/events` route wins there; this
+  is the explicit compatibility tradeoff, while existing configurations load and the frontend
+  reaches their terminal through the canonical terminal path. A pane named `tasks` still cannot
+  capture either event route because the event alias has two path segments.
 - **Recovery remains snapshot-based**: the server retains no replay history. A reconnect discards
   incomplete receiver state and applies the first fresh snapshot. The browser's first retry is two
   seconds after the close, so when the server is reachable the latest epoch/seq state is restored

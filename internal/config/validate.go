@@ -238,9 +238,6 @@ func validatePane(p *PaneConfig, sshConns map[string]SSHConnection) []string {
 	if p.ID == reservedSystemID {
 		errs = append(errs, fmt.Sprintf("pane id %q is reserved and cannot be used", reservedSystemID))
 	}
-	if p.ID == "events" {
-		errs = append(errs, `pane id "events" is reserved and cannot be used`)
-	}
 
 	if !slices.Contains(PaneTypes(), p.Type) {
 		errs = append(

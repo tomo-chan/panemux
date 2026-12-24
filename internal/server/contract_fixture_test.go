@@ -899,7 +899,7 @@ func seedRichLayout(cfg *config.Config) {
 }
 
 // captureWSControlFrames returns every JSON control frame one pane's
-// lifetime produces over /ws/{sessionID}, in order: the connect status, the
+// lifetime produces over /ws/terminal/{sessionID}, in order: the connect status, the
 // replay bracket around buffered output, pause/resume acknowledgements and
 // the resumed replay, and the final status the dashboard
 // learns a pane exited from.
@@ -912,7 +912,7 @@ func captureWSControlFrames(t *testing.T) []byte {
 	sess.out <- []byte("prompt$ ")
 	e.waitForBufferedOutput(t, "pane-editor")
 
-	conn, _ := e.dial(t, "/ws/pane-editor")
+	conn, _ := e.dial(t, "/ws/terminal/pane-editor")
 	require.NotNil(t, conn)
 
 	frames := []json.RawMessage{

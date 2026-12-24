@@ -254,13 +254,28 @@ func TestValidate_PaneEmptyID_Error(t *testing.T) {
 	assert.Contains(t, err.Error(), "id")
 }
 
-func TestValidate_EventsPaneID_Error(t *testing.T) {
+func TestValidate_EventsPaneID_Allowed(t *testing.T) {
 	cfg := validConfig()
 	cfg.Layout.Children[0].Pane.ID = "events"
-	err := cfg.Validate()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `"events"`)
-	assert.Contains(t, err.Error(), "reserved")
+	assert.NoError(t, cfg.Validate(), "an existing pane named events still loads; its terminal uses the collision-free route")
+}
+
+func TestLoad_EventsPaneIDFromAnExistingConfig(t *testing.T) {
+	content := `
+server:
+  port: 8080
+  host: "127.0.0.1"
+layout:
+  direction: horizontal
+  children:
+    - size: 100
+      pane:
+        id: events
+        type: local
+`
+	cfg, err := Load(writeTempFile(t, content))
+	require.NoError(t, err)
+	assert.Equal(t, "events", cfg.ActiveLayout().Children[0].Pane.ID)
 }
 
 func TestValidate_PaneInvalidType_Error(t *testing.T) {

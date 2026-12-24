@@ -126,7 +126,7 @@ func TestTaskEvents_RefusesBeforeObserving(t *testing.T) {
 	}
 }
 
-// The upgrade's Origin check is /ws/{sessionID}'s: the server's own origin
+// The upgrade's Origin check is the terminal WebSocket's: the server's own origin
 // is accepted; another loopback authority is not.
 func TestTaskEvents_AcceptsOwnOrigin(t *testing.T) {
 	ts := taskEventsServer(t, &stubTaskSource{})

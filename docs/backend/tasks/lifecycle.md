@@ -266,7 +266,7 @@ or `local`/`ssh` panes matching `(host, pane_id)` for outside tasks.
 - **Type in pane (`POST /api/tasks/attach`)**: offered on `wait`/`idle` tasks in attachable tmux
   sessions only (never outside tmux—no second view on a pane PTY—never daemon tasks). Runs
   `tmux has-session -t =<name>` before `tmux attach-session -t =<name>` (never creates sessions);
-  one attach per task (idempotent); served on `/ws/{session_id}` (hidden from `GET /api/sessions`);
+  one attach per task (idempotent); served on `/ws/terminal/{session_id}` (hidden from `GET /api/sessions`);
   destroyed on `DELETE /api/tasks/attach/{session_id}` (including `pagehide` keepalive) or `10 s`
   after last WebSocket close / unattached creation; in-memory only; ends only the tmux client
   (tmux default `window-size latest` resizes to the most recently active client). Late attaches
@@ -288,7 +288,7 @@ or `local`/`ssh` panes matching `(host, pane_id)` for outside tasks.
 `ok` `ssh_connections` chips open a connection menu (`ssh` default or `ssh_tmux` requesting a fresh
 name via `POST /api/hosts/session-name` sanitized to `[a-zA-Z0-9_.-]` + `-<8 hex>`). `Open` always
 adds a new pane via **Open in workspace**; `Type in pane` creates a temporary host terminal via
-`POST /api/hosts/terminal` (same `/ws/{session_id}`, hidden from `/api/sessions`, `10 s` grace,
+`POST /api/hosts/terminal` (same `/ws/terminal/{session_id}`, hidden from `/api/sessions`, `10 s` grace,
 `DELETE /api/hosts/terminal/{session_id}`, max `4` active per connection, isolated from task
 attaches). Losing `ok` status closes the menu and shifts focus to `Reconnect` or dashboard; closing
 an `ssh` host terminal logs out while `ssh_tmux` ends only its tmux client.

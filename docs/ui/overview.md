@@ -106,7 +106,7 @@ Browser loads SPA
   -> GET /api/display
   -> validate JSON with Zod
   -> render recursive split tree
-  -> each TerminalPane opens /ws/{sessionID}
+  -> each TerminalPane opens /ws/terminal/{sessionID}
 ```
 
 ### Terminal I/O and recovery

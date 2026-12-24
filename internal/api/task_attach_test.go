@@ -194,7 +194,7 @@ func TestPostTaskAttach_AttachesToTheTasksTmuxSessionWithoutTouchingTheLayout(t 
 	assert.Equal(t, attachCall{got.SessionID, "review-api", "", "review-api"}, e.attachCalls()[0],
 		"the target comes from the server's own collection, not from the request")
 	_, ok := e.h.manager.Get(got.SessionID)
-	assert.True(t, ok, "the session is served by /ws/{id} like any other")
+	assert.True(t, ok, "the session is served by /ws/terminal/{id} like any other")
 
 	layoutAfter, err := json.Marshal(e.h.cfg.Layout)
 	require.NoError(t, err)

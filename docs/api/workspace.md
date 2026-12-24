@@ -161,7 +161,7 @@ once the new one starts successfully.
 - `409`: a restart for this `id` is already in progress (concurrent restarts for the same pane are
   serialized)
 - `500`: session creation failed (for example SSH dial/handshake error); the prior session, if any,
-  remains registered and servable so `/ws/{id}` and `/git-info` keep working until a later restart
+  remains registered and servable so `/ws/terminal/{id}` and `/git-info` keep working until a later restart
   succeeds
 - `200`: new session replaced the old one (or created fresh if none existed)
 
@@ -364,7 +364,12 @@ All WebSockets apply the
 
 ## Terminal WebSocket protocol
 
-Endpoint: `GET /ws/{sessionID}`
+Endpoint: `GET /ws/terminal/{sessionID}`
+
+`GET /ws/{sessionID}` is the compatibility alias for existing clients. Fixed one-segment routes win
+in that alias's namespace: `/ws/events` is the event stream, so a terminal session named `events` is
+reachable only on the collision-free canonical path. Other session IDs keep the same wire behavior on
+either path.
 
 ### Connection and frames
 
