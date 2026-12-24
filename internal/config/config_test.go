@@ -254,6 +254,15 @@ func TestValidate_PaneEmptyID_Error(t *testing.T) {
 	assert.Contains(t, err.Error(), "id")
 }
 
+func TestValidate_EventsPaneID_Error(t *testing.T) {
+	cfg := validConfig()
+	cfg.Layout.Children[0].Pane.ID = "events"
+	err := cfg.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `"events"`)
+	assert.Contains(t, err.Error(), "reserved")
+}
+
 func TestValidate_PaneInvalidType_Error(t *testing.T) {
 	cfg := validConfig()
 	cfg.Layout.Children[0].Pane.Type = "invalid"

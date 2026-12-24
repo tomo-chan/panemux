@@ -387,18 +387,22 @@ func (e *wsEnv) useLocalTaskCollection(out string) {
 	))
 }
 
-// The stream is reachable through the real router and starts with a
-// snapshot. A pane whose id is "tasks" cannot take it: /ws/{sessionID}
-// matches one segment, and the stream's path has two.
+// The stream is reachable through the real router on its canonical path and
+// its legacy alias, and starts with a snapshot. A pane whose id is "tasks"
+// cannot take the alias: /ws/{sessionID} matches one segment, and the alias's
+// path has two.
 func TestWSIntegration_TaskEventsRoute_StreamsASnapshotBesideAPaneNamedTasks(t *testing.T) {
 	e := newWSEnv(t)
 	e.useLocalTaskCollection(fixtureLocalTaskCollection)
 	e.addFakePane(t, "tasks")
 
-	conn, _ := e.dial(t, "/ws/tasks/events")
-	require.NotNil(t, conn)
-	snap := readControl(t, conn)
-	assert.Equal(t, "snapshot", snap["type"])
+	for _, path := range []string{"/ws/events", "/ws/tasks/events"} {
+		conn, _ := e.dial(t, path)
+		require.NotNil(t, conn, path)
+		snap := readControl(t, conn)
+		assert.Equal(t, "snapshot", snap["type"], path)
+		_ = conn.Close()
+	}
 
 	pane, _ := e.dial(t, "/ws/tasks")
 	require.NotNil(t, pane, "the pane route still serves the pane named tasks")
@@ -410,14 +414,16 @@ func TestWSIntegration_TaskEventsRoute_RefusesCrossSite(t *testing.T) {
 	e.useLocalTaskCollection(fixtureLocalTaskCollection)
 
 	dialer := websocket.Dialer{HandshakeTimeout: wsReadTimeout}
-	for _, header := range []http.Header{
-		{"Origin": {"https://evil.example"}},
-		{"Sec-Fetch-Site": {"cross-site"}},
-	} {
-		conn, resp, err := dialer.Dial(e.wsURL("/ws/tasks/events"), header)
-		require.Error(t, err)
-		require.Nil(t, conn)
-		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	for _, path := range []string{"/ws/events", "/ws/tasks/events"} {
+		for _, header := range []http.Header{
+			{"Origin": {"https://evil.example"}},
+			{"Sec-Fetch-Site": {"cross-site"}},
+		} {
+			conn, resp, err := dialer.Dial(e.wsURL(path), header)
+			require.Error(t, err, path)
+			require.Nil(t, conn, path)
+			assert.Equal(t, http.StatusForbidden, resp.StatusCode, path)
+		}
 	}
 }
 
@@ -425,7 +431,7 @@ func TestWSIntegration_AllStreams_OriginGuard(t *testing.T) {
 	e := newWSEnv(t)
 	e.addFakePane(t, "pane-demo")
 	e.useLocalTaskCollection(fixtureLocalTaskCollection)
-	for _, path := range []string{"/ws/pane-demo", "/ws/tasks/events"} {
+	for _, path := range []string{"/ws/pane-demo", "/ws/events", "/ws/tasks/events"} {
 		for name, headers := range map[string]http.Header{
 			"own":                               {"Origin": {e.http.URL}},
 			"CLI":                               {},

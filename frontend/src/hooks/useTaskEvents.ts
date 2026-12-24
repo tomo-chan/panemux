@@ -79,7 +79,7 @@ export function useTaskEvents(onChange: (change: TaskEventChange) => void): Task
 
     const connect = () => {
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-      const opened = new WebSocket(`${protocol}//${location.host}/ws/tasks/events`, wsProtocols())
+      const opened = new WebSocket(`${protocol}//${location.host}/ws/events`, wsProtocols())
       socket = opened
 
       opened.onmessage = (event) => {

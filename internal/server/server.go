@@ -117,10 +117,13 @@ func registerRoutes(
 	// The route table lives in internal/api (api.Handler.Mount); New's
 	// authMiddleware already requires the token on every /api and /ws path.
 	apiHandler.Mount(r)
-	r.Get("/ws/{sessionID}", wsHandler.ServeHTTP)
-	// The task event stream's two segments cannot be taken by a pane id,
-	// which /ws/{sessionID} matches as one segment. See docs/api/tasks.md.
+	// /ws/events is the canonical event stream; /ws/tasks/events is its
+	// compatibility alias. Both are exact routes beside the one-segment pane
+	// route. The pane configuration reserves "events" so the canonical route
+	// cannot hide a pane. See docs/api/tasks.md.
+	r.Get("/ws/events", taskEventsHandler.ServeHTTP)
 	r.Get("/ws/tasks/events", taskEventsHandler.ServeHTTP)
+	r.Get("/ws/{sessionID}", wsHandler.ServeHTTP)
 	registerFrontend(r, frontendFS)
 }
 
