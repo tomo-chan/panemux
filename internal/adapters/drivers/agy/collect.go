@@ -111,10 +111,14 @@ if [ -n "$agy_pids" ]; then
 		if t=$(mtime "$transcript" 2>/dev/null); then :; else t='0 0'; fi
 		meta="$tab$tab${tab}0${tab}0$tab"
 		if [ -f "$db" ]; then
-			q="select coalesce(status, '') || char(9) || coalesce(strftime('%s', last_modified_time), '') || char(9)"
-			q="$q || coalesce(parent_conversation_id, '') || char(9)"
-			q="$q || coalesce(not_fully_idle, 0) || char(9) || coalesce(killed, 0) || char(9)"
-			q="$q || replace(replace(replace(coalesce(workspace_uris, ''), char(10), ''), char(13), ''), char(9), '')"
+			sql_clean() {
+				printf 'replace(replace(replace(%s, char(10), %s), char(13), %s), char(9), %s)' "$1" "''" "''" "''"
+			}
+			q="select $(sql_clean "coalesce(status, '')") || char(9)"
+			q="$q || $(sql_clean "coalesce(strftime('%s', last_modified_time), '')") || char(9)"
+			q="$q || $(sql_clean "coalesce(parent_conversation_id, '')") || char(9)"
+			q="$q || $(sql_clean "coalesce(not_fully_idle, 0)") || char(9) || $(sql_clean "coalesce(killed, 0)") || char(9)"
+			q="$q || $(sql_clean "coalesce(workspace_uris, '')")"
 			q="$q from conversation_summaries where conversation_id = '$id' limit 1"
 			row=$(sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1); [ -z "$row" ] || meta=$row
 		fi
@@ -228,6 +232,12 @@ func (c *Collected) addFormat(kind, example string) {
 func (c *Collected) parseOpenRow(line string) (openConversation, bool) {
 	parts := strings.Split(line, "\t")
 	if len(parts) != 10 {
+		if len(parts) >= 2 {
+			if pid, err := strconv.Atoi(parts[0]); err == nil && pid > 0 && validAgyConversationID.MatchString(parts[1]) {
+				c.addFormat(ports.FormatMalformedRow, "agy/open: malformed row")
+				return openConversation{PID: pid, SessionID: parts[1], Malformed: true}, true
+			}
+		}
 		return openConversation{}, false
 	}
 	pid, err := strconv.Atoi(parts[0])
