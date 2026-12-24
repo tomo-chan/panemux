@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -164,6 +166,24 @@ func TestBuildAgySummaryExcerpt_DropsCutLinesAtBothEnds(t *testing.T) {
 	assert.Contains(t, excerpt, "recent answer")
 	assert.NotContains(t, excerpt, "cut head secret")
 	assert.NotContains(t, excerpt, "cut tail secret")
+}
+
+// processRunning reports whether pid is a process that has not exited. An
+// exited child nobody has reaped yet still answers signal 0, so on Linux its
+// state in /proc is read as well.
+func processRunning(pid int) bool {
+	if err := syscall.Kill(pid, 0); err != nil {
+		return false
+	}
+	if runtime.GOOS != "linux" {
+		return true
+	}
+	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return false
+	}
+	fields := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))
+	return len(fields) > 0 && fields[0] != "Z"
 }
 
 func writeExecutable(t *testing.T, path, script string) {
@@ -378,8 +398,118 @@ func TestAgySummarizer_ContextDeadline(t *testing.T) {
 	require.EqualError(t, err, "agy did not finish summarizing in time")
 }
 
+func TestAgySummarizer_DirectoryFailuresStopBeforeExecution(t *testing.T) {
+	for _, stage := range []string{"temporary root", "private cwd"} {
+		t.Run(stage, func(t *testing.T) {
+			recordRoot, _ := fakeAgy(t, "exit 99")
+			root := filepath.Join(t.TempDir(), "private-summary")
+			dirs := agySummaryDirs{
+				mkdirTemp: func(_, _ string) (string, error) {
+					if stage == "temporary root" {
+						return "", &os.PathError{Op: "mkdir", Path: "/workspace/private/secret", Err: os.ErrPermission}
+					}
+					return root, os.Mkdir(root, 0o700)
+				},
+				mkdir: func(_ string, _ os.FileMode) error {
+					return &os.PathError{Op: "mkdir", Path: "/workspace/private/secret", Err: os.ErrPermission}
+				},
+			}
+			got, err := newAgySummarizerWithDirs(dirs)(context.Background(), "[user] hello")
+			require.EqualError(t, err, "agy summary directory could not be created")
+			assert.Equal(t, Summary{}, got)
+			_, err = os.Stat(recordRoot + ".1")
+			assert.True(t, os.IsNotExist(err), "agy must not start when private directory setup fails")
+			_, err = os.Stat(root)
+			assert.True(t, os.IsNotExist(err), "any partially prepared directory must be removed")
+		})
+	}
+}
+
+func TestAgySummarizer_CancellationKillsProcessGroup(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	fakeAgy(t, "sleep 30 &\necho $! > '"+pidFile+"'\nwait")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if raw, err := os.ReadFile(pidFile); err == nil && strings.HasSuffix(string(raw), "\n") {
+				cancel()
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+
+	_, err := newAgySummarizer()(ctx, "x")
+	require.EqualError(t, err, "agy did not finish summarizing in time")
+	raw, err := os.ReadFile(pidFile)
+	require.NoError(t, err)
+	childPID, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	require.NoError(t, err)
+	assert.Eventually(t, func() bool { return !processRunning(childPID) }, 5*time.Second, 20*time.Millisecond,
+		"agy's own children are killed with it")
+}
+
+func TestAgySummarizer_FallbackCancellationHasTheSameFixedError(t *testing.T) {
+	secondFile := filepath.Join(t.TempDir(), "second-started")
+	fakeAgy(t, `if [ "$count" -eq 1 ]; then
+	printf '%s\n' '{"conversation_id":"","status":"ERROR","error":"invalid model selection: unavailable"}'
+	exit 1
+fi
+printf started > '`+secondFile+`'
+sleep 30`)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(secondFile); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+
+	_, err := newAgySummarizer()(ctx, "x")
+	require.EqualError(t, err, "agy did not finish summarizing in time")
+}
+
+func TestBoundedAgyOutput(t *testing.T) {
+	w := &boundedAgyOutput{limit: 3}
+	n, err := w.Write([]byte("abcd"))
+	require.NoError(t, err)
+	assert.Equal(t, 4, n, "the writer reports what it was handed so output keeps draining")
+	assert.Equal(t, []byte("abc"), w.Bytes())
+	n, err = w.Write([]byte("ef"))
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	assert.Equal(t, []byte("abc"), w.Bytes(), "bytes past the cap are never stored")
+}
+
+func TestReadAgySummaryModel_RefusesInvalidInputAndHomeFailure(t *testing.T) {
+	_, err := readAgySummaryModel("bad;id")
+	require.Error(t, err)
+
+	homedir.SetFailingForTest(t, os.ErrNotExist)
+	_, err = readAgySummaryModel(agyConversationA)
+	require.Error(t, err)
+}
+
+func TestReadAgySummaryModel_RejectsAMissingOrInvalidModel(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	writeAgyTranscript(t, home, agyConversationA, `{"type":"PLANNER_RESPONSE","model":"not a model"}`+"\n")
+	_, err := readAgySummaryModel(agyConversationA)
+	require.Error(t, err)
+
+	writeAgyTranscript(t, home, agyConversationB, `{"type":"PLANNER_RESPONSE","content":"no model"}`+"\n")
+	_, err = readAgySummaryModel(agyConversationB)
+	require.Error(t, err)
+}
+
 func TestAgySummaryRunner(t *testing.T) {
 	runner := Driver{}
+	assert.Empty(t, runner.SourceVersion())
 	assert.Contains(t, runner.RunnerVersion(), agySummaryInstruction)
 	assert.Contains(t, runner.RunnerVersion(), agySummaryModel)
 	assert.NotNil(t, runner.NewSummarizer())
