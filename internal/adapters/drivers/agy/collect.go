@@ -65,8 +65,11 @@ func (Driver) StateNote(input ports.StateNoteInput) string {
 //	\t<last transcript line>
 //
 // The ID is restricted to the UUID shape in the shell before entering SQL;
-// sqlite3 reads the summaries database read-only with stdin closed. The
-// transcript line is bounded, stripped of control bytes and decoded as JSON
+// sqlite3 reads the summaries database read-only with stdin closed. Scalar
+// metadata containing tab or CR/LF is the fixed invalid sentinel instead of
+// being concatenated into a trusted value; valid workspace JSON is normalized
+// and invalid workspace JSON uses the same sentinel. The transcript line is
+// bounded, stripped of control bytes and decoded as JSON
 // in Go; it is never executed or interpreted by the shell. A final record over
 // 64 KiB is not cut inside its JSON: the fixed #truncated sentinel makes the
 // session unknown instead.

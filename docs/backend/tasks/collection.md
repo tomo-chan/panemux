@@ -353,9 +353,11 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
 - **Conversation metadata**: the live row joins the open conversation with
   `conversation_summaries.db` through `sqlite3 -readonly`. The row supplies the vendor run status,
   modification time, parent ID, `not_fully_idle`, `killed`, and `workspace_uris`; the first file URI
-  is the working directory, with the process CWD as fallback. Without the database, `sqlite3`, or a
-  row, the open conversation still names the session and its state is `unknown` unless the transcript
-  establishes one.
+  is the working directory, with the process CWD as fallback. Scalar metadata containing a protocol
+  delimiter becomes a fixed invalid sentinel and makes the row malformed/`unknown`; valid workspace
+  JSON is normalized, while invalid workspace JSON uses the same sentinel instead of being joined
+  into a trusted path. Without the database, `sqlite3`, or a row, the open conversation still names
+  the session and its state is `unknown` unless the transcript establishes one.
 - **State**: a final `PLANNER_RESPONSE`/`DONE` transcript step invoking `ask_question` is `wait`
   (`"a question from Antigravity CLI"`) and its `created_at` starts and signs the wait. A summary
   status of `CASCADE_RUN_STATUS_RUNNING`, `CASCADE_RUN_STATUS_BUSY`, or
@@ -372,9 +374,11 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
   final record becomes the fixed `#truncated` sentinel and makes the session `unknown` rather than
   being cut into malformed partial JSON.
 - **Stopped sessions**: top-level rows modified in the last `7 d`, newest first and at most `100`
-  before the shared stopped-task cap, are stopped when no live session has the conversation. As with
-  the other agents, a pid-only live task that has no conversation yet claims one row in its working
-  directory rather than listing it again; an ambiguous process with several open conversations does
+  before the shared stopped-task cap, are stopped when no live session has the conversation. Invalid
+  workspace JSON is withheld from the stopped row's working directory and recorded as malformed, but
+  does not hide the identifiable conversation. As with the other agents, a pid-only live task
+  that has no conversation yet claims one row in its working directory rather than listing it
+  again; an ambiguous process with several open conversations does
   not claim one. A single harmless `agy -p` probe against agy 1.6.2 left a persistent summary row and
   transcript, and the inspected schema columns (`source`, `agent_name`, and related fields) gave no
   reliable discriminator from interactive conversations. One-shot `agy -p` records can therefore

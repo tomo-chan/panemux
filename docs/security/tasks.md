@@ -57,9 +57,14 @@ every `ssh_connections` host without letting request, config, or host text becom
   `.gemini/antigravity-cli`, and restricts the ID to the UUID-shaped hex/dash form in the shell
   before the one place it is interpolated into SQL; Go reparses the full UUID before using a row.
   `sqlite3 -readonly` reads `conversation_summaries.db` with `stdin` `/dev/null`; the stopped-session
-  query is constant. SQL removes tab and CR/LF characters from every metadata field the live query
-  emits, and from `workspace_uris` in the stopped query, so one row cannot become several protocol
-  lines. The transcript path is formed only from the validated ID; the shell reads at most the final
+  query is constant. A scalar metadata value containing tab or CR/LF becomes the fixed
+  `__agy_invalid__` sentinel rather than having the delimiter deleted; Go treats a live row as
+  malformed and `unknown`, and withholds a stopped row's corrupt workspace. Deleting the delimiter
+  could otherwise concatenate corrupt text into a trusted vendor status. For `workspace_uris`,
+  nonempty valid JSON is normalized with SQLite's `json()`; invalid JSON is the same sentinel in
+  both live and stopped queries, so insignificant JSON whitespace cannot split a protocol row and
+  corrupt JSON cannot concatenate into a trusted path. The transcript path is formed only from the
+  validated ID; the shell reads at most the final
   `1 MiB`, discards the window's first physical line when the file is larger because it may be a
   partial record, and carries one complete final nonempty line up to `64 KiB` after deleting control
   bytes. A longer final record, or a window too short to prove one complete record, becomes the fixed
