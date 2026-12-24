@@ -784,7 +784,24 @@ func TestResolveAgySummaryPath(t *testing.T) {
 		resolveAgySummaryPath(filepath.Join(missingLink, "panemux", "agy-summary")),
 		"a missing leaf resolves through the existing cache root")
 
-	assert.Empty(t, resolveAgySummaryPath(filepath.Join(root, "absent", "panemux", "agy-summary")))
+	realParent := filepath.Join(root, "real parent")
+	require.NoError(t, os.MkdirAll(realParent, 0o700))
+	parentLink := filepath.Join(root, "parent-link")
+	require.NoError(t, os.Symlink(realParent, parentLink))
+	resolvedParent, err := filepath.EvalSymlinks(realParent)
+	require.NoError(t, err)
+	assert.Equal(t,
+		filepath.Join(resolvedParent, "absent-cache", "panemux", "agy-summary"),
+		resolveAgySummaryPath(filepath.Join(parentLink, "absent-cache", "panemux", "agy-summary")),
+		"a cache root that does not exist yet still resolves through its symlinked parent")
+
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	assert.Equal(t,
+		filepath.Join(resolvedRoot, "absent", "panemux", "agy-summary"),
+		resolveAgySummaryPath(filepath.Join(root, "absent", "panemux", "agy-summary")),
+		"an uncreated cache still resolves every symlink in its existing ancestors")
+	assert.Empty(t, resolveAgySummaryPath(filepath.Join("relative", "panemux", "agy-summary")))
 }
 
 func TestValidAgySummaryURIPrefix(t *testing.T) {

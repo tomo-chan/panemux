@@ -249,16 +249,34 @@ func agySummaryPathSpellings(base string) []string {
 }
 
 func resolveAgySummaryPath(base string) string {
-	if resolved, err := filepath.EvalSymlinks(base); err == nil {
-		return pathpkg.Clean(filepath.ToSlash(resolved))
-	}
-	cache := filepath.Dir(filepath.Dir(base))
-	resolvedCache, err := filepath.EvalSymlinks(cache)
-	if err != nil {
+	if !filepath.IsAbs(base) {
 		return ""
 	}
-	resolved := filepath.Join(resolvedCache, filepath.Base(filepath.Dir(base)), filepath.Base(base))
-	return pathpkg.Clean(filepath.ToSlash(resolved))
+	cleanBase := filepath.Clean(base)
+	resolved := ""
+	if direct, err := filepath.EvalSymlinks(cleanBase); err == nil {
+		resolved = direct
+	} else {
+		for candidate := filepath.Dir(cleanBase); ; candidate = filepath.Dir(candidate) {
+			if resolvedCandidate, err := filepath.EvalSymlinks(candidate); err == nil {
+				if suffix, relErr := filepath.Rel(candidate, cleanBase); relErr == nil {
+					resolved = filepath.Join(resolvedCandidate, suffix)
+				}
+				break
+			}
+			if parent := filepath.Dir(candidate); parent == candidate {
+				break
+			}
+		}
+	}
+	if resolved == "" {
+		return ""
+	}
+	resolved = pathpkg.Clean(filepath.ToSlash(resolved))
+	if resolved == pathpkg.Clean(filepath.ToSlash(cleanBase)) {
+		return ""
+	}
+	return resolved
 }
 
 func validAgySummaryURIPrefix(prefix, wantPath string) bool {
