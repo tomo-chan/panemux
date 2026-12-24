@@ -691,6 +691,36 @@ func TestRunLocal_AgyOpenSectionFindsOnlyOwnHomeConversationFiles(t *testing.T) 
 	assert.Contains(t, parts[9], `"type":"PLANNER_RESPONSE"`)
 }
 
+func TestRunLocal_AgyOpenSectionKeepsValidJSONWhitespaceInWorkspace(t *testing.T) {
+	script, db := agyOpenScriptFixture(
+		t, agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")+"\n",
+	)
+	sqlite, err := exec.LookPath("sqlite3")
+	require.NoError(t, err)
+	update := "UPDATE conversation_summaries SET workspace_uris = " +
+		"'[\"file:///workspace/user/main\",' || char(9) || char(10) || char(13) || " +
+		"'\"file:///workspace/user/tabbed\"]' " +
+		"WHERE conversation_id = '" + agyConversationA + "';"
+	updateOut, err := exec.Command(sqlite, db, update).CombinedOutput() //nolint:gosec // this test's own database
+	require.NoError(t, err, string(updateOut))
+
+	out, err := runLocal(context.Background(), script)
+	require.NoError(t, err)
+	lines := nonEmptyLines(string(out))
+	require.Len(t, lines, 1, string(out))
+	parts := strings.Split(lines[0], "\t")
+	require.Len(t, parts, 10, lines[0])
+	assert.Equal(t, `["file:///workspace/user/main","file:///workspace/user/tabbed"]`, parts[8])
+
+	collected := &Collected{}
+	collected.AddRow(agySectionOpen, lines[0])
+	sessions := collected.Prepared().LiveSessions(agyObservation(agyProcess(220)))
+	require.Len(t, sessions, 1)
+	assert.Equal(t, domainagent.ReadingIdle, agyEvidence(sessions[0]).Reading)
+	assert.Equal(t, "/workspace/user/main", sessions[0].CWD)
+	assert.Empty(t, collected.InspectFormats(agyObservation()).Observations)
+}
+
 func TestRunLocal_AgyOpenSectionMarksEveryDelimitedMetadataFieldInvalid(t *testing.T) {
 	script, db := agyOpenScriptFixture(
 		t, agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")+"\n",
