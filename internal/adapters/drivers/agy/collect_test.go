@@ -547,6 +547,9 @@ func TestStoppedSessions_SummaryWorkspacePathShape(t *testing.T) {
 		`["file:///tmp/panemux-agy-summary-abc/cwd"]`,
 		`["file:///tmp/x-panemux-agy-summary-123/cwd"]`,
 		`["https://example.invalid/tmp/panemux-agy-summary-123/cwd"]`,
+		`["file:///tmp/panemux-agy-summary-123/cwd?x=1"]`,
+		`["file:///tmp/panemux-agy-summary-123/cwd#x"]`,
+		`["file://user@localhost/tmp/panemux-agy-summary-123/cwd"]`,
 		`["file:///tmp/panemux-agy-summary-123/cwd",42]`,
 		`not json`,
 	} {
