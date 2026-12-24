@@ -79,8 +79,10 @@ every `ssh_connections` host without letting request, config, or host text becom
   location. Because a hidden row never supplies pane metadata, valid POSIX cache characters such as
   apostrophes or shell metacharacters cannot disable the exclusion there; the same shape outside
   that exact cache location remains visible. Before applying its newest-row cap, SQL excludes rows
-  matching those same cache spellings. Go composes that predicate once at startup: each candidate
-  must parse as a local `file:` URI prefix that decodes to the same location and that Go's own
+  matching those same cache spellings. Go composes that predicate once at startup and the collection
+  adapter keeps the same immutable spellings for later asynchronous parsing, so the SQL and final Go
+  judgments cannot diverge if process-level test substitution changes after composition: each
+  candidate must parse as a local `file:` URI prefix that decodes to the same location and that Go's own
   summary-workspace predicate would hide. Both the raw spelling and the standard percent-encoded
   spelling, with empty or `localhost` authority, are embedded as SQL string literals with `'`
   doubled; the complete predicate is shell-quoted as data before the script expands it into the

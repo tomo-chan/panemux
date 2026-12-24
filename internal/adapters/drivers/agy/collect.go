@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	domainagent "panemux/internal/domain/agent"
@@ -41,9 +42,13 @@ const (
 )
 
 func (Driver) Sections() []ports.CollectSection {
+	return agySectionsForSpellings(agySummaryCacheSpellings())
+}
+
+func agySectionsForSpellings(spellings []string) []ports.CollectSection {
 	return []ports.CollectSection{
 		{Name: agySectionOpen, Stage: ports.StageLive, Script: agyOpenScript},
-		{Name: agySectionConversations, Stage: ports.StageStopped, Script: agyConversationsScript()},
+		{Name: agySectionConversations, Stage: ports.StageStopped, Script: agyConversationsScriptWithSpellings(spellings)},
 	}
 }
 
@@ -51,6 +56,39 @@ func (Driver) ProcessHints() []string { return []string{AgentID} }
 
 func (Driver) NewCollection() ports.AgentCollection {
 	return &Collected{summaryCacheSpellings: agySummaryCacheSpellings()}
+}
+
+// collectionDriver is the registered collection adapter. hostlink composes
+// scripts synchronously at startup but parses their output later beside other
+// work, so the mutable cachedir test seam cannot be consulted again in
+// NewCollection without racing a later substitution. Sections therefore
+// captures the spellings it embedded; every parsed collection reuses exactly
+// those immutable spellings. Driver itself remains stateless for direct,
+// synchronous use.
+type collectionDriver struct {
+	summaryCacheSpellings atomic.Pointer[[]string]
+}
+
+func newCollectionDriver() *collectionDriver { return &collectionDriver{} }
+
+func (d *collectionDriver) Sections() []ports.CollectSection {
+	spellings := slices.Clone(agySummaryCacheSpellings())
+	d.summaryCacheSpellings.Store(&spellings)
+	return agySectionsForSpellings(spellings)
+}
+
+func (d *collectionDriver) NewCollection() ports.AgentCollection {
+	var spellings []string
+	if captured := d.summaryCacheSpellings.Load(); captured != nil {
+		spellings = slices.Clone(*captured)
+	}
+	return &Collected{summaryCacheSpellings: spellings}
+}
+
+func (d *collectionDriver) ProcessHints() []string { return (Driver{}).ProcessHints() }
+
+func (d *collectionDriver) StateNote(input ports.StateNoteInput) string {
+	return (Driver{}).StateNote(input)
 }
 
 func (Driver) StateNote(input ports.StateNoteInput) string {
@@ -163,16 +201,21 @@ fi
 `
 
 func agyConversationsScript() string {
-	shape := "0"
-	if base, err := agySummaryBaseDir(); err == nil {
-		shape = agySummarySQLShape(base)
-	}
+	return agyConversationsScriptWithSpellings(agySummaryCacheSpellings())
+}
+
+func agyConversationsScriptWithSpellings(spellings []string) string {
+	shape := agySummarySQLShapeForSpellings(spellings)
 	return strings.Replace(agyConversationsScriptTemplate, "{{AGY_SUMMARY_SHAPE_SQL}}", agyShellQuote(shape), 1)
 }
 
 func agySummaryURIPrefixes(base string) []string {
+	return agySummaryURIPrefixesForSpellings(agySummaryPathSpellings(base))
+}
+
+func agySummaryURIPrefixesForSpellings(spellings []string) []string {
 	var prefixes []string
-	for _, spelling := range agySummaryPathSpellings(base) {
+	for _, spelling := range spellings {
 		slashBase := pathpkg.Clean(filepath.ToSlash(spelling))
 		wantPath := pathpkg.Join(slashBase, agySummaryTempDirPrefix+"0", "cwd")
 		rawBaseURI := "file://" + slashBase
@@ -234,8 +277,12 @@ func agyShellQuote(value string) string {
 }
 
 func agySummarySQLShape(base string) string {
+	return agySummarySQLShapeForSpellings(agySummaryPathSpellings(base))
+}
+
+func agySummarySQLShapeForSpellings(spellings []string) string {
 	var clauses []string
-	for _, prefix := range agySummaryURIPrefixes(base) {
+	for _, prefix := range agySummaryURIPrefixesForSpellings(spellings) {
 		literal := agySQLStringLiteral(prefix)
 		clauses = append(clauses,
 			"(substr(value, 1, length("+literal+")) = "+literal+

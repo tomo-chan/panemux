@@ -391,8 +391,10 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
   valid file workspace URI without userinfo, query, or fragment has a cleaned path below the exact
   cache location panemux uses, `<cache>/panemux/agy-summary/`, and ends in the trailing shape
   `panemux-agy-summary-<random digits>/cwd`. Both the cache spelling panemux passes to the runner
-  and the symlink-resolved spelling a process can observe count as that location. Because hidden
-  rows never supply pane metadata, valid POSIX characters in the cache path do not disable the
+  and the symlink-resolved spelling a process can observe count as that location. Those spellings
+  are captured when the collection script is composed and the same immutable facts are used when its
+  output is later parsed. Because hidden rows never supply pane metadata, valid POSIX characters in
+  the cache path do not disable the
   exclusion even when the shared pane-workdir allowlist would reject them elsewhere. The final Go
   judgment is lexical path shape after URI decoding and path cleaning, never conversation content.
   The same shape outside panemux's cache, mixed workspaces, a missing or malformed workspace value,

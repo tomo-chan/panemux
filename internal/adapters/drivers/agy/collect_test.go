@@ -717,6 +717,37 @@ func TestAgySummaryURIPrefixesStayWithinTheGoExclusion(t *testing.T) {
 	assert.Equal(t, "0", agySummarySQLShape(""), "a base that cannot form a file URI still fails closed")
 }
 
+func TestRegisteredCollectionCapturesCacheSpellingsWhenSectionsAreComposed(t *testing.T) {
+	cacheA := filepath.Join(t.TempDir(), "cache a")
+	require.NoError(t, os.MkdirAll(cacheA, 0o700))
+	cachedir.SetForTest(t, cacheA)
+	registration := Registration()
+	_ = registration.Collection.Sections()
+
+	cacheB := filepath.Join(t.TempDir(), "cache b")
+	require.NoError(t, os.MkdirAll(cacheB, 0o700))
+	workspaceAt := func(cache, digits string) string {
+		path := filepath.Join(cache, "panemux", "agy-summary", "panemux-agy-summary-"+digits, "cwd")
+		data, err := json.Marshal([]string{"file://" + path})
+		require.NoError(t, err)
+		return string(data)
+	}
+
+	t.Run("a later cache substitution does not rewrite the composed collection", func(t *testing.T) {
+		cachedir.SetForTest(t, cacheB)
+		collected := registration.Collection.NewCollection()
+		collected.AddRow(agySectionConversations,
+			agyStoppedLine(1790346600, agyConversationA, "1790346590 8192", workspaceAt(cacheA, "123")))
+		collected.AddRow(agySectionConversations,
+			agyStoppedLine(1790346500, agyConversationB, "1790346490 8192", workspaceAt(cacheB, "456")))
+
+		stopped := collected.Prepared().StoppedSessions(agyObservation(), nil)
+		require.Len(t, stopped, 1)
+		assert.Equal(t, agyConversationB, stopped[0].SessionID,
+			"the collection keeps the cache location captured with its script rather than rereading the mutable test seam")
+	})
+}
+
 func TestAgySummaryCacheSpellingsWithoutCache(t *testing.T) {
 	cachedir.SetFailingForTest(t, assert.AnError)
 	collected := Driver{}.NewCollection()
