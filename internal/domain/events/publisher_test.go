@@ -183,14 +183,16 @@ func TestPublisher_ResubscriptionAfterHostMembershipChangeStartsAfterSnapshot(t 
 		want       []HostView
 	}{
 		{
-			name:  "addition",
-			after: []string{"new"},
-			want:  []HostView{{Name: "", Status: HostPending}, {Name: "new", Status: HostPending}},
+			name:       "addition",
+			after:      []string{"new"},
+			answerHost: "new",
+			want:       []HostView{{Name: "", Status: HostPending}, {Name: "new", Status: HostPending}},
 		},
 		{
-			name:    "removal",
-			initial: []string{"old"},
-			want:    []HostView{{Name: "", Status: HostPending}},
+			name:       "removal",
+			initial:    []string{"old"},
+			answerHost: "",
+			want:       []HostView{{Name: "", Status: HostPending}},
 		},
 	}
 	for _, tt := range tests {
