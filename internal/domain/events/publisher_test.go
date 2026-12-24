@@ -372,7 +372,7 @@ func TestFrame_MarshalJSONWritesOnlyItsTypesFields(t *testing.T) {
 	since := time.Date(2026, 10, 2, 9, 59, 58, 0, time.UTC)
 	snap, err := json.Marshal(Frame{Type: FrameSnapshot, Epoch: testEpoch, Seq: 0})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"type":"snapshot","epoch":"`+testEpoch+`","seq":0,"hosts":[],"tasks":[]}`, string(snap))
+	assert.JSONEq(t, `{"type":"snapshot","epoch":"`+testEpoch+`","seq":0,"hosts":[],"tasks":[],"availability":[],"host_tools":[]}`, string(snap))
 
 	task, err := json.Marshal(Frame{Type: FrameTask, Epoch: testEpoch, Seq: 5, Op: OpChanged, PrevState: agent.StateBusy,
 		Task: &TaskView{ID: "local:claude:a", Agent: "claude", State: agent.StateWait, WaitingFor: "input needed",
@@ -388,6 +388,21 @@ func TestFrame_MarshalJSONWritesOnlyItsTypesFields(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"type":"host","epoch":"`+testEpoch+`","seq":6,"op":"added",
 		"host":{"name":"gpu-box","status":"pending"}}`, string(host))
+
+	availability, err := json.Marshal(Frame{Type: FrameAvailability, Epoch: testEpoch, Seq: 7,
+		AvailabilityView: &AvailabilityView{Host: "gpu-box", Availability: []agent.Availability{{
+			Agent: agent.ID("claude"), Capability: agent.Resume, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing,
+		}}}})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"type":"availability","epoch":"`+testEpoch+`","seq":7,"host":"gpu-box",
+		"availability":[{"agent":"claude","capability":"resume","status":"unavailable","reason":"cli_missing"}]}`, string(availability))
+
+	tool, err := json.Marshal(Frame{Type: FrameHostTool, Epoch: testEpoch, Seq: 8,
+		HostTool: &HostToolView{Host: "gpu-box", Tool: "agmsg", Revision: 3,
+			State: HostToolState{Status: "installed", Version: "1.2.3", AutoUpdate: true}}})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"type":"host_tool","epoch":"`+testEpoch+`","seq":8,"host":"gpu-box","tool":"agmsg",
+		"revision":3,"state":{"status":"installed","version":"1.2.3","auto_update":true}}`, string(tool))
 }
 
 func TestNew_DefaultsAnUnsetOrInvalidIntervalAndBuffer(t *testing.T) {
@@ -525,4 +540,34 @@ func TestPublisher_TouchesForASubscriberThatLeftAreDropped(t *testing.T) {
 	f := nextFrame(t, frames)
 	assert.Equal(t, TopicSessions, f.Topic)
 	assert.Equal(t, snap.Seq+1, f.Seq, "nothing was numbered for the subscriber that left")
+}
+
+func TestPublisher_DerivedValueBeforeSubscriptionIsInTheSnapshot(t *testing.T) {
+	src := newFakeSource()
+	p := newTestPublisher(t, src)
+	items := []agent.Availability{{Agent: agent.ID("codex"), Capability: agent.Resume, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing}}
+	tool := HostToolView{Host: "", Tool: "panemux-agent", Revision: 4, State: HostToolState{Status: "installed", Version: "1.2.3"}}
+
+	p.PublishAvailability("", items)
+	p.PublishHostTool(tool)
+	snap, frames, cancel := p.Subscribe()
+	defer cancel()
+
+	require.Len(t, snap.Availability, 1)
+	assert.Equal(t, items, snap.Availability[0].Availability)
+	require.Len(t, snap.HostTools, 1)
+	assert.Equal(t, tool, snap.HostTools[0])
+
+	items[0].Status = agent.Available
+	p.PublishAvailability("", items)
+	f := nextFrame(t, frames)
+	assert.Equal(t, FrameAvailability, f.Type)
+	assert.Equal(t, snap.Seq+1, f.Seq)
+	assert.Equal(t, items, f.AvailabilityView.Availability)
+
+	tool.Revision = 5
+	p.PublishHostTool(tool)
+	f = nextFrame(t, frames)
+	assert.Equal(t, FrameHostTool, f.Type)
+	assert.Equal(t, tool, *f.HostTool)
 }

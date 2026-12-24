@@ -416,6 +416,28 @@ func (p *Publisher) Touch(topic Topic) {
 	p.touched[topic] = true
 }
 
+// PublishAvailability records and announces one host's availability. It is
+// accepted whether or not a subscriber is listening: a later snapshot is the
+// latest answer either way.
+func (p *Publisher) PublishAvailability(host string, items []agent.Availability) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	p.publishLocked(p.model.applyAvailability(host, items))
+}
+
+// PublishHostTool records and announces one host tool's state and revision.
+func (p *Publisher) PublishHostTool(view HostToolView) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	p.publishLocked(p.model.applyHostTool(view))
+}
+
 func (p *Publisher) flushTouches() {
 	p.mu.Lock()
 	defer p.mu.Unlock()

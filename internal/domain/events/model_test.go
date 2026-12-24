@@ -289,3 +289,64 @@ func TestEventModel_SnapshotOrdersHostsAndTasks(t *testing.T) {
 	assert.Equal(t, "ssh:b-host:claude:a", snap.Tasks[1].ID)
 	assert.Equal(t, uint64(7), snap.Seq)
 }
+
+func TestEventModel_AvailabilityIsPublishedOnceAndSnapshotted(t *testing.T) {
+	m := newEventModel(testEpoch)
+	m.syncHosts([]string{""})
+	items := []agent.Availability{{Agent: agent.ID("claude"), Capability: agent.Launch, Status: agent.Available}}
+
+	frames := m.applyAvailability("", items)
+	require.Len(t, frames, 1)
+	assert.Equal(t, FrameAvailability, frames[0].Type)
+	assert.Equal(t, "", frames[0].AvailabilityView.Host)
+	assert.Equal(t, items, frames[0].AvailabilityView.Availability)
+	assert.Equal(t, uint64(2), frames[0].Seq)
+
+	assert.Empty(t, m.applyAvailability("", append([]agent.Availability(nil), items...)), "the same answer is not a change")
+	snap := m.snapshot()
+	require.Len(t, snap.Availability, 1)
+	assert.Equal(t, items, snap.Availability[0].Availability)
+
+	changed := []agent.Availability{{Agent: agent.ID("claude"), Capability: agent.Launch, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing}}
+	frames = m.applyAvailability("", changed)
+	require.Len(t, frames, 1)
+	assert.Equal(t, uint64(3), frames[0].Seq)
+	assert.Equal(t, changed, frames[0].AvailabilityView.Availability)
+}
+
+func TestEventModel_HostToolIsPublishedOnceAndSnapshotted(t *testing.T) {
+	m := newEventModel(testEpoch)
+	m.syncHosts([]string{""})
+	view := HostToolView{Host: "", Tool: "codex-hook", Revision: 2,
+		State: HostToolState{Status: "installed", AutoUpdate: true}}
+
+	frames := m.applyHostTool(view)
+	require.Len(t, frames, 1)
+	assert.Equal(t, FrameHostTool, frames[0].Type)
+	assert.Equal(t, view, *frames[0].HostTool)
+	assert.Equal(t, uint64(2), frames[0].Seq)
+
+	assert.Empty(t, m.applyHostTool(view), "the same state and revision are not a change")
+	snap := m.snapshot()
+	require.Len(t, snap.HostTools, 1)
+	assert.Equal(t, view, snap.HostTools[0])
+
+	view.State.AutoUpdated = true
+	frames = m.applyHostTool(view)
+	require.Len(t, frames, 1)
+	assert.Equal(t, uint64(3), frames[0].Seq)
+	assert.Equal(t, view, *frames[0].HostTool)
+}
+
+func TestEventModel_RemovingAHostDropsItsDerivedValuesFromTheSnapshot(t *testing.T) {
+	m := newEventModel(testEpoch)
+	m.syncHosts([]string{"", "gpu-box"})
+	m.applyAvailability("gpu-box", []agent.Availability{{Agent: agent.ID("claude"), Capability: agent.Resume, Status: agent.Available}})
+	m.applyHostTool(HostToolView{Host: "gpu-box", Tool: "agmsg", Revision: 1, State: HostToolState{Status: "installed"}})
+
+	m.syncHosts([]string{""})
+
+	snap := m.snapshot()
+	assert.Empty(t, snap.Availability)
+	assert.Empty(t, snap.HostTools)
+}
