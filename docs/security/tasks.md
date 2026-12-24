@@ -62,8 +62,9 @@ every `ssh_connections` host without letting request, config, or host text becom
   lines. The transcript path is formed only from the validated ID; the shell reads at most the final
   `1 MiB`, discards the window's first physical line when the file is larger because it may be a
   partial record, and carries one complete final nonempty line up to `64 KiB` after deleting control
-  bytes. A longer final record becomes the fixed `#truncated` sentinel rather than partial JSON. The
-  shell never executes or interprets transcript content; Go alone JSON-decodes that bounded line.
+  bytes. A longer final record, or a window too short to prove one complete record, becomes the fixed
+  `#truncated` sentinel rather than partial JSON. The shell never executes or interprets transcript
+  content; Go alone JSON-decodes that bounded line.
 - Devin collection validates each `<session ID>.lock` filename in the shell (leading ASCII
   alphanumeric, then only ASCII alphanumeric/`_`/`-`, at most 128 characters) before interpolating
   it into the SQLite query. `sqlite3 -readonly` reads `sessions.db` with `stdin` `/dev/null`;

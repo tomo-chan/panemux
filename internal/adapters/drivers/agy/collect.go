@@ -131,10 +131,11 @@ if [ -n "$agy_pids" ]; then
 		last=$(tail -c 1048576 "$transcript" 2>/dev/null |
 			awk -v skipfirst="$agy_tail_skip" '
 				NR == 1 && skipfirst { next }
-				$0 != "" { last = $0 }
+				$0 != "" { last = $0; seen = 1 }
 				END {
-					if (length(last) > 65536) printf "#truncated"
-					else printf "%s", last
+					if (!seen && skipfirst) printf "#truncated"
+					else if (length(last) > 65536) printf "#truncated"
+					else if (seen) printf "%s", last
 				}' |
 			tr -d '[:cntrl:]')
 		printf '%s\t%s\t%s\t%s\t%s\n' "$pid" "$id" "$t" "$meta" "$last"

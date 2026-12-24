@@ -722,27 +722,37 @@ func TestRunLocal_AgyOpenSectionSanitizesEveryMetadataField(t *testing.T) {
 }
 
 func TestRunLocal_AgyOpenSectionMarksAnOverlongFinalTranscriptRecord(t *testing.T) {
-	payload := strings.Repeat("x", 70000)
-	transcript := `{"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-23T01:02:03Z",` +
-		`"tool_calls":[{"name":"ask_question","args":{"question":"` + payload + `"}}]}` + "\n"
-	script, _ := agyOpenScriptFixture(t, transcript)
+	for _, tt := range []struct {
+		name string
+		size int
+	}{
+		{name: "over the line limit", size: 70000},
+		{name: "over the tail window", size: 1100000},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			payload := strings.Repeat("x", tt.size)
+			transcript := `{"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-23T01:02:03Z",` +
+				`"tool_calls":[{"name":"ask_question","args":{"question":"` + payload + `"}}]}` + "\n"
+			script, _ := agyOpenScriptFixture(t, transcript)
 
-	out, err := runLocal(context.Background(), script)
-	require.NoError(t, err)
-	lines := nonEmptyLines(string(out))
-	require.Len(t, lines, 1, string(out))
-	parts := strings.Split(lines[0], "\t")
-	require.Len(t, parts, 10, lines[0])
-	assert.Equal(t, agyTranscriptTruncated, parts[9])
+			out, err := runLocal(context.Background(), script)
+			require.NoError(t, err)
+			lines := nonEmptyLines(string(out))
+			require.Len(t, lines, 1, string(out))
+			parts := strings.Split(lines[0], "\t")
+			require.Len(t, parts, 10, lines[0])
+			assert.Equal(t, agyTranscriptTruncated, parts[9])
 
-	collected := &Collected{}
-	collected.AddRow(agySectionOpen, lines[0])
-	sessions := collected.Prepared().LiveSessions(agyObservation(agyProcess(220)))
-	require.Len(t, sessions, 1)
-	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(sessions[0]).Reading)
-	assert.Equal(t, []ports.FormatObservation{{
-		Kind: ports.FormatMalformedRow, Example: "agy/open transcript: over 64 KiB",
-	}}, collected.InspectFormats(agyObservation()).Observations)
+			collected := &Collected{}
+			collected.AddRow(agySectionOpen, lines[0])
+			sessions := collected.Prepared().LiveSessions(agyObservation(agyProcess(220)))
+			require.Len(t, sessions, 1)
+			assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(sessions[0]).Reading)
+			assert.Equal(t, []ports.FormatObservation{{
+				Kind: ports.FormatMalformedRow, Example: "agy/open transcript: over 64 KiB",
+			}}, collected.InspectFormats(agyObservation()).Observations)
+		})
+	}
 }
 
 func TestRunLocal_AgyConversationsSectionReadsTheSummaryDatabase(t *testing.T) {
