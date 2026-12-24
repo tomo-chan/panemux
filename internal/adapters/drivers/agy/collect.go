@@ -122,8 +122,17 @@ if [ -n "$agy_pids" ]; then
 			q="$q from conversation_summaries where conversation_id = '$id' limit 1"
 			row=$(sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1); [ -z "$row" ] || meta=$row
 		fi
+		transcript_size=${t##* }
+		agy_tail_skip=0
+		[ "$transcript_size" -le 1048576 ] 2>/dev/null || agy_tail_skip=1
 		last=$(tail -c 1048576 "$transcript" 2>/dev/null |
-			awk '$0 != "" { last = substr($0, 1, 65536) } END { printf "%s", last }' |
+			awk -v skipfirst="$agy_tail_skip" '
+				NR == 1 && skipfirst { next }
+				$0 != "" { last = $0 }
+				END {
+					if (length(last) > 65536) printf "#truncated"
+					else printf "%s", last
+				}' |
 			tr -d '[:cntrl:]')
 		printf '%s\t%s\t%s\t%s\t%s\n' "$pid" "$id" "$t" "$meta" "$last"
 	done
@@ -166,7 +175,7 @@ type agySummary struct {
 type agyTranscript struct {
 	Type, Status, CreatedAt string
 	ToolNames               []string
-	Valid                   bool
+	Valid, Malformed        bool
 }
 
 type openConversation struct {
@@ -324,7 +333,7 @@ func (c *Collected) parseTranscript(line string) agyTranscript {
 	}
 	if err := json.Unmarshal([]byte(line), &wire); err != nil {
 		c.addFormat(ports.FormatMalformedRow, "agy/open transcript: malformed JSON")
-		return agyTranscript{}
+		return agyTranscript{Malformed: true}
 	}
 	entry := agyTranscript{Type: wire.Type, Status: wire.Status, CreatedAt: wire.CreatedAt, Valid: true}
 	for _, call := range wire.ToolCalls {
@@ -448,7 +457,9 @@ func agyStateEvidence(row openConversation) domainagent.Evidence {
 	since := agyStateSince(row)
 	entry := row.Transcript
 	evidence := domainagent.Evidence{Source: domainagent.SourceStateFile, Since: since}
-	if row.Malformed {
+	unknownTranscript := entry.Valid && (!agyKnownTranscriptTypes[entry.Type] ||
+		!agyKnownTranscriptStatuses[entry.Status] || entry.Status == "INVALID")
+	if row.Malformed || entry.Malformed || unknownAgySummaryStatus(row.Summary.Status) || unknownTranscript {
 		evidence.Reading = domainagent.ReadingUnrecognized
 		return evidence
 	}
@@ -462,8 +473,6 @@ func agyStateEvidence(row openConversation) domainagent.Evidence {
 		evidence.Reading = domainagent.ReadingUnrecognized
 		return evidence
 	}
-	unknownTranscript := entry.Valid && (!agyKnownTranscriptTypes[entry.Type] ||
-		!agyKnownTranscriptStatuses[entry.Status] || entry.Status == "INVALID")
 	busyTranscript := entry.Valid && (entry.Status == "RUNNING" ||
 		entry.Type == "USER_INPUT" && entry.Status == agyTranscriptDone ||
 		plannerDone && len(entry.ToolNames) > 0)
@@ -474,8 +483,6 @@ func agyStateEvidence(row openConversation) domainagent.Evidence {
 	terminalTranscript := entry.Valid && (entry.Status == "CANCELED" || entry.Status == "ERROR" ||
 		entry.Status == agyTranscriptDone && (entry.Type == "SYSTEM_MESSAGE" || plannerDone && len(entry.ToolNames) == 0))
 	switch {
-	case unknownAgySummaryStatus(row.Summary.Status) || unknownTranscript:
-		evidence.Reading = domainagent.ReadingUnrecognized
 	case row.Summary.NotFullyIdle || row.Summary.Status == agySummaryStatusRunning ||
 		row.Summary.Status == agySummaryStatusBusy || row.Summary.Status == agySummaryStatusCanceling ||
 		busyTranscript:
