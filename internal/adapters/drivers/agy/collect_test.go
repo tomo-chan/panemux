@@ -1001,7 +1001,8 @@ fi
 ` + agyConversationsScript
 	out, err := runLocal(context.Background(), script)
 	require.NoError(t, err)
-	assert.NotContains(t, string(out), "55555555-5555-4555-8555-555555555551", "every canonical workspace is a summary cwd")
+	assert.NotContains(t, string(out), "55555555-5555-4555-8555-555555555551",
+		"every canonical workspace is a summary cwd")
 	for _, id := range []string{
 		"55555555-5555-4555-8555-555555555552",
 		"55555555-5555-4555-8555-555555555553",
