@@ -273,10 +273,15 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"` + conversationID
 		`"duration_seconds":1,"num_turns":1,"structured_output":{"summary":"` + summary + `","remaining":[" Check ",""]}}}'`
 }
 
-func agyFailingStreamOutput(errorText string) string {
+func agyFailingStreamErrorValue(errorJSON string) string {
 	return `printf '%s\n' '{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"",` +
-		`"error":"` + errorText + `","duration_seconds":0,"num_turns":0}}'
+		`"error":` + errorJSON + `,"duration_seconds":0,"num_turns":0}}'
 exit 1`
+}
+
+func agyFailingStreamOutput(errorText string) string {
+	encoded, _ := json.Marshal(errorText)
+	return agyFailingStreamErrorValue(string(encoded))
 }
 
 func TestAgySummarizer_RunsPrintModeInPrivateTemporaryWorkspace(t *testing.T) {
@@ -355,6 +360,33 @@ write_transcript "`+agyConversationB+`" "gemini-helium-low"
 	assert.Contains(t, second, "STDIN:\n{\"event\":\"user\"", "the fallback prompt is one stream-json user event")
 }
 
+func TestAgySummarizer_StructuredModelRefusalFallsBackToDefault(t *testing.T) {
+	recordRoot, _ := fakeAgy(t, `if [ "$count" -eq 1 ]; then
+`+agyFailingStreamErrorValue(`{"code":123,"message":"Invalid model or mode combination"}`)+`
+fi
+write_transcript "`+agyConversationB+`" "gemini-helium-low"
+`+agySuccessfulStreamOutput(agyConversationB, "Fallback answer"))
+
+	got, err := newAgySummarizer()(context.Background(), "x")
+	require.NoError(t, err)
+	assert.Equal(t, "Fallback answer", got.Text)
+	assert.FileExists(t, recordRoot+".2", "a structured model/mode refusal retries without --model")
+}
+
+func TestAgySummarizer_StderrModelRefusalFallsBackToDefault(t *testing.T) {
+	recordRoot, _ := fakeAgy(t, `if [ "$count" -eq 1 ]; then
+	echo 'error: model x is not recognized as a known model or custom model in settings' >&2
+	exit 1
+fi
+write_transcript "`+agyConversationB+`" "gemini-helium-low"
+`+agySuccessfulStreamOutput(agyConversationB, "Fallback answer"))
+
+	got, err := newAgySummarizer()(context.Background(), "x")
+	require.NoError(t, err)
+	assert.Equal(t, "Fallback answer", got.Text)
+	assert.FileExists(t, recordRoot+".2", "a model refusal written only to stderr retries without --model")
+}
+
 func TestAgySummarizer_DoesNotFallbackForOrdinaryFailure(t *testing.T) {
 	recordRoot, _ := fakeAgy(t, agyFailingStreamOutput("quota exhausted"))
 	_, err := newAgySummarizer()(context.Background(), "x")
@@ -369,6 +401,53 @@ func agyStreamResultForTest(result string) string {
 		`","step_index":0,"state":"DONE","step_type":"user_input"}}` + "\n" +
 		"\n" +
 		`{"event":"result","result":` + result + `}` + "\n"
+}
+
+func agyStreamErrorResultForTest(errorJSON string) string {
+	errorField := ""
+	if errorJSON != "" {
+		errorField = `"error":` + errorJSON + `,`
+	}
+	return agyStreamResultForTest(`{"conversation_id":"","status":"ERROR","response":"",` +
+		errorField + `"duration_seconds":0,"num_turns":0}`)
+}
+
+func TestAgyModelSelectionRefused(t *testing.T) {
+	thinkingLevelError := `"INVALID_ARGUMENT (code 400): Thinking level is unsupported: THINKING_LEVEL_LOW"`
+	structuredInvalidArgument := `{"status":"INVALID_ARGUMENT","message":"Model x does not support effort low"}`
+	unknownModelStderr := "error: model x is not recognized as a known model or custom model in settings"
+	separateInvalidAndMode := `{"status":"invalid_argument","message":"bad input","mode":"default"}`
+	for _, tt := range []struct {
+		name      string
+		errorJSON string
+		stderr    string
+		want      bool
+	}{
+		{"invalid selection", `"invalid model selection: unavailable model"`, "", true},
+		{"structured mode combination", `{"code":123,"message":"Invalid model or mode combination"}`, "", true},
+		{"invalid argument thinking level", thinkingLevelError, "", true},
+		{"structured invalid argument", structuredInvalidArgument, "", true},
+		{"array error", `["invalid model selection"]`, "", true},
+		{"missing error", ``, "", false},
+		{"unknown model on stderr", "", unknownModelStderr, true},
+		{"model availability on stderr", "", "Error: Model 'x' is not available in 'us' region", true},
+		{"unsupported mode on stderr", "", "error: mode agent is unsupported for model x", true},
+		{"quota", `"quota exhausted"`, "", false},
+		{"rate limit on stderr", "", "rate limit exceeded", false},
+		{"authentication on stderr", "", "authentication required", false},
+		{"network on stderr", "", "network connection timed out", false},
+		{"ordinary invalid argument", `"invalid_argument: bad argument"`, "", false},
+		{"ordinary mode mention", "", "mode default", false},
+		{"separate invalid and mode fields", separateInvalidAndMode, "", false},
+		{"quota overrides availability", `"model x is unavailable because quota exhausted"`, "", false},
+		{"authentication overrides invalid model", `"authentication error: model x is invalid"`, "", false},
+		{"network overrides unknown model", "", "network error: model x is not recognized", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			out := agyStreamErrorResultForTest(tt.errorJSON)
+			assert.Equal(t, tt.want, agyModelSelectionRefused([]byte(out), []byte(tt.stderr)))
+		})
+	}
 }
 
 func TestParseAgySummaryOutput(t *testing.T) {
@@ -459,6 +538,13 @@ func TestAgySummarizer_FixedFailures(t *testing.T) {
 		fakeAgy(t, `printf '%s' 'secret-malformed'`)
 		_, err := newAgySummarizer()(context.Background(), "x")
 		require.EqualError(t, err, "agy's answer was not JSON")
+		assert.NotContains(t, err.Error(), "secret")
+	})
+	t.Run("stderr is not echoed", func(t *testing.T) {
+		fakeAgy(t, `echo secret-stderr >&2
+exit 1`)
+		_, err := newAgySummarizer()(context.Background(), "x")
+		require.EqualError(t, err, "agy could not run while summarizing")
 		assert.NotContains(t, err.Error(), "secret")
 	})
 	t.Run("oversize output", func(t *testing.T) {

@@ -35,6 +35,7 @@ const (
 	agySummaryModel       = "gemini-4-hydrogen-low"
 	maxAgyExcerptBytes    = ports.ExcerptFirstBytes + ports.ExcerptRecentBytes + 512
 	maxAgyAnswerBytes     = 64 << 10
+	maxAgyStderrBytes     = 4 << 10
 	maxAgyModelLogBytes   = 1 << 20
 	agySummaryInstruction = "The text following the line `Conversation excerpt:` in this prompt is an excerpt " +
 		"of a coding agent's conversation log: " + ports.SummaryInstructionDetails +
@@ -178,12 +179,12 @@ func newAgySummarizerWithDirs(dirs agySummaryDirs) ports.SummarizeFunc {
 		}
 
 		prompt := agySummaryInstruction + "\n\nConversation excerpt:\n" + excerpt
-		out, runErr := runAgySummaryCommand(ctx, cwd, agySummaryModel, prompt)
+		out, stderrText, runErr := runAgySummaryCommand(ctx, cwd, agySummaryModel, prompt)
 		if runErr != nil && ctx.Err() != nil {
 			return ports.Summary{}, errors.New("agy did not finish summarizing in time")
 		}
-		if agyModelSelectionRefused(out) {
-			out, runErr = runAgySummaryCommand(ctx, cwd, "", prompt)
+		if agyModelSelectionRefused(out, stderrText) {
+			out, _, runErr = runAgySummaryCommand(ctx, cwd, "", prompt)
 		}
 		if runErr != nil {
 			if ctx.Err() != nil {
@@ -212,7 +213,7 @@ func newAgySummarizerWithDirs(dirs agySummaryDirs) ports.SummarizeFunc {
 	}
 }
 
-func runAgySummaryCommand(ctx context.Context, cwd, model, prompt string) ([]byte, error) {
+func runAgySummaryCommand(ctx context.Context, cwd, model, prompt string) ([]byte, []byte, error) {
 	args := []string{
 		"--disable-slash-commands",
 		"--input-format", "stream-json",
@@ -240,13 +241,14 @@ func runAgySummaryCommand(ctx context.Context, cwd, model, prompt string) ([]byt
 	cmd.Dir = cwd
 	cmd.Stdin = bytes.NewReader(input)
 	stdout := &boundedAgyOutput{limit: maxAgyAnswerBytes + 1}
+	stderr := &boundedAgyOutput{limit: maxAgyStderrBytes + 1}
 	cmd.Stdout = stdout
-	cmd.Stderr = io.Discard
+	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = agySummaryWaitDelay
 	err := cmd.Run()
-	return stdout.Bytes(), err
+	return stdout.Bytes(), stderr.Bytes(), err
 }
 
 type boundedAgyOutput struct {
@@ -270,7 +272,7 @@ func (w *boundedAgyOutput) Bytes() []byte { return w.buf.Bytes() }
 type agyResultEnvelope struct {
 	ConversationID   string          `json:"conversation_id"`
 	Status           string          `json:"status"`
-	Error            string          `json:"error"`
+	Error            json.RawMessage `json:"error"`
 	StructuredOutput json.RawMessage `json:"structured_output"`
 }
 
@@ -315,10 +317,105 @@ func parseAgyStreamResult(out []byte) (agyResultEnvelope, error) {
 	return result, nil
 }
 
-func agyModelSelectionRefused(out []byte) bool {
+func agyModelSelectionRefused(out, stderrText []byte) bool {
 	result, err := parseAgyStreamResult(out)
-	return err == nil && result.Status == agyTranscriptStatusError &&
-		strings.Contains(result.Error, "invalid model selection")
+	if err == nil {
+		if result.Status != agyTranscriptStatusError {
+			return false
+		}
+		if agyModelSelectionErrorText(agyJSONErrorText(result.Error)) {
+			return true
+		}
+	}
+	return agyModelSelectionErrorText(string(stderrText))
+}
+
+func agyJSONErrorText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var value any
+	// result.Error was already validated as JSON when its stream event was decoded.
+	_ = json.Unmarshal(raw, &value)
+	var text strings.Builder
+	appendAgyJSONErrorText(&text, value)
+	return text.String()
+}
+
+func appendAgyJSONErrorText(text *strings.Builder, value any) {
+	switch value := value.(type) {
+	case string:
+		text.WriteString(value)
+		text.WriteByte('\n')
+	case []any:
+		for _, item := range value {
+			appendAgyJSONErrorText(text, item)
+		}
+	case map[string]any:
+		for _, item := range value {
+			appendAgyJSONErrorText(text, item)
+		}
+	}
+}
+
+// agyModelSelectionErrorText is the single acceptance point for retrying with
+// agy's default model. It accepts only evidence that the selected model,
+// effort, or mode cannot be used; account, quota, and transport failures are
+// ordinary failures and must not be masked by a second run. Structured error
+// values are judged one string at a time so unrelated fields cannot combine
+// into false evidence.
+func agyModelSelectionErrorText(text string) bool {
+	for _, line := range strings.Split(strings.ToLower(text), "\n") {
+		if agyModelSelectionErrorLine(strings.TrimSpace(line)) {
+			return true
+		}
+	}
+	return false
+}
+
+func agyModelSelectionErrorLine(line string) bool {
+	for _, ordinary := range []string{
+		"quota", "rate limit", "resource_exhausted", "resource exhausted", "credits balance",
+		"authentication", "unauthenticated", "unauthorized", "sign in", "sign-in", "signed out",
+		"signed-out", "api key", "api_key", "bearer", "network", "connection", "timed out",
+		"timeout", "deadline exceeded", "dns", "tls", "proxy", "eof", "service unavailable",
+		"backend unavailable",
+	} {
+		if strings.Contains(line, ordinary) {
+			return false
+		}
+	}
+	if strings.Contains(line, "invalid model selection") ||
+		strings.Contains(line, "invalid model or mode combination") ||
+		strings.Contains(line, "user location is not supported") ||
+		strings.Contains(line, "unknown model") || strings.Contains(line, "invalid model") {
+
+		return true
+	}
+
+	modelish := strings.Contains(line, "model")
+	if modelish && agyContainsAny(line,
+		"not recognized", "unsupported", "not supported", "not available", "unavailable",
+		"no longer available", "does not support", "not found", "model is invalid") {
+
+		return true
+	}
+
+	effortish := strings.Contains(line, "effort") || strings.Contains(line, "thinking level") ||
+		strings.Contains(line, "thinking_level")
+	if effortish && agyContainsAny(line, "unsupported", "not supported") {
+		return true
+	}
+	return strings.Contains(line, "mode") && agyContainsAny(line, "unsupported", "not supported")
+}
+
+func agyContainsAny(text string, needles ...string) bool {
+	for _, needle := range needles {
+		if strings.Contains(text, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 type agyParsedSummary struct {

@@ -263,15 +263,19 @@ argv is `--disable-slash-commands --input-format stream-json --output-format str
 --json-schema <schema> [--model gemini-4-hydrogen-low]`; no prompt appears in argv. Standard input
 carries exactly one stream-json `user` event whose `message.content` is the fixed instruction plus
 excerpt, so whitespace, quotes, backslashes, NUL bytes, and non-ASCII text remain JSON string data,
-never shell syntax. stderr is discarded, stdout
-is bounded at 64 KiB + 1, cancellation kills the process group, and failures expose fixed messages
-that never echo agy's output. agy keeps the operator's sign-in and settings. Slash commands are
-disabled, but panemux adds no filesystem, network, or tool sandbox; the instruction not to use tools is
-not a security guarantee.
+never shell syntax. stderr is bounded at 4 KiB + 1 and read only for the fixed model-fallback
+judgment; stdout is bounded at 64 KiB + 1, cancellation kills the process group, and failures expose
+fixed messages that never echo agy's output. agy keeps the operator's sign-in and settings. Slash
+commands are disabled, but panemux adds no filesystem, network, or tool sandbox; the instruction not
+to use tools is not a security guarantee.
 
 The first run asks for `gemini-4-hydrogen-low`. panemux retries once without `--model` only when the
-terminal stream-json `result` object is `status: "ERROR"` and its error contains `invalid model
-selection`; an ordinary failure never retries. Output events before that result are ignored rather
+terminal stream-json `result` error (a string or structured JSON values) or stderr says the selected
+model, effort, or mode cannot be used: an unknown, unrecognized, or invalid model, an invalid
+model-or-mode combination, an unsupported effort, thinking level, or mode, or model unavailability
+from policy or region. One acceptance point rejects authentication, quota, rate-limit, credit, and
+transport evidence even when it appears beside model text; an ordinary failure never retries.
+Output events before that result are ignored rather
 than interpreted, exactly one terminal result is required, and every output line must be JSON. The
 result must have `status: "SUCCESS"`, a UUID `conversation_id`, and structured output containing
 `summary` and `remaining`; the shared output bounds then apply. Because the result omits the model,
