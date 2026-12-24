@@ -176,10 +176,11 @@ func TestPublisher_OneObservationServesEverySubscriber(t *testing.T) {
 
 func TestPublisher_ResubscriptionAfterHostMembershipChangeStartsAfterSnapshot(t *testing.T) {
 	tests := []struct {
-		name    string
-		initial []string
-		after   []string
-		want    []HostView
+		name       string
+		initial    []string
+		after      []string
+		answerHost string
+		want       []HostView
 	}{
 		{
 			name:  "addition",
@@ -209,6 +210,10 @@ func TestPublisher_ResubscriptionAfterHostMembershipChangeStartsAfterSnapshot(t 
 				assert.Greater(t, f.Seq, snap.Seq, "a frame already included in the snapshot repeats its seq")
 			case <-time.After(20 * time.Millisecond):
 			}
+
+			src.answer(t, tt.answerHost, okHost(tt.answerHost))
+			f := nextFrame(t, frames)
+			assert.Equal(t, snap.Seq+1, f.Seq, "the first published frame after the snapshot continues the sequence")
 		})
 	}
 }
