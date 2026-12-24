@@ -380,9 +380,10 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
   that has no conversation yet claims one row in its working directory rather than listing it
   again; an ambiguous process with several open conversations does
   not claim one. panemux's own summary runs are the exception: a row is left out only when every
-  valid file workspace URI has the exact trailing shape `panemux-agy-summary-<random digits>/cwd`
-  used for the private empty summary working directory. The judgment is lexical path shape after URI
-  decoding and path cleaning, never conversation content; because no fixed temporary-directory
+  valid file workspace URI without userinfo, query, or fragment has the exact trailing shape
+  `panemux-agy-summary-<random digits>/cwd` used for the private empty summary working directory.
+  The judgment is lexical path shape after URI decoding and path cleaning, never conversation
+  content; because no fixed temporary-directory
   ancestor is compared, spellings differing only by a symlinked ancestor such as `/tmp` and
   `/private/tmp` are the same shape. Mixed workspaces, a missing or malformed workspace value, and
   lookalike paths keep the row visible with the existing unknown/corrupt-workspace handling. A
