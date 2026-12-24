@@ -22,7 +22,7 @@ func TestSummaryLogScriptsMatchTheirPinnedHashes(t *testing.T) {
 		"panemux-fixture-agent": "11111111-2222-4333-8444-555555555501",
 	}
 	want := map[string]string{
-		"agy":    "28b2e192203cc9421f92dd0b96fc458344b7bd8f89f7fafa09eff6416b003c0b",
+		"agy":    "6a052a5068c4bbfd477c0ce6f8dd7af5aa64c999e1466196fa0aad0fb6d9a606",
 		"claude": "e4fb8c87c2be20342e64587430820f6b5334c0f82ab105414c0f12a1cf36bb7f",
 		"codex":  "eb2c935956cb3726f2cdc95a735966d80790d9708daae21b874ad8364a6b7668",
 		"devin":  "79420bcf5e90abde91b44cb555a97925ea809e58a54f308b0741297d828caf28",

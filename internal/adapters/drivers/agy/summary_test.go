@@ -99,6 +99,28 @@ func TestRunLocal_AgySummaryLogScriptReadsOnlyTheNamedTranscript(t *testing.T) {
 	assert.ErrorIs(t, err, ports.ErrNoTranscript)
 }
 
+func TestRunLocal_AgySummaryLogScriptAcceptsALoginBanner(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	body := agySummaryLine("USER_INPUT", "the requested work", nil) + "\n"
+	writeAgyTranscript(t, home, agyConversationA, body)
+
+	script, err := Driver{}.LogScript(agyConversationA, ports.LogVersion{})
+	require.NoError(t, err)
+	out, err := runLocal(context.Background(), script)
+	require.NoError(t, err)
+	for name, banner := range map[string]string{
+		"with a newline":    "Welcome to the build host\n",
+		"without a newline": "Welcome without a newline",
+	} {
+		t.Run(name, func(t *testing.T) {
+			data, err := ports.ParseTranscriptOutput(append([]byte(banner), out...))
+			require.NoError(t, err)
+			assert.Equal(t, body, string(data.Head))
+		})
+	}
+}
+
 // The summary reader keeps USER_INPUT content and PLANNER_RESPONSE content
 // only. Planner thinking, tool calls, tool output in GENERIC rows, system
 // rows and malformed lines never enter the excerpt.

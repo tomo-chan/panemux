@@ -46,6 +46,7 @@ const (
 const agyTranscriptScriptTemplate = `set -u
 LC_ALL=C
 export LC_ALL
+printf '\n'
 sid='{{SESSION_ID}}'
 log="$HOME/.gemini/antigravity-cli/brain/$sid/.system_generated/logs/transcript.jsonl"
 if [ ! -f "$log" ]; then
