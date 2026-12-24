@@ -342,11 +342,16 @@ func TestLiveSessions_MetadataArityCorruptionStaysAttachedUnknown(t *testing.T) 
 	line := strings.Join([]string{"220", agyConversationA, "1790346600 10", "CASCADE_RUN_STATUS_IDLE"}, "\t")
 	collected := &Collected{}
 	collected.AddRow(agySectionOpen, line)
-	sessions := collected.Prepared().LiveSessions(agyObservation(agyProcess(220)))
+	collected.AddRow(agySectionConversations, agyStoppedLine(
+		1790346600, agyConversationA, "1790346590 10", `["file:///workspace/user/project"]`,
+	))
+	prepared := collected.Prepared()
+	sessions := prepared.LiveSessions(agyObservation(agyProcess(220)))
 
 	require.Len(t, sessions, 1)
 	assert.Equal(t, agyConversationA, sessions[0].SessionID)
 	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(sessions[0]).Reading)
+	assert.Empty(t, prepared.StoppedSessions(agyObservation(), sessions), "the malformed live row still claims the session")
 }
 
 func TestLiveSessions_ChildConversationRowsDoNotBecomeTopLevelTasks(t *testing.T) {
