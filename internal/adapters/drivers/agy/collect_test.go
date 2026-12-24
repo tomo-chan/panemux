@@ -551,7 +551,7 @@ func TestAgyCollectSections(t *testing.T) {
 	assert.Contains(t, open.Script, `case $id in`)
 	assert.Contains(t, open.Script, `parent_conversation_id`)
 	assert.Contains(t, open.Script, `not_fully_idle`)
-	assert.Contains(t, open.Script, `sql_clean`)
+	assert.Contains(t, open.Script, `sql_guard`)
 	assert.Contains(t, open.Script, `coalesce(workspace_uris, '')`)
 	assert.Contains(t, open.Script, `meta="$tab$tab${tab}0${tab}0$tab"`)
 
@@ -563,7 +563,7 @@ func TestAgyCollectSections(t *testing.T) {
 	assert.Contains(t, conversations.Script, `strftime('%s', 'now') - 604800`)
 	assert.Contains(t, conversations.Script, `ORDER BY CAST(strftime('%s', last_modified_time) AS INTEGER) DESC LIMIT 100`)
 	assert.Contains(t, conversations.Script, `sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null`)
-	assert.Contains(t, conversations.Script, `char(9), '')`)
+	assert.Contains(t, conversations.Script, `sql_json_guard`)
 
 	assert.Equal(t, []string{"agy"}, Driver{}.ProcessHints())
 	assert.Contains(t, Driver{}.StateNote(ports.StateNoteInput{State: domainagent.StateRun}), "no conversation")

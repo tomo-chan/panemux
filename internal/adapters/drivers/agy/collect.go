@@ -119,11 +119,16 @@ if [ -n "$agy_pids" ]; then
 				printf 'case when instr(%s, char(10)) > 0 or instr(%s, char(13)) > 0' "$1" "$1"
 				printf ' or instr(%s, char(9)) > 0 then %s else %s end' "$1" "'__agy_invalid__'" "$1"
 			}
+			sql_json_guard() {
+				printf 'case when %s = %s then %s' "$1" "''" "''"
+				printf ' when json_valid(%s) then json(%s)' "$1" "$1"
+				printf ' else %s end' "'__agy_invalid__'"
+			}
 			q="select $(sql_guard "coalesce(status, '')") || char(9)"
 			q="$q || $(sql_guard "coalesce(strftime('%s', last_modified_time), '')") || char(9)"
 			q="$q || $(sql_guard "coalesce(parent_conversation_id, '')") || char(9)"
 			q="$q || $(sql_guard "coalesce(not_fully_idle, 0)") || char(9) || $(sql_guard "coalesce(killed, 0)") || char(9)"
-			q="$q || $(sql_guard "coalesce(workspace_uris, '')")"
+			q="$q || $(sql_json_guard "coalesce(workspace_uris, '')")"
 			q="$q from conversation_summaries where conversation_id = '$id' limit 1"
 			row=$(sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1); [ -z "$row" ] || meta=$row
 		fi
@@ -156,8 +161,13 @@ agy_home=$(cd -P "$HOME" 2>/dev/null && pwd -P)
 db="$agy_home$agy_state/conversation_summaries.db"
 tab=$(printf '\t')
 if [ -f "$db" ]; then
+	sql_json_guard() {
+		printf 'case when %s = %s then %s' "$1" "''" "''"
+		printf ' when json_valid(%s) then json(%s)' "$1" "$1"
+		printf ' else %s end' "'__agy_invalid__'"
+	}
 	q="select coalesce(strftime('%s', last_modified_time), '') || char(9) || conversation_id || char(9)"
-	q="$q || replace(replace(replace(coalesce(workspace_uris, ''), char(10), ''), char(13), ''), char(9), '')"
+	q="$q || $(sql_json_guard "coalesce(workspace_uris, '')")"
 	q="$q from conversation_summaries where parent_conversation_id = ''"
 	q="$q and CAST(strftime('%s', last_modified_time) AS INTEGER) >= strftime('%s', 'now') - 604800"
 	q="$q ORDER BY CAST(strftime('%s', last_modified_time) AS INTEGER) DESC LIMIT 100"
@@ -303,9 +313,14 @@ func (c *Collected) parseStoppedRow(line string) (stoppedConversation, bool) {
 	if err != nil || modTime <= 0 || !stampOK || !validAgyConversationID.MatchString(parts[1]) {
 		return stoppedConversation{}, false
 	}
+	workspaceURIs := parts[3]
+	if workspaceURIs == agyMetadataInvalid {
+		c.addFormat(ports.FormatMalformedRow, "agy/conversations: malformed row")
+		workspaceURIs = ""
+	}
 	row := stoppedConversation{
 		SessionID: parts[1], ModTime: modTime, TranscriptModTime: transcriptModTime,
-		TranscriptSize: transcriptSize, WorkspaceURIs: parts[3],
+		TranscriptSize: transcriptSize, WorkspaceURIs: workspaceURIs,
 	}
 	return row, true
 }
