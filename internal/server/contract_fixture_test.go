@@ -1235,16 +1235,23 @@ func assertNoMachinePaths(t *testing.T, name, written string) {
 // are recorded: a normalization of a value, like the epoch's.
 
 // useChangingTaskCollection points e's collector at fixtureLocalTaskCollection
-// on its first observation and later on each following one.
-func useChangingTaskCollection(e *wsEnv, later string, observations *atomic.Int32) {
+// on its first observation and later on each following one. probeGate holds
+// the probe answer back, so the capture cannot depend on whether that
+// goroutine finishes before the collection's own availability publication.
+func useChangingTaskCollection(e *wsEnv, later string, observations *atomic.Int32, probeGate <-chan struct{}) {
 	options := serverTaskTestOptions{
 		Hosts:                func() []string { return []string{"gpu-box"} },
 		ProbeChanged:         e.srv.api.PublishAvailability,
 		AvailabilityObserved: e.srv.api.PublishAvailability,
 	}
 	dial := func(string) (hostexec.Conn, error) { return nil, errors.New("dial tcp: i/o timeout") }
-	runLocal := func(_ context.Context, script string) ([]byte, error) {
+	runLocal := func(ctx context.Context, script string) ([]byte, error) {
 		if strings.Contains(script, fixtureProbeHeader) {
+			select {
+			case <-probeGate:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 			return []byte(fixtureProbeHeader + "\ncli agy found\ncli claude found\ncli codex found\ncli devin found\n::end\n"), nil
 		}
 		if observations.Add(1) == 1 {
@@ -1267,7 +1274,8 @@ func captureTaskEventFrames(t *testing.T) ([]byte, map[string]string) {
 	later = strings.Replace(later, `"cwd":"/workspace/user/panemux-docs","status":"busy"`,
 		`"cwd":"/workspace/user/panemux-docs","status":"waiting","waitingFor":"permission"`, 1)
 	later = strings.Replace(later, "104 1 codex\n", "", 1)
-	useChangingTaskCollection(e, later, &observations)
+	probeGate := make(chan struct{})
+	useChangingTaskCollection(e, later, &observations, probeGate)
 
 	conn, _ := e.dial(t, "/ws/events")
 	require.NotNil(t, conn)
@@ -1279,6 +1287,7 @@ func captureTaskEventFrames(t *testing.T) ([]byte, map[string]string) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.NoError(t, resp.Body.Close())
+	close(probeGate)
 
 	picked, epoch := pickTaskEventFrames(t, conn)
 
