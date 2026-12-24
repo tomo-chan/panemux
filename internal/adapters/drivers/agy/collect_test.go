@@ -351,7 +351,9 @@ func TestLiveSessions_MetadataArityCorruptionStaysAttachedUnknown(t *testing.T) 
 	require.Len(t, sessions, 1)
 	assert.Equal(t, agyConversationA, sessions[0].SessionID)
 	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(sessions[0]).Reading)
-	assert.Empty(t, prepared.StoppedSessions(agyObservation(), sessions), "the malformed live row still claims the session")
+	assert.Empty(
+		t, prepared.StoppedSessions(agyObservation(), sessions), "the malformed live row still claims the session",
+	)
 }
 
 func TestLiveSessions_ChildConversationRowsDoNotBecomeTopLevelTasks(t *testing.T) {
