@@ -594,7 +594,7 @@ func lsofPrintablePath(path string) string {
 }
 
 func TestRunLocal_AgyOpenSectionFindsOnlyOwnHomeConversationFiles(t *testing.T) {
-	realHome := filepath.Join(t.TempDir(), "home-ファイル-\back")
+	realHome := filepath.Join(t.TempDir(), "home-ファイル-\back-[glob]*?")
 	require.NoError(t, os.Mkdir(realHome, 0o700))
 	home := filepath.Join(t.TempDir(), "home-link")
 	require.NoError(t, os.Symlink(realHome, home))
