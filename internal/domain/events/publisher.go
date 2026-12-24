@@ -428,16 +428,6 @@ func (p *Publisher) PublishAvailability(host string, items []agent.Availability)
 	p.publishLocked(p.model.applyAvailability(host, items))
 }
 
-// PublishHostTool records and announces one host tool's state and revision.
-func (p *Publisher) PublishHostTool(view HostToolView) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.closed {
-		return
-	}
-	p.publishLocked(p.model.applyHostTool(view))
-}
-
 func (p *Publisher) flushTouches() {
 	p.mu.Lock()
 	defer p.mu.Unlock()

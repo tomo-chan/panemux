@@ -64,25 +64,13 @@ type Options struct {
 	CodexHookAuto *CodexHookAutoStore
 	// GlobalAuto reads instance-wide preferences; saving belongs to composition.
 	GlobalAuto map[ID]func() bool
-	// Changed runs outside the service's locks when a host tool's known state
-	// or installer revision changes.
-	Changed func(Change)
-	Logf    func(string, ...any)
-}
-
-// Change is one host tool's latest known state and installer revision.
-type Change struct {
-	State    State
-	ID       ID
-	Host     host.Host
-	Revision uint64
+	Logf       func(string, ...any)
 }
 
 type Service struct {
 	opts          Options
 	globalAuto    map[callKey]globalAutoResult
 	codexHookAuto map[string]codexHookAuto
-	states        map[callKey]State
 	ctx           context.Context
 	cancel        context.CancelFunc
 	calls         CallGate
@@ -96,7 +84,7 @@ func New(opts Options) *Service {
 		opts.Logf = log.Printf
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{opts: opts, ctx: ctx, cancel: cancel, states: map[callKey]State{},
+	return &Service{opts: opts, ctx: ctx, cancel: cancel,
 		codexHookAuto: map[string]codexHookAuto{}, globalAuto: map[callKey]globalAutoResult{}}
 }
 
@@ -137,9 +125,7 @@ func (s *Service) Check(ctx context.Context, id ID, h host.Host) (State, error) 
 	if id == CodexHookTool {
 		got = s.autoUpdateCodexHook(ctx, string(h), got)
 	}
-	got = s.withGlobalAuto(id, h, got)
-	s.noteState(id, h, got)
-	return got, nil
+	return s.withGlobalAuto(id, h, got), nil
 }
 
 func (s *Service) Install(ctx context.Context, id ID, h host.Host) (State, error) {
@@ -150,7 +136,6 @@ func (s *Service) Install(ctx context.Context, id ID, h host.Host) (State, error
 	got, err := s.install(ctx, id, h, tool)
 	if err != nil {
 		s.opts.Logf("%s: install on %s failed: %s", id, hostName(string(h)), sanitizeLogText(err.Error()))
-		s.noteState(id, h, State{Status: Unknown, Error: err.Error()})
 		return State{}, err //nolint:wrapcheck // preserve adapter errors
 	}
 	if got.Status == Unknown || got.Status == Invalid {
@@ -162,9 +147,7 @@ func (s *Service) Install(ctx context.Context, id ID, h host.Host) (State, error
 		got = s.withCodexHookAuto(string(h), got)
 	}
 	s.resetGlobalAuto(id, h)
-	got = s.withGlobalAuto(id, h, got)
-	s.noteState(id, h, got)
-	return got, nil
+	return s.withGlobalAuto(id, h, got), nil
 }
 
 // StopAgent and RemoveAgent deliberately add no lifecycle requirements to
@@ -196,11 +179,8 @@ func (s *Service) EnableAgent(ctx context.Context, h host.Host) (State, error) {
 	defer s.invalidate(AgentTool, h)
 	state, err := enabler.Enable(ctx, h)
 	if err != nil {
-		err = fmt.Errorf("enable host agent: %w", err)
-		s.noteState(AgentTool, h, State{Status: Unknown, Error: err.Error()})
-		return State{}, err
+		return State{}, fmt.Errorf("enable host agent: %w", err)
 	}
-	s.noteState(AgentTool, h, state)
 	return state, nil
 }
 
@@ -224,52 +204,14 @@ func (s *Service) agentLifecycle(ctx context.Context, h host.Host, remove bool) 
 	defer s.invalidate(AgentTool, h)
 	if remove {
 		if err := lifecycle.Remove(ctx, h); err != nil {
-			err = fmt.Errorf("remove host agent: %w", err)
-			s.noteState(AgentTool, h, State{Status: Unknown, Error: err.Error()})
-			return err
+			return fmt.Errorf("remove host agent: %w", err)
 		}
 		return nil
 	}
 	if err := lifecycle.Stop(ctx, h); err != nil {
-		err = fmt.Errorf("stop host agent: %w", err)
-		s.noteState(AgentTool, h, State{Status: Unknown, Error: err.Error()})
-		return err
+		return fmt.Errorf("stop host agent: %w", err)
 	}
 	return nil
-}
-
-// noteState keeps one host tool's latest answer and reports changes. The
-// callback runs after the service lock is released; Revision has its own lock.
-func (s *Service) noteState(id ID, h host.Host, state State) {
-	key := callKey{id, h}
-	s.mu.Lock()
-	if s.states[key] == state {
-		s.mu.Unlock()
-		return
-	}
-	s.states[key] = state
-	changed := s.opts.Changed
-	s.mu.Unlock()
-	if changed != nil {
-		changed(Change{ID: id, Host: h, Revision: s.Revision(id, h), State: state})
-	}
-}
-
-// RefreshGlobalAuto reapplies the instance-wide setting to the states already
-// known for id and reports the ones it changed. Hosts never checked have no
-// state to update; their first check carries the setting.
-func (s *Service) RefreshGlobalAuto(id ID) {
-	s.mu.Lock()
-	targets := make(map[host.Host]State, len(s.states))
-	for key, state := range s.states {
-		if key.id == id {
-			targets[key.host] = state
-		}
-	}
-	s.mu.Unlock()
-	for h, state := range targets {
-		s.noteState(id, h, s.withGlobalAuto(id, h, state))
-	}
 }
 
 func (s *Service) checkCodexHook(ctx context.Context, name string) State {

@@ -99,7 +99,6 @@ func (h *Handler) PostAgmsgAutoUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	h.hostTools.RefreshGlobalAuto(hosttools.AgmsgTool)
 	if *req.Enabled && !before {
 		h.hostTools.StartAutoUpdates(hosttools.AgmsgTool)
 	}

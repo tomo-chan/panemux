@@ -136,7 +136,8 @@ func touchedTopic(r *http.Request) (events.Topic, bool) {
 		strings.HasPrefix(p, "/api/workspaces/") && strings.HasSuffix(p, "/layout"):
 		return events.TopicSessions, true
 	case p == apiTasksPath, p == "/api/tasks/resume", p == "/api/tasks/records", p == "/api/tasks/input-given",
-		strings.HasPrefix(p, "/api/tasks/hosts/"),
+		strings.HasPrefix(p, "/api/tasks/codex-hook"), strings.HasPrefix(p, "/api/tasks/hosts/"),
+		strings.HasPrefix(p, "/api/hosts/agmsg"), p == apiHostAgentPath,
 		strings.HasPrefix(p, "/api/config/ssh-connections"), p == "/api/ssh-config/hosts":
 		return events.TopicTasks, true
 	default:

@@ -44,7 +44,6 @@ type Handler struct {
 	hostTools          *hosttools.Service
 	hostAgent          *hostagent.Client
 	availabilityEvents func(string, []app.Availability)
-	hostToolEvents     func(events.HostToolView)
 	taskRecords        ports.TaskRecordStore
 	// pendingTaskLabels holds the labels of tasks whose agents choose their
 	// session IDs after launch (issue #264).
@@ -132,7 +131,6 @@ func NewHandler(
 		},
 		CodexHookAuto: hosttools.NewCodexHookAutoStore(""),
 		GlobalAuto:    map[hosttools.ID]func() bool{hosttools.AgmsgTool: h.agmsgAutoEnabled},
-		Changed:       h.publishHostTool,
 	})
 	h.login = newLoginCodes(func() time.Time { return h.nowFn() })
 	h.pendingTaskLabels = app.NewPendingLabels(func() time.Time { return h.nowFn() }, log.Printf)
@@ -160,11 +158,6 @@ func (h *Handler) SetAvailabilityPublisher(publish func(string, []app.Availabili
 	h.availabilityEvents = publish
 }
 
-// SetHostToolPublisher connects the host-tool half of /ws/events.
-func (h *Handler) SetHostToolPublisher(publish func(events.HostToolView)) {
-	h.hostToolEvents = publish
-}
-
 // PublishAvailability recomputes the host's answer at the application
 // boundary, so the stream cannot drift from what GET /api/tasks would serve.
 func (h *Handler) PublishAvailability(name string) {
@@ -172,21 +165,6 @@ func (h *Handler) PublishAvailability(name string) {
 		return
 	}
 	h.availabilityEvents(name, h.tasks.Availability(name))
-}
-
-func (h *Handler) publishHostTool(change hosttools.Change) {
-	if h.hostToolEvents == nil {
-		return
-	}
-	state := change.State
-	h.hostToolEvents(events.HostToolView{
-		Host: string(change.Host), Tool: string(change.ID), Revision: change.Revision,
-		State: events.HostToolState{
-			Version: state.Version, Status: string(state.Status), Error: state.Error,
-			AutoError: state.AutoError, AutoSettingsError: state.AutoSettingsError,
-			AutoUpdate: state.AutoUpdate, AutoUpdated: state.AutoUpdated,
-		},
-	})
 }
 
 func writeValidationError(w http.ResponseWriter, msg string) {
