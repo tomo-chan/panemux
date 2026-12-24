@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { TaskEventTask } from '../schemas'
 import {
   applyTaskEventFrame,
+  overlayAvailabilityActions,
+  overlayHostAvailability,
   isWaitVisible,
   taskWaitNotification,
   attentionFromStore,
@@ -33,7 +35,7 @@ function waiting(id: string, waitId: string, overrides: Partial<TaskEventTask> =
 }
 
 function snapshot(seq: number, tasks: TaskEventTask[], hosts = [{ name: '', status: 'ok' }], epoch = EPOCH) {
-  return { type: 'snapshot', epoch, seq, hosts, tasks }
+  return { type: 'snapshot', epoch, seq, hosts, tasks, availability: [] }
 }
 
 function taskFrame(seq: number, op: 'added' | 'changed' | 'removed', task: TaskEventTask, prevState?: string, epoch = EPOCH) {
@@ -96,6 +98,27 @@ describe('applyTaskEventFrame', () => {
     expect(store.tasks.get('a')?.wait_id).toBe('w1-a')
     expect(store.hosts.get('gpu')).toEqual({ name: 'gpu', status: 'error', error: 'timeout' })
     expect(store.hosts.has('box')).toBe(false)
+  })
+
+
+  it('keeps availability from the snapshot and replaces it from availability frames', () => {
+    const available = [{ agent: 'claude', capability: 'resume', status: 'available' as const }]
+    const missing = [{ agent: 'claude', capability: 'resume', status: 'unavailable', reason: 'cli_missing' }]
+    const store = storeOf([
+      { ...snapshot(10, [view('a')]), availability: [{ host: '', availability: available }] },
+      { type: 'availability', epoch: EPOCH, seq: 11, host: '', availability: missing },
+    ])
+
+    expect(store.availability.get('')).toEqual(missing)
+  })
+
+  it('drops availability when its host is removed', () => {
+    const store = storeOf([
+      { ...snapshot(10, [], [{ name: 'gpu', status: 'ok' }]), availability: [{ host: 'gpu', availability: [] }] },
+      { type: 'host', epoch: EPOCH, seq: 11, op: 'removed', host: { name: 'gpu', status: 'ok' } },
+    ])
+
+    expect(store.availability.has('gpu')).toBe(false)
   })
 
   it('takes a touch frame as the next position and changes nothing else', () => {
@@ -392,5 +415,40 @@ describe('taskWaitNotification', () => {
 
   it('calls the panemux host Local and leaves out a missing directory', () => {
     expect(taskWaitNotification(waiting('a', 'w1-a', { cwd: undefined })).body).toBe('claude on Local')
+  })
+})
+
+describe('overlayAvailability', () => {
+  const stopped: Task = {
+    id: 's', host: '', agent: 'claude', session_id: 's1', cwd: '/workspace/user/project', state: 'stop',
+    location: { kind: 'none', attachable: false },
+    actions: { resume: { status: 'unknown', reason: 'not_probed' }, summary: { status: 'available' } },
+  }
+
+  it('copies the host availability into probe-derived resume actions', () => {
+    const [task] = overlayAvailabilityActions([stopped], new Map([['', [
+      { agent: 'claude', capability: 'resume', status: 'unavailable', reason: 'cli_missing', detail: 'claude is not on PATH' },
+      { agent: 'codex', capability: 'resume', status: 'available' },
+    ]]]))
+
+    expect(task.actions?.resume).toEqual({ status: 'unavailable', reason: 'cli_missing', detail: 'claude is not on PATH' })
+    expect(task.actions?.summary).toEqual({ status: 'available' })
+  })
+
+  it('keeps session-info failures and tasks without a newer answer unchanged', () => {
+    const sessionMissing: Task = {
+      ...stopped,
+      actions: { resume: { status: 'unavailable', reason: 'session_info_missing', detail: 'no cwd' } },
+    }
+    const availability = new Map([['', [{ agent: 'claude', capability: 'resume', status: 'available' as const }]]])
+    expect(overlayAvailabilityActions([sessionMissing], availability)[0]).toBe(sessionMissing)
+    expect(overlayAvailabilityActions([stopped], new Map())[0]).toBe(stopped)
+  })
+
+  it('replaces host availability in the collected host list', () => {
+    const hosts = [{ name: '', status: 'ok' as const, availability: [] }]
+    const availability = [{ agent: 'claude', capability: 'collect', status: 'degraded' as const }]
+    expect(overlayHostAvailability(hosts, new Map([['', availability]]))[0].availability).toEqual(availability)
+    expect(overlayHostAvailability(hosts, new Map())[0]).toBe(hosts[0])
   })
 })

@@ -587,6 +587,15 @@ export const TaskEventHostSchema = z.object({
 
 export type TaskEventHost = z.infer<typeof TaskEventHostSchema>
 
+// One host's probe answers, keyed by agent and capability. availability has
+// the same shape as hosts[].availability in GET /api/tasks.
+export const TaskEventAvailabilitySchema = z.object({
+  host: z.string(),
+  availability: z.array(AgentAvailabilitySchema),
+})
+
+export type TaskEventAvailability = z.infer<typeof TaskEventAvailabilitySchema>
+
 const TaskEventOpSchema = z.enum(['added', 'changed', 'removed'])
 
 const taskEventPosition = {
@@ -604,6 +613,7 @@ export const TaskEventFrameSchema = z.discriminatedUnion('type', [
     ...taskEventPosition,
     hosts: z.array(TaskEventHostSchema),
     tasks: z.array(TaskEventTaskSchema),
+    availability: z.array(TaskEventAvailabilitySchema),
   }),
   z.object({
     type: z.literal('task'),
@@ -619,6 +629,12 @@ export const TaskEventFrameSchema = z.discriminatedUnion('type', [
     ...taskEventPosition,
     op: TaskEventOpSchema,
     host: TaskEventHostSchema,
+  }),
+  z.object({
+    type: z.literal('availability'),
+    ...taskEventPosition,
+    host: z.string(),
+    availability: z.array(AgentAvailabilitySchema),
   }),
   // Something changed outside task observation: the receivers of the topic
   // read it again (docs/backend/tasks/events.md).

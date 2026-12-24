@@ -177,6 +177,7 @@ const fixtureless: Record<string, string> = {
   TaskEventStateSchema: 'component of TaskEventFrameSchema, via ws-task-events-frames',
   TaskEventTaskSchema: 'component of TaskEventFrameSchema, via ws-task-events-frames',
   TaskEventHostSchema: 'component of TaskEventFrameSchema, via ws-task-events-frames',
+  TaskEventAvailabilitySchema: 'component of TaskEventFrameSchema, via ws-task-events-frames',
   EventTopicSchema: 'component of TaskEventFrameSchema, via ws-task-events-frames',
   TaskEventPositionSchema: 'a lenient read of any ws-task-events-frames frame, for kinds this build does not know',
 }
