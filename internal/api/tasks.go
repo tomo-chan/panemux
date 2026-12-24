@@ -16,12 +16,12 @@ import (
 	"panemux/internal/app"
 	"panemux/internal/config"
 	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/domain/events"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
 	"panemux/internal/ports"
 	"panemux/internal/requestsecurity"
 	"panemux/internal/session"
-	"panemux/internal/taskevents"
 )
 
 // taskGitInfo is the repository, branch and pull request of a task's working
@@ -341,8 +341,8 @@ func (h *Handler) SetHostObserver(observed func(app.HostResult)) {
 }
 
 // TaskEventSource is the task collector as the task event publisher
-// (internal/taskevents) observes it.
-func (h *Handler) TaskEventSource() taskevents.Source {
+// (internal/domain/events) observes it.
+func (h *Handler) TaskEventSource() events.Source {
 	return taskEventSource{h}
 }
 
@@ -658,7 +658,7 @@ func (h *Handler) HostExecution() *hostexec.Pool { return h.execution }
 func (h *Handler) TaskHostNames() []string { return h.taskHostNames() }
 
 // TouchTasks publishes that the task list changed.
-func (h *Handler) TouchTasks() { h.touched(taskevents.TopicTasks) }
+func (h *Handler) TouchTasks() { h.touched(events.TopicTasks) }
 
 // AfterHostCollection applies the host tool cache maintenance that follows
 // a host collection.

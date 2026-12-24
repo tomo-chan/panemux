@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"panemux/internal/domain/events"
 	"panemux/internal/session"
-	"panemux/internal/taskevents"
 )
 
 // A pane appearing, changing state or going away is announced once each;
@@ -71,10 +71,10 @@ func TestServer_TouchSessionsReachesSubscribers(t *testing.T) {
 	for {
 		select {
 		case f := <-frames:
-			if f.Type != taskevents.FrameTouch {
+			if f.Type != events.FrameTouch {
 				continue
 			}
-			assert.Equal(t, taskevents.TopicSessions, f.Topic)
+			assert.Equal(t, events.TopicSessions, f.Topic)
 			return
 		case <-deadline:
 			t.Fatal("no touch frame")

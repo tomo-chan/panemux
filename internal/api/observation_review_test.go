@@ -7,9 +7,9 @@ import (
 	"net/http/httptest"
 	"panemux/internal/app"
 	"panemux/internal/config"
+	"panemux/internal/domain/events"
 	"panemux/internal/hostexec"
 	"panemux/internal/session"
-	"panemux/internal/taskevents"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +36,7 @@ func TestPublisherRestReadForgetsRemovedHostSummaryTasks(t *testing.T) {
 	}, time.Second, time.Millisecond)
 	_, err := h.tasks.RequestSummary("removed", "idle-s")
 	require.NoError(t, err)
-	p := taskevents.New(h.TaskEventSource(), taskevents.Options{Interval: time.Hour})
+	p := events.New(h.TaskEventSource(), events.Options{Interval: time.Hour})
 	t.Cleanup(func() { p.Close(); p.Wait() })
 	h.SetTaskObservation(p.Collect)
 	h.cfgMu.Lock()
@@ -107,7 +107,7 @@ func TestBoardObservationHostsFollowConfiguredPanes(t *testing.T) {
 	}
 	h := newTestHandler(cfg, session.NewManager())
 	defer h.Close()
-	source := h.TaskEventSource().(taskevents.BoardSource)
+	source := h.TaskEventSource().(events.BoardSource)
 	assert.Equal(t, []string{"", "used"}, source.BoardHosts())
 	cfg.Layout.Children = cfg.Layout.Children[1:3]
 	assert.Equal(t, []string{"used"}, source.BoardHosts())

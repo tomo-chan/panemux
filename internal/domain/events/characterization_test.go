@@ -1,4 +1,4 @@
-package taskevents_test
+package events_test
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/domain/agent"
-	"panemux/internal/taskevents"
+	"panemux/internal/domain/events"
 )
 
 // These tests pin which frames a subscriber receives for a sequence of
@@ -75,12 +75,12 @@ func since(t agent.Task, at time.Time) agent.Task {
 // case's own signatures is written as it is; any other is written by the
 // order it first appeared in (#1, #2, ...), so a table compares the IDs with
 // one another without fixing how they are made.
-func render(t *testing.T, ids waitIDs, f taskevents.Frame) string {
+func render(t *testing.T, ids waitIDs, f events.Frame) string {
 	t.Helper()
-	if f.Type == taskevents.FrameHost {
+	if f.Type == events.FrameHost {
 		return strings.TrimSpace(fmt.Sprintf("host %s %q %s %s", f.Op, f.Host.Name, f.Host.Status, f.Host.Error))
 	}
-	require.Equal(t, taskevents.FrameTask, f.Type)
+	require.Equal(t, events.FrameTask, f.Type)
 	parts := []string{"task", string(f.Op), f.Task.ID, string(f.Task.State)}
 	if f.PrevState != "" {
 		parts = append(parts, "prev="+string(f.PrevState))
@@ -200,11 +200,11 @@ func TestCharacterization_ObservationsToFrames(t *testing.T) {
 	for _, tt := range frameCases {
 		t.Run(tt.name, func(t *testing.T) {
 			src := &stepSource{answers: make(chan observation), started: make(chan struct{})}
-			p := taskevents.New(src, taskevents.Options{Interval: time.Millisecond, Buffer: 64})
+			p := events.New(src, events.Options{Interval: time.Millisecond, Buffer: 64})
 			defer func() { p.Close(); p.Wait() }()
 			snap, frames, cancel := p.Subscribe()
 			defer cancel()
-			require.Equal(t, []taskevents.HostView{{Name: "", Status: taskevents.HostPending}}, snap.Hosts)
+			require.Equal(t, []events.HostView{{Name: "", Status: events.HostPending}}, snap.Hosts)
 			require.Empty(t, snap.Tasks)
 
 			seq, ids := snap.Seq, newWaitIDs(tt.steps)

@@ -7,9 +7,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"panemux/internal/domain/events"
 	"panemux/internal/preview"
 	"panemux/internal/requestsecurity"
-	"panemux/internal/taskevents"
 )
 
 // Mount registers the whole /api surface on r.
@@ -124,7 +124,7 @@ const (
 // to the task list makes every tab read /api/tasks, which collects from every
 // host, so only the changes that list shows are named here; opening a
 // terminal, a preview or a URL, or moving a tab bar, touches nothing.
-func touchedTopic(r *http.Request) (taskevents.Topic, bool) {
+func touchedTopic(r *http.Request) (events.Topic, bool) {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
 		return "", false
 	}
@@ -134,23 +134,23 @@ func touchedTopic(r *http.Request) (taskevents.Topic, bool) {
 		r.Method == http.MethodDelete && (strings.HasPrefix(p, "/api/sessions/") || strings.HasPrefix(p, "/api/workspaces/")),
 		strings.HasPrefix(p, "/api/sessions/") && strings.HasSuffix(p, "/restart"),
 		strings.HasPrefix(p, "/api/workspaces/") && strings.HasSuffix(p, "/layout"):
-		return taskevents.TopicSessions, true
+		return events.TopicSessions, true
 	case p == apiTasksPath, p == "/api/tasks/resume", p == "/api/tasks/records", p == "/api/tasks/input-given",
 		strings.HasPrefix(p, "/api/tasks/codex-hook"), strings.HasPrefix(p, "/api/tasks/hosts/"),
 		strings.HasPrefix(p, "/api/hosts/agmsg"), p == apiHostAgentPath,
 		strings.HasPrefix(p, "/api/config/ssh-connections"), p == "/api/ssh-config/hosts":
-		return taskevents.TopicTasks, true
+		return events.TopicTasks, true
 	default:
 		return "", false
 	}
 }
 
 // SetTouch registers how the handler tells event subscribers a topic changed.
-func (h *Handler) SetTouch(touch func(taskevents.Topic)) {
+func (h *Handler) SetTouch(touch func(events.Topic)) {
 	h.touch = touch
 }
 
-func (h *Handler) touched(topic taskevents.Topic) {
+func (h *Handler) touched(topic events.Topic) {
 	if h.touch != nil {
 		h.touch(topic)
 	}

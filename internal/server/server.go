@@ -16,11 +16,11 @@ import (
 
 	"panemux/internal/api"
 	"panemux/internal/config"
+	"panemux/internal/domain/events"
 	"panemux/internal/portforward"
 	"panemux/internal/preview"
 	"panemux/internal/requestsecurity"
 	"panemux/internal/session"
-	"panemux/internal/taskevents"
 	"panemux/internal/ws"
 )
 
@@ -31,7 +31,7 @@ type Server struct {
 	httpSrv  *http.Server
 	forwards *portforward.Registry
 	// taskEvents publishes the task event stream, /ws/tasks/events.
-	taskEvents *taskevents.Publisher
+	taskEvents *events.Publisher
 	// watchCtx scopes watchSessionStates, which Start begins; stopWatch
 	// ends it. Both are set in New, before any goroutine reads them.
 	watchCtx  context.Context
@@ -41,7 +41,7 @@ type Server struct {
 
 // taskEventOptions configures the task event publisher New builds. The
 // contract fixture shortens its cycle; nothing else changes it.
-var taskEventOptions = taskevents.Options{}
+var taskEventOptions = events.Options{}
 
 // New creates a new server instance.
 func New(
@@ -81,7 +81,7 @@ func New(
 	wsHandler := ws.NewHandler(manager)
 	// One publisher serves REST readers, event subscribers, and enabled
 	// Board; the server starts Board demand and joins workers on shutdown.
-	taskEvents := taskevents.New(apiHandler.TaskEventSource(), taskEventOptions)
+	taskEvents := events.New(apiHandler.TaskEventSource(), taskEventOptions)
 	apiHandler.SetTaskObservation(taskEvents.Collect)
 	// Changes outside task observation reach every tab as touch frames, so
 	// no screen polls for them. See docs/backend/tasks/events.md.
@@ -151,7 +151,7 @@ func (s *Server) IssueLoginCode() (string, error) {
 
 // touchSessions tells event subscribers the panes' sessions changed.
 func (s *Server) touchSessions() {
-	s.taskEvents.Touch(taskevents.TopicSessions)
+	s.taskEvents.Touch(events.TopicSessions)
 }
 
 // Addr returns the server address.

@@ -36,15 +36,17 @@ linters:
     depguard:
       rules:
         # The agent domain decides every agent state from evidence alone: it
-        # does no I/O and knows no other panemux package, so the drivers,
+        # does no I/O and knows no package outside the domain, so the drivers,
         # the use cases and the transports can each depend on it and it on
-        # none of them (docs/architecture.md). Its tests may use testify.
+        # none of them (docs/architecture.md). The events model may use the
+        # agent vocabulary it publishes. Domain tests may use testify.
         domain:
           files:
             - "**/internal/domain/**"
             - "!$test"
           allow:
             - $gostd
+            - panemux/internal/domain/agent
         # The ports are the inward boundary every use case and adapter shares:
         # they know the domain's plain values and no transport, registry, or
         # application package.

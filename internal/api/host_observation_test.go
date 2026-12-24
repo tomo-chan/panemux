@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/app"
+	"panemux/internal/domain/events"
 	"panemux/internal/fileops"
 	"panemux/internal/session"
-	"panemux/internal/taskevents"
 )
 
 func TestAcceptHostResultOrdersOutcomesByCollectionStart(t *testing.T) {
@@ -59,7 +59,7 @@ func TestHostObserverReceivesAcceptedResultsAndConnectionInvalidation(t *testing
 	}, nil))
 	observed := make(chan app.HostResult, 2)
 	h.SetHostObserver(func(result app.HostResult) { observed <- result })
-	source := h.TaskEventSource().(taskevents.DeferredSource)
+	source := h.TaskEventSource().(events.DeferredSource)
 	_, _, stale := source.CollectHostLiveDeferred(context.Background(), "")
 	h.cfgMu.Lock()
 	h.invalidateObservedConnections([]string{""})

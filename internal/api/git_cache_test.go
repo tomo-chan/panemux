@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"panemux/internal/domain/events"
 	"panemux/internal/session"
-	"panemux/internal/taskevents"
 )
 
 func waitSignal(t *testing.T, ch <-chan struct{}, msg string) {
@@ -335,13 +335,13 @@ func TestSWRCacheReportsAStoredChange(t *testing.T) {
 
 func TestGitInfoCacheChangeTouchesSessions(t *testing.T) {
 	h := newTestHandler(defaultTestConfig(), session.NewManager())
-	var got []taskevents.Topic
-	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
+	var got []events.Topic
+	h.SetTouch(func(topic events.Topic) { got = append(got, topic) })
 	h.gitInfoCache.ReadOrRefresh("pane", func(context.Context, gitInfoResponse, bool) (gitInfoResponse, bool) {
 		return gitInfoResponse{IsGit: true, Branch: "topic"}, true
 	})
 	h.gitInfoCache.Wait()
-	assert.Equal(t, []taskevents.Topic{taskevents.TopicSessions}, got)
+	assert.Equal(t, []events.Topic{events.TopicSessions}, got)
 }
 
 // A task's Git context served stale and refreshed behind the read (a PR
@@ -352,8 +352,8 @@ func TestTaskGitCacheRefreshTouchesTasks(t *testing.T) {
 	t.Cleanup(h.Close)
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	h.nowFn = func() time.Time { return now }
-	var got []taskevents.Topic
-	h.SetTouch(func(topic taskevents.Topic) { got = append(got, topic) })
+	var got []events.Topic
+	h.SetTouch(func(topic events.Topic) { got = append(got, topic) })
 	read := func(pr string) {
 		h.taskGitCache.GetOrLoad(context.Background(), "k", nil,
 			func(context.Context, taskGitCacheEntry, bool) (taskGitCacheEntry, bool) {
@@ -369,5 +369,5 @@ func TestTaskGitCacheRefreshTouchesTasks(t *testing.T) {
 	assert.Empty(t, got, "the same answer again")
 	now = now.Add(gitInfoCacheTTL + time.Second)
 	read("topic")
-	assert.Equal(t, []taskevents.Topic{taskevents.TopicTasks}, got)
+	assert.Equal(t, []events.Topic{events.TopicTasks}, got)
 }

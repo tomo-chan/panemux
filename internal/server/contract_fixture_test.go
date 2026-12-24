@@ -27,9 +27,9 @@ import (
 	"panemux/internal/agent"
 	"panemux/internal/agmsg"
 	"panemux/internal/config"
+	"panemux/internal/domain/events"
 	"panemux/internal/preview"
 	"panemux/internal/session"
-	"panemux/internal/taskevents"
 
 	"panemux/internal/api"
 	"panemux/internal/hostexec"
@@ -1252,7 +1252,7 @@ func captureTaskEventFrames(t *testing.T) ([]byte, map[string]string) {
 	t.Helper()
 
 	previous := taskEventOptions
-	taskEventOptions = taskevents.Options{Interval: 10 * time.Millisecond}
+	taskEventOptions = events.Options{Interval: 10 * time.Millisecond}
 	t.Cleanup(func() { taskEventOptions = previous })
 	e := newWSEnv(t)
 	var observations atomic.Int32
