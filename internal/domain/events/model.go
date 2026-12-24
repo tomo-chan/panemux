@@ -193,15 +193,19 @@ type eventHost struct {
 // eventModel is what the publisher last observed and the stream position.
 // It is not safe for concurrent use; the Publisher serializes it.
 type eventModel struct {
-	hosts        map[string]*eventHost
-	availability map[string][]agent.Availability
-	epoch        string
-	seq          uint64
+	hosts map[string]*eventHost
+	// availabilityRetired is the hosts whose answer was dropped with their
+	// removal. It lets a probe that answers late stay dropped, while an answer
+	// that arrives before the model first learns the hosts is still kept.
+	availabilityRetired map[string]bool
+	availability        map[string][]agent.Availability
+	epoch               string
+	seq                 uint64
 }
 
 func newEventModel(epoch string) *eventModel {
 	return &eventModel{epoch: epoch, hosts: map[string]*eventHost{},
-		availability: map[string][]agent.Availability{}}
+		availability: map[string][]agent.Availability{}, availabilityRetired: map[string]bool{}}
 }
 
 func (m *eventModel) next(f Frame) Frame {
@@ -222,6 +226,9 @@ func (m *eventModel) taskFrame(op FrameOp, prev agent.State, view TaskView) Fram
 // applyAvailability records one host's availability and publishes it when it
 // changed. The slice is copied: a probe answer must not mutate a published frame.
 func (m *eventModel) applyAvailability(host string, items []agent.Availability) []Frame {
+	if m.availabilityRetired[host] {
+		return nil
+	}
 	items = slices.Clone(items)
 	if slices.Equal(m.availability[host], items) {
 		return nil
@@ -250,6 +257,7 @@ func (m *eventModel) syncHosts(names []string) []Frame {
 		}
 		delete(m.hosts, name)
 		delete(m.availability, name)
+		m.availabilityRetired[name] = true
 		frames = append(frames, m.hostFrame(OpRemoved, h.view))
 	}
 	added := append([]string(nil), names...)
@@ -258,6 +266,7 @@ func (m *eventModel) syncHosts(names []string) []Frame {
 		if _, ok := m.hosts[name]; ok {
 			continue
 		}
+		delete(m.availabilityRetired, name)
 		h := &eventHost{view: HostView{Name: name, Status: HostPending}, tasks: map[string]TaskView{}}
 		m.hosts[name] = h
 		frames = append(frames, m.hostFrame(OpAdded, h.view))

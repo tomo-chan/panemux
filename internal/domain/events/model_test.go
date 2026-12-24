@@ -322,4 +322,13 @@ func TestEventModel_RemovingAHostDropsItsDerivedValuesFromTheSnapshot(t *testing
 
 	snap := m.snapshot()
 	assert.Empty(t, snap.Availability)
+
+	late := []agent.Availability{{Agent: agent.ID("claude"), Capability: agent.Resume, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing}}
+	assert.Empty(t, m.applyAvailability("gpu-box", late), "a probe that answers after the removal stays dropped")
+	m.syncHosts([]string{"", "gpu-box"})
+	assert.Empty(t, m.snapshot().Availability, "a re-added host waits for a fresh answer")
+
+	frames := m.applyAvailability("gpu-box", late)
+	require.Len(t, frames, 1, "an answer observed after the host returns is fresh")
+	assert.Equal(t, late, frames[0].AvailabilityView.Availability)
 }
