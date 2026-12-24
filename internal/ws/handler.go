@@ -60,7 +60,7 @@ func NewHandler(manager *session.Manager) *Handler {
 	return &Handler{manager: manager}
 }
 
-// ServeHTTP handles GET /ws/{sessionID}
+// ServeHTTP handles GET /ws/terminal/{sessionID} and its compatibility alias /ws/{sessionID}
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if requestsecurity.Refuse(w, r) {
 		return

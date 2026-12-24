@@ -56,7 +56,7 @@ describe('useTaskEvents', () => {
     const { result } = renderHook(() => useTaskEvents((change) => changes.push(change)))
 
     expect(MockWebSocket.instances).toHaveLength(1)
-    expect(latest().url).toMatch(/\/ws\/tasks\/events$/)
+    expect(latest().url).toMatch(/\/ws\/events$/)
     expect(result.current.status).toBe('connecting')
 
     act(() => latest().send(snapshot(3, [task('a')])))
@@ -89,6 +89,20 @@ describe('useTaskEvents', () => {
     expect(MockWebSocket.instances).toHaveLength(2)
     act(() => latest().send(snapshot(20, [task('c')], 'e1')))
     expect(result.current.status).toBe('live')
+    expect([...(result.current.store?.tasks.keys() ?? [])]).toEqual(['c'])
+  })
+
+  it('is back at the latest state within 3 seconds of reconnecting', () => {
+    const { result } = renderHook(() => useTaskEvents(() => {}))
+    act(() => latest().send(snapshot(3, [task('a')])))
+    act(() => latest().close())
+
+    act(() => { vi.advanceTimersByTime(2999) })
+    expect(MockWebSocket.instances).toHaveLength(2)
+    act(() => latest().send(snapshot(9, [task('c')], 'e1')))
+
+    expect(result.current.status).toBe('live')
+    expect(result.current.store).toMatchObject({ epoch: 'e1', seq: 9 })
     expect([...(result.current.store?.tasks.keys() ?? [])]).toEqual(['c'])
   })
 

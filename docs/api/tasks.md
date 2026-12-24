@@ -1,13 +1,13 @@
 ---
 type: Specification
 title: "Task Dashboard REST and Event Stream API"
-description: "Task and host terminal REST routes, Codex hook endpoints, and the /ws/tasks/events wire protocol."
+description: "Task and host terminal REST routes, Codex hook endpoints, and the /ws/events wire protocol."
 ---
 
 # Task Dashboard REST and Event Stream API
 
 Wire contracts for the [task dashboard](../backend/tasks/index.md): task and host-terminal REST routes,
-Codex hook endpoints, and the `/ws/tasks/events` event stream. Collection, state derivation,
+Codex hook endpoints, and the `/ws/events` event stream. Collection, state derivation,
 availability, and navigation rules live in [task collection](../backend/tasks/collection.md),
 [task lifecycle and navigation](../backend/tasks/lifecycle.md), and [task events](../backend/tasks/events.md).
 
@@ -29,7 +29,7 @@ not fail the request (`200` even if all fail).
   ([Unreadable state files](../backend/tasks/collection.md#unreadable-state-files)). `reason` is
   `not_json`, `invalid_pid`, or `invalid_session_id`; `detail` is omitted when empty; `pid` and
   `location` are the live Claude process named by the file (omitted when none). Reported only on
-  this route, never on `/ws/tasks/events`.
+  this route, never on `/ws/events`.
 - `availability`: host [agent availability](../backend/tasks/collection.md#agent-availability) for
   each agent's declared `collect`, `launch`, and `resume` capabilities in registry order, present
   even on failed hosts (`reason`, `detail`, and `observed_version` omitted when empty).
@@ -166,7 +166,7 @@ Opens the board's temporary attach
   { "session_id": "board-0123456789abcdef", "tmux_session": "task-7c21" }
   ```
 
-  Terminal streams on `/ws/{session_id}`; not listed by `GET /api/sessions`.
+  Terminal streams on `/ws/terminal/{session_id}`; not listed by `GET /api/sessions`.
 - `400` invalid body or empty `id`; `404` task no longer reported or unknown host; `409` task
   outside tmux or unattachable session; `502` collection/attach failure; `403` cross-site.
 
@@ -255,7 +255,7 @@ Opens a temporary host terminal ([Opening a host](../backend/tasks/lifecycle.md#
 - `type` is `ssh` or `ssh_tmux`. `tmux_session` is valid for `ssh_tmux` only and must pass
   [tmux session rules](../security/process-and-ssh.md#tmux-sessions) (generated when omitted).
 - `201` `{ "session_id": "board-…", "tmux_session": "gpu-box-1a2b3c4d" }` (`tmux_session` is `""`
-  for `ssh`); streams on `/ws/{session_id}`.
+  for `ssh`); streams on `/ws/terminal/{session_id}`.
 - `400` invalid body, empty `connection`, invalid `type`, `tmux_session` on `ssh`, or invalid name;
   `404` unknown connection; `502` start failure; `403` cross-site; `429` when `4` active (non-exited)
   host terminals are already open on that connection.
@@ -263,11 +263,15 @@ Opens a temporary host terminal ([Opening a host](../backend/tasks/lifecycle.md#
 `DELETE /api/hosts/terminal/{session_id}` ends the terminal immediately (`204`; `404` for non-host
 terminal IDs including task attaches and pane sessions; `403` cross-site).
 
-## `GET /ws/tasks/events`
+## `GET /ws/events`
 
-The live stream of running agent task state changes. The server sends JSON text frames; anything
-the client sends is ignored. Observation lifecycle and browser receiver rules live in
-[Task events](../backend/tasks/events.md).
+The live stream of running agent task state changes. `GET /ws/tasks/events` is the same stream
+under its compatibility alias; new clients use `/ws/events`. The canonical path shares the legacy
+`/ws/{sessionID}` alias's one-segment namespace, so that alias cannot address a terminal session
+named `events`; terminal clients use the collision-free `/ws/terminal/{sessionID}` path instead
+([Terminal WebSocket protocol](workspace.md#terminal-websocket-protocol)), and no pane ID is rejected
+for the collision. The server sends JSON text frames; anything the client sends is ignored.
+Observation lifecycle and browser receiver rules live in [Task events](../backend/tasks/events.md).
 
 - **Requires the token** as its WebSocket subprotocol, like every WebSocket
   ([authentication](workspace.md#authentication)).
@@ -328,7 +332,7 @@ Subsequent frames report one change each in order:
 | `task` | `changed` | `task`: new view; `prev_state`: prior state |
 | `task` | `removed` | `task`: last observed view; `prev_state`: its state |
 | `host` | `added`, `changed`, `removed` | `host` |
-| `touch` | — | `topic`: `tasks` or `sessions`; what changed outside task observation ([touch frames](../backend/tasks/events.md#touch-frames)) |
+| `touch` | — | `topic`: `tasks` or `sessions` in this version; what changed outside task observation ([touch frames](../backend/tasks/events.md#touch-frames)). Unknown topics are skipped as below |
 
 A state transition is a `changed` frame where `prev_state != task.state`; a `changed` frame with the
 same state indicates another view field changed (`wait_id`, `waiting_for`, `cwd`, or `location`). A
@@ -358,8 +362,12 @@ No frame carries conversation text, a prompt, a command line, or a process ID.
 published frame across all hosts and tasks in that epoch. A snapshot's `seq` is the last change it
 includes, so the next frame on the same connection is `seq + 1`.
 
-A receiver observing a `seq` gap, backward `seq`, changed `epoch`, or unknown `type` discards its
-state and reconnects: **recovery is always a fresh snapshot** (the server retains no replay history).
+A receiver observing a `seq` gap, backward `seq`, changed `epoch`, or a frame of a known type
+failing its schema discards its state and reconnects: **recovery is always a fresh snapshot** (the
+server retains no replay history). A frame of a type this receiver does not know, or a `touch`
+whose topic it does not know, still consumes its place in `seq` and is otherwise skipped in place;
+it must not trigger a reconnect, so a newer server can add frame kinds without disconnecting older
+clients.
 
 ## Host-agent management
 
@@ -386,4 +394,4 @@ other task routes do.
 
 The [backend lifecycle contract](../backend/tasks/collection.md#optional-resident-host-agent)
 describes automatic fallback and idle shutdown. Agent NDJSON is internal to the SSH connection;
-public task snapshots and `/ws/tasks/events` keep their existing schemas.
+public task snapshots and `/ws/events` keep their existing schemas.

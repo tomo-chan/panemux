@@ -50,7 +50,7 @@ func TestServer_OriginGuardRealRouter(t *testing.T) {
 	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} {
 		paths := []string{
 			"/api/layout", "/api/session", "/api/sessions",
-			"/api/tasks/records", "/ws/missing", "/ws/tasks/events",
+			"/api/tasks/records", "/ws/missing", "/ws/events", "/ws/tasks/events",
 		}
 		for _, path := range paths {
 			t.Run(method+path, func(t *testing.T) {

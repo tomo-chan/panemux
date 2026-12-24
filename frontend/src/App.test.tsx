@@ -92,7 +92,7 @@ vi.mock('./hooks/useTaskEvents', () => ({
   },
 }))
 
-// Delivers one frame of /ws/tasks/events to the App, through the same
+// Delivers one frame of /ws/events to the App, through the same
 // reducer the real hook uses.
 function emitTaskFrame(frame: unknown) {
   const before = taskEventsMock.state.store as TaskEventStore | null

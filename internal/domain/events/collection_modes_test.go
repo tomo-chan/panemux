@@ -1,4 +1,4 @@
-package taskevents
+package events
 
 import (
 	"context"

@@ -3,7 +3,7 @@ import { useTerminal } from '../hooks/useTerminal'
 import type { UrlOpenSource } from '../hooks/usePaneUrlOpen'
 
 // The terminal of the task dashboard's Type in pane popup (issue #284): the
-// board's temporary attach (`/ws/{session_id}`, issue #283) drawn by the same
+// board's temporary attach (`/ws/terminal/{session_id}`, issue #283) drawn by the same
 // useTerminal a pane uses, so IME, Enter, arrow keys, paste, copy and
 // scrollback behave as they do in a pane. It carries none of a pane's header,
 // status bar, layout or drag handling.

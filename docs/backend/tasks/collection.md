@@ -132,7 +132,7 @@ shared browser-shim cache permissions unchanged. Logs and a persistent lock file
 overlong or unsafe path fails closed and leaves SSH exec available; there is no `/tmp` fallback.
 ## Collection
 
-A single host observer in `internal/taskevents` runs lightweight live collection `5 s` after each
+A single host observer in `internal/domain/events` runs lightweight live collection `5 s` after each
 host's previous observation finishes. Event subscribers observe every configured host; without a
 browser, enabled Agent Board keeps only hosts referenced by its configured panes active. These
 cycles read no stopped-session transcripts and run no availability probes.
@@ -326,7 +326,7 @@ agents return `400`):
 
 A `wait` task carries opaque `wait_signature` (`w1-<SHA-256 hex>`) over `(host, agent, session_id,
 agent-recorded wait start on host clock, wait kind)`—consistent across collections, reloads,
-reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#the-wait-id)).
+reconnects, `GET /api/tasks`, and `/ws/events` ([The wait ID](events.md#the-wait-id)).
 
 - **Claude**: positive `statusUpdatedAt` + `waitingFor` (`updatedAt`/`startedAt` never substitute).
 - **Codex**: `timestamp` prefix of the last `request_user_input` `response_item` line, or hook

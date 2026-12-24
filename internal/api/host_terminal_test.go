@@ -179,7 +179,7 @@ func TestPostHostTerminal_SSHOpensATerminalOutsideTheLayout(t *testing.T) {
 		ID: got.SessionID, Type: string(session.TypeSSH), Connection: "gpu-box", Title: "gpu-box",
 	}, e.created()[0])
 	_, ok := e.h.manager.Get(got.SessionID)
-	assert.True(t, ok, "the session is served by /ws/{id} like any other")
+	assert.True(t, ok, "the session is served by /ws/terminal/{id} like any other")
 
 	layoutAfter, err := json.Marshal(e.h.cfg.Layout)
 	require.NoError(t, err)

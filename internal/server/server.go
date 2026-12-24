@@ -16,11 +16,11 @@ import (
 
 	"panemux/internal/api"
 	"panemux/internal/config"
+	"panemux/internal/domain/events"
 	"panemux/internal/portforward"
 	"panemux/internal/preview"
 	"panemux/internal/requestsecurity"
 	"panemux/internal/session"
-	"panemux/internal/taskevents"
 	"panemux/internal/ws"
 )
 
@@ -30,8 +30,8 @@ type Server struct {
 	manager  *session.Manager
 	httpSrv  *http.Server
 	forwards *portforward.Registry
-	// taskEvents publishes the task event stream, /ws/tasks/events.
-	taskEvents *taskevents.Publisher
+	// taskEvents publishes the task event stream, /ws/events.
+	taskEvents *events.Publisher
 	// watchCtx scopes watchSessionStates, which Start begins; stopWatch
 	// ends it. Both are set in New, before any goroutine reads them.
 	watchCtx  context.Context
@@ -41,7 +41,7 @@ type Server struct {
 
 // taskEventOptions configures the task event publisher New builds. The
 // contract fixture shortens its cycle; nothing else changes it.
-var taskEventOptions = taskevents.Options{}
+var taskEventOptions = events.Options{}
 
 // New creates a new server instance.
 func New(
@@ -81,7 +81,7 @@ func New(
 	wsHandler := ws.NewHandler(manager)
 	// One publisher serves REST readers, event subscribers, and enabled
 	// Board; the server starts Board demand and joins workers on shutdown.
-	taskEvents := taskevents.New(apiHandler.TaskEventSource(), taskEventOptions)
+	taskEvents := events.New(apiHandler.TaskEventSource(), taskEventOptions)
 	apiHandler.SetTaskObservation(taskEvents.Collect)
 	// Changes outside task observation reach every tab as touch frames, so
 	// no screen polls for them. See docs/backend/tasks/events.md.
@@ -117,10 +117,16 @@ func registerRoutes(
 	// The route table lives in internal/api (api.Handler.Mount); New's
 	// authMiddleware already requires the token on every /api and /ws path.
 	apiHandler.Mount(r)
-	r.Get("/ws/{sessionID}", wsHandler.ServeHTTP)
-	// The task event stream's two segments cannot be taken by a pane id,
-	// which /ws/{sessionID} matches as one segment. See docs/api/tasks.md.
+	// /ws/events is the canonical event stream; /ws/tasks/events is its
+	// compatibility alias. Terminal sessions use the collision-free
+	// /ws/terminal/{sessionID} route; /ws/{sessionID} remains their
+	// compatibility alias. The exact /ws/events route necessarily wins that
+	// legacy alias for a session named events, so new terminal clients use
+	// the terminal route. See docs/api/workspace.md and docs/api/tasks.md.
+	r.Get("/ws/events", taskEventsHandler.ServeHTTP)
 	r.Get("/ws/tasks/events", taskEventsHandler.ServeHTTP)
+	r.Get("/ws/terminal/{sessionID}", wsHandler.ServeHTTP)
+	r.Get("/ws/{sessionID}", wsHandler.ServeHTTP)
 	registerFrontend(r, frontendFS)
 }
 
@@ -151,7 +157,7 @@ func (s *Server) IssueLoginCode() (string, error) {
 
 // touchSessions tells event subscribers the panes' sessions changed.
 func (s *Server) touchSessions() {
-	s.taskEvents.Touch(taskevents.TopicSessions)
+	s.taskEvents.Touch(events.TopicSessions)
 }
 
 // Addr returns the server address.

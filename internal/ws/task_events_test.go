@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/domain/agent"
-	"panemux/internal/taskevents"
+	"panemux/internal/domain/events"
 )
 
 // stubTaskSource is the panemux host alone, answering with one claude task
@@ -41,7 +41,7 @@ func (s *stubTaskSource) CollectHostLive(context.Context, string) (agent.HostRes
 // taskEventsServer serves the stream of a publisher over src.
 func taskEventsServer(t *testing.T, src *stubTaskSource) *httptest.Server {
 	t.Helper()
-	publisher := taskevents.New(src, taskevents.Options{Interval: time.Hour})
+	publisher := events.New(src, events.Options{Interval: time.Hour})
 	ts := httptest.NewServer(NewTaskEventsHandler(publisher))
 	t.Cleanup(func() {
 		ts.Close()
@@ -126,7 +126,7 @@ func TestTaskEvents_RefusesBeforeObserving(t *testing.T) {
 	}
 }
 
-// The upgrade's Origin check is /ws/{sessionID}'s: the server's own origin
+// The upgrade's Origin check is the terminal WebSocket's: the server's own origin
 // is accepted; another loopback authority is not.
 func TestTaskEvents_AcceptsOwnOrigin(t *testing.T) {
 	ts := taskEventsServer(t, &stubTaskSource{})
@@ -163,7 +163,7 @@ func TestTaskEvents_ClientFramesAreIgnoredAndBounded(t *testing.T) {
 // fresh snapshot.
 func TestTaskEvents_ClosedSubscriptionClosesTheConnection(t *testing.T) {
 	src := &stubTaskSource{}
-	publisher := taskevents.New(src, taskevents.Options{Interval: time.Hour})
+	publisher := events.New(src, events.Options{Interval: time.Hour})
 	ts := httptest.NewServer(NewTaskEventsHandler(publisher))
 	t.Cleanup(ts.Close)
 	conn, _, err := dialTaskEvents(t, ts, nil)
@@ -232,7 +232,7 @@ func TestTaskEvents_ClientThatStopsReadingStallsOnlyItsOwnConnection(t *testing.
 	// The test steps observation one at a time, so the reader never falls
 	// behind however slowly it runs.
 	src := &churningTaskSource{next: make(chan struct{})}
-	publisher := taskevents.New(src, taskevents.Options{Interval: time.Millisecond, Buffer: 4})
+	publisher := events.New(src, events.Options{Interval: time.Millisecond, Buffer: 4})
 	ts := httptest.NewServer(NewTaskEventsHandler(publisher))
 	t.Cleanup(func() {
 		ts.Close()

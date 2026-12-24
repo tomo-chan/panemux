@@ -7,8 +7,8 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"panemux/internal/domain/events"
 	"panemux/internal/requestsecurity"
-	"panemux/internal/taskevents"
 )
 
 // taskEventsReadLimit bounds a frame the client sends. The stream reads
@@ -22,22 +22,22 @@ var taskEventsUpgrader = websocket.Upgrader{
 	CheckOrigin:     checkOrigin,
 }
 
-// TaskEventsHandler serves the task event stream, GET /ws/tasks/events
+// TaskEventsHandler serves the task event stream, GET /ws/events
 // (issue #293): a snapshot of the running tasks on every host, then a frame
 // per change. See docs/api/tasks.md and docs/backend/tasks/events.md.
 type TaskEventsHandler struct {
-	publisher *taskevents.Publisher
+	publisher *events.Publisher
 }
 
 // NewTaskEventsHandler serves the publisher with the shared browser guard.
-func NewTaskEventsHandler(publisher *taskevents.Publisher) *TaskEventsHandler {
+func NewTaskEventsHandler(publisher *events.Publisher) *TaskEventsHandler {
 	return &TaskEventsHandler{publisher: publisher}
 }
 
 // ServeHTTP is reached only with the instance token, which internal/server
 // checks first, and like GET /api/tasks refuses a cross-site request before
 // anything is collected: subscribing starts observing every host. The upgrade then makes
-// the same Origin check as /ws/{sessionID}.
+// the same Origin check as the terminal WebSocket.
 func (h *TaskEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if requestsecurity.Refuse(w, r) {
 		return
@@ -87,7 +87,7 @@ func (h *TaskEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func writeTaskEventFrame(conn *websocket.Conn, frame taskevents.Frame) bool {
+func writeTaskEventFrame(conn *websocket.Conn, frame events.Frame) bool {
 	data, err := json.Marshal(frame)
 	//coverage:exempt Frame.MarshalJSON fails only where its own json.Marshal does, marked so there
 	if err != nil {

@@ -549,11 +549,11 @@ export const TasksResponseSchema = z.object({
 
 export type TasksResponse = z.infer<typeof TasksResponseSchema>
 
-// ── Task events: GET /ws/tasks/events ──────────────────────────────────────
+// ── Task events: GET /ws/events ──────────────────────────────────────
 //
 // The task event stream (docs/api/tasks.md and docs/backend/tasks/events.md): a snapshot, then one
-// frame per change. A frame that fails these schemas is treated like a gap
-// in seq: the receiver discards what it holds and reconnects.
+// frame per change. A frame of a known type that fails these schemas is
+// treated like a gap in seq: the receiver discards what it holds and reconnects.
 
 // A running task's state: `stop` is never published.
 export const TaskEventStateSchema = z.enum(['busy', 'wait', 'idle', 'run', 'unknown'])
@@ -667,7 +667,7 @@ export const TaskLaunchedSchema = z.object({
 export type TaskLaunched = z.infer<typeof TaskLaunchedSchema>
 
 // POST /api/tasks/attach (issue #283): the board's temporary tmux client on a
-// task's running tmux session. `session_id` is served by `/ws/{session_id}`.
+// task's running tmux session. `session_id` is served by `/ws/terminal/{session_id}`.
 export const TaskAttachSchema = z.object({
   session_id: z.string().startsWith('board-'),
   tmux_session: z.string().min(1),
@@ -721,7 +721,7 @@ export const CodexHookAutoSchema = z.object({
 export type CodexHookAuto = z.infer<typeof CodexHookAutoSchema>
 
 // POST /api/hosts/terminal (issue #314): a host terminal the task dashboard
-// opens, served by `/ws/{session_id}` like a board attach. `tmux_session` is
+// opens, served by `/ws/terminal/{session_id}` like a board attach. `tmux_session` is
 // empty for an ssh terminal.
 export const HostTerminalSchema = z.object({
   session_id: z.string().startsWith('board-'),

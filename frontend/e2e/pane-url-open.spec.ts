@@ -35,7 +35,7 @@ async function writeCommandToSession(page: Page, sessionID: string, command: str
   await page.evaluate(
     async ({ sessionID, command }) => {
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-      const url = `${protocol}//${location.host}/ws/${sessionID}`
+      const url = `${protocol}//${location.host}/ws/terminal/${sessionID}`
 
       await new Promise<void>((resolve, reject) => {
         const ws = new WebSocket(url, [localStorage.getItem('panemux.token') ?? ''])

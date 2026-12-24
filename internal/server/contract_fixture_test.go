@@ -27,9 +27,9 @@ import (
 	"panemux/internal/agent"
 	"panemux/internal/agmsg"
 	"panemux/internal/config"
+	"panemux/internal/domain/events"
 	"panemux/internal/preview"
 	"panemux/internal/session"
-	"panemux/internal/taskevents"
 
 	"panemux/internal/api"
 	"panemux/internal/hostexec"
@@ -899,7 +899,7 @@ func seedRichLayout(cfg *config.Config) {
 }
 
 // captureWSControlFrames returns every JSON control frame one pane's
-// lifetime produces over /ws/{sessionID}, in order: the connect status, the
+// lifetime produces over /ws/terminal/{sessionID}, in order: the connect status, the
 // replay bracket around buffered output, pause/resume acknowledgements and
 // the resumed replay, and the final status the dashboard
 // learns a pane exited from.
@@ -912,7 +912,7 @@ func captureWSControlFrames(t *testing.T) []byte {
 	sess.out <- []byte("prompt$ ")
 	e.waitForBufferedOutput(t, "pane-editor")
 
-	conn, _ := e.dial(t, "/ws/pane-editor")
+	conn, _ := e.dial(t, "/ws/terminal/pane-editor")
 	require.NotNil(t, conn)
 
 	frames := []json.RawMessage{
@@ -1222,7 +1222,7 @@ func assertNoMachinePaths(t *testing.T, name, written string) {
 	}
 }
 
-// captureTaskEventFrames records GET /ws/tasks/events (issue #293): a
+// captureTaskEventFrames records GET /ws/events (issue #293): a
 // snapshot, and each kind of task and host frame. The panemux host answers
 // fixtureLocalTaskCollection first and then the same collection with its
 // waiting task busy, its outside-tmux task waiting and its codex process 104
@@ -1252,7 +1252,7 @@ func captureTaskEventFrames(t *testing.T) ([]byte, map[string]string) {
 	t.Helper()
 
 	previous := taskEventOptions
-	taskEventOptions = taskevents.Options{Interval: 10 * time.Millisecond}
+	taskEventOptions = events.Options{Interval: 10 * time.Millisecond}
 	t.Cleanup(func() { taskEventOptions = previous })
 	e := newWSEnv(t)
 	var observations atomic.Int32
@@ -1262,14 +1262,14 @@ func captureTaskEventFrames(t *testing.T) ([]byte, map[string]string) {
 	later = strings.Replace(later, "104 1 codex\n", "", 1)
 	useChangingTaskCollection(e, later, &observations)
 
-	conn, _ := e.dial(t, "/ws/tasks/events")
+	conn, _ := e.dial(t, "/ws/events")
 	require.NotNil(t, conn)
 	first := readRawControl(t, conn)
 
 	picked, epoch := pickTaskEventFrames(t, conn)
 
 	// A second subscriber's snapshot, once every host has answered.
-	second, _ := e.dial(t, "/ws/tasks/events")
+	second, _ := e.dial(t, "/ws/events")
 	require.NotNil(t, second)
 	snapshot := readRawControl(t, second)
 

@@ -700,7 +700,7 @@ test('notification jumps uncover a card underneath its sticky group band', async
   })
   let stream: WebSocketRoute | undefined
   const targetTask = { ...tasks[10], state: 'busy' }
-  await page.routeWebSocket(/\/ws\/tasks\/events$/, ws => {
+  await page.routeWebSocket(/\/ws\/events$/, ws => {
     stream = ws
     ws.send(JSON.stringify({ type: 'snapshot', epoch: 'group-notice', seq: 10,
       hosts: [{ name: '', status: 'ok' }], tasks: [targetTask] }))

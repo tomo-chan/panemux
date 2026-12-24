@@ -10,11 +10,11 @@ import (
 	"panemux/internal/agent"
 	"panemux/internal/app"
 	"panemux/internal/config"
+	"panemux/internal/domain/events"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
 	"panemux/internal/ports"
 	"panemux/internal/session"
-	"panemux/internal/taskevents"
 )
 
 // newTestHandler preserves the handler construction the task-route tests had
@@ -50,7 +50,7 @@ func taskServiceOptions(h *Handler) taskServiceTestOptions {
 		Hosts:           h.taskHostNames,
 		SummaryStore:    store.NewSummaryStore(""),
 		AfterCollection: func(target host.Host) { h.hostTools.AfterCollection(target) },
-		ListChanged:     func() { h.touched(taskevents.TopicTasks) },
+		ListChanged:     func() { h.touched(events.TopicTasks) },
 	}
 }
 
