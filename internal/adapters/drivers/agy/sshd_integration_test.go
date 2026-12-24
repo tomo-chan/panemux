@@ -40,6 +40,17 @@ func agySQLStringForTest(value string) string {
 	return strings.ReplaceAll(value, "'", "''")
 }
 
+const agySummariesSchemaForSSHTest = "CREATE TABLE conversation_summaries (" +
+	"conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', preview TEXT NOT NULL DEFAULT '', " +
+	"step_count INTEGER NOT NULL DEFAULT 0, last_modified_time DATETIME NOT NULL, workspace_uris TEXT NOT NULL, " +
+	"status TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', project_id TEXT NOT NULL DEFAULT '', " +
+	"agent_name TEXT NOT NULL DEFAULT '', parent_conversation_id TEXT NOT NULL DEFAULT '', " +
+	"nesting_depth INTEGER NOT NULL DEFAULT 0, battle_id TEXT NOT NULL DEFAULT '', " +
+	"winning_conversation_id TEXT NOT NULL DEFAULT '', not_fully_idle NUMERIC NOT NULL DEFAULT 0, " +
+	"killed NUMERIC NOT NULL DEFAULT 0, last_user_input_time DATETIME NOT NULL, " +
+	"last_user_input_step_index INTEGER NOT NULL DEFAULT -1, app_data_dir TEXT NOT NULL DEFAULT '', " +
+	"raw_summary BLOB, group_id TEXT NOT NULL DEFAULT '');"
+
 // The cache path is panemux-host data embedded in the collection script, not a
 // remote command or filename. A real sshd exec channel checks that its shell
 // and SQL quoting survive login-shell output and dash exactly as composed.
@@ -57,16 +68,7 @@ func TestSSHDAgyCollectionPrefilterUsesPanemuxCacheLocation(t *testing.T) {
 
 	now := time.Now().Unix()
 	var schema strings.Builder
-	schema.WriteString("CREATE TABLE conversation_summaries (" +
-		"conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', preview TEXT NOT NULL DEFAULT '', " +
-		"step_count INTEGER NOT NULL DEFAULT 0, last_modified_time DATETIME NOT NULL, workspace_uris TEXT NOT NULL, " +
-		"status TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', project_id TEXT NOT NULL DEFAULT '', " +
-		"agent_name TEXT NOT NULL DEFAULT '', parent_conversation_id TEXT NOT NULL DEFAULT '', " +
-		"nesting_depth INTEGER NOT NULL DEFAULT 0, battle_id TEXT NOT NULL DEFAULT '', " +
-		"winning_conversation_id TEXT NOT NULL DEFAULT '', not_fully_idle NUMERIC NOT NULL DEFAULT 0, " +
-		"killed NUMERIC NOT NULL DEFAULT 0, last_user_input_time DATETIME NOT NULL, " +
-		"last_user_input_step_index INTEGER NOT NULL DEFAULT -1, app_data_dir TEXT NOT NULL DEFAULT '', " +
-		"raw_summary BLOB, group_id TEXT NOT NULL DEFAULT '');")
+	schema.WriteString(agySummariesSchemaForSSHTest)
 	insert := func(id, workspaces string, modified int64) {
 		workspaceSQL := agySQLStringForTest(workspaces)
 		fmt.Fprintf(&schema, "INSERT INTO conversation_summaries"+
@@ -80,10 +82,10 @@ func TestSSHDAgyCollectionPrefilterUsesPanemuxCacheLocation(t *testing.T) {
 	rawURI := "file://" + summaryPath
 	encodedURI := (&url.URL{Scheme: "file", Path: summaryPath}).String()
 	for i := 0; i < 100; i++ {
-		rawJSON, err := json.Marshal([]string{rawURI})
-		require.NoError(t, err)
-		encodedJSON, err := json.Marshal([]string{encodedURI})
-		require.NoError(t, err)
+		rawJSON, rawErr := json.Marshal([]string{rawURI})
+		require.NoError(t, rawErr)
+		encodedJSON, encodedErr := json.Marshal([]string{encodedURI})
+		require.NoError(t, encodedErr)
 		insert(fmt.Sprintf("55555555-5555-4555-8555-%012d", i), string(rawJSON), now+100+int64(i))
 		insert(fmt.Sprintf("66666666-6666-4666-8666-%012d", i), string(encodedJSON), now+300+int64(i))
 	}

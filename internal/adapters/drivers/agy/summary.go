@@ -169,7 +169,7 @@ type agySummaryDirs struct {
 func agySummaryBaseDir() (string, error) {
 	cache, err := cachedir.Dir()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolve cache directory: %w", err)
 	}
 	return agySummaryBaseDirFromCache(cache)
 }
@@ -181,7 +181,7 @@ func agySummaryBaseDirFromCache(cache string) (string, error) {
 	return filepath.Join(cache, "panemux", "agy-summary"), nil
 }
 
-func newAgySummarizerWithDirs(dirs agySummaryDirs) ports.SummarizeFunc {
+func (dirs agySummaryDirs) withDefaults() agySummaryDirs {
 	if dirs.cacheDir == nil {
 		dirs.cacheDir = cachedir.Dir
 	}
@@ -194,6 +194,11 @@ func newAgySummarizerWithDirs(dirs agySummaryDirs) ports.SummarizeFunc {
 	if dirs.mkdir == nil {
 		dirs.mkdir = os.Mkdir
 	}
+	return dirs
+}
+
+func newAgySummarizerWithDirs(dirs agySummaryDirs) ports.SummarizeFunc {
+	dirs = dirs.withDefaults()
 	return func(ctx context.Context, excerpt string) (ports.Summary, error) {
 		if len(excerpt) > maxAgyExcerptBytes {
 			return ports.Summary{}, errors.New("agy summary excerpt is too large")

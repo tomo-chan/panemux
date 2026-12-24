@@ -174,7 +174,7 @@ func agySummaryURIPrefixes(base string) []string {
 		slashBase := pathpkg.Clean(filepath.ToSlash(spelling))
 		wantPath := pathpkg.Join(slashBase, agySummaryTempDirPrefix+"0", "cwd")
 		rawBaseURI := "file://" + slashBase
-		encodedBaseURI := (&url.URL{Scheme: "file", Path: slashBase}).String()
+		encodedBaseURI := (&url.URL{Scheme: agyFileURIScheme, Path: slashBase}).String()
 		for _, baseURI := range []string{
 			rawBaseURI,
 			strings.Replace(rawBaseURI, "file://", "file://localhost", 1),
@@ -218,7 +218,7 @@ func resolveAgySummaryPath(base string) string {
 
 func validAgySummaryURIPrefix(prefix, wantPath string) bool {
 	uri, err := url.Parse(prefix + "0/cwd")
-	return err == nil && uri.Scheme == "file" && (uri.Host == "" || uri.Host == "localhost") &&
+	return err == nil && uri.Scheme == agyFileURIScheme && (uri.Host == "" || uri.Host == agyLocalhostURIHost) &&
 		uri.Opaque == "" && uri.User == nil && uri.RawQuery == "" && !uri.ForceQuery && uri.Fragment == "" &&
 		uri.Path == wantPath && validAgyPaneWorkdirPath.MatchString(uri.Path) && agySummaryWorkspacePath(uri.Path)
 }
@@ -607,7 +607,7 @@ func agySummaryWorkspaceOnly(workspaceURIs string) bool {
 	}
 	for _, raw := range uris {
 		uri, err := url.Parse(raw)
-		if err != nil || uri.Scheme != "file" || (uri.Host != "" && uri.Host != "localhost") ||
+		if err != nil || uri.Scheme != agyFileURIScheme || (uri.Host != "" && uri.Host != agyLocalhostURIHost) ||
 			uri.Opaque != "" || uri.User != nil || uri.RawQuery != "" || uri.ForceQuery || uri.Fragment != "" ||
 			!validAgyPaneWorkdirPath.MatchString(uri.Path) ||
 			!agySummaryWorkspacePath(uri.Path) {

@@ -1006,26 +1006,11 @@ func TestRunLocal_AgyConversationsSectionCountsTheLimitAfterSummaryExclusion(t *
 	cachedir.SetForTest(t, cache)
 	now := time.Now().Unix()
 	createAgySummariesDB(t, home, now)
-	sqlite, err := exec.LookPath("sqlite3")
-	require.NoError(t, err)
 	db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
 	summaryPath := filepath.Join(cache, "panemux", "agy-summary", "panemux-agy-summary-123456", "cwd")
 	workspaceJSON, err := json.Marshal([]string{"file://" + summaryPath})
 	require.NoError(t, err)
-	workspaceSQL := string(workspaceJSON)
-	var inserts strings.Builder
-	for i := 0; i < 100; i++ {
-		id := fmt.Sprintf("55555555-5555-4555-8555-%012d", i)
-		fmt.Fprintf(&inserts, "INSERT INTO conversation_summaries"+
-			"(conversation_id,last_modified_time,workspace_uris,status,parent_conversation_id,nesting_depth,"+
-			"not_fully_idle,killed,last_user_input_time) VALUES "+
-			"('%s',datetime(%d,'unixepoch'),'%s',"+
-			"'CASCADE_RUN_STATUS_IDLE','',0,0,0,datetime(%d,'unixepoch'));",
-			id, now+100+int64(i), workspaceSQL, now+100+int64(i))
-	}
-	insertCmd := exec.Command(sqlite, db, inserts.String()) //nolint:gosec // test database
-	insertOut, err := insertCmd.CombinedOutput()
-	require.NoError(t, err, string(insertOut))
+	insertAgyWorkspaceRows(t, db, agySummaryCapRows(string(workspaceJSON), now))
 
 	script := `if stat -c %Y / >/dev/null 2>&1; then
 mtime() { stat -c '%Y %s' "$1"; }
@@ -1041,6 +1026,41 @@ fi
 	assert.Len(t, nonEmptyLines(string(out)), 2)
 }
 
+type agyWorkspaceInsert struct {
+	id, workspaces string
+	modified       int64
+}
+
+func insertAgyWorkspaceRows(t *testing.T, db string, rows []agyWorkspaceInsert) {
+	t.Helper()
+	sqlite, err := exec.LookPath("sqlite3")
+	require.NoError(t, err)
+	var inserts strings.Builder
+	for _, row := range rows {
+		workspaceSQL := strings.ReplaceAll(row.workspaces, "'", "''")
+		fmt.Fprintf(&inserts, "INSERT INTO conversation_summaries"+
+			"(conversation_id,last_modified_time,workspace_uris,status,parent_conversation_id,nesting_depth,"+
+			"not_fully_idle,killed,last_user_input_time) VALUES "+
+			"('%s',datetime(%d,'unixepoch'),'%s','CASCADE_RUN_STATUS_IDLE','',0,0,0,datetime(%d,'unixepoch'));",
+			row.id, row.modified, workspaceSQL, row.modified)
+	}
+	insertCmd := exec.Command(sqlite, db, inserts.String()) //nolint:gosec // test database
+	insertOut, err := insertCmd.CombinedOutput()
+	require.NoError(t, err, string(insertOut))
+}
+
+func agySummaryCapRows(workspaceJSON string, now int64) []agyWorkspaceInsert {
+	rows := make([]agyWorkspaceInsert, 0, 100)
+	for i := 0; i < 100; i++ {
+		rows = append(rows, agyWorkspaceInsert{
+			id:         fmt.Sprintf("55555555-5555-4555-8555-%012d", i),
+			workspaces: workspaceJSON,
+			modified:   now + 100 + int64(i),
+		})
+	}
+	return rows
+}
+
 func agyConversationsScriptForTest(t *testing.T) string {
 	t.Helper()
 	sections := Driver{}.Sections()
@@ -1049,46 +1069,29 @@ func agyConversationsScriptForTest(t *testing.T) string {
 }
 
 func TestRunLocal_AgyConversationsSectionSummaryPrefilterUsesCacheLocationSpellings(t *testing.T) {
-	for _, tt := range []struct {
-		name      string
-		uri       func(path string) string
-		localhost bool
-	}{
-		{name: "raw", uri: func(path string) string { return "file://" + path }},
-		{name: "percent encoded", uri: func(path string) string {
-			return (&url.URL{Scheme: "file", Path: path}).String()
-		}},
-		{name: "localhost raw", uri: func(path string) string { return "file://localhost" + path }},
-		{name: "localhost percent encoded", uri: func(path string) string {
+	names := []string{"raw", "percent encoded", "localhost raw", "localhost percent encoded"}
+	uris := []func(path string) string{
+		func(path string) string { return "file://" + path },
+		func(path string) string { return (&url.URL{Scheme: "file", Path: path}).String() },
+		func(path string) string { return "file://localhost" + path },
+		func(path string) string {
 			return strings.Replace((&url.URL{Scheme: "file", Path: path}).String(), "file://", "file://localhost", 1)
-		}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
+		},
+	}
+	for i, name := range names {
+		uri := uris[i]
+		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
 			homedir.SetForTest(t, home)
 			cache := filepath.Join(t.TempDir(), "cache 日本@~+")
 			cachedir.SetForTest(t, cache)
 			now := time.Now().Unix()
 			createAgySummariesDB(t, home, now)
-			sqlite, err := exec.LookPath("sqlite3")
-			require.NoError(t, err)
 			db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
 			summaryPath := filepath.Join(cache, "panemux", "agy-summary", "panemux-agy-summary-123456", "cwd")
-			workspaceJSON, err := json.Marshal([]string{tt.uri(summaryPath)})
+			workspaceJSON, err := json.Marshal([]string{uri(summaryPath)})
 			require.NoError(t, err)
-			workspaceSQL := strings.ReplaceAll(string(workspaceJSON), "'", "''")
-			var inserts strings.Builder
-			for i := 0; i < 100; i++ {
-				id := fmt.Sprintf("55555555-5555-4555-8555-%012d", i)
-				fmt.Fprintf(&inserts, "INSERT INTO conversation_summaries"+
-					"(conversation_id,last_modified_time,workspace_uris,status,parent_conversation_id,nesting_depth,"+
-					"not_fully_idle,killed,last_user_input_time) VALUES "+
-					"('%s',datetime(%d,'unixepoch'),'%s','CASCADE_RUN_STATUS_IDLE','',0,0,0,datetime(%d,'unixepoch'));",
-					id, now+100+int64(i), workspaceSQL, now+100+int64(i))
-			}
-			insertCmd := exec.Command(sqlite, db, inserts.String()) //nolint:gosec // test database
-			insertOut, err := insertCmd.CombinedOutput()
-			require.NoError(t, err, string(insertOut))
+			insertAgyWorkspaceRows(t, db, agySummaryCapRows(string(workspaceJSON), now))
 
 			script := `if stat -c %Y / >/dev/null 2>&1; then
 mtime() { stat -c '%Y %s' "$1"; }
@@ -1098,8 +1101,10 @@ fi
 ` + agyConversationsScriptForTest(t)
 			out, err := runLocal(context.Background(), script)
 			require.NoError(t, err)
-			assert.Contains(t, string(out), agyConversationA, "summary rows in panemux's cache location must not evict user tasks")
-			assert.Contains(t, string(out), agyConversationB, "summary rows in panemux's cache location must not evict user tasks")
+			assert.Contains(t, string(out), agyConversationA,
+				"summary rows in panemux's cache location must not evict user tasks")
+			assert.Contains(t, string(out), agyConversationB,
+				"summary rows in panemux's cache location must not evict user tasks")
 			assert.NotContains(t, string(out), "55555555-5555-4555-8555-", "summary rows are excluded before the cap")
 			assert.Len(t, nonEmptyLines(string(out)), 2)
 		})
@@ -1117,26 +1122,13 @@ func TestRunLocal_AgyConversationsSectionSummaryPrefilterIncludesResolvedCacheSp
 	cachedir.SetForTest(t, cacheLink)
 	now := time.Now().Unix()
 	createAgySummariesDB(t, home, now)
-	sqlite, err := exec.LookPath("sqlite3")
-	require.NoError(t, err)
 	db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
 	resolvedCache, err := filepath.EvalSymlinks(realCache)
 	require.NoError(t, err)
 	summaryPath := filepath.Join(resolvedCache, "panemux", "agy-summary", "panemux-agy-summary-123456", "cwd")
 	workspaceJSON, err := json.Marshal([]string{"file://" + summaryPath})
 	require.NoError(t, err)
-	var inserts strings.Builder
-	for i := 0; i < 100; i++ {
-		id := fmt.Sprintf("55555555-5555-4555-8555-%012d", i)
-		fmt.Fprintf(&inserts, "INSERT INTO conversation_summaries"+
-			"(conversation_id,last_modified_time,workspace_uris,status,parent_conversation_id,nesting_depth,"+
-			"not_fully_idle,killed,last_user_input_time) VALUES "+
-			"('%s',datetime(%d,'unixepoch'),'%s','CASCADE_RUN_STATUS_IDLE','',0,0,0,datetime(%d,'unixepoch'));",
-			id, now+100+int64(i), string(workspaceJSON), now+100+int64(i))
-	}
-	insertCmd := exec.Command(sqlite, db, inserts.String()) //nolint:gosec // test database
-	insertOut, err := insertCmd.CombinedOutput()
-	require.NoError(t, err, string(insertOut))
+	insertAgyWorkspaceRows(t, db, agySummaryCapRows(string(workspaceJSON), now))
 
 	script := `if stat -c %Y / >/dev/null 2>&1; then
 mtime() { stat -c '%Y %s' "$1"; }
@@ -1158,8 +1150,6 @@ func TestRunLocal_AgyConversationsSectionSummaryPrefilterKeepsMixedAndMalformedV
 	cachedir.SetForTest(t, cache)
 	now := time.Now().Unix()
 	createAgySummariesDB(t, home, now)
-	sqlite, err := exec.LookPath("sqlite3")
-	require.NoError(t, err)
 	db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
 	summaryPath := func(random string) string {
 		return filepath.Join(cache, "panemux", "agy-summary", "panemux-agy-summary-"+random, "cwd")
@@ -1171,33 +1161,26 @@ func TestRunLocal_AgyConversationsSectionSummaryPrefilterKeepsMixedAndMalformedV
 	nearMiss := func(random, leaf string) string {
 		return `["file://` + filepath.Join(cache, "panemux", "agy-summary", "panemux-agy-summary-"+random, leaf) + `"]`
 	}
-	rows := []struct{ id, workspaces string }{
-		{"55555555-5555-4555-8555-555555555551", twoSummaryWorkspaces},
-		{"55555555-5555-4555-8555-555555555552", mixedWorkspaces},
-		{"55555555-5555-4555-8555-555555555561", nearMiss("", "cwd")},
-		{"55555555-5555-4555-8555-555555555562", nearMiss("123x", "cwd")},
-		{"55555555-5555-4555-8555-555555555563", nearMiss("123", "xcwd")},
-		{"55555555-5555-4555-8555-555555555564", nearMiss("123", "cwd/extra")},
-		{"55555555-5555-4555-8555-555555555553", `not json`},
-		{"55555555-5555-4555-8555-555555555554", `[42]`},
-		{"55555555-5555-4555-8555-555555555555", `{"workspace":"file:///tmp/panemux-agy-summary-123/cwd"}`},
-		{"55555555-5555-4555-8555-555555555556", `["file:///tmp/panemux-agy-summary-123/%63%77%64"]`},
-		{"55555555-5555-4555-8555-555555555557", `["file:///tmp/panemux-agy-summary-123/cwd?x=1"]`},
-		{"55555555-5555-4555-8555-555555555558", `["file:///workspace/a;b/panemux-agy-summary-123/cwd"]`},
-		{"55555555-5555-4555-8555-555555555559", `["file:///workspace/a%3Bb/panemux-agy-summary-123/cwd"]`},
-		{"55555555-5555-4555-8555-55555555555a", `["file:///workspace/%zz/panemux-agy-summary-123/cwd"]`},
+	rows := []agyWorkspaceInsert{
+		{id: "55555555-5555-4555-8555-555555555551", workspaces: twoSummaryWorkspaces},
+		{id: "55555555-5555-4555-8555-555555555552", workspaces: mixedWorkspaces},
+		{id: "55555555-5555-4555-8555-555555555561", workspaces: nearMiss("", "cwd")},
+		{id: "55555555-5555-4555-8555-555555555562", workspaces: nearMiss("123x", "cwd")},
+		{id: "55555555-5555-4555-8555-555555555563", workspaces: nearMiss("123", "xcwd")},
+		{id: "55555555-5555-4555-8555-555555555564", workspaces: nearMiss("123", "cwd/extra")},
+		{id: "55555555-5555-4555-8555-555555555553", workspaces: `not json`},
+		{id: "55555555-5555-4555-8555-555555555554", workspaces: `[42]`},
+		{id: "55555555-5555-4555-8555-555555555555", workspaces: `{"workspace":"file:///tmp/panemux-agy-summary-123/cwd"}`},
+		{id: "55555555-5555-4555-8555-555555555556", workspaces: `["file:///tmp/panemux-agy-summary-123/%63%77%64"]`},
+		{id: "55555555-5555-4555-8555-555555555557", workspaces: `["file:///tmp/panemux-agy-summary-123/cwd?x=1"]`},
+		{id: "55555555-5555-4555-8555-555555555558", workspaces: `["file:///workspace/a;b/panemux-agy-summary-123/cwd"]`},
+		{id: "55555555-5555-4555-8555-555555555559", workspaces: `["file:///workspace/a%3Bb/panemux-agy-summary-123/cwd"]`},
+		{id: "55555555-5555-4555-8555-55555555555a", workspaces: `["file:///workspace/%zz/panemux-agy-summary-123/cwd"]`},
 	}
-	var inserts strings.Builder
-	for i, row := range rows {
-		fmt.Fprintf(&inserts, "INSERT INTO conversation_summaries"+
-			"(conversation_id,last_modified_time,workspace_uris,status,parent_conversation_id,nesting_depth,"+
-			"not_fully_idle,killed,last_user_input_time) VALUES "+
-			"('%s',datetime(%d,'unixepoch'),'%s','CASCADE_RUN_STATUS_IDLE','',0,0,0,datetime(%d,'unixepoch'));",
-			row.id, now+100+int64(i), row.workspaces, now+100+int64(i))
+	for i := range rows {
+		rows[i].modified = now + 100 + int64(i)
 	}
-	insertCmd := exec.Command(sqlite, db, inserts.String()) //nolint:gosec // test database
-	insertOut, err := insertCmd.CombinedOutput()
-	require.NoError(t, err, string(insertOut))
+	insertAgyWorkspaceRows(t, db, rows)
 
 	script := `if stat -c %Y / >/dev/null 2>&1; then
 mtime() { stat -c '%Y %s' "$1"; }
@@ -1209,7 +1192,13 @@ fi
 	require.NoError(t, err)
 	assert.NotContains(t, string(out), "55555555-5555-4555-8555-555555555551",
 		"every canonical workspace is a summary cwd")
-	for _, id := range []string{
+	for _, id := range agyPrefilterVisibleIDs() {
+		assert.Contains(t, string(out), id, "mixed, malformed, and non-canonical metadata fail visible")
+	}
+}
+
+func agyPrefilterVisibleIDs() []string {
+	return []string{
 		"55555555-5555-4555-8555-555555555552",
 		"55555555-5555-4555-8555-555555555561",
 		"55555555-5555-4555-8555-555555555562",
@@ -1223,8 +1212,6 @@ fi
 		"55555555-5555-4555-8555-555555555558",
 		"55555555-5555-4555-8555-555555555559",
 		"55555555-5555-4555-8555-55555555555a",
-	} {
-		assert.Contains(t, string(out), id, "mixed, malformed, and non-canonical metadata fail visible")
 	}
 }
 

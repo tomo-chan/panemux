@@ -14,6 +14,11 @@ import (
 	"panemux/internal/ports"
 )
 
+const (
+	agyFileURIScheme    = "file"
+	agyLocalhostURIHost = "localhost"
+)
+
 var validAgyConversationID = regexp.MustCompile(
 	`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`,
 )
@@ -178,7 +183,7 @@ func agyWorkspacePaths(workspaceURIs string) []string {
 	var paths []string
 	for _, raw := range uris {
 		uri, err := url.Parse(raw)
-		if err != nil || uri.Scheme != "file" || uri.Host != "" && uri.Host != "localhost" {
+		if err != nil || uri.Scheme != agyFileURIScheme || uri.Host != "" && uri.Host != agyLocalhostURIHost {
 			continue
 		}
 		if validAgyPaneWorkdirPath.MatchString(uri.Path) {
