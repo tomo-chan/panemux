@@ -534,6 +534,7 @@ func TestStoppedSessions_SummaryWorkspacePathShape(t *testing.T) {
 		`["file:///tmp/panemux-agy-summary-1/cwd"]`,
 		`["file://localhost/var/folders/x/T/panemux-agy-summary-123/cwd/"]`,
 		`["file:///tmp//panemux-agy-summary-123/./cwd"]`,
+		`["file:///tmp/panemux-agy-summary-123/%63%77%64"]`,
 		`["file:///tmp/panemux-agy-summary-123/cwd","file:///private/tmp/panemux-agy-summary-456/cwd"]`,
 	} {
 		assert.True(t, agySummaryWorkspaceOnly(workspaceJSON), workspaceJSON)
