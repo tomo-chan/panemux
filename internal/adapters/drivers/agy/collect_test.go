@@ -797,10 +797,14 @@ func TestResolveAgySummaryPath(t *testing.T) {
 
 	resolvedRoot, err := filepath.EvalSymlinks(root)
 	require.NoError(t, err)
-	assert.Equal(t,
-		filepath.Join(resolvedRoot, "absent", "panemux", "agy-summary"),
-		resolveAgySummaryPath(filepath.Join(root, "absent", "panemux", "agy-summary")),
-		"an uncreated cache still resolves every symlink in its existing ancestors")
+	absent := filepath.Join(root, "absent", "panemux", "agy-summary")
+	if resolvedAbsent := filepath.Join(resolvedRoot, "absent", "panemux", "agy-summary"); resolvedAbsent != absent {
+		assert.Equal(t, resolvedAbsent, resolveAgySummaryPath(absent),
+			"an uncreated cache still resolves every symlink in its existing ancestors")
+	} else {
+		assert.Empty(t, resolveAgySummaryPath(absent),
+			"an uncreated cache with no symlinked ancestor adds no second spelling")
+	}
 	assert.Empty(t, resolveAgySummaryPath(filepath.Join("relative", "panemux", "agy-summary")))
 }
 

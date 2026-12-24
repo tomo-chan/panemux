@@ -253,7 +253,7 @@ func resolveAgySummaryPath(base string) string {
 		return ""
 	}
 	cleanBase := filepath.Clean(base)
-	resolved := ""
+	resolved := cleanBase
 	if direct, err := filepath.EvalSymlinks(cleanBase); err == nil {
 		resolved = direct
 	} else {
@@ -264,13 +264,11 @@ func resolveAgySummaryPath(base string) string {
 				}
 				break
 			}
+			//coverage:exempt the filesystem root exists on every supported host, so the walk never reaches it unresolved
 			if parent := filepath.Dir(candidate); parent == candidate {
 				break
 			}
 		}
-	}
-	if resolved == "" {
-		return ""
 	}
 	resolved = pathpkg.Clean(filepath.ToSlash(resolved))
 	if resolved == pathpkg.Clean(filepath.ToSlash(cleanBase)) {
