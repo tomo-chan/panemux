@@ -127,7 +127,8 @@ func TestWSOverSlowSSHLinkKeepsTheSocketAndTerminalLive(t *testing.T) {
 	waitForWSControl(t, conn, frameTimeout, "pause")
 
 	attachesBeforeResume := attachExecs.Load()
-	require.Positive(t, attachesBeforeResume, "the SSH harness must observe attach execution")
+	require.GreaterOrEqual(t, int(attachesBeforeResume), 2,
+		"the SSH harness must observe the initial attach and the failed redraw's replay candidate")
 	resumed := time.Now()
 	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"resume"}`)))
 	require.Equal(t, "resume", readWSFrame(t, conn, frameTimeout).control["type"])
@@ -137,4 +138,10 @@ func TestWSOverSlowSSHLinkKeepsTheSocketAndTerminalLive(t *testing.T) {
 		"a resume after a failed redraw reuses the recorded output instead of attaching again")
 	require.Less(t, elapsed+sshLatency, redrawTimeout,
 		"a resume after a failed redraw finishes at least one slow-link latency before another redraw could time out")
+
+	require.NoError(t, conn.WriteMessage(websocket.BinaryMessage, []byte("after-resume\n")))
+	var postResume strings.Builder
+	for !strings.Contains(postResume.String(), "after-resume") {
+		postResume.WriteString(readWSFrame(t, conn, frameTimeout).data)
+	}
 }
