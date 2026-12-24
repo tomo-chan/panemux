@@ -937,14 +937,15 @@ func TestRunLocal_AgyConversationsSectionCountsTheLimitAfterSummaryExclusion(t *
 	var inserts strings.Builder
 	for i := 0; i < 100; i++ {
 		id := fmt.Sprintf("55555555-5555-4555-8555-%012d", i)
-		inserts.WriteString(fmt.Sprintf("INSERT INTO conversation_summaries"+
+		fmt.Fprintf(&inserts, "INSERT INTO conversation_summaries"+
 			"(conversation_id,last_modified_time,workspace_uris,status,parent_conversation_id,nesting_depth,"+
 			"not_fully_idle,killed,last_user_input_time) VALUES "+
 			"('%s',datetime(%d,'unixepoch'),'[\"file:///tmp/panemux-agy-summary-123456/cwd\"]',"+
 			"'CASCADE_RUN_STATUS_IDLE','',0,0,0,datetime(%d,'unixepoch'));",
-			id, now+100+int64(i), now+100+int64(i)))
+			id, now+100+int64(i), now+100+int64(i))
 	}
-	insertOut, err := exec.Command(sqlite, db, inserts.String()).CombinedOutput() //nolint:gosec // this test's own database
+	insertCmd := exec.Command(sqlite, db, inserts.String()) //nolint:gosec // test database
+	insertOut, err := insertCmd.CombinedOutput()
 	require.NoError(t, err, string(insertOut))
 
 	script := `if stat -c %Y / >/dev/null 2>&1; then
@@ -969,22 +970,27 @@ func TestRunLocal_AgyConversationsSectionSummaryPrefilterKeepsMixedAndMalformedV
 	sqlite, err := exec.LookPath("sqlite3")
 	require.NoError(t, err)
 	db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
+	twoSummaryWorkspaces := `["file:///tmp/panemux-agy-summary-123/cwd",` +
+		`"file://localhost/private/tmp/panemux-agy-summary-456/cwd"]`
+	mixedWorkspaces := `["file:///tmp/panemux-agy-summary-123/cwd",` +
+		`"file:///workspace/user/project"]`
 	rows := []struct{ id, workspaces string }{
-		{"55555555-5555-4555-8555-555555555551", `["file:///tmp/panemux-agy-summary-123/cwd","file://localhost/private/tmp/panemux-agy-summary-456/cwd"]`},
-		{"55555555-5555-4555-8555-555555555552", `["file:///tmp/panemux-agy-summary-123/cwd","file:///workspace/user/project"]`},
+		{"55555555-5555-4555-8555-555555555551", twoSummaryWorkspaces},
+		{"55555555-5555-4555-8555-555555555552", mixedWorkspaces},
 		{"55555555-5555-4555-8555-555555555553", `not json`},
 		{"55555555-5555-4555-8555-555555555554", `[42]`},
 		{"55555555-5555-4555-8555-555555555555", `{"workspace":"file:///tmp/panemux-agy-summary-123/cwd"}`},
 	}
 	var inserts strings.Builder
 	for i, row := range rows {
-		inserts.WriteString(fmt.Sprintf("INSERT INTO conversation_summaries"+
+		fmt.Fprintf(&inserts, "INSERT INTO conversation_summaries"+
 			"(conversation_id,last_modified_time,workspace_uris,status,parent_conversation_id,nesting_depth,"+
 			"not_fully_idle,killed,last_user_input_time) VALUES "+
 			"('%s',datetime(%d,'unixepoch'),'%s','CASCADE_RUN_STATUS_IDLE','',0,0,0,datetime(%d,'unixepoch'));",
-			row.id, now+100+int64(i), row.workspaces, now+100+int64(i)))
+			row.id, now+100+int64(i), row.workspaces, now+100+int64(i))
 	}
-	insertOut, err := exec.Command(sqlite, db, inserts.String()).CombinedOutput() //nolint:gosec // this test's own database
+	insertCmd := exec.Command(sqlite, db, inserts.String()) //nolint:gosec // test database
+	insertOut, err := insertCmd.CombinedOutput()
 	require.NoError(t, err, string(insertOut))
 
 	script := `if stat -c %Y / >/dev/null 2>&1; then
