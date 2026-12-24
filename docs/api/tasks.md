@@ -332,7 +332,7 @@ Subsequent frames report one change each in order:
 | `task` | `changed` | `task`: new view; `prev_state`: prior state |
 | `task` | `removed` | `task`: last observed view; `prev_state`: its state |
 | `host` | `added`, `changed`, `removed` | `host` |
-| `touch` | — | `topic`: `tasks` or `sessions`; what changed outside task observation ([touch frames](../backend/tasks/events.md#touch-frames)) |
+| `touch` | — | `topic`: `tasks` or `sessions` in this version; what changed outside task observation ([touch frames](../backend/tasks/events.md#touch-frames)). Unknown topics are skipped as below |
 
 A state transition is a `changed` frame where `prev_state != task.state`; a `changed` frame with the
 same state indicates another view field changed (`wait_id`, `waiting_for`, `cwd`, or `location`). A
@@ -362,8 +362,12 @@ No frame carries conversation text, a prompt, a command line, or a process ID.
 published frame across all hosts and tasks in that epoch. A snapshot's `seq` is the last change it
 includes, so the next frame on the same connection is `seq + 1`.
 
-A receiver observing a `seq` gap, backward `seq`, changed `epoch`, or unknown `type` discards its
-state and reconnects: **recovery is always a fresh snapshot** (the server retains no replay history).
+A receiver observing a `seq` gap, backward `seq`, changed `epoch`, or a frame of a known type
+failing its schema discards its state and reconnects: **recovery is always a fresh snapshot** (the
+server retains no replay history). A frame of a type this receiver does not know, or a `touch`
+whose topic it does not know, still consumes its place in `seq` and is otherwise skipped in place;
+it must not trigger a reconnect, so a newer server can add frame kinds without disconnecting older
+clients.
 
 ## Host-agent management
 

@@ -552,8 +552,8 @@ export type TasksResponse = z.infer<typeof TasksResponseSchema>
 // ── Task events: GET /ws/events ──────────────────────────────────────
 //
 // The task event stream (docs/api/tasks.md and docs/backend/tasks/events.md): a snapshot, then one
-// frame per change. A frame that fails these schemas is treated like a gap
-// in seq: the receiver discards what it holds and reconnects.
+// frame per change. A frame of a known type that fails these schemas is
+// treated like a gap in seq: the receiver discards what it holds and reconnects.
 
 // A running task's state: `stop` is never published.
 export const TaskEventStateSchema = z.enum(['busy', 'wait', 'idle', 'run', 'unknown'])
