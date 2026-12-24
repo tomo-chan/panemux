@@ -162,23 +162,48 @@ fi
 // agyConversationsScript prints
 // "<summary mtime>\t<conversation ID>\t<transcript mtime> <size>\t<workspace JSON>"
 // for top-level conversations modified in the last seven days, newest first,
-// at most 100 of them. The query is constant; IDs are validated in the shell
-// before they name transcript files, and again in Go.
+// at most 100 of them after conversations consisting only of canonical
+// panemux summary workspace URIs are excluded. The SQL prefilter keeps the
+// cap from being consumed by panemux's own runs; the decoded lexical filter in
+// Go remains the conservative display decision. The query is constant; IDs
+// are validated in the shell before they name transcript files, and again in Go.
 const agyConversationsScript = `agy_state=/.gemini/antigravity-cli
 agy_home=$(cd -P "$HOME" 2>/dev/null && pwd -P)
 [ -n "$agy_home" ] || agy_home=$HOME
 db="$agy_home$agy_state/conversation_summaries.db"
 tab=$(printf '\t')
 if [ -f "$db" ]; then
+	agy_sql_summary_uri_shape() {
+cat <<'SQL'
+instr(value, '?') = 0 and instr(value, '#') = 0
+and (value glob 'file:///*' or value glob 'file://localhost/*')
+and substr(value, length(value)-3, 4) = '/cwd'
+and (length(value) - length(replace(value, '/panemux-agy-summary-', ''))) / length('/panemux-agy-summary-') = 1
+and length(value) - instr(value, '/panemux-agy-summary-') - 24 > 0
+and trim(substr(value, instr(value, '/panemux-agy-summary-') + length('/panemux-agy-summary-'),
+	length(value) - instr(value, '/panemux-agy-summary-') - 24), '0123456789') = ''
+SQL
+	}
 	sql_json_guard() {
 		printf 'case when %s = %s then %s' "$1" "''" "''"
 		printf ' when json_valid(%s) then json(%s)' "$1" "$1"
 		printf ' else %s end' "'__agy_invalid__'"
 	}
-	q="select coalesce(strftime('%s', last_modified_time), '') || char(9) || conversation_id || char(9)"
-	q="$q || $(sql_json_guard "coalesce(workspace_uris, '')")"
-	q="$q from conversation_summaries where parent_conversation_id = ''"
+	q="with rows as (select coalesce(strftime('%s', last_modified_time), '') as modified,"
+	q="$q conversation_id, parent_conversation_id, last_modified_time,"
+	q="$q case when json_valid(coalesce(workspace_uris, '')) then"
+	q="$q case when json_type(workspace_uris) = 'array' then 1 else 0 end else 0 end as workspace_is_array,"
+	q="$q case when json_valid(coalesce(workspace_uris, '')) then"
+	q="$q case when json_type(workspace_uris) = 'array' then json_array_length(workspace_uris) else 0 end else 0 end as workspace_count,"
+	q="$q case when json_valid(coalesce(workspace_uris, '')) then"
+	q="$q case when json_type(workspace_uris) = 'array' then workspace_uris else '[]' end else '[]' end as workspace_array,"
+	q="$q $(sql_json_guard "coalesce(workspace_uris, '')") as workspaces from conversation_summaries)"
+	q="$q select modified || char(9) || conversation_id || char(9) || workspaces from rows"
+	q="$q where parent_conversation_id = ''"
 	q="$q and CAST(strftime('%s', last_modified_time) AS INTEGER) >= strftime('%s', 'now') - 604800"
+	q="$q and (workspace_is_array = 0 or workspace_count = 0 or exists ("
+	q="$q select 1 from json_each(workspace_array) where type != 'text' or not ($(agy_sql_summary_uri_shape))"
+	q="$q ))"
 	q="$q ORDER BY CAST(strftime('%s', last_modified_time) AS INTEGER) DESC LIMIT 100"
 	sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null |
 	while IFS="$tab" read -r modified id workspaces; do

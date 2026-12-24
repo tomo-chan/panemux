@@ -374,7 +374,10 @@ reconnects, `GET /api/tasks`, and `/ws/tasks/events` ([The wait ID](events.md#th
   final record becomes the fixed `#truncated` sentinel and makes the session `unknown` rather than
   being cut into malformed partial JSON.
 - **Stopped sessions**: top-level rows modified in the last `7 d`, newest first and at most `100`
-  before the shared stopped-task cap, are stopped when no live session has the conversation. Invalid
+  before the shared stopped-task cap, are stopped when no live session has the conversation. The SQL
+  query applies that newest-row cap after excluding rows whose workspaces are all the canonical
+  `file:` spelling of panemux's summary `cwd` shape, so routine summary runs cannot push eligible
+  user conversations out before Go sees them. Invalid
   workspace JSON is withheld from the stopped row's working directory and recorded as malformed, but
   does not hide the identifiable conversation. As with the other agents, a pid-only live task
   that has no conversation yet claims one row in its working directory rather than listing it
