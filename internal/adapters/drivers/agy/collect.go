@@ -26,6 +26,7 @@ const (
 const (
 	agyTranscriptDone         = "DONE"
 	agyTranscriptTruncated    = "#truncated"
+	agyMetadataInvalid        = "__agy_invalid__"
 	agySummaryStatusIdle      = "CASCADE_RUN_STATUS_IDLE"
 	agySummaryStatusBusy      = "CASCADE_RUN_STATUS_BUSY"
 	agySummaryStatusRunning   = "CASCADE_RUN_STATUS_RUNNING"
@@ -114,14 +115,15 @@ if [ -n "$agy_pids" ]; then
 		if t=$(mtime "$transcript" 2>/dev/null); then :; else t='0 0'; fi
 		meta="$tab$tab${tab}0${tab}0$tab"
 		if [ -f "$db" ]; then
-			sql_clean() {
-				printf 'replace(replace(replace(%s, char(10), %s), char(13), %s), char(9), %s)' "$1" "''" "''" "''"
+			sql_guard() {
+				printf 'case when instr(%s, char(10)) > 0 or instr(%s, char(13)) > 0' "$1" "$1"
+				printf ' or instr(%s, char(9)) > 0 then %s else %s end' "$1" "'__agy_invalid__'" "$1"
 			}
-			q="select $(sql_clean "coalesce(status, '')") || char(9)"
-			q="$q || $(sql_clean "coalesce(strftime('%s', last_modified_time), '')") || char(9)"
-			q="$q || $(sql_clean "coalesce(parent_conversation_id, '')") || char(9)"
-			q="$q || $(sql_clean "coalesce(not_fully_idle, 0)") || char(9) || $(sql_clean "coalesce(killed, 0)") || char(9)"
-			q="$q || $(sql_clean "coalesce(workspace_uris, '')")"
+			q="select $(sql_guard "coalesce(status, '')") || char(9)"
+			q="$q || $(sql_guard "coalesce(strftime('%s', last_modified_time), '')") || char(9)"
+			q="$q || $(sql_guard "coalesce(parent_conversation_id, '')") || char(9)"
+			q="$q || $(sql_guard "coalesce(not_fully_idle, 0)") || char(9) || $(sql_guard "coalesce(killed, 0)") || char(9)"
+			q="$q || $(sql_guard "coalesce(workspace_uris, '')")"
 			q="$q from conversation_summaries where conversation_id = '$id' limit 1"
 			row=$(sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1); [ -z "$row" ] || meta=$row
 		fi
@@ -257,13 +259,20 @@ func (c *Collected) parseOpenRow(line string) (openConversation, bool) {
 	if err != nil || pid <= 0 || !validAgyConversationID.MatchString(parts[1]) {
 		return openConversation{}, false
 	}
+	invalidMetadata := false
+	for index := 3; index <= 8; index++ {
+		if parts[index] == agyMetadataInvalid {
+			invalidMetadata = true
+			parts[index] = ""
+		}
+	}
 	modTime, size, stampOK := parseAgyStamp(parts[2])
 	modified, modifiedOK := parseAgyOptionalNumber(parts[4])
 	notIdle, notIdleOK := parseAgyBool(parts[6])
 	killed, killedOK := parseAgyBool(parts[7])
 	parent := parts[5]
 	parentOK := parent == "" || validAgyConversationID.MatchString(parent)
-	malformed := !stampOK || !modifiedOK || !notIdleOK || !killedOK || !parentOK
+	malformed := invalidMetadata || !stampOK || !modifiedOK || !notIdleOK || !killedOK || !parentOK
 	if malformed {
 		c.addFormat(ports.FormatMalformedRow, "agy/open: malformed row")
 		parent = ""
