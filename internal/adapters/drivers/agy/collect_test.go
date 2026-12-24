@@ -876,6 +876,57 @@ fi
 	assert.Equal(t, "/workspace/user/main", firstAgyWorkspace(collected.Conversations[0].WorkspaceURIs))
 }
 
+func TestRunLocal_AgyConversationsSectionDoesNotJoinCorruptWorkspaceJSON(t *testing.T) {
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	now := time.Now().Unix()
+	createAgySummariesDB(t, home, now)
+	writeAgyTranscript(
+		t, home, agyConversationB,
+		agyTranscriptLine("PLANNER_RESPONSE", "DONE", "2026-12-23T01:02:03Z")+"\n",
+	)
+	sqlite, err := exec.LookPath("sqlite3")
+	require.NoError(t, err)
+	db := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
+	out, err := exec.Command(sqlite, db, //nolint:gosec // this test's own database
+		"UPDATE conversation_summaries SET workspace_uris = "+
+			"'[\"file:///workspace/user/pro' || char(10) || 'ject\"]' "+
+			"WHERE conversation_id = '"+agyConversationB+"';",
+	).CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	script := `if stat -c %Y / >/dev/null 2>&1; then
+	mtime() { stat -c '%Y %s' "$1"; }
+else
+	mtime() { stat -f '%m %z' "$1"; }
+fi
+` + agyConversationsScript
+	scriptOut, err := runLocal(context.Background(), script)
+	require.NoError(t, err)
+	var row string
+	for _, line := range nonEmptyLines(string(scriptOut)) {
+		if strings.Contains(line, agyConversationB) {
+			row = line
+		}
+	}
+	require.NotEmpty(t, row, string(scriptOut))
+	parts := strings.Split(row, "\t")
+	require.Len(t, parts, 4)
+	assert.Equal(t, "__agy_invalid__", parts[3])
+
+	collected := &Collected{}
+	collected.AddRow(agySectionConversations, row)
+	require.Len(t, collected.Conversations, 1)
+	assert.Empty(t, collected.Conversations[0].WorkspaceURIs)
+	stopped := collected.Prepared().StoppedSessions(agyObservation(), nil)
+	require.Len(t, stopped, 1)
+	assert.Equal(t, agyConversationB, stopped[0].SessionID)
+	assert.Empty(t, stopped[0].CWD)
+	assert.Equal(t, []ports.FormatObservation{{
+		Kind: ports.FormatMalformedRow, Example: "agy/conversations: malformed row",
+	}}, collected.InspectFormats(agyObservation()).Observations)
+}
+
 func nonEmptyLines(output string) []string {
 	var lines []string
 	for _, line := range strings.Split(strings.TrimSuffix(output, "\n"), "\n") {
