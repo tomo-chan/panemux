@@ -17,14 +17,15 @@ import (
 // serverTaskTestOptions is the narrow application-service input set server
 // integration tests substitute.
 type serverTaskTestOptions struct {
-	Hosts          func() []string
-	Now            func() time.Time
-	Logf           func(format string, args ...any)
-	ListChanged    func()
-	ProbeChanged   func(string)
-	Summarizers    map[agent.ID]ports.SummarizeFunc
-	HostTimeout    time.Duration
-	SummaryTimeout time.Duration
+	Hosts                func() []string
+	Now                  func() time.Time
+	Logf                 func(format string, args ...any)
+	ListChanged          func()
+	ProbeChanged         func(string)
+	AvailabilityObserved func(string)
+	Summarizers          map[agent.ID]ports.SummarizeFunc
+	HostTimeout          time.Duration
+	SummaryTimeout       time.Duration
 }
 
 // composedTaskService gives server integration tests the same task-service
@@ -62,17 +63,18 @@ func composedTaskService(
 		panic("server test composition: " + err.Error())
 	}
 	service := app.New(app.Options{
-		Execution:      hostlink.NewHostExecution(execution),
-		Observer:       observer,
-		TaskLauncher:   launcher,
-		Registrations:  registrations,
-		Hosts:          opts.Hosts,
-		Now:            opts.Now,
-		Logf:           opts.Logf,
-		ListChanged:    opts.ListChanged,
-		Summarizers:    opts.Summarizers,
-		HostTimeout:    opts.HostTimeout,
-		SummaryTimeout: opts.SummaryTimeout,
+		Execution:            hostlink.NewHostExecution(execution),
+		Observer:             observer,
+		TaskLauncher:         launcher,
+		Registrations:        registrations,
+		Hosts:                opts.Hosts,
+		Now:                  opts.Now,
+		Logf:                 opts.Logf,
+		ListChanged:          opts.ListChanged,
+		AvailabilityObserved: opts.AvailabilityObserved,
+		Summarizers:          opts.Summarizers,
+		HostTimeout:          opts.HostTimeout,
+		SummaryTimeout:       opts.SummaryTimeout,
 	})
 	link.service = service
 	return api.NewTaskApplication(service, hostlink.NewGitInspector(execution))

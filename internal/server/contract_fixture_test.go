@@ -1237,9 +1237,16 @@ func assertNoMachinePaths(t *testing.T, name, written string) {
 // useChangingTaskCollection points e's collector at fixtureLocalTaskCollection
 // on its first observation and later on each following one.
 func useChangingTaskCollection(e *wsEnv, later string, observations *atomic.Int32) {
-	options := serverTaskTestOptions{Hosts: func() []string { return []string{"gpu-box"} }}
+	options := serverTaskTestOptions{
+		Hosts:                func() []string { return []string{"gpu-box"} },
+		ProbeChanged:         e.srv.api.PublishAvailability,
+		AvailabilityObserved: e.srv.api.PublishAvailability,
+	}
 	dial := func(string) (hostexec.Conn, error) { return nil, errors.New("dial tcp: i/o timeout") }
-	runLocal := func(context.Context, string) ([]byte, error) {
+	runLocal := func(_ context.Context, script string) ([]byte, error) {
+		if strings.Contains(script, fixtureProbeHeader) {
+			return []byte(fixtureProbeHeader + "\ncli agy found\ncli claude found\ncli codex found\ncli devin found\n::end\n"), nil
+		}
 		if observations.Add(1) == 1 {
 			return []byte(fixtureLocalTaskCollection), nil
 		}
@@ -1265,6 +1272,13 @@ func captureTaskEventFrames(t *testing.T) ([]byte, map[string]string) {
 	conn, _ := e.dial(t, "/ws/events")
 	require.NotNil(t, conn)
 	first := readRawControl(t, conn)
+
+	// The stream's own observations are lightweight and never probe. A full
+	// REST collection is what starts one; its answer is part of this fixture.
+	resp, err := e.get(t, "/api/tasks")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
 
 	picked, epoch := pickTaskEventFrames(t, conn)
 
@@ -1311,11 +1325,19 @@ func renumberTaskEventFrames(t *testing.T, frames []json.RawMessage) []byte {
 }
 
 // taskEventFrameShape is what pickTaskEventFrames reads of a frame to pick it.
+type taskEventHostShape struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
 type taskEventFrameShape struct {
-	Host *struct {
-		Name   string `json:"name"`
-		Status string `json:"status"`
-	} `json:"host"`
+	Availability []struct {
+		Agent      string `json:"agent"`
+		Capability string `json:"capability"`
+		Status     string `json:"status"`
+	} `json:"availability"`
+	// host is an object on host frames and the host name on availability frames.
+	Host json.RawMessage `json:"host"`
 	Task *struct {
 		ID    string `json:"id"`
 		State string `json:"state"`
@@ -1324,6 +1346,14 @@ type taskEventFrameShape struct {
 	Epoch     string `json:"epoch"`
 	Op        string `json:"op"`
 	PrevState string `json:"prev_state"`
+}
+
+func (f taskEventFrameShape) hostView() taskEventHostShape {
+	var host taskEventHostShape
+	if len(f.Host) != 0 {
+		_ = json.Unmarshal(f.Host, &host)
+	}
+	return host
 }
 
 // pickTaskEventFrames reads conn until it has seen one frame of each kind
@@ -1336,10 +1366,10 @@ func pickTaskEventFrames(t *testing.T, conn *websocket.Conn) ([]json.RawMessage,
 	const goneTask = "local:codex:pid-104"
 	wanted := []func(f taskEventFrameShape) bool{
 		func(f taskEventFrameShape) bool {
-			return f.Type == "host" && f.Host.Name == "" && f.Host.Status == "ok"
+			return f.Type == "host" && f.hostView().Name == "" && f.hostView().Status == "ok"
 		},
 		func(f taskEventFrameShape) bool {
-			return f.Type == "host" && f.Host.Name == "gpu-box" && f.Host.Status == "error"
+			return f.Type == "host" && f.hostView().Name == "gpu-box" && f.hostView().Status == "error"
 		},
 		func(f taskEventFrameShape) bool {
 			return f.Type == "task" && f.Op == "added" && f.Task.ID == waitingTask && f.Task.State == "wait"
@@ -1352,6 +1382,20 @@ func pickTaskEventFrames(t *testing.T, conn *websocket.Conn) ([]json.RawMessage,
 		},
 		func(f taskEventFrameShape) bool {
 			return f.Type == "task" && f.Op == "removed" && f.Task.ID == goneTask
+		},
+		func(f taskEventFrameShape) bool {
+			if f.Type != "availability" {
+				return false
+			}
+			for _, item := range f.Availability {
+				// The first full collection can publish launch probes as still
+				// unknown before the probe goroutine answers. The fixture keeps
+				// the answered probe, so this frame does not depend on that race.
+				if item.Agent == "claude" && item.Capability == "launch" {
+					return item.Status == "available"
+				}
+			}
+			return false
 		},
 	}
 	picked := make([]json.RawMessage, len(wanted))

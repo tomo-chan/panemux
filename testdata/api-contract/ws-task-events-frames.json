@@ -17,7 +17,157 @@
     "type": "snapshot"
   },
   {
-    "availability": [],
+    "availability": [
+      {
+        "availability": [
+          {
+            "agent": "agy",
+            "capability": "collect",
+            "status": "available"
+          },
+          {
+            "agent": "agy",
+            "capability": "launch",
+            "status": "available"
+          },
+          {
+            "agent": "agy",
+            "capability": "resume",
+            "status": "available"
+          },
+          {
+            "agent": "claude",
+            "capability": "collect",
+            "detail": "invalid_pid 1, not_json 1; e.g. 103.json: unexpected end of JSON input | legacy.json: pid: \"108\"; versions 2.1.0",
+            "observed_version": "2.1.0",
+            "reason": "unknown_format",
+            "status": "degraded"
+          },
+          {
+            "agent": "claude",
+            "capability": "launch",
+            "status": "available"
+          },
+          {
+            "agent": "claude",
+            "capability": "resume",
+            "status": "available"
+          },
+          {
+            "agent": "codex",
+            "capability": "collect",
+            "status": "available"
+          },
+          {
+            "agent": "codex",
+            "capability": "launch",
+            "status": "available"
+          },
+          {
+            "agent": "codex",
+            "capability": "resume",
+            "status": "available"
+          },
+          {
+            "agent": "devin",
+            "capability": "collect",
+            "status": "available"
+          },
+          {
+            "agent": "devin",
+            "capability": "launch",
+            "status": "available"
+          },
+          {
+            "agent": "devin",
+            "capability": "resume",
+            "status": "available"
+          }
+        ],
+        "host": ""
+      },
+      {
+        "availability": [
+          {
+            "agent": "agy",
+            "capability": "collect",
+            "detail": "connect to gpu-box: dial tcp: i/o timeout",
+            "reason": "probe_failed",
+            "status": "unknown"
+          },
+          {
+            "agent": "agy",
+            "capability": "launch",
+            "reason": "not_probed",
+            "status": "unknown"
+          },
+          {
+            "agent": "agy",
+            "capability": "resume",
+            "reason": "not_probed",
+            "status": "unknown"
+          },
+          {
+            "agent": "claude",
+            "capability": "collect",
+            "detail": "connect to gpu-box: dial tcp: i/o timeout",
+            "reason": "probe_failed",
+            "status": "unknown"
+          },
+          {
+            "agent": "claude",
+            "capability": "launch",
+            "reason": "not_probed",
+            "status": "unknown"
+          },
+          {
+            "agent": "claude",
+            "capability": "resume",
+            "reason": "not_probed",
+            "status": "unknown"
+          },
+          {
+            "agent": "codex",
+            "capability": "collect",
+            "detail": "connect to gpu-box: dial tcp: i/o timeout",
+            "reason": "probe_failed",
+            "status": "unknown"
+          },
+          {
+            "agent": "codex",
+            "capability": "launch",
+            "reason": "not_probed",
+            "status": "unknown"
+          },
+          {
+            "agent": "codex",
+            "capability": "resume",
+            "reason": "not_probed",
+            "status": "unknown"
+          },
+          {
+            "agent": "devin",
+            "capability": "collect",
+            "detail": "connect to gpu-box: dial tcp: i/o timeout",
+            "reason": "probe_failed",
+            "status": "unknown"
+          },
+          {
+            "agent": "devin",
+            "capability": "launch",
+            "reason": "not_probed",
+            "status": "unknown"
+          },
+          {
+            "agent": "devin",
+            "capability": "resume",
+            "reason": "not_probed",
+            "status": "unknown"
+          }
+        ],
+        "host": "gpu-box"
+      }
+    ],
     "epoch": "0000000000000000",
     "hosts": [
       {
@@ -206,8 +356,79 @@
     "type": "task"
   },
   {
+    "availability": [
+      {
+        "agent": "agy",
+        "capability": "collect",
+        "status": "available"
+      },
+      {
+        "agent": "agy",
+        "capability": "launch",
+        "status": "available"
+      },
+      {
+        "agent": "agy",
+        "capability": "resume",
+        "status": "available"
+      },
+      {
+        "agent": "claude",
+        "capability": "collect",
+        "detail": "invalid_pid 1, not_json 1; e.g. 103.json: unexpected end of JSON input | legacy.json: pid: \"108\"; versions 2.1.0",
+        "observed_version": "2.1.0",
+        "reason": "unknown_format",
+        "status": "degraded"
+      },
+      {
+        "agent": "claude",
+        "capability": "launch",
+        "status": "available"
+      },
+      {
+        "agent": "claude",
+        "capability": "resume",
+        "status": "available"
+      },
+      {
+        "agent": "codex",
+        "capability": "collect",
+        "status": "available"
+      },
+      {
+        "agent": "codex",
+        "capability": "launch",
+        "status": "available"
+      },
+      {
+        "agent": "codex",
+        "capability": "resume",
+        "status": "available"
+      },
+      {
+        "agent": "devin",
+        "capability": "collect",
+        "status": "available"
+      },
+      {
+        "agent": "devin",
+        "capability": "launch",
+        "status": "available"
+      },
+      {
+        "agent": "devin",
+        "capability": "resume",
+        "status": "available"
+      }
+    ],
     "epoch": "0000000000000000",
+    "host": "",
     "seq": 8,
+    "type": "availability"
+  },
+  {
+    "epoch": "0000000000000000",
+    "seq": 9,
     "topic": "sessions",
     "type": "touch"
   }
