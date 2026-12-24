@@ -163,10 +163,11 @@ fi
 // "<summary mtime>\t<conversation ID>\t<transcript mtime> <size>\t<workspace JSON>"
 // for top-level conversations modified in the last seven days, newest first,
 // at most 100 of them after conversations consisting only of canonical
-// panemux summary workspace URIs are excluded. The SQL prefilter keeps the
-// cap from being consumed by panemux's own runs; the decoded lexical filter in
-// Go remains the conservative display decision. The query is constant; IDs
-// are validated in the shell before they name transcript files, and again in Go.
+// unencoded panemux summary workspace URI spellings are excluded. The SQL
+// prefilter accepts only raw characters URI decoding cannot change, keeping it
+// narrower than the decoded lexical filter in Go, which remains the
+// conservative display decision. The query is constant; IDs are validated in
+// the shell before they name transcript files, and again in Go.
 const agyConversationsScript = `agy_state=/.gemini/antigravity-cli
 agy_home=$(cd -P "$HOME" 2>/dev/null && pwd -P)
 [ -n "$agy_home" ] || agy_home=$HOME
@@ -176,6 +177,7 @@ if [ -f "$db" ]; then
 	agy_sql_summary_uri_shape() {
 cat <<'SQL'
 instr(value, '?') = 0 and instr(value, '#') = 0
+and trim(value, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/._-:') = ''
 and (value glob 'file:///*' or value glob 'file://localhost/*')
 and substr(value, length(value)-3, 4) = '/cwd'
 and (length(value) - length(replace(value, '/panemux-agy-summary-', ''))) / length('/panemux-agy-summary-') = 1

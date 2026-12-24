@@ -73,11 +73,11 @@ every `ssh_connections` host without letting request, config, or host text becom
 - Stopped Antigravity CLI rows for panemux's own summary runs are excluded only when every decoded
   workspace is a valid local `file:` URI without userinfo, query, or fragment whose cleaned path
   ends in the exact trailing shape `panemux-agy-summary-<random digits>/cwd`. The constant SQL query
-  also recognizes the canonical spelling of that shape before applying its newest-row cap, while the
-  decoded and cleaned Go judgment remains the final display filter; mixed or unrecognized metadata
-  stays visible for that judgment. This is a lexical
-  path-shape judgment, never a read of conversation content. No fixed temporary-directory ancestor
-  is compared, so a symlinked spelling of that ancestor cannot either hide or expose a different
+  also recognizes only the canonical unencoded ASCII-safe spelling of that shape before applying
+  its newest-row cap, while the decoded and cleaned Go judgment remains the final display filter;
+  encoded, mixed, malformed, or unrecognized metadata stays visible for that judgment. This is a
+  lexical path-shape judgment, never a read of conversation content. No fixed temporary-directory
+  ancestor is compared, so a symlinked spelling of that ancestor cannot either hide or expose a different
   row. Empty, malformed, non-file,
   mixed, or merely lookalike workspace values do not match and keep their existing visible or
   `unknown` handling.

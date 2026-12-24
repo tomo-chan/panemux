@@ -547,6 +547,9 @@ func TestStoppedSessions_SummaryWorkspacePathShape(t *testing.T) {
 		`["file:///tmp/panemux-agy-summary-/cwd"]`,
 		`["file:///tmp/panemux-agy-summary-abc/cwd"]`,
 		`["file:///tmp/x-panemux-agy-summary-123/cwd"]`,
+		`["file:///workspace/a;b/panemux-agy-summary-123/cwd"]`,
+		`["file:///workspace/a%3Bb/panemux-agy-summary-123/cwd"]`,
+		`["file:///workspace/%zz/panemux-agy-summary-123/cwd"]`,
 		`["https://example.invalid/tmp/panemux-agy-summary-123/cwd"]`,
 		`["file:///tmp/panemux-agy-summary-123/cwd?x=1"]`,
 		`["file:///tmp/panemux-agy-summary-123/cwd#x"]`,
@@ -982,6 +985,9 @@ func TestRunLocal_AgyConversationsSectionSummaryPrefilterKeepsMixedAndMalformedV
 		{"55555555-5555-4555-8555-555555555555", `{"workspace":"file:///tmp/panemux-agy-summary-123/cwd"}`},
 		{"55555555-5555-4555-8555-555555555556", `["file:///tmp/panemux-agy-summary-123/%63%77%64"]`},
 		{"55555555-5555-4555-8555-555555555557", `["file:///tmp/panemux-agy-summary-123/cwd?x=1"]`},
+		{"55555555-5555-4555-8555-555555555558", `["file:///workspace/a;b/panemux-agy-summary-123/cwd"]`},
+		{"55555555-5555-4555-8555-555555555559", `["file:///workspace/a%3Bb/panemux-agy-summary-123/cwd"]`},
+		{"55555555-5555-4555-8555-55555555555a", `["file:///workspace/%zz/panemux-agy-summary-123/cwd"]`},
 	}
 	var inserts strings.Builder
 	for i, row := range rows {
@@ -1012,6 +1018,9 @@ fi
 		"55555555-5555-4555-8555-555555555555",
 		"55555555-5555-4555-8555-555555555556",
 		"55555555-5555-4555-8555-555555555557",
+		"55555555-5555-4555-8555-555555555558",
+		"55555555-5555-4555-8555-555555555559",
+		"55555555-5555-4555-8555-55555555555a",
 	} {
 		assert.Contains(t, string(out), id, "mixed, malformed, and non-canonical metadata fail visible")
 	}
