@@ -5,26 +5,29 @@ import "slices"
 // Reduce decides the session obs is about by folding obs's evidence into
 // prev, the agent previously reduced for that session. A zero prev carries no
 // evidence, which is what a caller that observes everything at once passes.
-// Of each source the newest evidence holds (see Evidence.newer), so the order
-// the evidence is listed in, evidence listed twice, and the grouping of
-// observations folded one after another with the same current answered set do
-// not change the result.
+// A folding caller passes observations in the order it accepts them; their
+// evidence carries that order in Observed and, when known, a causal time in
+// Since. Of each source the newest evidence holds (see Evidence.newer), so
+// the order the evidence is listed in, evidence listed twice, and the
+// contiguous grouping of observations folded one after another with the same
+// current answered set do not change the result.
 //
 // The order of trust:
 //
-//   - A process that exited makes the session stop, since it exited. A later
-//     running observation supersedes that exit as process evidence, rather
-//     than treating the session as unable to run again; it does not retract
-//     the session's other evidence.
+//   - A process that exited makes the session stop, since it exited. A
+//     running fact whose process began after that exit supersedes it as
+//     process evidence, rather than treating the session as unable to run
+//     again; it does not retract the session's other evidence.
 //   - Otherwise the state file decides: busy, waiting, idle, no session yet
 //     (run) or a status this build does not know (unknown).
 //   - A hook only turns a busy session into one waiting for what the hook
 //     asks: the state file still says the turn runs while it waits. A
 //     hook's wait the operator marked answered (obs.Answered) does not.
-//   - State-file evidence observed after a hook retracts that hook, so a
-//     permission request of an earlier turn does not revive in a later one.
-//     Evidence observed at the same time is not newer; a full collection,
-//     whose evidence is observed together, keeps its existing answer.
+//   - State-file evidence whose own state began after a hook's wait began
+//     retracts that hook, so a permission request of an earlier turn does not
+//     revive in a later one. A state at the same time is not newer: the hook
+//     reader already accepts a hook recorded at the turn's start when no turn
+//     ID is known, and equality cannot prove the hook stale.
 //   - Without a state file the session is unknown.
 func Reduce(prev Agent, obs SessionObservation) Agent {
 	evidence := append([]Evidence(nil), prev.Evidence...)
@@ -45,13 +48,18 @@ func Reduce(prev Agent, obs SessionObservation) Agent {
 }
 
 // retractHookBeforeStateFile retracts hook evidence a state file has since
-// superseded. Observed is the evidence's own ordering: a hook record stays on
-// disk after its request, so its continued presence is not evidence that it
-// belongs to the turn the newer state file describes.
+// superseded. Since is the evidence's own time here, not the time either file
+// happened to be read: rereading an unchanged state file does not make its
+// turn newer, and reading an old hook record later does not make its wait
+// belong to that turn. A zero time cannot prove the hook stale.
 func retractHookBeforeStateFile(evidence []Evidence) []Evidence {
 	file := slices.IndexFunc(evidence, func(e Evidence) bool { return e.Source == SourceStateFile })
 	hook := slices.IndexFunc(evidence, func(e Evidence) bool { return e.Source == SourceHook })
-	if file == -1 || hook == -1 || evidence[file].Observed <= evidence[hook].Observed {
+	if file == -1 || hook == -1 {
+		return evidence
+	}
+	fileSince, hookSince := evidence[file].Since, evidence[hook].Since
+	if fileSince == 0 || hookSince == 0 || fileSince <= hookSince {
 		return evidence
 	}
 	return slices.Delete(evidence, hook, hook+1)

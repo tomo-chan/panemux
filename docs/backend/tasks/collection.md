@@ -249,15 +249,20 @@ The collection code of each agent reads its files into evidence and decides no s
   was answered, while a state file says itself when its wait ends.
 - The wait signature is made in the same place, from the evidence that decided the wait.
 - The newest evidence of each source holds (a process seen running and exited at once has exited),
-  so the order the evidence is listed in, repeats, and the grouping of folded observations decide
-  the same state.
+  so the order the evidence is listed in, repeats, and the contiguous grouping of folded
+  observations decide the same state.
 - Each collection decides a session from one observation, passing no previous agent. Its evidence
   is observed together, so the retraction rules below do not change its answer.
-- When observations are folded, state-file evidence observed after hook evidence retracts that
-  hook: a hook record can outlive its turn, and must not revive an earlier permission wait in a
-  later busy turn. Process evidence is superseded only by newer process evidence: a process
-  observed running after one observed exited is running again (a resume, for example), without
-  retracting the session's state-file or hook evidence by itself.
+- When observations are folded, state-file evidence whose own state began after hook evidence's
+  wait began retracts that hook: a hook record can outlive its turn, and must not revive an
+  earlier permission wait in a later busy turn. Reading the files in a different order, or reading
+  an unchanged state file again, does not retract or revive a hook. A state beginning at the
+  hook's own time does not retract it: the Codex reader already accepts a hook recorded at the
+  turn's start when no turn ID is known, and equality cannot prove the hook stale. Process evidence
+  is superseded only by newer process evidence: a process whose running state began after one
+  exited is running again (a resume, for example), without retracting the session's state-file or
+  hook evidence by itself. When the two process times are equal, observation order decides; when
+  they are observed together, the exit keeps its conservative answer.
 
 ## Unreadable state files
 

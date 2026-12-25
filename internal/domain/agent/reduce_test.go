@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"testing"
 
@@ -173,10 +174,10 @@ func TestReduce_FoldingKeepsEvidenceTheNextObservationDoesNotRepeat(t *testing.T
 	require.Equal(t, prev, got)
 }
 
-// A state file written after a hook belongs to what the session did after
-// that hook. The older hook is retracted rather than reviving its wait in a
-// later busy turn. One observed at the same time is not older, which keeps a
-// full collection's one-instant observation unchanged.
+// A state file whose state began after a hook belongs to what the session
+// did after that hook. The older hook is retracted rather than reviving its
+// wait in a later busy turn. One that began at the hook's own time may be a
+// hook of that turn, so it is kept even when the file is read again later.
 func TestReduce_ANewerStateFileRetractsAnOlderHook(t *testing.T) {
 	permission := Evidence{
 		Source: SourceHook, Reading: ReadingWaiting, Observed: 15, Since: 7,
@@ -196,10 +197,66 @@ func TestReduce_ANewerStateFileRetractsAnOlderHook(t *testing.T) {
 	oneShot := Reduce(Agent{}, SessionObservation{Key: key, Evidence: []Evidence{running(), first, permission, next}})
 	assert.Equal(t, got, oneShot, "retraction is a rule of the evidence, not of how it was grouped")
 
-	sameTime := file(ReadingBusy, 5)
-	sameTime.Observed = permission.Observed
+	sameTime := file(ReadingBusy, permission.Since)
+	sameTime.Observed = permission.Observed + 10
 	got = Reduce(prev, SessionObservation{Key: key, Evidence: []Evidence{sameTime}})
 	assert.Equal(t, StateWait, got.State, "state-file evidence as old as the hook does not retract it")
+}
+
+// A zero causal time cannot prove a hook stale. In particular a newer read
+// of the state file does not retract it while either side's time is unknown.
+func TestReduce_UntimedEvidenceDoesNotRetractAHook(t *testing.T) {
+	for name, times := range map[string][2]int64{
+		"state file time unknown": {0, 7},
+		"hook time unknown":       {8, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			permission := Evidence{
+				Source: SourceHook, Reading: ReadingWaiting, Observed: 10, Since: times[1],
+				WaitingFor: "a permission", WaitStart: times[1], WaitKind: "permission",
+			}
+			busy := file(ReadingBusy, times[0])
+			busy.Observed = 20
+			got := Reduce(Agent{}, SessionObservation{Key: key, Evidence: []Evidence{running(), busy, permission}})
+			assert.Equal(t, StateWait, got.State)
+		})
+	}
+}
+
+// Reading the same state file again does not make its turn newer. The hook
+// that belongs to that turn stays live.
+func TestReduce_RereadingTheSameStateFileDoesNotRetractALiveHook(t *testing.T) {
+	busy := file(ReadingBusy, 100)
+	busy.Observed = 100
+	permission := Evidence{
+		Source: SourceHook, Reading: ReadingWaiting, Observed: 110, Since: 105,
+		WaitingFor: "a permission", WaitStart: 105, WaitKind: "permission",
+	}
+	prev := Reduce(Agent{}, SessionObservation{Key: key, Evidence: []Evidence{running(), busy, permission}})
+	require.Equal(t, StateWait, prev.State)
+
+	reread := busy
+	reread.Observed = 120
+	got := Reduce(prev, SessionObservation{Key: key, Evidence: []Evidence{reread}})
+	assert.Equal(t, StateWait, got.State)
+	assert.Contains(t, got.Evidence, permission)
+}
+
+// A hook read after the next turn's state file still belongs to the earlier
+// turn when its own record says so. Reading it later does not revive it.
+func TestReduce_AStateFileOfALaterTurnRetractsAHookReadAfterIt(t *testing.T) {
+	next := file(ReadingBusy, 180)
+	next.Observed = 200
+	prev := Reduce(Agent{}, SessionObservation{Key: key, Evidence: []Evidence{running(), next}})
+	require.Equal(t, StateBusy, prev.State)
+
+	stale := Evidence{
+		Source: SourceHook, Reading: ReadingWaiting, Observed: 210, Since: 105,
+		WaitingFor: "a permission", WaitStart: 105, WaitKind: "permission",
+	}
+	got := Reduce(prev, SessionObservation{Key: key, Evidence: []Evidence{stale}})
+	assert.Equal(t, StateBusy, got.State)
+	assert.NotContains(t, got.Evidence, stale)
 }
 
 // A process observed running after it was observed exited is a later process
@@ -213,44 +270,128 @@ func TestReduce_ARunAfterAnExitSupersedesOnlyTheProcessEvidence(t *testing.T) {
 	require.Equal(t, StateStop, prev.State)
 
 	resumed := running()
-	resumed.Observed = 20
+	resumed.Since, resumed.Observed = 11, 20
 	got := Reduce(prev, SessionObservation{Key: key, Evidence: []Evidence{resumed}})
 	assert.Equal(t, StateIdle, got.State)
 	assert.Equal(t, int64(8), got.Since)
 }
 
-// Folding change notifications in any grouping decides the same agent as
-// reducing all of their evidence in one observation.
-func TestReduce_FoldingObservationsDecidesTheSameAgentAsOneObservation(t *testing.T) {
-	rng := rand.New(rand.NewPCG(3, 4)) //nolint:gosec // a fixed seed makes the property test repeatable
-	readings := []Reading{
-		ReadingBusy, ReadingWaiting, ReadingIdle, ReadingNoSession, ReadingUnrecognized, ReadingRunning, ReadingExited,
-	}
-	random := func() Evidence {
-		return Evidence{
-			Source:     Source(1 + rng.IntN(3)),
-			Reading:    readings[rng.IntN(len(readings))],
-			Observed:   rng.Int64N(8),
-			Since:      rng.Int64N(4),
-			WaitStart:  rng.Int64N(3),
-			WaitKind:   []string{"", "a", "b"}[rng.IntN(3)],
-			WaitingFor: []string{"", "x"}[rng.IntN(2)],
-		}
-	}
-	answered := map[string]bool{WaitSignature(key, 1, "a"): true}
-	for range 2000 {
-		all := make([]Evidence, rng.IntN(9))
-		for i := range all {
-			all[i] = random()
-		}
-		want := Reduce(Agent{}, SessionObservation{Key: key, Answered: answered, Evidence: all})
+// The process's own time orders a run after an exit. Observation in the same
+// millisecond, or after a backward step of the host clock, does not keep the
+// resumed session stopped.
+func TestReduce_ARunAfterAnExitIsOrderedByItsProcessTime(t *testing.T) {
+	for _, observed := range []int64{100, 99} {
+		t.Run(fmt.Sprintf("observed %d", observed), func(t *testing.T) {
+			exited := Evidence{Source: SourceProcess, Reading: ReadingExited, Since: 90, Observed: 100}
+			idle := file(ReadingIdle, 8)
+			prev := Reduce(Agent{}, SessionObservation{Key: key, Evidence: []Evidence{exited, idle}})
+			require.Equal(t, StateStop, prev.State)
 
-		chunks := make([][]Evidence, 1+rng.IntN(4))
+			resumed := running()
+			resumed.Since, resumed.Observed = 100, observed
+			got := Reduce(prev, SessionObservation{Key: key, Evidence: []Evidence{resumed}})
+			assert.Equal(t, StateIdle, got.State)
+		})
+	}
+}
+
+// When a run and an exit carry the same process time, their order within
+// that time is not known. Observation order decides; observed together, the
+// exit keeps its existing conservative answer.
+func TestReduce_ProcessEvidenceAtTheSameTimeIsOrderedByObservation(t *testing.T) {
+	exited := Evidence{Source: SourceProcess, Reading: ReadingExited, Since: 90, Observed: 100}
+	idle := file(ReadingIdle, 8)
+	newPrev := func() Agent {
+		prev := Reduce(Agent{}, SessionObservation{Key: key, Evidence: []Evidence{exited, idle}})
+		require.Equal(t, StateStop, prev.State)
+		return prev
+	}
+
+	resumed := running()
+	resumed.Since, resumed.Observed = 90, 101
+	got := Reduce(newPrev(), SessionObservation{Key: key, Evidence: []Evidence{resumed}})
+	assert.Equal(t, StateIdle, got.State)
+
+	resumed.Observed = exited.Observed
+	got = Reduce(newPrev(), SessionObservation{Key: key, Evidence: []Evidence{resumed}})
+	assert.Equal(t, StateStop, got.State)
+}
+
+// Hook retraction depends on the times inside the evidence, not on which
+// file was read last or how the reads were grouped. A hook at the turn's
+// start still belongs to that turn; only an earlier hook is stale.
+func TestReduce_HookRetractionDependsOnEvidenceTimesNotGrouping(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 6)) //nolint:gosec // a fixed seed makes the property test repeatable
+	for range 2000 {
+		turnStart := 20 + rng.Int64N(100)
+		hookAt := turnStart + rng.Int64N(5) - 2
+		busy := Evidence{
+			Source: SourceStateFile, Reading: ReadingBusy, Since: turnStart, Observed: rng.Int64N(400),
+		}
+		permission := Evidence{
+			Source: SourceHook, Reading: ReadingWaiting, Since: hookAt, Observed: rng.Int64N(400),
+			WaitingFor: "a permission", WaitStart: hookAt, WaitKind: "permission",
+		}
+		all := []Evidence{running(), busy, permission}
+		wantState := StateWait
+		if hookAt < turnStart {
+			wantState = StateBusy
+		}
+		want := Reduce(Agent{}, SessionObservation{Key: key, Evidence: all})
+		require.Equal(t, wantState, want.State, "turn start %d, hook %d", turnStart, hookAt)
+
+		chunks := make([][]Evidence, 1+rng.IntN(3))
 		for _, e := range all {
 			i := rng.IntN(len(chunks))
 			chunks[i] = append(chunks[i], e)
 		}
 		rng.Shuffle(len(chunks), func(i, j int) { chunks[i], chunks[j] = chunks[j], chunks[i] })
+
+		got := Agent{}
+		for _, chunk := range chunks {
+			got = Reduce(got, SessionObservation{Key: key, Evidence: chunk})
+		}
+		require.Equal(t, want, got, "turn start %d, hook %d, evidence %+v", turnStart, hookAt, all)
+	}
+}
+
+// Folding change notifications in any contiguous grouping decides the same
+// agent as reducing all of their evidence in one observation. The generated
+// stream is causally coherent, as a change observer emits it: observation
+// order is strict, and one source's own causal time never goes backwards in
+// that order.
+func TestReduce_FoldingObservationsDecidesTheSameAgentAsOneObservation(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4)) //nolint:gosec // a fixed seed makes the property test repeatable
+	readings := []Reading{
+		ReadingBusy, ReadingWaiting, ReadingIdle, ReadingNoSession, ReadingUnrecognized, ReadingRunning, ReadingExited,
+	}
+	answered := map[string]bool{WaitSignature(key, 1, "a"): true}
+	for range 2000 {
+		all := make([]Evidence, rng.IntN(9))
+		lastSince := map[Source]int64{}
+		for i := range all {
+			source := Source(1 + rng.IntN(3))
+			since := lastSince[source] + rng.Int64N(3)
+			lastSince[source] = since
+			all[i] = Evidence{
+				Source:     source,
+				Reading:    readings[rng.IntN(len(readings))],
+				Observed:   int64(i + 1),
+				Since:      since,
+				WaitStart:  rng.Int64N(3),
+				WaitKind:   []string{"", "a", "b"}[rng.IntN(3)],
+				WaitingFor: []string{"", "x"}[rng.IntN(2)],
+			}
+		}
+		want := Reduce(Agent{}, SessionObservation{Key: key, Answered: answered, Evidence: all})
+
+		chunks := [][]Evidence{{}}
+		for _, e := range all {
+			if len(chunks) < 4 && rng.IntN(2) == 0 {
+				chunks = append(chunks, nil)
+			}
+			chunks[len(chunks)-1] = append(chunks[len(chunks)-1], e)
+		}
 
 		got := Agent{}
 		for _, chunk := range chunks {

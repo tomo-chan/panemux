@@ -1114,18 +1114,24 @@ Stage 7's resident observer will notify changes instead of deciding every sessio
 watching, heartbeat, shadow observation, or resident-agent change. Every existing caller passes the zero agent, and
 the current screen and API keep their answers.
 
-- **Hook retraction uses observation order**: state-file evidence observed after hook evidence retracts that hook.
-  A hook record stays behind after its turn, and without retraction a later busy turn would revive the earlier
-  permission wait. Comparing `Since` was rejected: its meaning and precision are vendor-specific (a turn start, a
-  status update, or a hook record's seconds), while the valid hook of a turn normally begins after that turn's busy
-  state. `Observed` is the ordering the reducer already uses across repeated evidence, and a full collection reads
-  its evidence together, so equality keeps every existing one-observation answer unchanged.
-- **A later run supersedes an exit as process evidence, without a process-generation reset**: treating a session as
-  unable to run after `exited`, or deleting all state-file and hook evidence when it runs again, would be stricter
-  than the current fresh collection, which has no memory of an earlier exit and can observe a resumed session running
-  again. Evidence carries no process-generation identity with which to draw a stronger boundary. The exit therefore
-  decides `stop` only while it is the newest process evidence; other evidence is replaced by its own source's newest
-  evidence, as a fresh collection reads it.
-- **Folding is deterministic by construction**: evidence is first compacted to the newest piece of each source and
-  retraction is a function of that compacted set, so a property test can require any grouping of change
-  notifications to decide the same agent as one observation of all their evidence.
+- **Hook retraction uses the times inside the evidence, not read order**: state-file evidence whose state began
+  after a hook's wait began retracts that hook. Rereading an unchanged state file does not make its turn newer, and
+  reading an old hook record after the next turn's state file does not revive its wait. Comparing `Observed` across
+  sources was rejected: it is the order files happened to be read, not turn order. Equality keeps the hook because
+  Codex's existing turn validation accepts a hook recorded at the turn's start when no turn ID is known, and equal
+  times cannot prove the hook stale.
+- **Process supersession uses the process state's own time**: `Since` is when the running or exited state began, so
+  a process that started after an exit supersedes that exit even when two notifications share one clock millisecond
+  or the host clock steps backward. If those process times are equal, observation order breaks the tie; evidence
+  observed together keeps the existing conservative answer that a process seen running and exited has exited. There
+  is still no process-generation reset: treating a session as unable to run after `exited`, or deleting all
+  state-file and hook evidence when it runs again, would be stricter than the current fresh collection. The exit
+  therefore decides `stop` only while it is the newest process evidence.
+- **`Observed` orders only repeated evidence of one source**. A folding caller assigns it in accepted observation
+  order, including for reads that share a clock millisecond; it is not a cross-source ordering and not evidence
+  that a file's contents belong to a newer turn.
+- **Folding is deterministic for a causally coherent observation stream**: evidence is compacted to the newest
+  piece of each source and retraction is a function of that compacted set. The property test folds contiguous
+  groupings of a stream whose observation order is strict and whose per-source causal times do not go backwards;
+  arbitrary reordering of contradictory evidence cannot be repaired without generation or version identity, which
+  this PR does not add.
