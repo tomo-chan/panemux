@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"sort"
 	"strconv"
 	"sync"
 
@@ -278,22 +277,16 @@ func (s *Service) KnownState(id ID, h host.Host) (State, uint64, bool) {
 	return known.state, known.revision, ok
 }
 
-// KnownTools identifies every host tool with a materialized state, in a
-// stable order. Composition uses it to backfill a stream connected after the
-// first checks ran.
+// KnownTools identifies every host tool with a materialized state. Composition
+// uses it to backfill a stream connected after the first checks ran; the keys
+// are independent, so their publication order does not matter.
 func (s *Service) KnownTools() []Change {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	changes := make([]Change, 0, len(s.states))
 	for key := range s.states {
 		changes = append(changes, Change{ID: key.id, Host: key.host})
 	}
-	s.mu.Unlock()
-	sort.Slice(changes, func(i, j int) bool {
-		if changes[i].Host != changes[j].Host {
-			return changes[i].Host < changes[j].Host
-		}
-		return changes[i].ID < changes[j].ID
-	})
 	return changes
 }
 
