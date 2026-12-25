@@ -2,27 +2,31 @@ package agent
 
 import "slices"
 
-// Reduce decides the session obs is about from its evidence. Of each source
-// the newest evidence holds (see Evidence.newer), so the order the evidence
-// is listed in, and evidence listed twice, do not change the result.
-//
-// One observation carries all of a session's evidence and decides it alone.
-// Folding a later observation into an earlier agent needs rules for taking
-// evidence back (a hook's wait must not outlive its turn); a previous agent
-// is taken as an argument when the first caller that folds, the host-side
-// change notifications, brings those rules.
+// Reduce decides the session obs is about by folding obs's evidence into
+// prev, the agent previously reduced for that session. A zero prev carries no
+// evidence, which is what a caller that observes everything at once passes.
+// Of each source the newest evidence holds (see Evidence.newer), so the order
+// the evidence is listed in, evidence listed twice, and the grouping of
+// observations folded one after another do not change the result.
 //
 // The order of trust:
 //
-//   - A process that exited makes the session stop, since it exited.
+//   - A process that exited makes the session stop, since it exited. A later
+//     running observation supersedes that exit as process evidence, rather
+//     than treating the session as unable to run again; it does not retract
+//     the session's other evidence.
 //   - Otherwise the state file decides: busy, waiting, idle, no session yet
 //     (run) or a status this build does not know (unknown).
 //   - A hook only turns a busy session into one waiting for what the hook
 //     asks: the state file still says the turn runs while it waits. A
 //     hook's wait the operator marked answered (obs.Answered) does not.
+//   - State-file evidence observed after a hook retracts that hook, so a
+//     permission request of an earlier turn does not revive in a later one.
+//     Evidence observed at the same time is not newer; a full collection,
+//     whose evidence is observed together, keeps its existing answer.
 //   - Without a state file the session is unknown.
-func Reduce(obs SessionObservation) Agent {
-	var evidence []Evidence
+func Reduce(prev Agent, obs SessionObservation) Agent {
+	evidence := append([]Evidence(nil), prev.Evidence...)
 	for _, e := range obs.Evidence {
 		i := slices.IndexFunc(evidence, func(old Evidence) bool { return old.Source == e.Source })
 		switch {
@@ -33,9 +37,23 @@ func Reduce(obs SessionObservation) Agent {
 		}
 	}
 	slices.SortFunc(evidence, func(a, b Evidence) int { return int(a.Source) - int(b.Source) })
+	evidence = retractHookBeforeStateFile(evidence)
 	a := decide(obs.Key, evidence, obs.Answered)
 	a.Key, a.Evidence = obs.Key, evidence
 	return a
+}
+
+// retractHookBeforeStateFile retracts hook evidence a state file has since
+// superseded. Observed is the evidence's own ordering: a hook record stays on
+// disk after its request, so its continued presence is not evidence that it
+// belongs to the turn the newer state file describes.
+func retractHookBeforeStateFile(evidence []Evidence) []Evidence {
+	file := slices.IndexFunc(evidence, func(e Evidence) bool { return e.Source == SourceStateFile })
+	hook := slices.IndexFunc(evidence, func(e Evidence) bool { return e.Source == SourceHook })
+	if file < 0 || hook < 0 || evidence[file].Observed <= evidence[hook].Observed {
+		return evidence
+	}
+	return slices.Delete(evidence, hook, hook+1)
 }
 
 // SessionObservation is evidence about one session.

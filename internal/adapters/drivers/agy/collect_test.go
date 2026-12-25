@@ -282,7 +282,7 @@ func TestLiveSessions_WaitingForAskQuestionUsesTheTranscriptTime(t *testing.T) {
 	assert.Equal(t, int64(1797987723000), evidence.WaitStart)
 	assert.Equal(t, int64(1797987723000), evidence.Since)
 
-	agent := domainagent.Reduce(domainagent.SessionObservation{
+	agent := domainagent.Reduce(domainagent.Agent{}, domainagent.SessionObservation{
 		Key: domainagent.Key{Host: "", Vendor: AgentID, SessionID: agyConversationA}, Evidence: session.Evidence,
 	})
 	assert.Equal(t, domainagent.StateWait, agent.State)
@@ -408,7 +408,7 @@ func TestLiveSessions_DistinctOpenConversationsAreAmbiguousNotNewest(t *testing.
 	assert.Empty(t, sessions[0].SessionID, "two conversations cannot tell which one the pane shows")
 	assert.Equal(t, domainagent.ReadingUnrecognized, agyEvidence(sessions[0]).Reading)
 	assert.Equal(t, "/workspace/process/cwd", sessions[0].CWD)
-	agent := domainagent.Reduce(domainagent.SessionObservation{
+	agent := domainagent.Reduce(domainagent.Agent{}, domainagent.SessionObservation{
 		Key: domainagent.Key{Host: "", Vendor: AgentID}, Evidence: sessions[0].Evidence,
 	})
 	assert.Equal(t, domainagent.StateUnknown, agent.State)

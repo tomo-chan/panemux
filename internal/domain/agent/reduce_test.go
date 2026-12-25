@@ -61,7 +61,7 @@ func TestReduce_DecidesTheStateByTheOrderOfTrust(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Reduce(SessionObservation{Key: key, Evidence: tt.evidence})
+			got := Reduce(Agent{}, SessionObservation{Key: key, Evidence: tt.evidence})
 			got.Evidence = nil
 			want := *tt.want
 			want.Key = key
@@ -75,7 +75,7 @@ func TestReduce_LaterEvidenceOfASourceReplacesTheEarlier(t *testing.T) {
 	idle.Observed = 20
 	stale := file(ReadingBusy, 3)
 	stale.Observed = 5
-	got := Reduce(SessionObservation{Key: key, Evidence: []Evidence{running(), idle, stale}})
+	got := Reduce(Agent{}, SessionObservation{Key: key, Evidence: []Evidence{running(), idle, stale}})
 	assert.Equal(t, StateIdle, got.State, "evidence observed before another of its source does not hold")
 	assert.Equal(t, int64(8), got.Since)
 }
@@ -88,7 +88,7 @@ func TestReduce_AnExitObservedWithARunWins(t *testing.T) {
 		{running(), exited, file(ReadingBusy, 3)},
 		{exited, running(), file(ReadingBusy, 3)},
 	} {
-		got := Reduce(SessionObservation{Key: key, Evidence: evidence})
+		got := Reduce(Agent{}, SessionObservation{Key: key, Evidence: evidence})
 		assert.Equal(t, StateStop, got.State)
 		assert.Equal(t, int64(9), got.Since)
 	}
@@ -117,14 +117,14 @@ func TestReduce_OrderAndRepetitionWithinAnObservationDoNotMatter(t *testing.T) {
 		for i := range all {
 			all[i] = random()
 		}
-		want := Reduce(SessionObservation{Key: key, Evidence: all})
+		want := Reduce(Agent{}, SessionObservation{Key: key, Evidence: all})
 
 		shuffled := append([]Evidence(nil), all...)
 		for _, i := range rng.Perm(len(all))[:rng.IntN(len(all)+1)] {
 			shuffled = append(shuffled, all[i])
 		}
 		rng.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
-		require.Equal(t, want, Reduce(SessionObservation{Key: key, Evidence: shuffled}), "evidence %+v", all)
+		require.Equal(t, want, Reduce(Agent{}, SessionObservation{Key: key, Evidence: shuffled}), "evidence %+v", all)
 	}
 }
 
@@ -142,16 +142,119 @@ func TestReduce_AnAnsweredHookWaitNoLongerWaits(t *testing.T) {
 	answered := map[string]bool{WaitSignature(key, 7, "permission"): true, WaitSignature(key, 4, "ask"): true}
 
 	busy := file(ReadingBusy, 3)
-	got := Reduce(SessionObservation{Key: key, Answered: answered, Evidence: []Evidence{running(), busy, permission}})
+	got := Reduce(Agent{}, SessionObservation{
+		Key: key, Answered: answered, Evidence: []Evidence{running(), busy, permission},
+	})
 	assert.Equal(t, StateBusy, got.State)
 	assert.Equal(t, int64(3), got.Since)
 	assert.Empty(t, got.WaitID)
 
 	newer := permission
 	newer.WaitStart, newer.Since = 9, 9
-	got = Reduce(SessionObservation{Key: key, Answered: answered, Evidence: []Evidence{running(), busy, newer}})
+	got = Reduce(Agent{}, SessionObservation{Key: key, Answered: answered, Evidence: []Evidence{running(), busy, newer}})
 	assert.Equal(t, StateWait, got.State, "a later request of the turn waits again")
 
-	got = Reduce(SessionObservation{Key: key, Answered: answered, Evidence: []Evidence{running(), question}})
+	got = Reduce(Agent{}, SessionObservation{Key: key, Answered: answered, Evidence: []Evidence{running(), question}})
 	assert.Equal(t, StateWait, got.State, "a state file's wait ends when the vendor writes its next status")
+}
+
+// Folding an observation that carries no evidence leaves the earlier agent's
+// evidence in place: change notifications are deltas, not a fresh collection.
+func TestReduce_FoldingKeepsEvidenceTheNextObservationDoesNotRepeat(t *testing.T) {
+	permission := Evidence{
+		Source: SourceHook, Reading: ReadingWaiting, Observed: 10, Since: 7,
+		WaitingFor: "a permission", WaitStart: 7, WaitKind: "permission",
+	}
+	prev := Reduce(Agent{}, SessionObservation{
+		Key: key, Evidence: []Evidence{running(), file(ReadingBusy, 3), permission},
+	})
+
+	got := Reduce(prev, SessionObservation{Key: key})
+	require.Equal(t, prev, got)
+}
+
+// A state file written after a hook belongs to what the session did after
+// that hook. The older hook is retracted rather than reviving its wait in a
+// later busy turn. One observed at the same time is not older, which keeps a
+// full collection's one-instant observation unchanged.
+func TestReduce_ANewerStateFileRetractsAnOlderHook(t *testing.T) {
+	permission := Evidence{
+		Source: SourceHook, Reading: ReadingWaiting, Observed: 15, Since: 7,
+		WaitingFor: "a permission", WaitStart: 7, WaitKind: "permission",
+	}
+	first := file(ReadingBusy, 3)
+	prev := Reduce(Agent{}, SessionObservation{Key: key, Evidence: []Evidence{running(), first, permission}})
+	require.Equal(t, StateWait, prev.State)
+
+	next := file(ReadingBusy, 11)
+	next.Observed = 20
+	got := Reduce(prev, SessionObservation{Key: key, Evidence: []Evidence{next}})
+	assert.Equal(t, StateBusy, got.State)
+	assert.Equal(t, int64(11), got.Since)
+	assert.NotContains(t, got.Evidence, permission)
+
+	oneShot := Reduce(Agent{}, SessionObservation{Key: key, Evidence: []Evidence{running(), first, permission, next}})
+	assert.Equal(t, got, oneShot, "retraction is a rule of the evidence, not of how it was grouped")
+
+	sameTime := file(ReadingBusy, 5)
+	sameTime.Observed = permission.Observed
+	got = Reduce(prev, SessionObservation{Key: key, Evidence: []Evidence{sameTime}})
+	assert.Equal(t, StateWait, got.State, "state-file evidence as old as the hook does not retract it")
+}
+
+// A process observed running after it was observed exited is a later process
+// fact (a resume, for example). It supersedes only the process evidence; the
+// session's other evidence is left to the same newest-evidence rules, as a
+// fresh collection would read it.
+func TestReduce_ARunAfterAnExitSupersedesOnlyTheProcessEvidence(t *testing.T) {
+	exited := Evidence{Source: SourceProcess, Reading: ReadingExited, Since: 9, Observed: 10}
+	idle := file(ReadingIdle, 8)
+	prev := Reduce(Agent{}, SessionObservation{Key: key, Evidence: []Evidence{exited, idle}})
+	require.Equal(t, StateStop, prev.State)
+
+	resumed := running()
+	resumed.Observed = 20
+	got := Reduce(prev, SessionObservation{Key: key, Evidence: []Evidence{resumed}})
+	assert.Equal(t, StateIdle, got.State)
+	assert.Equal(t, int64(8), got.Since)
+}
+
+// Folding change notifications in any grouping decides the same agent as
+// reducing all of their evidence in one observation.
+func TestReduce_FoldingObservationsDecidesTheSameAgentAsOneObservation(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4)) //nolint:gosec // a fixed seed makes the property test repeatable
+	readings := []Reading{
+		ReadingBusy, ReadingWaiting, ReadingIdle, ReadingNoSession, ReadingUnrecognized, ReadingRunning, ReadingExited,
+	}
+	random := func() Evidence {
+		return Evidence{
+			Source:     Source(1 + rng.IntN(3)),
+			Reading:    readings[rng.IntN(len(readings))],
+			Observed:   rng.Int64N(8),
+			Since:      rng.Int64N(4),
+			WaitStart:  rng.Int64N(3),
+			WaitKind:   []string{"", "a", "b"}[rng.IntN(3)],
+			WaitingFor: []string{"", "x"}[rng.IntN(2)],
+		}
+	}
+	for range 2000 {
+		all := make([]Evidence, rng.IntN(9))
+		for i := range all {
+			all[i] = random()
+		}
+		want := Reduce(Agent{}, SessionObservation{Key: key, Evidence: all})
+
+		chunks := make([][]Evidence, 1+rng.IntN(4))
+		for _, e := range all {
+			i := rng.IntN(len(chunks))
+			chunks[i] = append(chunks[i], e)
+		}
+		rng.Shuffle(len(chunks), func(i, j int) { chunks[i], chunks[j] = chunks[j], chunks[i] })
+
+		got := Agent{}
+		for _, chunk := range chunks {
+			got = Reduce(got, SessionObservation{Key: key, Evidence: chunk})
+		}
+		require.Equal(t, want, got, "evidence %+v", all)
+	}
 }
