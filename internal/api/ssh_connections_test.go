@@ -401,6 +401,8 @@ func TestPutConfigSSHConnection_SameNameInBodyIsAccepted(t *testing.T) {
 // An edited entry is dialed again with its new details on the next
 // collection, rather than the dashboard going on using the connection it
 // opened with the old ones.
+//
+//efficacy:exempt pins pre-existing replacement behavior; the tilde table beside it is this branch's red test
 func TestPutConfigSSHConnection_DropsTheDashboardConnection(t *testing.T) {
 	e := newSSHConnectionsEnv(t, fromSSHConfigBlock)
 	conn := &closeCountingConn{stubTaskConn: stubTaskConn{output: taskCollection("s", "")}}
