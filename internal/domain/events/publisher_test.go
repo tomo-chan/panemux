@@ -543,14 +543,14 @@ func TestPublisher_DerivedValueBeforeSubscriptionIsInTheSnapshot(t *testing.T) {
 	items := []agent.Availability{{
 		Agent: agent.ID("codex"), Capability: agent.Resume, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing,
 	}}
-	p.PublishAvailability("", items)
+	p.PublishAvailability("", func() []agent.Availability { return items })
 	snap, frames, cancel := p.Subscribe()
 	defer cancel()
 
 	require.Len(t, snap.Availability, 1)
 	assert.Equal(t, items, snap.Availability[0].Availability)
 	items[0].Status = agent.Available
-	p.PublishAvailability("", items)
+	p.PublishAvailability("", func() []agent.Availability { return items })
 	f := nextFrame(t, frames)
 	assert.Equal(t, FrameAvailability, f.Type)
 	assert.Equal(t, snap.Seq+1, f.Seq)
@@ -563,9 +563,11 @@ func TestPublisher_PublishAvailabilityAfterCloseIsDropped(t *testing.T) {
 	src := newFakeSource()
 	p := New(src, Options{Interval: time.Millisecond})
 	p.Close()
-	p.PublishAvailability("", []agent.Availability{{
-		Agent: agent.ID("codex"), Capability: agent.Resume, Status: agent.Available,
-	}})
+	p.PublishAvailability("", func() []agent.Availability {
+		return []agent.Availability{{
+			Agent: agent.ID("codex"), Capability: agent.Resume, Status: agent.Available,
+		}}
+	})
 
 	_, closed, cancel := p.Subscribe()
 	defer cancel()
@@ -620,7 +622,7 @@ func TestPublisher_PublishingNeverWaitsBehindTheSourceHostRead(t *testing.T) {
 	// holds that lock waiting for cfgMu.
 	published := make(chan struct{})
 	go func() {
-		p.PublishAvailability("gpu-box", nil)
+		p.PublishAvailability("gpu-box", func() []agent.Availability { return nil })
 		close(published)
 	}()
 	select {
@@ -632,4 +634,75 @@ func TestPublisher_PublishingNeverWaitsBehindTheSourceHostRead(t *testing.T) {
 	}
 	cfgMu.Unlock()
 	<-subscribeDone
+}
+
+// The reconnect invalidation once overwrote the replacement probe's answer:
+// its recompute read not_probed, paused before reaching the publisher, and
+// was applied after the probe's available. The recompute now runs under the
+// publisher lock, so the pause blocks the newer publication instead, and it
+// is the newer recompute — reading the probe's answer — that is applied last.
+func TestPublisher_PausedAvailabilityRecomputeCannotOverwriteANewerOne(t *testing.T) {
+	src := newFakeSource()
+	p := newTestPublisher(t, src)
+
+	var stateMu sync.Mutex
+	state := agent.AvailabilityUnknown
+	recompute := func() []agent.Availability {
+		stateMu.Lock()
+		defer stateMu.Unlock()
+		return []agent.Availability{{
+			Agent: agent.ID("claude"), Capability: agent.Resume, Status: state,
+		}}
+	}
+
+	// The invalidation's publication recomputes not_probed, then is paused.
+	read := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	pausedRecompute := func() []agent.Availability {
+		items := recompute()
+		once.Do(func() {
+			close(read)
+			<-release
+		})
+		return items
+	}
+	invalidationDone := make(chan struct{})
+	go func() {
+		p.PublishAvailability("", pausedRecompute)
+		close(invalidationDone)
+	}()
+	select {
+	case <-read:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the invalidation's recompute never ran")
+	}
+
+	// The replacement connection's probe answers before the paused
+	// publication is released.
+	stateMu.Lock()
+	state = agent.Available
+	stateMu.Unlock()
+	probeDone := make(chan struct{})
+	go func() {
+		p.PublishAvailability("", recompute)
+		close(probeDone)
+	}()
+	select {
+	case <-probeDone:
+		// A recompute running outside the serialization publishes at once;
+		// the release below then applies the stale not_probed after it.
+	case <-time.After(200 * time.Millisecond):
+		// The serialized recompute waits for the paused one, as it must.
+	}
+	close(release)
+	<-invalidationDone
+	<-probeDone
+
+	snap, _, cancel := p.Subscribe()
+	defer cancel()
+	require.Len(t, snap.Availability, 1)
+	require.Len(t, snap.Availability[0].Availability, 1)
+	assert.Equal(t, agent.Available, snap.Availability[0].Availability[0].Status,
+		"the newest recompute, not the paused invalidation, is what the model keeps")
 }

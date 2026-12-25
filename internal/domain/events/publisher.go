@@ -447,16 +447,23 @@ func (p *Publisher) Touch(topic Topic) {
 	p.touched[topic] = true
 }
 
-// PublishAvailability records and announces one host's availability. It is
-// accepted whether or not a subscriber is listening: a later snapshot is the
-// latest answer either way.
-func (p *Publisher) PublishAvailability(host string, items []agent.Availability) {
+// PublishAvailability recomputes, records and announces one host's
+// availability. It is accepted whether or not a subscriber is listening: a
+// later snapshot is the latest answer either way. The recompute runs with the
+// publisher lock held, so the answer is read at the same serialization point
+// the model is updated at: a recompute paused anywhere cannot be applied
+// after a newer one, the way a recomputed invalidation once overwrote the
+// replacement probe's answer. The recompute must respect the publisher's
+// lock ordering — it reads the task service and the observer, which never
+// wait on the publisher while holding their own locks, and it must not reach
+// the configuration lock.
+func (p *Publisher) PublishAvailability(host string, recompute func() []agent.Availability) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return
 	}
-	p.publishLocked(p.model.applyAvailability(host, items))
+	p.publishLocked(p.model.applyAvailability(host, recompute()))
 }
 
 func (p *Publisher) flushTouches() {

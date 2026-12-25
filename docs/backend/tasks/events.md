@@ -65,13 +65,16 @@ agent files publish as `unknown` or `run` without a wait ID.
 
 Agent availability is derived state rather than task observation: collect availability follows the
 last full collection, and launch/resume availability follows the probe of the host's current
-connection. Anything that can change the answer recomputes the host's whole answer at the
-application boundary and offers it to the event model: every host collection — full or lightweight,
+connection. Anything that can change the answer hands the host's recomputation to the event
+model: every host collection — full or lightweight,
 whoever asked for it (a dashboard read, an attach or resume lookup, the stream's own observation),
 since a probe's currency can also be lost when a connection drops outside any collection — every
 connection invalidation (reconnect, host edit, forget), and every probe completing on the current
 connection. A replacement connection's first completed probe reports even when it finds exactly
-what the old connection did, because the host read as not probed until it answered. The model
+what the old connection did, because the host read as not probed until it answered. The
+recomputation is the same computation `GET /api/tasks` serves, and the model runs it under the
+publisher's serialization — read at the point the model is updated, so a recompute paused
+anywhere cannot be applied after a newer one. The model
 publishes an `availability` frame only when that complete answer differs, so the stream cannot
 drift from what `GET /api/tasks` would compute, and it keeps the newest answer in later snapshots
 while observation is stopped. A removed host's answer is dropped with it.
@@ -110,7 +113,9 @@ while observation is stopped. A removed host's answer is dropped with it.
 - **Publisher lock never reaches the configuration lock**: host membership and Board references are
   read with the publisher lock released, and a collection's accept callback runs after it is
   released. A config writer holds the configuration lock while its invalidation publishes
-  availability, so any read of it under the publisher lock deadlocks both waits.
+  availability, so any read of it under the publisher lock deadlocks both waits. The availability
+  recompute does run under the publisher lock; it reads only the task service and the observer,
+  which never wait on the publisher while holding their own locks.
 
 ## Touch frames
 

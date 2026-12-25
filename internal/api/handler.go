@@ -43,7 +43,7 @@ type Handler struct {
 	execution          *hostexec.Pool
 	hostTools          *hosttools.Service
 	hostAgent          *hostagent.Client
-	availabilityEvents func(string, []app.Availability)
+	availabilityEvents func(string, func() []app.Availability)
 	taskRecords        ports.TaskRecordStore
 	// pendingTaskLabels holds the labels of tasks whose agents choose their
 	// session IDs after launch (issue #264).
@@ -154,17 +154,20 @@ func (h *Handler) ReadBoardConfig(visit func(*config.Config)) {
 }
 
 // SetAvailabilityPublisher connects the availability half of /ws/events.
-func (h *Handler) SetAvailabilityPublisher(publish func(string, []app.Availability)) {
+func (h *Handler) SetAvailabilityPublisher(publish func(string, func() []app.Availability)) {
 	h.availabilityEvents = publish
 }
 
-// PublishAvailability recomputes the host's answer at the application
-// boundary, so the stream cannot drift from what GET /api/tasks would serve.
+// PublishAvailability hands the host's recomputation to the stream, which
+// runs it under the publisher's serialization: the answer is read at the same
+// point the event model is updated, so a paused invalidation's recompute can
+// never overwrite a newer one. The recompute is the same computation GET
+// /api/tasks serves, so the stream cannot drift from it.
 func (h *Handler) PublishAvailability(name string) {
 	if h.tasks == nil || h.availabilityEvents == nil {
 		return
 	}
-	h.availabilityEvents(name, h.tasks.Availability(name))
+	h.availabilityEvents(name, func() []app.Availability { return h.tasks.Availability(name) })
 }
 
 func writeValidationError(w http.ResponseWriter, msg string) {
