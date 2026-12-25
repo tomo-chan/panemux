@@ -288,12 +288,33 @@ for f in frontend-coverage.json go-coverage-blocks.json a11y-violations.json tes
 	printf '{"key":"%s"}\n' "$f" > "$case12g/metrics/$f"
 done
 dd if=/dev/zero of="$case12g/metrics/test-suites.json" bs=262145 count=1 >/dev/null 2>&1
+dd if=/dev/zero of="$case12g/metrics/go-coverage-blocks.json" bs=262144 count=1 >/dev/null 2>&1
 if sh "$script" stage success "$case12g/coverage.out" 3 "$case12g/out" "$case12g/metrics" >/dev/null 2>&1 &&
 	[ -f "$case12g/out/attempt-3/custom-metrics/frontend-coverage.json" ] &&
+	[ -f "$case12g/out/attempt-3/custom-metrics/go-coverage-blocks.json" ] &&
 	[ ! -e "$case12g/out/attempt-3/custom-metrics/test-suites.json" ]; then
-	pass "stage skips oversized custom metrics files"
+	pass "stage skips oversized custom metrics files but accepts the 256 KiB boundary"
 else
-	fail "stage skips oversized custom metrics files"
+	fail "stage skips oversized custom metrics files but accepts the 256 KiB boundary"
+fi
+
+# 12h. stage: an individually symlinked metric file is not followed
+case12h="$work/case12h"
+mkdir -p "$case12h/out" "$case12h/metrics"
+printf 'mode: atomic
+example.go:1.1,2.2 1 1
+' > "$case12h/coverage.out"
+printf 'target
+' > "$case12h/target.json"
+printf '{"key":"frontend"}
+' > "$case12h/metrics/frontend-coverage.json"
+ln -s "$case12h/target.json" "$case12h/metrics/go-coverage-blocks.json"
+if sh "$script" stage success "$case12h/coverage.out" 3 "$case12h/out" "$case12h/metrics" >/dev/null 2>&1 &&
+	[ -f "$case12h/out/attempt-3/custom-metrics/frontend-coverage.json" ] &&
+	[ ! -e "$case12h/out/attempt-3/custom-metrics/go-coverage-blocks.json" ]; then
+	pass "stage ignores an individually symlinked custom metric file"
+else
+	fail "stage ignores an individually symlinked custom metric file"
 fi
 
 # 13. sanitize-config: expands ${GITHUB_REPOSITORY} and rejects other $ or env references
