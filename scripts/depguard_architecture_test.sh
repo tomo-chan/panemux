@@ -43,6 +43,7 @@ write_base_tree() {
 		"$tree/internal/adapters/store" \
 		"$tree/internal/api" \
 		"$tree/internal/api/sub" \
+		"$tree/internal/apiserver" \
 		"$tree/internal/ws" \
 		"$tree/internal/server"
 
@@ -94,10 +95,12 @@ EOF
 package hostlink
 
 import (
+	"panemux/internal/apiserver"
 	"panemux/internal/hostexec"
 	"panemux/internal/ports"
 )
 
+var _ = apiserver.Endpoint{}
 var _ = hostexec.Executor{}
 var _ = ports.Port{}
 EOF
@@ -108,10 +111,18 @@ EOF
 
 	cat > "$tree/internal/api/api.go" <<'EOF'
 package api
+
+type Export struct{}
 EOF
 
 	cat > "$tree/internal/api/sub/sub.go" <<'EOF'
 package sub
+EOF
+
+	cat > "$tree/internal/apiserver/apiserver.go" <<'EOF'
+package apiserver
+
+type Endpoint struct{}
 EOF
 
 	cat > "$tree/internal/ws/ws.go" <<'EOF'
@@ -154,6 +165,26 @@ import _ "$2"
 EOF
 }
 
+add_adapter_alias_violation() {
+	cat > "$1/internal/adapters/hostlink/violation.go" <<'EOF'
+package hostlink
+
+import transportapi "panemux/internal/api"
+
+var _ = transportapi.Export{}
+EOF
+}
+
+add_adapter_dot_violation() {
+	cat > "$1/internal/adapters/hostlink/violation.go" <<'EOF'
+package hostlink
+
+import . "panemux/internal/api"
+
+var _ = Export{}
+EOF
+}
+
 run_lint() {
 	tree=$1
 	out=$2
@@ -187,6 +218,8 @@ check_case() {
 	domain) add_domain_violation "$tree" ;;
 	app) add_app_violation "$tree" ;;
 	adapter) add_adapter_violation "$tree" "$bad_import" ;;
+	adapter-alias) add_adapter_alias_violation "$tree" ;;
+	adapter-dot) add_adapter_dot_violation "$tree" ;;
 	esac
 
 	run_lint "$tree" "$out"
@@ -214,6 +247,8 @@ check_case clean clean
 check_case domain-imports-ports domain panemux/internal/ports
 check_case app-imports-adapter app panemux/internal/adapters/store
 check_case adapter-imports-api adapter panemux/internal/api
+check_case adapter-imports-api-with-alias adapter-alias panemux/internal/api
+check_case adapter-imports-api-with-dot adapter-dot panemux/internal/api
 check_case adapter-imports-api-subpackage adapter panemux/internal/api/sub
 check_case adapter-imports-ws adapter panemux/internal/ws
 check_case adapter-imports-server adapter panemux/internal/server
