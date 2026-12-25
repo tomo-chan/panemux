@@ -45,9 +45,12 @@ For runtime version pins and local toolchain behavior, see
   (`--reporter=github,html,json` with `PLAYWRIGHT_JSON_OUTPUT_FILE`). Each metric set is
   independent: when its input is absent or malformed (for example because an earlier test step
   failed before writing the Playwright JSON), the generator logs a warning, omits only that set,
-  and still exits successfully. The workflow step is also `continue-on-error`, so even an
-  unexpected generator failure leaves informational reporting out of the quality gates; its own
-  offline fixtures run through `make test-octocov-ci`. `ci` stays at
+  and still exits successfully. Before generation it removes the four fixed output filenames, so an
+  omitted set cannot reuse a pre-existing file, and it normalizes input-derived JUnit suite display
+  names to bounded single-line strings without control or Markdown-structure characters. The
+  workflow step is also `continue-on-error`, so even an unexpected generator failure leaves
+  informational reporting out of the quality gates; its own offline fixtures run through
+  `make test-octocov-ci`. `ci` stays at
   `contents: read` (with `persist-credentials: false`), records `outputs.run_attempt` from
   `GITHUB_RUN_ATTEMPT`, and stages an attempt-scoped `octocov-coverage-input-<attempt>` artifact
   via `scripts/octocov_ci.sh stage` (`make test-octocov-ci` covers the helper and workflow
@@ -55,16 +58,21 @@ For runtime version pins and local toolchain behavior, see
   sentinel on failed or skipped `Test (Go)` runs rather than publishing a partial profile. When the
   generator succeeds, staging copies whichever of `frontend-coverage.json`,
   `go-coverage-blocks.json`, `a11y-violations.json`, and `test-suites.json` it wrote under
-  `custom-metrics/`; each copied file must be a regular file rather than a symlink and at most
-  256 KiB; missing, symlinked, or oversized entries are omitted, and no other filenames are
-  copied.
+  `custom-metrics/`; each copied file must be a regular file rather than a symlink, at most
+  256 KiB, and valid under `scripts/octocov_metrics_validate.py`. Validation parses the JSON before
+  staging or selection, requires the exact fixed top-level metric-set key for the filename, allows
+  only the `key`/`name`/`metrics` object and exact metric fields, rejects duplicate object or metric
+  keys, `acceptables`, unknown fields, non-numeric or non-finite values, empty or oversized metric
+  collections, and unbounded/control/Markdown-structure display or unit strings. Invalid entries are
+  omitted individually with a warning, and no other filenames are copied.
   A separate `octocov` job (`needs: ci`, `persist-credentials: false`, `pull-requests: write` and
   `actions: write` for artifact replacement/cleanup on re-runs) downloads and selects strictly
   `needs.ci.outputs.run_attempt` via `scripts/octocov_ci.sh select` (refusing to fall back to an
   older attempt if the latest `ci` attempt missed staging or upload). Selection copies the coverage
   profile and whichever of the same four fixed custom-metrics files are present and valid. Because
   these metrics are informational, neither a successful nor a failed `ci` run requires them, and
-  missing, symlinked, or oversized entries are skipped rather than failing the `octocov` job. The
+  missing, symlinked, oversized, malformed, or schema-invalid entries are skipped rather than
+  failing the `octocov` job. The
   preparation step exports only the files present as
   `OCTOCOV_CUSTOM_METRICS_FRONTEND_COVERAGE`, `OCTOCOV_CUSTOM_METRICS_GO_COVERAGE_BLOCKS`,
   `OCTOCOV_CUSTOM_METRICS_A11Y_VIOLATIONS`, and `OCTOCOV_CUSTOM_METRICS_TEST_SUITES`, then downloads
@@ -105,9 +113,11 @@ For runtime version pins and local toolchain behavior, see
   (including forked pull requests running `ci`) or workflow run able to upload artifacts in the
   repository can plant spoofed `octocov` metadata or baseline artifacts that alter subsequent PR
   diff comments until the next `push` to `main`; accordingly, `octocov` remains informational-only
-  with no `acceptable:` gates in `.octocov.yml` and no `acceptables` in generated custom-metric JSON,
-  and the existing `Generate summary` job summary and `Makefile`/Vitest coverage gates stay
-  authoritative.
+  with no `acceptable:` gates in `.octocov.yml` and no `acceptables` in generated custom-metric JSON.
+  The fixed-schema artifact validation above limits what a crafted input artifact can turn into
+  failing gates, malformed metric collections, or multi-line Markdown table content, but it is not
+  artifact provenance authentication; the existing `Generate summary` job summary and
+  `Makefile`/Vitest coverage gates stay authoritative.
 - **One failure does not hide the rest**: after `Build frontend`, every check step in `ci` runs
   even when an earlier one failed (`if: !cancelled()` and a successful build); the job still
   fails.
