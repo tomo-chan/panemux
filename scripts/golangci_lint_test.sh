@@ -3,10 +3,11 @@
 # make lint-go and pre-push.
 #
 # What it protects: the first pass must select the fixture-agent build, the
-# second must run depguard without that tag, and neither may inherit GOFLAGS
-# or share a cache across those build selections. A stand-in golangci-lint
-# records exactly what the production wrapper passes, while a text check keeps
-# the two production entry points wired to the wrapper.
+# second must run depguard without that tag, and neither may inherit GOFLAGS.
+# Both passes share one cache because golangci-lint v2.16.0 keys entries by
+# build selection. A stand-in golangci-lint records exactly what the
+# production wrapper passes, while a text check keeps the two production entry
+# points wired to the wrapper.
 #
 # Run with: make test-golangci-lint
 
@@ -97,7 +98,7 @@ fi
 
 cat > "$work/expected-first" <<EXPECTED
 GOFLAGS=<>
-GOLANGCI_LINT_CACHE=<$cache_root/with-$fixture_tag>
+GOLANGCI_LINT_CACHE=<$cache_root>
 ARGS=<run><--build-tags><$fixture_tag><$packages>
 EXPECTED
 expect_file "the first pass controls tags, GOFLAGS, cache, and packages" \
@@ -105,17 +106,18 @@ expect_file "the first pass controls tags, GOFLAGS, cache, and packages" \
 
 cat > "$work/expected-second" <<EXPECTED
 GOFLAGS=<>
-GOLANGCI_LINT_CACHE=<$cache_root/without-$fixture_tag>
+GOLANGCI_LINT_CACHE=<$cache_root>
 ARGS=<run><--enable-only><depguard><$packages>
 EXPECTED
 expect_file "the second pass is the untagged depguard boundary" \
 	"$work/expected-second" "$work/records-success/2"
 
 checks=$((checks + 1))
-if [ -d "$cache_root/with-$fixture_tag" ] && [ -d "$cache_root/without-$fixture_tag" ]; then
-	pass "the per-build cache directories are created"
+if [ -d "$cache_root" ] && [ ! -e "$cache_root/with-$fixture_tag" ] &&
+	[ ! -e "$cache_root/without-$fixture_tag" ]; then
+	pass "both passes share the cache root without per-build directories"
 else
-	fail "the per-build cache directories are created"
+	fail "both passes share the cache root without per-build directories"
 fi
 
 # A lint failure must not stop the second pass, and either failure must make

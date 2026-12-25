@@ -553,7 +553,7 @@ lint-go-deps:
 # never in the user cache directory or another worktree's; an inherited
 # GOLANGCI_LINT_CACHE is overridden (issue #325). The shared wrapper selects the
 # fixture-agent and untagged builds explicitly, empties inherited GOFLAGS, and
-# keeps the two build selections in separate cache directories beneath it.
+# shares the cache root; golangci-lint v2.16.0 keys entries by build selection.
 lint-go: fmt-check-go lint-go-deps
 	go vet ./...
 	go vet -tags '$(FIXTURE_AGENT_TAG)' ./...
