@@ -88,10 +88,10 @@ type Publisher struct {
 	// cached because hostNeededLocked runs under the lock the read must
 	// never be made under.
 	boardHosts []string
-	readers int
-	opts    Options
-	mu      sync.Mutex
-	runs    sync.WaitGroup
+	readers    int
+	opts       Options
+	mu         sync.Mutex
+	runs       sync.WaitGroup
 	// observing is whether observation runs.
 	observing  bool
 	keepAlive  bool
