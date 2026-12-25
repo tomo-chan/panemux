@@ -492,11 +492,11 @@ func TestAvailability_AFailedCollectionMakesCollectUnknown(t *testing.T) {
 }
 
 // A probe finishes after the collection that started it was answered, so its
-// result reaches the task list only through ListChanged.
+// result reaches the event stream through ProbeChanged.
 func TestAvailability_AFinishedProbeIsReported(t *testing.T) {
 	host := &probeHost{collection: minimalOutput("s"), probe: probeAnswer("cli claude found", "cli codex found")}
 	reported := 0
-	svc := newTestService(testOptions{RunLocal: host.run, ListChanged: func() { reported++ }})
+	svc := newTestService(testOptions{RunLocal: host.run, ProbeChanged: func(string) { reported++ }})
 	defer svc.Close()
 
 	collectAndProbe(svc)
@@ -512,4 +512,140 @@ func TestAvailability_AFinishedProbeIsReported(t *testing.T) {
 	svc.reprobe("")
 	waitProbes(svc)
 	assert.Equal(t, 2, reported)
+}
+
+func TestAvailability_AFullCollectionIsReported(t *testing.T) {
+	host := &probeHost{collection: minimalOutput("s"), probe: probeAnswer("cli claude found")}
+	var reported []string
+	svc := newTestService(testOptions{
+		RunLocal:             host.run,
+		AvailabilityObserved: func(host string) { reported = append(reported, host) },
+	})
+	defer svc.Close()
+
+	svc.CollectHostSnapshot(context.Background(), "")
+	require.Equal(t, []string{""}, reported)
+}
+
+// A collection run for a task lookup — the attach path — is a full
+// collection too: what it changes about REST's availability is reported to
+// the stream, the same as a dashboard collection.
+func TestAvailability_ALookupCollectionIsReported(t *testing.T) {
+	host := &probeHost{collection: minimalOutput("s"), probe: probeAnswer("cli claude found")}
+	var mu sync.Mutex
+	var reported int
+	svc := newTestService(testOptions{
+		RunLocal:             host.run,
+		AvailabilityObserved: func(string) { mu.Lock(); reported++; mu.Unlock() },
+	})
+	defer svc.Close()
+	collectAndProbe(svc)
+	require.Equal(t, Available, availabilityOf(svc.Availability(""), agent.Claude, agent.Collect).Status)
+	mu.Lock()
+	before := reported
+	mu.Unlock()
+
+	host.collection = fullOutput(
+		"::panemux-tasks v2",
+		"::now 1000",
+		"::section claude/state",
+		"::file 7.json",
+		`{"pid":7,"sessionId":"s","status":"pondering","statusUpdatedAt":999000,"version":"2.3.0"}`,
+		"::section ps",
+		"7 1 claude",
+		"::end",
+	)
+	_, err := svc.FindTask(context.Background(), "local:claude:s")
+	require.NoError(t, err)
+
+	mu.Lock()
+	after := reported
+	mu.Unlock()
+	assert.Greater(t, after, before, "the lookup's collection changes what REST answers, so it is reported")
+	got := availabilityOf(svc.Availability(""), agent.Claude, agent.Collect)
+	assert.Equal(t, Degraded, got.Status)
+	assert.Equal(t, ReasonUnknownFormat, got.Reason)
+}
+
+// Reconnecting a host invalidates its probe at once: REST reads
+// not_probed from that moment, so the stream is told without waiting for a
+// collection. And the new connection's probe is reported when it completes
+// even when it finds exactly what the old one did — until it completes the
+// host reads as not probed, so its completion is a change.
+func TestAvailability_ReconnectPublishesNotProbedAndTheReprobeRepublishes(t *testing.T) {
+	probe := probeAnswer("cli claude found", "cli codex found")
+	first := &fakeConn{output: minimalOutput("s"), probeOutput: probe}
+	second := &fakeConn{output: minimalOutput("s"), probeOutput: probe}
+	dialer := &fakeDialer{conns: []*fakeConn{first, second}}
+	var svc *Service
+	var mu sync.Mutex
+	var captured []Availability
+	capture := func(name string) {
+		if name != "build-box" {
+			return
+		}
+		got := availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Resume)
+		mu.Lock()
+		captured = append(captured, got)
+		mu.Unlock()
+	}
+	svc = newTestService(testOptions{
+		Hosts:    func() []string { return []string{"build-box"} },
+		Dial:     dialer.dial,
+		RunLocal: (&probeHost{collection: minimalOutput("l")}).run,
+		// Production composition connects both to the same publisher.
+		AvailabilityObserved: capture,
+		ProbeChanged:         capture,
+	})
+	defer svc.Close()
+	last := func() Availability {
+		mu.Lock()
+		defer mu.Unlock()
+		return captured[len(captured)-1]
+	}
+	count := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(captured)
+	}
+
+	collectAndProbe(svc)
+	require.Equal(t, Available, last().Status, "the first connection's probe found claude")
+
+	before := count()
+	require.NoError(t, svc.Reconnect("build-box"))
+	require.Equal(t, before+1, count(), "the invalidation itself is reported, before any collection")
+	assert.Equal(t, ReasonNotProbed, last().Reason)
+	assert.Equal(t, ReasonNotProbed,
+		availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Resume).Reason,
+		"REST reads the same invalidation")
+
+	collectAndProbe(svc)
+	assert.Equal(t, Available, last().Status,
+		"the replacement connection's probe is reported although its answer is the old one's")
+}
+
+// A lightweight live observation recomputes availability too: a connection
+// dropped outside any collection — a terminal or board run that broke it —
+// leaves the probe non-current, and the next observation reconciles the
+// stream rather than waiting for a full collection.
+func TestAvailability_ALiveCollectionIsReported(t *testing.T) {
+	host := &probeHost{collection: minimalOutput("s"), probe: probeAnswer("cli claude found")}
+	var mu sync.Mutex
+	var reported int
+	svc := newTestService(testOptions{
+		RunLocal:             host.run,
+		AvailabilityObserved: func(string) { mu.Lock(); reported++; mu.Unlock() },
+	})
+	defer svc.Close()
+	collectAndProbe(svc)
+	mu.Lock()
+	before := reported
+	mu.Unlock()
+
+	svc.CollectHostLive(context.Background(), "")
+	mu.Lock()
+	after := reported
+	mu.Unlock()
+	assert.Greater(t, after, before)
 }

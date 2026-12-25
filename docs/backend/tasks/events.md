@@ -61,6 +61,24 @@ slow or failing host never delays others. Added `ssh_connections` hosts publish 
 `pending`; removed hosts publish as `removed` along with their tasks. Unreadable/missing/unknown
 agent files publish as `unknown` or `run` without a wait ID.
 
+### Availability
+
+Agent availability is derived state rather than task observation: collect availability follows the
+last full collection, and launch/resume availability follows the probe of the host's current
+connection. Anything that can change the answer hands the host's recomputation to the event
+model: every host collection — full or lightweight,
+whoever asked for it (a dashboard read, an attach or resume lookup, the stream's own observation),
+since a probe's currency can also be lost when a connection drops outside any collection — every
+connection invalidation (reconnect, host edit, forget), and every probe completing on the current
+connection. A replacement connection's first completed probe reports even when it finds exactly
+what the old connection did, because the host read as not probed until it answered. The
+recomputation is the same computation `GET /api/tasks` serves, and the model runs it under the
+publisher's serialization — read at the point the model is updated, so a recompute paused
+anywhere cannot be applied after a newer one. The model
+publishes an `availability` frame only when that complete answer differs, so the stream cannot
+drift from what `GET /api/tasks` would compute, and it keeps the newest answer in later snapshots
+while observation is stopped. A removed host's answer is dropped with it.
+
 ## Lifecycle
 
 ```text
@@ -82,7 +100,7 @@ agent files publish as `unknown` or `run` without a wait ID.
   waking the existing host loop rather than starting a parallel collector. An in-flight result
   from an older revision is discarded before publication or Board side effects.
 - **Stop preserves model**: when the last consumer leaves and no Board pane references the host, observation stops while retaining
-  last-observed tasks, `epoch`, `seq`, and unsigned `wait_id`s (so reloads do not re-mint unsigned
+  last-observed tasks, availability, `epoch`, `seq`, and unsigned `wait_id`s (so reloads do not re-mint unsigned
   wait IDs). Stopping clears the full result and marks that host `pending` until it answers
   again; subsequent observations publish diffs against the retained tasks.
 - **In-flight runs finish cleanly**: stopping does not interrupt an in-flight host script (closing a
@@ -92,6 +110,12 @@ agent files publish as `unknown` or `run` without a wait ID.
 - **Non-blocking fan-out**: publishing never waits on a slow subscriber. Frames are never dropped
   mid-stream; a stalled connection is closed so its tab reconnects from a fresh snapshot. Socket
   writes carry no deadline, so only the stalled connection's handler waits for its socket to close.
+- **Publisher lock never reaches the configuration lock**: host membership and Board references are
+  read with the publisher lock released, and a collection's accept callback runs after it is
+  released. A config writer holds the configuration lock while its invalidation publishes
+  availability, so any read of it under the publisher lock deadlocks both waits. The availability
+  recompute does run under the publisher lock; it reads only the task service and the observer,
+  which never wait on the publisher while holding their own locks.
 
 ## Touch frames
 
@@ -103,7 +127,7 @@ cannot outrun a subscriber's buffer.
 
 | Topic | Touched when |
 |---|---|
-| `tasks` | A successful launch, resume, record, Input given, host reconnect, Codex hook, agmsg or `panemux-agent` change, or connection setting change; each finished task summary; each finished availability probe that found a different answer; and a task's Git context (branch, PR) refreshed behind a read that was served the stale one. Attaching a terminal, asking for a summary, and opening a host terminal do not touch it, since every tab answers a touch by asking every host for a full collection |
+| `tasks` | A successful launch, resume, record, Input given, host reconnect, Codex hook, agmsg or `panemux-agent` change, or connection setting change; each finished task summary; and a task's Git context (branch, PR) refreshed behind a read that was served the stale one. Attaching a terminal, asking for a summary, and opening a host terminal do not touch it, since every tab answers a touch by asking every host for a full collection |
 | `sessions` | A successful session creation, deletion or restart, workspace creation or deletion, or layout change (not a URL, preview or tab-bar change), any pane session appearing, leaving or changing state (the server compares the sessions in memory once a second; it runs nothing on a host), and a pane's Git context changing in the server's cache, including a refresh that finished after the read that started it |
 
 The mutation rule is one middleware on the API route table with an explicit list of the requests
@@ -118,8 +142,9 @@ notifications, and dashboard live states.
 
 ### Store and connection
 
-- Holds `epoch`, `seq`, tasks by `id`, hosts by name, and stream status (`connecting` until the
-  first snapshot, `live`, and `offline` from a lost stream until the next snapshot).
+- Holds `epoch`, `seq`, tasks by `id`, hosts by name, each host's newest availability, and stream
+  status (`connecting` until the first snapshot, `live`, and `offline` from a lost stream until the
+  next snapshot).
 - Every frame is Zod-validated; validation failures trigger reconnect like a `seq` gap. A frame of
   a type, or a `touch` of a topic, this build does not know (a newer server's) still takes its
   place in `seq` and is otherwise skipped, so adding one does not disconnect older tabs.
@@ -129,7 +154,8 @@ notifications, and dashboard live states.
   Stays open while the tab is hidden.
 - After applying a frame it tells the screens which topics it touched: a `touch` frame its own
   topic, a `host` frame `tasks`, and a `task` frame `sessions` (an agent may have switched a pane's
-  branch). A task that is `added`, `removed`, or `changed` to
+  branch). An `availability` frame touches nothing: the receiver already holds the replacement
+  value. A task that is `added`, `removed`, or `changed` to
   another state also touches `tasks`: the list read is what starts automatic summaries and answers
   which actions the new state allows. A change within one state (its wait reason, its directory) is
   only overlaid, since reading the task list asks every host for a full collection. A snapshot touches both, so a
@@ -140,6 +166,10 @@ notifications, and dashboard live states.
   touches the task list leaves the read to that touch while the stream is live, rather than reading
   the list twice. A touch that arrives while a read is in flight is kept for one
   more read after it, since that read may have missed the change.
+- The dashboard overlays the stream's availability on the collected hosts and on probe-derived
+  `resume` actions, so a CLI appearing or disappearing updates Resume without another full collection.
+  It does not overwrite `session_info_missing`: that answer comes from the task's own record, not
+  the host probe, so recomputing it in the browser could disagree with the REST action.
 
 ### Pane and workspace attention
 

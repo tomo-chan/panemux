@@ -1,4 +1,4 @@
-import { EventTopicSchema, TaskEventFrameSchema, TaskEventPositionSchema, type Task, type TaskEventFrame, type TaskEventHost, type TaskEventTask } from '../schemas'
+import { EventTopicSchema, TaskEventFrameSchema, TaskEventPositionSchema, type AgentAvailability, type Task, type TaskEventFrame, type TaskEventHost, type TaskEventTask, type TaskHost } from '../schemas'
 import { hostLabel, isPermissionWait, type TaskPaneRef } from './taskBoard'
 
 // The browser's side of the task event stream (issue #279,
@@ -13,6 +13,8 @@ export interface TaskEventStore {
   seq: number
   tasks: ReadonlyMap<string, TaskEventTask>
   hosts: ReadonlyMap<string, TaskEventHost>
+  /** Each host's latest availability answer, by host name. */
+  availability: ReadonlyMap<string, AgentAvailability[]>
 }
 
 export type TaskEventApplyResult =
@@ -20,7 +22,7 @@ export type TaskEventApplyResult =
   | { ok: true; store: TaskEventStore; frame: TaskEventFrame | null }
   | { ok: false; reason: string }
 
-const KNOWN_FRAME_TYPES: ReadonlySet<string> = new Set(['snapshot', 'task', 'host', 'touch'])
+const KNOWN_FRAME_TYPES: ReadonlySet<string> = new Set(['snapshot', 'task', 'host', 'availability', 'touch'])
 
 // A frame a newer server may send: a type this build does not know, or a
 // touch of a topic it does not know. Nothing reads it, so it is skipped.
@@ -58,6 +60,7 @@ export function applyTaskEventFrame(store: TaskEventStore | null, raw: unknown):
         seq: frame.seq,
         tasks: new Map(frame.tasks.map((task) => [task.id, task])),
         hosts: new Map(frame.hosts.map((host) => [host.name, host])),
+        availability: new Map(frame.availability.map((entry) => [entry.host, entry.availability])),
       },
     }
   }
@@ -71,11 +74,19 @@ export function applyTaskEventFrame(store: TaskEventStore | null, raw: unknown):
     if (frame.op === 'removed') tasks.delete(frame.task.id)
     else tasks.set(frame.task.id, frame.task)
     next.tasks = tasks
-  } else {
+  } else if (frame.type === 'host') {
     const hosts = new Map(store.hosts)
-    if (frame.op === 'removed') hosts.delete(frame.host.name)
-    else hosts.set(frame.host.name, frame.host)
+    if (frame.op === 'removed') {
+      hosts.delete(frame.host.name)
+      const availability = new Map(store.availability)
+      availability.delete(frame.host.name)
+      next.availability = availability
+    } else hosts.set(frame.host.name, frame.host)
     next.hosts = hosts
+  } else if (frame.type === 'availability') {
+    const availability = new Map(store.availability)
+    availability.set(frame.host, frame.availability)
+    next.availability = availability
   }
   return { ok: true, store: next, frame }
 }
@@ -219,6 +230,45 @@ export function overlayTaskEvents(
       wait_signature: event.wait_id?.startsWith('w1-') ? event.wait_id : undefined,
       // An omitted status_since is the stream's own: the time is not known.
       status_since: event.status_since,
+    }
+  })
+}
+
+/** The collected hosts with the newest availability answers the stream has. */
+export function overlayHostAvailability(
+  hosts: TaskHost[],
+  availability: ReadonlyMap<string, AgentAvailability[]>,
+): TaskHost[] {
+  if (availability.size === 0) return hosts
+  return hosts.map((host) => {
+    const probe = availability.get(host.name)
+    return probe ? { ...host, availability: probe } : host
+  })
+}
+
+/**
+ * The collected tasks with probe-derived resume actions brought to the
+ * stream's newest answers. A missing session file can still forbid the
+ * resume, so those answers are kept as collected; the stream's answer is
+ * only the probe's.
+ */
+export function overlayAvailabilityActions(
+  tasks: Task[],
+  availability: ReadonlyMap<string, AgentAvailability[]>,
+): Task[] {
+  if (availability.size === 0) return tasks
+  return tasks.map((task) => {
+    const action = task.actions?.resume
+    if (!action || action.reason === 'session_info_missing') return task
+    const probe = availability.get(task.host)?.find((item) => item.agent === task.agent && item.capability === 'resume')
+    if (!probe) return task
+    if (action.status === probe.status && action.reason === probe.reason && action.detail === probe.detail) return task
+    return {
+      ...task,
+      actions: {
+        ...task.actions,
+        resume: { status: probe.status, reason: probe.reason, detail: probe.detail },
+      },
     }
   })
 }

@@ -35,6 +35,9 @@ const (
 	// FrameTouch says a topic changed outside task observation; receivers
 	// read it again rather than polling it.
 	FrameTouch FrameType = "touch"
+	// FrameAvailability carries one host's agent availability as REST would
+	// compute it now.
+	FrameAvailability FrameType = "availability"
 )
 
 // Topic is what a touch frame says changed.
@@ -83,6 +86,13 @@ type HostView struct {
 	Error  string           `json:"error,omitempty"`
 }
 
+// AvailabilityView is one host's agent availability, in the same shape
+// GET /api/tasks serves on the host.
+type AvailabilityView struct {
+	Host         string               `json:"host"`
+	Availability []agent.Availability `json:"availability"`
+}
+
 // Frame is one frame of the task event stream.
 type Frame struct {
 	// Task, Host, Op and PrevState are a task or host frame's.
@@ -94,18 +104,22 @@ type Frame struct {
 	PrevState agent.State
 	// Topic is a touch frame's.
 	Topic Topic
-	// Hosts and Tasks are a snapshot's.
-	Hosts []HostView
-	Tasks []TaskView
-	Seq   uint64
+	// AvailabilityView is an availability frame's. Hosts, Tasks and
+	// Availability are a snapshot's.
+	AvailabilityView *AvailabilityView
+	Hosts            []HostView
+	Tasks            []TaskView
+	Availability     []AvailabilityView
+	Seq              uint64
 }
 
 type snapshotFrameJSON struct {
-	Type  FrameType  `json:"type"`
-	Epoch string     `json:"epoch"`
-	Hosts []HostView `json:"hosts"`
-	Tasks []TaskView `json:"tasks"`
-	Seq   uint64     `json:"seq"`
+	Type         FrameType          `json:"type"`
+	Epoch        string             `json:"epoch"`
+	Hosts        []HostView         `json:"hosts"`
+	Tasks        []TaskView         `json:"tasks"`
+	Availability []AvailabilityView `json:"availability"`
+	Seq          uint64             `json:"seq"`
 }
 
 type touchFrameJSON struct {
@@ -113,6 +127,14 @@ type touchFrameJSON struct {
 	Epoch string    `json:"epoch"`
 	Topic Topic     `json:"topic"`
 	Seq   uint64    `json:"seq"`
+}
+
+type availabilityFrameJSON struct {
+	Type         FrameType            `json:"type"`
+	Epoch        string               `json:"epoch"`
+	Host         string               `json:"host"`
+	Availability []agent.Availability `json:"availability"`
+	Seq          uint64               `json:"seq"`
 }
 
 type changeFrameJSON struct {
@@ -131,6 +153,9 @@ func (f Frame) MarshalJSON() ([]byte, error) {
 	switch f.Type {
 	case FrameTouch:
 		v = touchFrameJSON{Type: f.Type, Epoch: f.Epoch, Seq: f.Seq, Topic: f.Topic}
+	case FrameAvailability:
+		v = availabilityFrameJSON{Type: f.Type, Epoch: f.Epoch, Seq: f.Seq,
+			Host: f.AvailabilityView.Host, Availability: f.AvailabilityView.Availability}
 	case FrameSnapshot:
 		hosts, views := f.Hosts, f.Tasks
 		if hosts == nil {
@@ -139,7 +164,12 @@ func (f Frame) MarshalJSON() ([]byte, error) {
 		if views == nil {
 			views = []TaskView{}
 		}
-		v = snapshotFrameJSON{Type: f.Type, Epoch: f.Epoch, Seq: f.Seq, Hosts: hosts, Tasks: views}
+		availability := f.Availability
+		if availability == nil {
+			availability = []AvailabilityView{}
+		}
+		v = snapshotFrameJSON{Type: f.Type, Epoch: f.Epoch, Seq: f.Seq, Hosts: hosts, Tasks: views,
+			Availability: availability}
 	default:
 		v = changeFrameJSON{Type: f.Type, Epoch: f.Epoch, Seq: f.Seq, Op: f.Op,
 			PrevState: f.PrevState, Task: f.Task, Host: f.Host}
@@ -164,12 +194,18 @@ type eventHost struct {
 // It is not safe for concurrent use; the Publisher serializes it.
 type eventModel struct {
 	hosts map[string]*eventHost
-	epoch string
-	seq   uint64
+	// availabilityRetired is the hosts whose answer was dropped with their
+	// removal. It lets a probe that answers late stay dropped, while an answer
+	// that arrives before the model first learns the hosts is still kept.
+	availabilityRetired map[string]bool
+	availability        map[string][]agent.Availability
+	epoch               string
+	seq                 uint64
 }
 
 func newEventModel(epoch string) *eventModel {
-	return &eventModel{epoch: epoch, hosts: map[string]*eventHost{}}
+	return &eventModel{epoch: epoch, hosts: map[string]*eventHost{},
+		availability: map[string][]agent.Availability{}, availabilityRetired: map[string]bool{}}
 }
 
 func (m *eventModel) next(f Frame) Frame {
@@ -185,6 +221,21 @@ func (m *eventModel) hostFrame(op FrameOp, view HostView) Frame {
 
 func (m *eventModel) taskFrame(op FrameOp, prev agent.State, view TaskView) Frame {
 	return m.next(Frame{Type: FrameTask, Op: op, PrevState: prev, Task: &view})
+}
+
+// applyAvailability records one host's availability and publishes it when it
+// changed. The slice is copied: a probe answer must not mutate a published frame.
+func (m *eventModel) applyAvailability(host string, items []agent.Availability) []Frame {
+	if m.availabilityRetired[host] {
+		return nil
+	}
+	items = slices.Clone(items)
+	if slices.Equal(m.availability[host], items) {
+		return nil
+	}
+	m.availability[host] = items
+	view := AvailabilityView{Host: host, Availability: items}
+	return []Frame{m.next(Frame{Type: FrameAvailability, AvailabilityView: &view})}
 }
 
 // syncHosts makes the model's hosts names: a host no longer listed is
@@ -205,6 +256,8 @@ func (m *eventModel) syncHosts(names []string) []Frame {
 			frames = append(frames, m.taskFrame(OpRemoved, view.State, view))
 		}
 		delete(m.hosts, name)
+		delete(m.availability, name)
+		m.availabilityRetired[name] = true
 		frames = append(frames, m.hostFrame(OpRemoved, h.view))
 	}
 	added := append([]string(nil), names...)
@@ -213,6 +266,7 @@ func (m *eventModel) syncHosts(names []string) []Frame {
 		if _, ok := m.hosts[name]; ok {
 			continue
 		}
+		delete(m.availabilityRetired, name)
 		h := &eventHost{view: HostView{Name: name, Status: HostPending}, tasks: map[string]TaskView{}}
 		m.hosts[name] = h
 		frames = append(frames, m.hostFrame(OpAdded, h.view))
@@ -342,12 +396,18 @@ func sameView(a, b TaskView) bool {
 }
 
 func (m *eventModel) snapshot() Frame {
-	f := Frame{Type: FrameSnapshot, Epoch: m.epoch, Seq: m.seq, Hosts: []HostView{}, Tasks: []TaskView{}}
+	f := Frame{Type: FrameSnapshot, Epoch: m.epoch, Seq: m.seq, Hosts: []HostView{}, Tasks: []TaskView{},
+		Availability: []AvailabilityView{}}
 	for _, name := range m.sortedHostNames() {
 		h := m.hosts[name]
 		f.Hosts = append(f.Hosts, h.view)
 		for _, id := range sortedTaskIDs(h.tasks) {
 			f.Tasks = append(f.Tasks, h.tasks[id])
+		}
+	}
+	for _, name := range m.sortedHostNames() {
+		if items, ok := m.availability[name]; ok {
+			f.Availability = append(f.Availability, AvailabilityView{Host: name, Availability: slices.Clone(items)})
 		}
 	}
 	slices.SortFunc(f.Tasks, func(a, b TaskView) int { return strings.Compare(a.ID, b.ID) })

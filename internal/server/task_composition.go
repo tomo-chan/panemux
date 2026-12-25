@@ -29,7 +29,7 @@ func composeTaskApplication(h *api.Handler) {
 	observer := hostlink.New(hostlink.Options{
 		Registrations: registrations,
 		Execution:     execution,
-		ListChanged:   h.TouchTasks,
+		ProbeChanged:  h.PublishAvailability,
 	})
 	link := &taskLaunchLink{}
 	launcher, err := app.NewTaskLauncher(app.TaskLauncherOptions{
@@ -47,15 +47,16 @@ func composeTaskApplication(h *api.Handler) {
 		panic("server task composition: " + err.Error())
 	}
 	service := app.New(app.Options{
-		Execution:       hostlink.NewHostExecution(execution),
-		Observer:        observer,
-		TaskLauncher:    launcher,
-		Registrations:   registrations,
-		Hosts:           h.TaskHostNames,
-		SummaryStore:    store.NewSummaryStore(""),
-		ListChanged:     h.TouchTasks,
-		Observe:         h.ObserveHostAgent,
-		AfterCollection: func(name string) { h.AfterHostCollection(host.Host(name)) },
+		Execution:            hostlink.NewHostExecution(execution),
+		Observer:             observer,
+		TaskLauncher:         launcher,
+		Registrations:        registrations,
+		Hosts:                h.TaskHostNames,
+		SummaryStore:         store.NewSummaryStore(""),
+		ListChanged:          h.TouchTasks,
+		AvailabilityObserved: h.PublishAvailability,
+		Observe:              h.ObserveHostAgent,
+		AfterCollection:      func(name string) { h.AfterHostCollection(host.Host(name)) },
 	})
 	link.service = service
 	h.SetTaskService(api.NewTaskApplication(service, hostlink.NewGitInspector(execution)))

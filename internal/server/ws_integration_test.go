@@ -425,6 +425,55 @@ func TestWSIntegration_TerminalRoute_ServesAPaneNamedEvents(t *testing.T) {
 	assert.Equal(t, "snapshot", readControl(t, stream)["type"])
 }
 
+// A probe answer reaches the stream as a value frame rather than a task-list
+// touch. The callback wiring is the same as production composition; the local
+// runner is the seam the fixture uses to keep the probe deterministic.
+func TestWSIntegration_TaskEventsRoute_PublishesAvailability(t *testing.T) {
+	e := newWSEnv(t)
+	runLocal := func(_ context.Context, script string) ([]byte, error) {
+		if strings.Contains(script, fixtureProbeHeader) {
+			return []byte(fixtureProbeHeader +
+				"\ncli agy found\ncli claude found\ncli codex missing\ncli devin found\n::end\n"), nil
+		}
+		return []byte(fixtureLocalTaskCollection), nil
+	}
+	e.srv.api.SetTaskService(composedTaskService(serverTaskTestOptions{
+		ProbeChanged:         e.srv.api.PublishAvailability,
+		AvailabilityObserved: e.srv.api.PublishAvailability,
+	}, nil, runLocal, nil))
+
+	conn, _ := e.dial(t, "/ws/events")
+	require.NotNil(t, conn)
+	assert.Equal(t, "snapshot", readControl(t, conn)["type"])
+	resp, err := e.get(t, "/api/tasks")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+
+	var codexResume map[string]any
+	for range 20 {
+		frame := readControl(t, conn)
+		if frame["type"] != "availability" {
+			continue
+		}
+		assert.Equal(t, "", frame["host"])
+		items, ok := frame["availability"].([]any)
+		require.True(t, ok, "availability must be an array: %#v", frame["availability"])
+		for _, item := range items {
+			entry, ok := item.(map[string]any)
+			if ok && entry["agent"] == "codex" && entry["capability"] == "resume" {
+				codexResume = entry
+			}
+		}
+		if codexResume["reason"] == "cli_missing" {
+			break
+		}
+	}
+	require.NotNil(t, codexResume, "codex resume availability missing from the stream")
+	assert.Equal(t, "unavailable", codexResume["status"])
+	assert.Equal(t, "cli_missing", codexResume["reason"])
+}
+
 // Cross-site requests are refused before upgrading, through the real router.
 func TestWSIntegration_TaskEventsRoute_RefusesCrossSite(t *testing.T) {
 	e := newWSEnv(t)

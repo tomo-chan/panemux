@@ -231,9 +231,10 @@ func TestObserverProbeTimeoutHasItsOwnBudget(t *testing.T) {
 func TestObserverProbeReportsOnlyChangedAnswers(t *testing.T) {
 	runner := &probeRunner{}
 	pool := hostexec.New(hostexec.Options{RunLocal: runner.run})
-	reported := 0
+	var reported []string
 	observer := New(Options{
-		Execution: pool, Registrations: agent.Registrations(), ListChanged: func() { reported++ },
+		Execution: pool, Registrations: agent.Registrations(),
+		ProbeChanged: func(host string) { reported = append(reported, host) },
 	})
 	defer func() {
 		observer.Close()
@@ -243,16 +244,16 @@ func TestObserverProbeReportsOnlyChangedAnswers(t *testing.T) {
 
 	observer.StartProbe("")
 	observer.probeRuns.Wait()
-	assert.Equal(t, 1, reported)
+	assert.Equal(t, []string{""}, reported)
 
 	observer.Reprobe("")
 	observer.probeRuns.Wait()
-	assert.Equal(t, 1, reported, "the same answer again changes nothing")
+	assert.Equal(t, []string{""}, reported, "the same answer again changes nothing")
 
 	runner.setProbe(probeAnswerFor(observer.probeAgents, observer.probeAgents[0]), nil)
 	observer.Reprobe("")
 	observer.probeRuns.Wait()
-	assert.Equal(t, 2, reported)
+	assert.Equal(t, []string{"", ""}, reported)
 }
 
 func TestObserverRetainHostsDropsOnlyRemoteProbeState(t *testing.T) {
@@ -304,4 +305,48 @@ func TestNewRequiresAgentRegistrations(t *testing.T) {
 	assert.Panics(t, func() {
 		New(Options{Execution: pool})
 	})
+}
+
+// A probe that completes on a replacement connection is reported even when
+// it answers exactly what the old connection's did: until it completes, the
+// host reads as not probed, so its completion is a visible change.
+func TestObserverAReplacedConnectionProbeIsReportedWithTheSameAnswer(t *testing.T) {
+	var first, second *probeTestConn
+	dialed := 0
+	pool := hostexec.New(hostexec.Options{
+		Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (hostexec.Conn, error) {
+			dialed++
+			if dialed == 1 {
+				return first, nil
+			}
+			return second, nil
+		},
+	})
+	var reported []string
+	observer := New(Options{
+		Execution: pool, Registrations: agent.Registrations(),
+		ProbeChanged: func(host string) { reported = append(reported, host) },
+	})
+	defer func() {
+		observer.Close()
+		pool.Close()
+	}()
+	answer := probeAnswerFor(observer.probeAgents)
+	first = &probeTestConn{output: answer}
+	second = &probeTestConn{output: answer}
+
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
+	observer.probeRuns.Wait()
+	require.Equal(t, []string{"dev"}, reported)
+
+	pool.Forget("dev")
+	_, err = pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
+	observer.probeRuns.Wait()
+	assert.Equal(t, []string{"dev", "dev"}, reported,
+		"the new connection read as not probed until this probe, so the same answer is still a change")
 }

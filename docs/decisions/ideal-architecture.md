@@ -1081,3 +1081,28 @@ one event stream. The move is deliberately narrower than the finished EventBus.
 - **Touch-topic narrowing is not part of this step**: `touch` still carries only `tasks` and
   `sessions`, and Git, availability, and host-tool changes are not eventized here. Those are the
   second stage-6 PR's scope.
+
+## Availability changes join the event stream (2026-12-25)
+
+The second stage-6 PR is narrowed to agent availability. Git context keeps its existing stale-while-revalidate touch
+because deciding what counts as a Git change is separate design work, and host-tool state remains on its REST reads
+until the following PR. Availability is the first derived value carried as data rather than announced as a `touch`.
+
+- **Frames carry the server's whole answer**: an `availability` frame names one host and replaces that host's
+  complete collect/launch/resume answer; a snapshot carries the newest answer for every host that has one. The API
+  recomputes the answer through the same application method `GET /api/tasks` uses whenever a full collection or
+  probe finishes, and the event model publishes only when it differs. This costs one host-sized frame but keeps the
+  stream and REST unable to drift apart.
+- **Client recomputation was rejected**: the browser could combine a probe result with each stopped task's session
+  shape, but `session_info_missing` is task-specific rather than probe-specific and duplicating that composition
+  beside the server would invite exactly the drift the events are meant to remove. The dashboard therefore overlays
+  the server-computed availability on probe-derived `resume` actions and never overwrites a `session_info_missing`
+  answer.
+- **Availability is no longer a task-list touch**: a finished probe used to touch `tasks`, making every tab ask
+  every host for a full collection. The replacement value is already in the frame, so the receiver applies it in its
+  store and touches no topic. This removes the availability polling/touch fallback while leaving record, summary,
+  Board, layout, Git, and host-tool behavior unchanged.
+- **The value survives stream downtime in the model**: observation may stop when the last consumer leaves, but the
+  event model retains the newest availability with tasks, epoch, sequence, and unsigned wait IDs. A reconnecting
+  subscriber receives those values in its first snapshot, preserving the three-second recovery rule without a probe
+  burst.

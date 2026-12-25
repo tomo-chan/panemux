@@ -59,10 +59,15 @@ type Options struct {
 	// collection so a connection added or removed in the config is picked up.
 	Hosts func() []string
 	// ListChanged runs, outside any lock, after background work changes what
-	// the task list shows: a summary run ending, or a host's availability
-	// probe finishing.
+	// the task list shows: a summary run ending.
 	ListChanged func()
-	Now         func() time.Time
+	// AvailabilityObserved runs after anything that can change the
+	// availability REST would compute: every host collection — full or
+	// live, since a probe's currency can be lost outside collections — and
+	// every invalidation of a host's connection. The publisher suppresses
+	// an unchanged answer.
+	AvailabilityObserved func(string)
+	Now                  func() time.Time
 	// Observe supplies optional host-agent observations; errors transparently use exec.
 	Observe func(context.Context, string, bool) (HostResult, []Task, error)
 	// Logf writes a server log line. It defaults to log.Printf.
@@ -248,10 +253,11 @@ func (s *Service) CollectHostLive(ctx context.Context, name string) (HostResult,
 
 // CollectHostSnapshot supplies both full dashboard records and live observations.
 func (s *Service) CollectHostSnapshot(ctx context.Context, name string) (HostResult, []Task) {
-	if result, list, ok := s.agentObservation(ctx, name, true); ok {
-		return result, list
+	result, list, ok := s.agentObservation(ctx, name, true)
+	if !ok {
+		result, list = s.collectHostAndProbe(ctx, name)
 	}
-	return s.collectHostAndProbe(ctx, name)
+	return result, list
 }
 
 // ObservationRevision identifies the host version read by the shared observer.
@@ -267,6 +273,15 @@ func (s *Service) invalidateObservation(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.observationRevisions[name]++
+}
+
+// availabilityObserved reports that one host's availability inputs may have
+// changed. It runs outside the service's locks: the callback recomputes
+// through Availability, and the event model suppresses an unchanged answer.
+func (s *Service) availabilityObserved(name string) {
+	if s.opts.AvailabilityObserved != nil {
+		s.opts.AvailabilityObserved(name)
+	}
 }
 
 // collectHosts runs collect for the panemux host and each of names at once.
@@ -308,6 +323,7 @@ func (s *Service) hostNames() []string {
 }
 
 func (s *Service) collectHost(ctx context.Context, name string) (HostResult, []Task) {
+	defer s.availabilityObserved(name)
 	result, raw, collectedAt, ok := s.collectRaw(ctx, name, ports.HostCollectionFull)
 	if !ok {
 		if result.Status == HostError {
@@ -369,6 +385,7 @@ func (s *Service) logUnreadableStateFiles(host string, files []UnreadableStateFi
 }
 
 func (s *Service) collectHostAttention(ctx context.Context, name string) (HostResult, []Task) {
+	defer s.availabilityObserved(name)
 	result, raw, collectedAt, ok := s.collectRaw(ctx, name, ports.HostCollectionLive)
 	if !ok {
 		return result, nil
@@ -476,6 +493,7 @@ func (s *Service) Reconnect(name string) error {
 		return err //nolint:wrapcheck // preserve shared pool errors
 	}
 	s.invalidateObservation(name)
+	s.availabilityObserved(name)
 	return nil
 }
 
@@ -484,6 +502,7 @@ func (s *Service) Reconnect(name string) error {
 func (s *Service) ForgetHost(name string) {
 	s.execution.Forget(name)
 	s.invalidateObservation(name)
+	s.availabilityObserved(name)
 }
 
 // Close stops probes and summaries. Composition retains ownership of the

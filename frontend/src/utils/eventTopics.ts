@@ -52,6 +52,7 @@ export function isStreamLive(): boolean {
 // read costs.
 export function touchTopicsFor(frame: TaskEventFrame) {
   if (frame.type === 'touch') touch(frame.topic)
+  else if (frame.type === 'availability') return
   else if (frame.type === 'host') touch('tasks')
   else if (frame.type === 'task' && frame.op === 'changed' && frame.prev_state === frame.task.state) {
     touch('sessions')

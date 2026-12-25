@@ -73,7 +73,7 @@ describe('TaskEventFrameSchema', () => {
 
   it('accepts a snapshot, with or without tasks, and every host status', () => {
     for (const status of ['pending', 'ok', 'connecting']) {
-      expect(TaskEventFrameSchema.safeParse({ type: 'snapshot', ...position, hosts: [{ name: '', status }], tasks: [] }).success)
+      expect(TaskEventFrameSchema.safeParse({ type: 'snapshot', ...position, hosts: [{ name: '', status }], tasks: [], availability: [] }).success)
         .toBe(true)
     }
     expect(TaskEventFrameSchema.safeParse({
@@ -81,6 +81,7 @@ describe('TaskEventFrameSchema', () => {
       ...position,
       hosts: [{ name: 'gpu-box', status: 'error', error: 'dial tcp: i/o timeout' }],
       tasks: [view],
+      availability: [{ host: 'gpu-box', availability: [{ agent: 'codex', capability: 'collect', status: 'degraded' }] }],
     }).success).toBe(true)
   })
 
@@ -104,6 +105,15 @@ describe('TaskEventFrameSchema', () => {
       .success).toBe(false)
     expect(TaskEventFrameSchema.safeParse({ type: 'task', ...position, op: 'moved', task: view }).success).toBe(false)
     expect(TaskEventFrameSchema.safeParse({ type: 'task', ...position, op: 'added' }).success).toBe(false)
+  })
+
+  it('accepts an availability frame and rejects a bad capability status', () => {
+    const availability = [{ agent: 'claude', capability: 'resume', status: 'unavailable', reason: 'cli_missing' }]
+    expect(TaskEventFrameSchema.safeParse({ type: 'availability', ...position, host: '', availability }).success).toBe(true)
+    expect(TaskEventFrameSchema.safeParse({
+      type: 'availability', ...position, host: '',
+      availability: [{ agent: 'claude', capability: 'resume', status: 'installed' }],
+    }).success).toBe(false)
   })
 
   it('accepts each host op', () => {

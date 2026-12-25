@@ -372,7 +372,8 @@ func TestFrame_MarshalJSONWritesOnlyItsTypesFields(t *testing.T) {
 	since := time.Date(2026, 10, 2, 9, 59, 58, 0, time.UTC)
 	snap, err := json.Marshal(Frame{Type: FrameSnapshot, Epoch: testEpoch, Seq: 0})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"type":"snapshot","epoch":"`+testEpoch+`","seq":0,"hosts":[],"tasks":[]}`, string(snap))
+	assert.JSONEq(t, `{"type":"snapshot","epoch":"`+testEpoch+`","seq":0,"hosts":[],"tasks":[],`+
+		`"availability":[]}`, string(snap))
 
 	task, err := json.Marshal(Frame{Type: FrameTask, Epoch: testEpoch, Seq: 5, Op: OpChanged, PrevState: agent.StateBusy,
 		Task: &TaskView{ID: "local:claude:a", Agent: "claude", State: agent.StateWait, WaitingFor: "input needed",
@@ -388,6 +389,15 @@ func TestFrame_MarshalJSONWritesOnlyItsTypesFields(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"type":"host","epoch":"`+testEpoch+`","seq":6,"op":"added",
 		"host":{"name":"gpu-box","status":"pending"}}`, string(host))
+
+	availability, err := json.Marshal(Frame{Type: FrameAvailability, Epoch: testEpoch, Seq: 7,
+		AvailabilityView: &AvailabilityView{Host: "gpu-box", Availability: []agent.Availability{{
+			Agent: agent.ID("claude"), Capability: agent.Resume, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing,
+		}}}})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"type":"availability","epoch":"`+testEpoch+`","seq":7,"host":"gpu-box",
+		"availability":[{"agent":"claude","capability":"resume","status":"unavailable",`+
+		`"reason":"cli_missing"}]}`, string(availability))
 }
 
 func TestNew_DefaultsAnUnsetOrInvalidIntervalAndBuffer(t *testing.T) {
@@ -525,4 +535,174 @@ func TestPublisher_TouchesForASubscriberThatLeftAreDropped(t *testing.T) {
 	f := nextFrame(t, frames)
 	assert.Equal(t, TopicSessions, f.Topic)
 	assert.Equal(t, snap.Seq+1, f.Seq, "nothing was numbered for the subscriber that left")
+}
+
+func TestPublisher_DerivedValueBeforeSubscriptionIsInTheSnapshot(t *testing.T) {
+	src := newFakeSource()
+	p := newTestPublisher(t, src)
+	items := []agent.Availability{{
+		Agent: agent.ID("codex"), Capability: agent.Resume, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing,
+	}}
+	p.PublishAvailability("", func() []agent.Availability { return items })
+	snap, frames, cancel := p.Subscribe()
+	defer cancel()
+
+	require.Len(t, snap.Availability, 1)
+	assert.Equal(t, items, snap.Availability[0].Availability)
+	items[0].Status = agent.Available
+	p.PublishAvailability("", func() []agent.Availability { return items })
+	f := nextFrame(t, frames)
+	assert.Equal(t, FrameAvailability, f.Type)
+	assert.Equal(t, snap.Seq+1, f.Seq)
+	assert.Equal(t, items, f.AvailabilityView.Availability)
+}
+
+// A probe can finish as the server shuts down: publishing into a closed
+// publisher is dropped without blocking or panicking, the way Touch is.
+func TestPublisher_PublishAvailabilityAfterCloseIsDropped(t *testing.T) {
+	src := newFakeSource()
+	p := New(src, Options{Interval: time.Millisecond})
+	p.Close()
+	p.PublishAvailability("", func() []agent.Availability {
+		return []agent.Availability{{
+			Agent: agent.ID("codex"), Capability: agent.Resume, Status: agent.Available,
+		}}
+	})
+
+	_, closed, cancel := p.Subscribe()
+	defer cancel()
+	_, open := <-closed
+	assert.False(t, open, "the close, not the late publish, is what a subscriber sees")
+}
+
+// gatedHostsSource gates the host read behind a lock the test holds, the
+// way the composed source's read enters the configuration lock a config
+// writer holds while it publishes availability.
+type gatedHostsSource struct {
+	*fakeSource
+	cfgMu   *sync.Mutex
+	entered chan<- struct{}
+	once    sync.Once
+}
+
+func (s *gatedHostsSource) Hosts() []string {
+	s.once.Do(func() { close(s.entered) })
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	return s.fakeSource.Hosts()
+}
+
+// A config writer holds the configuration lock while its ForgetHost publishes
+// availability. The publisher must never read the source's hosts with its own
+// lock held: that read waits for the configuration lock, and the writer's
+// publish waiting for the publisher lock is a deadlock (the ci e2e freeze on
+// saving a dashboard host).
+func TestPublisher_PublishingNeverWaitsBehindTheSourceHostRead(t *testing.T) {
+	var cfgMu sync.Mutex
+	entered := make(chan struct{})
+	src := &gatedHostsSource{fakeSource: newFakeSource(), cfgMu: &cfgMu, entered: entered}
+	p := newTestPublisher(t, src)
+
+	cfgMu.Lock()
+	subscribeDone := make(chan struct{})
+	go func() {
+		_, _, cancel := p.Subscribe()
+		cancel()
+		close(subscribeDone)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		cfgMu.Unlock()
+		t.Fatal("the subscriber never read the hosts")
+	}
+
+	// The writer publishes while it still holds the lock. If the host read
+	// happens under the publisher lock, this never returns: the subscriber
+	// holds that lock waiting for cfgMu.
+	published := make(chan struct{})
+	go func() {
+		p.PublishAvailability("gpu-box", func() []agent.Availability { return nil })
+		close(published)
+	}()
+	select {
+	case <-published:
+	case <-time.After(2 * time.Second):
+		cfgMu.Unlock()
+		<-published
+		t.Fatal("publishing deadlocked behind a host read waiting for the writer")
+	}
+	cfgMu.Unlock()
+	<-subscribeDone
+}
+
+// The reconnect invalidation once overwrote the replacement probe's answer:
+// its recompute read not_probed, paused before reaching the publisher, and
+// was applied after the probe's available. The recompute now runs under the
+// publisher lock, so the pause blocks the newer publication instead, and it
+// is the newer recompute — reading the probe's answer — that is applied last.
+func TestPublisher_PausedAvailabilityRecomputeCannotOverwriteANewerOne(t *testing.T) {
+	src := newFakeSource()
+	p := newTestPublisher(t, src)
+
+	var stateMu sync.Mutex
+	state := agent.AvailabilityUnknown
+	recompute := func() []agent.Availability {
+		stateMu.Lock()
+		defer stateMu.Unlock()
+		return []agent.Availability{{
+			Agent: agent.ID("claude"), Capability: agent.Resume, Status: state,
+		}}
+	}
+
+	// The invalidation's publication recomputes not_probed, then is paused.
+	read := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	pausedRecompute := func() []agent.Availability {
+		items := recompute()
+		once.Do(func() {
+			close(read)
+			<-release
+		})
+		return items
+	}
+	invalidationDone := make(chan struct{})
+	go func() {
+		p.PublishAvailability("", pausedRecompute)
+		close(invalidationDone)
+	}()
+	select {
+	case <-read:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the invalidation's recompute never ran")
+	}
+
+	// The replacement connection's probe answers before the paused
+	// publication is released.
+	stateMu.Lock()
+	state = agent.Available
+	stateMu.Unlock()
+	probeDone := make(chan struct{})
+	go func() {
+		p.PublishAvailability("", recompute)
+		close(probeDone)
+	}()
+	select {
+	case <-probeDone:
+		// A recompute running outside the serialization publishes at once;
+		// the release below then applies the stale not_probed after it.
+	case <-time.After(200 * time.Millisecond):
+		// The serialized recompute waits for the paused one, as it must.
+	}
+	close(release)
+	<-invalidationDone
+	<-probeDone
+
+	snap, _, cancel := p.Subscribe()
+	defer cancel()
+	require.Len(t, snap.Availability, 1)
+	require.Len(t, snap.Availability[0].Availability, 1)
+	assert.Equal(t, agent.Available, snap.Availability[0].Availability[0].Status,
+		"the newest recompute, not the paused invalidation, is what the model keeps")
 }

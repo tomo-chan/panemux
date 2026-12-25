@@ -289,3 +289,53 @@ func TestEventModel_SnapshotOrdersHostsAndTasks(t *testing.T) {
 	assert.Equal(t, "ssh:b-host:claude:a", snap.Tasks[1].ID)
 	assert.Equal(t, uint64(7), snap.Seq)
 }
+
+func TestEventModel_AvailabilityIsPublishedOnceAndSnapshotted(t *testing.T) {
+	m := newEventModel(testEpoch)
+	m.syncHosts([]string{""})
+	items := []agent.Availability{{Agent: agent.ID("claude"), Capability: agent.Launch, Status: agent.Available}}
+
+	frames := m.applyAvailability("", items)
+	require.Len(t, frames, 1)
+	assert.Equal(t, FrameAvailability, frames[0].Type)
+	assert.Equal(t, "", frames[0].AvailabilityView.Host)
+	assert.Equal(t, items, frames[0].AvailabilityView.Availability)
+	assert.Equal(t, uint64(2), frames[0].Seq)
+
+	same := append([]agent.Availability(nil), items...)
+	assert.Empty(t, m.applyAvailability("", same), "the same answer is not a change")
+	snap := m.snapshot()
+	require.Len(t, snap.Availability, 1)
+	assert.Equal(t, items, snap.Availability[0].Availability)
+
+	changed := []agent.Availability{{
+		Agent: agent.ID("claude"), Capability: agent.Launch, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing,
+	}}
+	frames = m.applyAvailability("", changed)
+	require.Len(t, frames, 1)
+	assert.Equal(t, uint64(3), frames[0].Seq)
+	assert.Equal(t, changed, frames[0].AvailabilityView.Availability)
+}
+
+func TestEventModel_RemovingAHostDropsItsDerivedValuesFromTheSnapshot(t *testing.T) {
+	m := newEventModel(testEpoch)
+	m.syncHosts([]string{"", "gpu-box"})
+	m.applyAvailability("gpu-box", []agent.Availability{{
+		Agent: agent.ID("claude"), Capability: agent.Resume, Status: agent.Available,
+	}})
+	m.syncHosts([]string{""})
+
+	snap := m.snapshot()
+	assert.Empty(t, snap.Availability)
+
+	late := []agent.Availability{{
+		Agent: agent.ID("claude"), Capability: agent.Resume, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing,
+	}}
+	assert.Empty(t, m.applyAvailability("gpu-box", late), "a probe that answers after the removal stays dropped")
+	m.syncHosts([]string{"", "gpu-box"})
+	assert.Empty(t, m.snapshot().Availability, "a re-added host waits for a fresh answer")
+
+	frames := m.applyAvailability("gpu-box", late)
+	require.Len(t, frames, 1, "an answer observed after the host returns is fresh")
+	assert.Equal(t, late, frames[0].AvailabilityView.Availability)
+}

@@ -703,7 +703,7 @@ test('notification jumps uncover a card underneath its sticky group band', async
   await page.routeWebSocket(/\/ws\/events$/, ws => {
     stream = ws
     ws.send(JSON.stringify({ type: 'snapshot', epoch: 'group-notice', seq: 10,
-      hosts: [{ name: '', status: 'ok' }], tasks: [targetTask] }))
+      hosts: [{ name: '', status: 'ok' }], tasks: [targetTask], availability: [] }))
   })
   await page.setViewportSize({ width: 1100, height: 450 })
   await openDashboard(page)

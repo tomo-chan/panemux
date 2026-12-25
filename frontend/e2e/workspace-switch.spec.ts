@@ -63,7 +63,7 @@ test('flags an inactive workspace and notifies a task wait from the event stream
   }
   await page.routeWebSocket(/\/ws\/events$/, (ws) => {
     stream = ws
-    ws.send(JSON.stringify({ type: 'snapshot', epoch: 'e2e', seq, hosts: [{ name: '', status: 'ok' }], tasks: [task('busy')] }))
+    ws.send(JSON.stringify({ type: 'snapshot', epoch: 'e2e', seq, hosts: [{ name: '', status: 'ok' }], tasks: [task('busy')], availability: [] }))
   })
   const notifications = () =>
     page.evaluate(() =>

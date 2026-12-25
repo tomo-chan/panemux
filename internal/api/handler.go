@@ -29,21 +29,22 @@ import (
 //
 //nolint:govet // keeps test injection hooks and binary-path overrides on one handler value
 type Handler struct {
-	readDirFn         func(name string) ([]os.DirEntry, error)
-	manager           *session.Manager
-	login             *loginCodes
-	touch             func(events.Topic)
-	hostGenerations   map[string]uint64
-	hostGenerationsMu sync.Mutex
-	hostGeneration    uint64
-	gitInfoCache      *swrCache[string, gitInfoResponse]
-	tasks             *TaskApplication
-	taskSnapshot      func(context.Context) app.Snapshot
-	hostObserved      func(app.HostResult)
-	execution         *hostexec.Pool
-	hostTools         *hosttools.Service
-	hostAgent         *hostagent.Client
-	taskRecords       ports.TaskRecordStore
+	readDirFn          func(name string) ([]os.DirEntry, error)
+	manager            *session.Manager
+	login              *loginCodes
+	touch              func(events.Topic)
+	hostGenerations    map[string]uint64
+	hostGenerationsMu  sync.Mutex
+	hostGeneration     uint64
+	gitInfoCache       *swrCache[string, gitInfoResponse]
+	tasks              *TaskApplication
+	taskSnapshot       func(context.Context) app.Snapshot
+	hostObserved       func(app.HostResult)
+	execution          *hostexec.Pool
+	hostTools          *hosttools.Service
+	hostAgent          *hostagent.Client
+	availabilityEvents func(string, func() []app.Availability)
+	taskRecords        ports.TaskRecordStore
 	// pendingTaskLabels holds the labels of tasks whose agents choose their
 	// session IDs after launch (issue #264).
 	pendingTaskLabels       *app.PendingLabels
@@ -150,6 +151,23 @@ func (h *Handler) ReadBoardConfig(visit func(*config.Config)) {
 	h.cfgMu.RLock()
 	defer h.cfgMu.RUnlock()
 	visit(h.cfg)
+}
+
+// SetAvailabilityPublisher connects the availability half of /ws/events.
+func (h *Handler) SetAvailabilityPublisher(publish func(string, func() []app.Availability)) {
+	h.availabilityEvents = publish
+}
+
+// PublishAvailability hands the host's recomputation to the stream, which
+// runs it under the publisher's serialization: the answer is read at the same
+// point the event model is updated, so a paused invalidation's recompute can
+// never overwrite a newer one. The recompute is the same computation GET
+// /api/tasks serves, so the stream cannot drift from it.
+func (h *Handler) PublishAvailability(name string) {
+	if h.tasks == nil || h.availabilityEvents == nil {
+		return
+	}
+	h.availabilityEvents(name, func() []app.Availability { return h.tasks.Availability(name) })
 }
 
 func writeValidationError(w http.ResponseWriter, msg string) {

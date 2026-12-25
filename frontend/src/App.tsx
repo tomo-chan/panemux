@@ -26,6 +26,8 @@ import {
   attentionFromStore,
   createWaitIdRecord,
   isWaitVisible,
+  overlayAvailabilityActions,
+  overlayHostAvailability,
   overlayTaskEvents,
   permissionWaitsFromStore,
   taskWaitNotification,
@@ -400,7 +402,15 @@ export const App: React.FC = () => {
   const dashboardTasksState = useMemo(() => {
     const { store } = taskEvents
     if (taskEvents.status !== 'live' || !store || !tasksState.data) return tasksState
-    return { ...tasksState, data: { ...tasksState.data, tasks: overlayTaskEvents(tasksState.data.tasks, store.tasks, answeredWaits) } }
+    const tasks = overlayTaskEvents(tasksState.data.tasks, store.tasks, answeredWaits)
+    return {
+      ...tasksState,
+      data: {
+        ...tasksState.data,
+        hosts: overlayHostAvailability(tasksState.data.hosts, store.availability),
+        tasks: overlayAvailabilityActions(tasks, store.availability),
+      },
+    }
   }, [answeredWaits, tasksState, taskEvents])
   // The same count the Attention queue shows: waits on hosts that answer.
   const tasksWaiting = attentionQueue(dashboardTasksState.data?.tasks ?? [], dashboardTasksState.data?.hosts ?? []).length

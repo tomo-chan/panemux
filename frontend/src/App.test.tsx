@@ -108,7 +108,7 @@ let taskFrameSeq = 0
 
 function emitTaskSnapshot(tasks: unknown[], hosts: unknown[] = [{ name: '', status: 'ok' }]) {
   taskFrameSeq += 10
-  emitTaskFrame({ type: 'snapshot', epoch: 'e0', seq: taskFrameSeq, hosts, tasks })
+  emitTaskFrame({ type: 'snapshot', epoch: 'e0', seq: taskFrameSeq, hosts, tasks, availability: [] })
 }
 
 function emitTaskChange(op: 'added' | 'changed' | 'removed', task: unknown, prevState?: string) {
@@ -1343,6 +1343,39 @@ describe('App task dashboard layer', () => {
     waiting_for: 'input needed',
     location: { kind: 'tmux', tmux_session: 'task-a', attachable: true },
   }
+
+  it('applies availability frames to a stopped task\'s Resume state', () => {
+    const stopped = {
+      id: 'local:claude:stopped',
+      host: '',
+      agent: 'claude',
+      session_id: 'aaaa',
+      cwd: '/workspace/user/panemux',
+      state: 'stop',
+      location: { kind: 'none', attachable: false },
+      actions: { resume: { status: 'unknown', reason: 'not_probed' }, summary: { status: 'available' } },
+    }
+    mockUseTasks.mockReturnValue(tasksStateWith([stopped]))
+    render(<App />)
+    emitTaskSnapshot([])
+    fireEvent.click(screen.getByRole('button', { name: /^Tasks/ }))
+    const resume = () => within(screen.getByTestId('task-card-local:claude:stopped')).getByRole('button', { name: /^Resume/ })
+    expect(resume()).toBeEnabled()
+
+    taskFrameSeq += 1
+    emitTaskFrame({
+      type: 'availability', epoch: 'e0', seq: taskFrameSeq, host: '',
+      availability: [{ agent: 'claude', capability: 'resume', status: 'unavailable', reason: 'cli_missing' }],
+    })
+    expect(resume()).toBeDisabled()
+
+    taskFrameSeq += 1
+    emitTaskFrame({
+      type: 'availability', epoch: 'e0', seq: taskFrameSeq, host: '',
+      availability: [{ agent: 'claude', capability: 'resume', status: 'available' }],
+    })
+    expect(resume()).toBeEnabled()
+  })
 
   it('starts on the workspaces and collects tasks only while the dashboard is shown', () => {
     render(<App />)
