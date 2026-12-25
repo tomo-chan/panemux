@@ -189,6 +189,106 @@ else
 	fail "select handles missing inputs dir properly for ci=success vs ci=failure"
 fi
 
+# 12a. stage: a complete custom-metrics directory is copied with fixed filenames only
+case12a="$work/case12a"
+mkdir -p "$case12a/out" "$case12a/metrics"
+printf 'mode: atomic\nexample.go:1.1,2.2 1 1\n' > "$case12a/coverage.out"
+for f in frontend-coverage.json go-coverage-blocks.json a11y-violations.json test-suites.json; do
+	printf '{"key":"%s"}\n' "$f" > "$case12a/metrics/$f"
+done
+printf '{"key":"extra"}\n' > "$case12a/metrics/extra.json"
+if sh "$script" stage success "$case12a/coverage.out" 3 "$case12a/out" "$case12a/metrics" >/dev/null 2>&1 &&
+	[ -f "$case12a/out/attempt-3/custom-metrics/frontend-coverage.json" ] &&
+	[ -f "$case12a/out/attempt-3/custom-metrics/go-coverage-blocks.json" ] &&
+	[ -f "$case12a/out/attempt-3/custom-metrics/a11y-violations.json" ] &&
+	[ -f "$case12a/out/attempt-3/custom-metrics/test-suites.json" ] &&
+	[ ! -e "$case12a/out/attempt-3/custom-metrics/extra.json" ]; then
+	pass "stage copies the four custom metrics files and no extras"
+else
+	fail "stage copies the four custom metrics files and no extras"
+fi
+
+# 12b. stage: an incomplete custom-metrics directory fails before copying a partial set
+case12b="$work/case12b"
+mkdir -p "$case12b/out" "$case12b/metrics"
+printf 'mode: atomic\nexample.go:1.1,2.2 1 1\n' > "$case12b/coverage.out"
+printf '{"key":"frontend"}\n' > "$case12b/metrics/frontend-coverage.json"
+if ! sh "$script" stage success "$case12b/coverage.out" 3 "$case12b/out" "$case12b/metrics" >/dev/null 2>&1 &&
+	[ ! -e "$case12b/out/attempt-3/custom-metrics/frontend-coverage.json" ]; then
+	pass "stage rejects an incomplete custom metrics set without copying it"
+else
+	fail "stage rejects an incomplete custom metrics set without copying it"
+fi
+
+# 12c. select: copies the exact attempt's custom metrics beside coverage.out
+case12c="$work/case12c"
+mkdir -p "$case12c/inputs/attempt-1/custom-metrics" "$case12c/inputs/attempt-2/custom-metrics" "$case12c/dest-metrics"
+printf 'attempt-2\n' > "$case12c/inputs/attempt-2/coverage.out"
+printf 'stale\n' > "$case12c/inputs/attempt-1/coverage.out"
+for f in frontend-coverage.json go-coverage-blocks.json a11y-violations.json test-suites.json; do
+	printf '%s-2\n' "$f" > "$case12c/inputs/attempt-2/custom-metrics/$f"
+	printf '%s-1\n' "$f" > "$case12c/inputs/attempt-1/custom-metrics/$f"
+done
+out12c=$(sh "$script" select "$case12c/inputs" success 2 "$case12c/dest.out" "$case12c/dest-metrics" 2>/dev/null)
+rc12c=$?
+if [ "$rc12c" -eq 0 ] && [ "$out12c" = "selected" ] &&
+	[ "$(cat "$case12c/dest-metrics/frontend-coverage.json")" = "frontend-coverage.json-2" ] &&
+	[ "$(cat "$case12c/dest-metrics/test-suites.json")" = "test-suites.json-2" ]; then
+	pass "select copies custom metrics from the exact expected attempt"
+else
+	fail "select copies custom metrics from the exact expected attempt"
+fi
+
+# 12d. select: missing custom metrics fail closed for a successful ci run but are optional after ci failure
+case12d="$work/case12d"
+mkdir -p "$case12d/inputs/attempt-2" "$case12d/dest-metrics"
+printf 'attempt-2\n' > "$case12d/inputs/attempt-2/coverage.out"
+if ! sh "$script" select "$case12d/inputs" success 2 "$case12d/dest.out" "$case12d/dest-metrics" >/dev/null 2>&1 &&
+	sh "$script" select "$case12d/inputs" failure 2 "$case12d/dest.out" "$case12d/dest-metrics" >/dev/null 2>&1; then
+	pass "select requires custom metrics only when ci succeeded"
+else
+	fail "select requires custom metrics only when ci succeeded"
+fi
+
+# 12e. select: an incomplete custom-metrics artifact is corrupt even when ci failed
+case12e="$work/case12e"
+mkdir -p "$case12e/inputs/attempt-2/custom-metrics" "$case12e/dest-metrics"
+printf 'attempt-2\n' > "$case12e/inputs/attempt-2/coverage.out"
+printf 'partial\n' > "$case12e/inputs/attempt-2/custom-metrics/frontend-coverage.json"
+if ! sh "$script" select "$case12e/inputs" failure 2 "$case12e/dest.out" "$case12e/dest-metrics" >/dev/null 2>&1; then
+	pass "select rejects an incomplete custom-metrics artifact"
+else
+	fail "select rejects an incomplete custom-metrics artifact"
+fi
+
+# 12f. select: a symlinked custom-metrics directory is not followed
+case12f="$work/case12f"
+mkdir -p "$case12f/inputs/attempt-2" "$case12f/real-metrics" "$case12f/dest-metrics"
+printf 'attempt-2\n' > "$case12f/inputs/attempt-2/coverage.out"
+for f in frontend-coverage.json go-coverage-blocks.json a11y-violations.json test-suites.json; do
+	printf '%s\n' "$f" > "$case12f/real-metrics/$f"
+done
+ln -s "$case12f/real-metrics" "$case12f/inputs/attempt-2/custom-metrics"
+if ! sh "$script" select "$case12f/inputs" failure 2 "$case12f/dest.out" "$case12f/dest-metrics" >/dev/null 2>&1; then
+	pass "select rejects a symlinked custom-metrics directory"
+else
+	fail "select rejects a symlinked custom-metrics directory"
+fi
+
+# 12g. stage: oversized metric files are rejected before artifact upload
+case12g="$work/case12g"
+mkdir -p "$case12g/out" "$case12g/metrics"
+printf 'mode: atomic\nexample.go:1.1,2.2 1 1\n' > "$case12g/coverage.out"
+for f in frontend-coverage.json go-coverage-blocks.json a11y-violations.json test-suites.json; do
+	printf '{"key":"%s"}\n' "$f" > "$case12g/metrics/$f"
+done
+dd if=/dev/zero of="$case12g/metrics/test-suites.json" bs=262145 count=1 >/dev/null 2>&1
+if ! sh "$script" stage success "$case12g/coverage.out" 3 "$case12g/out" "$case12g/metrics" >/dev/null 2>&1; then
+	pass "stage rejects oversized custom metrics files"
+else
+	fail "stage rejects oversized custom metrics files"
+fi
+
 # 13. sanitize-config: expands ${GITHUB_REPOSITORY} and rejects other $ or env references
 case13="$work/case13"
 mkdir -p "$case13"
