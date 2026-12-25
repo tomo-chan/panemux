@@ -33,6 +33,13 @@ func TestDerivedEventPublishers(t *testing.T) {
 	require.NotEmpty(t, recompute(), "the registry's launch and resume capabilities are always answered")
 }
 
+func TestSetHostToolPublisherWithoutHostToolsIsInert(t *testing.T) {
+	h := &Handler{}
+	called := false
+	h.SetHostToolPublisher(func(func() *events.HostToolView) { called = true })
+	assert.False(t, called, "without host tools there is no materialized state to backfill")
+}
+
 func TestHostToolEventPublisher(t *testing.T) {
 	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	t.Cleanup(h.Close)

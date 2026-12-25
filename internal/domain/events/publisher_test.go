@@ -636,6 +636,31 @@ func TestPublisher_PublishHostToolRecomputesInsideTheStreamSerialization(t *test
 	assert.Equal(t, uint64(1), snap.HostTools[0].Revision)
 }
 
+func TestPublisher_PublishHostToolWithoutAKnownAnswerIsDropped(t *testing.T) {
+	p := newTestPublisher(t, newFakeSource())
+	p.PublishHostTool(func() *HostToolView { return nil })
+
+	snap, _, cancel := p.Subscribe()
+	defer cancel()
+	assert.Empty(t, snap.HostTools, "a missing materialized answer is absence, not a fabricated state")
+}
+
+// A host-tool check can finish as the server shuts down: publishing into a
+// closed publisher is dropped without blocking or panicking, the way Touch is.
+func TestPublisher_PublishHostToolAfterCloseIsDropped(t *testing.T) {
+	src := newFakeSource()
+	p := New(src, Options{Interval: time.Millisecond})
+	p.Close()
+	p.PublishHostTool(func() *HostToolView {
+		return &HostToolView{Host: "", Tool: "agmsg", State: HostToolState{Status: "installed"}}
+	})
+
+	_, closed, cancel := p.Subscribe()
+	defer cancel()
+	_, open := <-closed
+	assert.False(t, open, "the close, not the late publish, is what a subscriber sees")
+}
+
 // A probe can finish as the server shuts down: publishing into a closed
 // publisher is dropped without blocking or panicking, the way Touch is.
 func TestPublisher_PublishAvailabilityAfterCloseIsDropped(t *testing.T) {
