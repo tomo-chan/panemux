@@ -175,6 +175,12 @@ func (h *Handler) PublishAvailability(name string) {
 // SetHostToolPublisher connects the host-tool half of /ws/events.
 func (h *Handler) SetHostToolPublisher(publish func(func() *events.HostToolView)) {
 	h.hostToolEvents = publish
+	if h.hostTools == nil {
+		return
+	}
+	for _, change := range h.hostTools.KnownTools() {
+		h.PublishHostTool(change)
+	}
 }
 
 // PublishHostTool hands a host tool's recomputation to the stream. The

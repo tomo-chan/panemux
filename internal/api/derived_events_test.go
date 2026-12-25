@@ -47,8 +47,11 @@ func TestHostToolEventPublisher(t *testing.T) {
 	require.NoError(t, err)
 
 	var recompute func() *events.HostToolView
-	h.SetHostToolPublisher(func(fn func() *events.HostToolView) { recompute = fn })
+	published := 0
+	h.SetHostToolPublisher(func(fn func() *events.HostToolView) { recompute = fn; published++ })
+	require.Equal(t, 1, published, "connecting the stream backfills the states already known before it")
 	h.PublishHostTool(change)
+	require.Equal(t, 2, published)
 	require.NotNil(t, recompute,
 		"the handler hands the recomputation to the publisher, which runs it under its serialization")
 	view := recompute()

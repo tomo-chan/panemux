@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
 	"strconv"
 	"sync"
 
@@ -275,6 +276,25 @@ func (s *Service) KnownState(id ID, h host.Host) (State, uint64, bool) {
 	defer s.mu.Unlock()
 	known, ok := s.states[callKey{id, h}]
 	return known.state, known.revision, ok
+}
+
+// KnownTools identifies every host tool with a materialized state, in a
+// stable order. Composition uses it to backfill a stream connected after the
+// first checks ran.
+func (s *Service) KnownTools() []Change {
+	s.mu.Lock()
+	changes := make([]Change, 0, len(s.states))
+	for key := range s.states {
+		changes = append(changes, Change{ID: key.id, Host: key.host})
+	}
+	s.mu.Unlock()
+	sort.Slice(changes, func(i, j int) bool {
+		if changes[i].Host != changes[j].Host {
+			return changes[i].Host < changes[j].Host
+		}
+		return changes[i].ID < changes[j].ID
+	})
+	return changes
 }
 
 // RefreshGlobalAuto reapplies the instance-wide setting to the states already
