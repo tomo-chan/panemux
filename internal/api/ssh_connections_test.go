@@ -415,6 +415,98 @@ func TestPutConfigSSHConnection_DropsTheDashboardConnection(t *testing.T) {
 	assert.Equal(t, 1, conn.closed)
 }
 
+func TestPutConfigSSHConnection_TildeSpellingIsNotAReplacement(t *testing.T) {
+	const (
+		key        = "/remote/home/demo/.ssh/id_ed25519"
+		knownHosts = "/remote/home/demo/.ssh/known_hosts"
+		otherKey   = "/remote/home/demo/.ssh/other_ed25519"
+		otherKnown = "/remote/home/demo/.ssh/other_known_hosts"
+		tildeKey   = "~/.ssh/id_ed25519"
+		tildeKnown = "~/.ssh/known_hosts"
+	)
+	tests := []struct {
+		name              string
+		existingKey       string
+		requestKey        string
+		existingKnownHost string
+		requestKnownHost  string
+		wantClosed        int
+	}{
+		{
+			name:              "key file tilde request matches expanded existing",
+			existingKey:       key,
+			requestKey:        tildeKey,
+			existingKnownHost: knownHosts,
+			requestKnownHost:  knownHosts,
+		},
+		{
+			name:              "key file expanded request matches tilde existing",
+			existingKey:       tildeKey,
+			requestKey:        key,
+			existingKnownHost: knownHosts,
+			requestKnownHost:  knownHosts,
+		},
+		{
+			name:              "known hosts tilde request matches expanded existing",
+			existingKey:       key,
+			requestKey:        key,
+			existingKnownHost: knownHosts,
+			requestKnownHost:  tildeKnown,
+		},
+		{
+			name:              "known hosts expanded request matches tilde existing",
+			existingKey:       key,
+			requestKey:        key,
+			existingKnownHost: tildeKnown,
+			requestKnownHost:  knownHosts,
+		},
+		{
+			name:              "a different key file is a replacement",
+			existingKey:       key,
+			requestKey:        otherKey,
+			existingKnownHost: knownHosts,
+			requestKnownHost:  knownHosts,
+			wantClosed:        1,
+		},
+		{
+			name:              "a different known hosts file is a replacement",
+			existingKey:       key,
+			requestKey:        key,
+			existingKnownHost: knownHosts,
+			requestKnownHost:  otherKnown,
+			wantClosed:        1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newSSHConnectionsEnv(t, fromSSHConfigBlock)
+			existing := e.cfg.SSHConnections["secret"]
+			existing.KeyFile = tt.existingKey
+			existing.KnownHostsFile = tt.existingKnownHost
+			e.cfg.SSHConnections["secret"] = existing
+			conn := &closeCountingConn{stubTaskConn: stubTaskConn{output: taskCollection("s", "")}}
+			useTaskService(e.h, taskCollection("l", ""), map[string]hostexec.Conn{"secret": conn})
+			e.h.taskGitLookup = noTaskGit
+			getTasks(t, e.h)
+			require.Equal(t, 0, conn.closed)
+			homedir.SetForTest(t, "/remote/home/demo")
+			body, err := json.Marshal(map[string]any{
+				"host":             "secret.invalid",
+				"user":             "demo",
+				"port":             2222,
+				"key_file":         tt.requestKey,
+				"known_hosts_file": tt.requestKnownHost,
+			})
+			require.NoError(t, err)
+
+			rec := e.do(t, http.MethodPut, sshConnectionsPath+"/secret", string(body))
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Equal(t, tt.wantClosed, conn.closed)
+		})
+	}
+}
+
 func TestDeleteConfigSSHConnection_RemovesAndPersists(t *testing.T) {
 	e := newSSHConnectionsEnv(t, fromSSHConfigBlock)
 
