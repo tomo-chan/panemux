@@ -39,6 +39,7 @@ internal/codexhook/codex_hook.go	readCodexHook	3	Implements the Codex permission
 internal/codexhook/codex_hook.go	registerCodexHook	2	Implements the Codex permission-hook host tool, a separate feature from agent collection and launching.
 internal/hosttools/codex_hook_auto.go	CodexHookAuto	6	Owns automatic-update state for the separate Codex hook host tool.
 internal/hosttools/codex_hook_auto.go	CodexHookAutoStore	6	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	CodexHookTool	3	Owns automatic-update state for the separate Codex hook host tool.
 internal/hosttools/codex_hook_auto.go	NewCodexHookAutoStore	1	Owns automatic-update state for the separate Codex hook host tool.
 internal/hosttools/codex_hook_auto.go	SetCodexHookAuto	1	Owns automatic-update state for the separate Codex hook host tool.
 internal/hosttools/codex_hook_auto.go	autoUpdateCodexHook	2	Owns automatic-update state for the separate Codex hook host tool.
@@ -51,7 +52,8 @@ internal/hosttools/codex_hook_auto.go	codexHookAutoFileName	2	Owns automatic-upd
 internal/hosttools/codex_hook_auto.go	codexHookAutoFileVersion	3	Owns automatic-update state for the separate Codex hook host tool.
 internal/hosttools/codex_hook_auto.go	forgetCodexHookAuto	1	Owns automatic-update state for the separate Codex hook host tool.
 internal/hosttools/codex_hook_auto.go	installCodexHook	1	Owns automatic-update state for the separate Codex hook host tool.
-internal/hosttools/codex_hook_auto.go	withCodexHookAuto	3	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	runCodexHookCheck	3	Owns automatic-update state for the separate Codex hook host tool.
+internal/hosttools/codex_hook_auto.go	withCodexHookAuto	4	Owns automatic-update state for the separate Codex hook host tool.
 internal/hosttools/service.go	CodexHookAuto	1	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
 internal/hosttools/service.go	CodexHookAutoStore	1	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
 internal/hosttools/service.go	CodexHookTool	8	Wires and orchestrates the separate Codex hook host tool among panemux's host tools.
