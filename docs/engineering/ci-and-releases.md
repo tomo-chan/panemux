@@ -45,8 +45,9 @@ For runtime version pins and local toolchain behavior, see
   (`--reporter=github,html,json` with `PLAYWRIGHT_JSON_OUTPUT_FILE`). Each metric set is
   independent: when its input is absent or malformed (for example because an earlier test step
   failed before writing the Playwright JSON), the generator logs a warning, omits only that set,
-  and still exits successfully, so informational reporting never becomes another quality gate. Its
-  own offline fixtures run through `make test-octocov-ci`. `ci` stays at
+  and still exits successfully. The workflow step is also `continue-on-error`, so even an
+  unexpected generator failure leaves informational reporting out of the quality gates; its own
+  offline fixtures run through `make test-octocov-ci`. `ci` stays at
   `contents: read` (with `persist-credentials: false`), records `outputs.run_attempt` from
   `GITHUB_RUN_ATTEMPT`, and stages an attempt-scoped `octocov-coverage-input-<attempt>` artifact
   via `scripts/octocov_ci.sh stage` (`make test-octocov-ci` covers the helper and workflow
