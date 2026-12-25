@@ -40,5 +40,6 @@ func (s *Service) agentObservation(ctx context.Context, name string, full bool) 
 	if s.opts.AfterCollection != nil {
 		s.opts.AfterCollection(name)
 	}
+	s.availabilityObserved(name)
 	return result, list, true
 }

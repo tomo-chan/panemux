@@ -25,7 +25,9 @@ type Options struct {
 	Now       func() time.Time
 	Logf      func(format string, args ...any)
 	// ProbeChanged runs, outside the observer's locks, when a host's probe
-	// answer changes. The host is "" for the panemux host.
+	// answer changes — a replacement connection's first completed probe
+	// included, since the host read as not probed until it answered. The
+	// host is "" for the panemux host.
 	ProbeChanged  func(string)
 	Registrations []ports.AgentRegistration
 	HostTimeout   time.Duration
@@ -181,7 +183,7 @@ func (o *Observer) probeHost(name string, conn hostexec.Conn, at time.Time) {
 	previous, known := o.probes[name]
 	o.probes[name] = entry
 	o.mu.Unlock()
-	if o.opts.ProbeChanged != nil && (!known || !sameProbeResult(previous, entry)) {
+	if o.opts.ProbeChanged != nil && (!known || previous.conn != entry.conn || !sameProbeResult(previous, entry)) {
 		o.opts.ProbeChanged(name)
 	}
 

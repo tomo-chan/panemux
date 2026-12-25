@@ -64,13 +64,17 @@ agent files publish as `unknown` or `run` without a wait ID.
 ### Availability
 
 Agent availability is derived state rather than task observation: collect availability follows the
-last full collection, and launch/resume availability follows the probe that a successful full
-collection starts. When either half finishes, the API recomputes the host's whole answer at the
-application boundary and offers it to the event model. The model publishes an `availability` frame
-only when that complete answer differs, so the stream cannot drift from what `GET /api/tasks` would
-compute, and it keeps the newest answer in later snapshots while observation is stopped. A removed
-host's answer is dropped with it. Lightweight live observations neither probe nor emit these frames
-by themselves.
+last full collection, and launch/resume availability follows the probe of the host's current
+connection. Anything that can change the answer recomputes the host's whole answer at the
+application boundary and offers it to the event model: every host collection — full or lightweight,
+whoever asked for it (a dashboard read, an attach or resume lookup, the stream's own observation),
+since a probe's currency can also be lost when a connection drops outside any collection — every
+connection invalidation (reconnect, host edit, forget), and every probe completing on the current
+connection. A replacement connection's first completed probe reports even when it finds exactly
+what the old connection did, because the host read as not probed until it answered. The model
+publishes an `availability` frame only when that complete answer differs, so the stream cannot
+drift from what `GET /api/tasks` would compute, and it keeps the newest answer in later snapshots
+while observation is stopped. A removed host's answer is dropped with it.
 
 ## Lifecycle
 
