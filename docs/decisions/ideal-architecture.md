@@ -1106,3 +1106,26 @@ until the following PR. Availability is the first derived value carried as data 
   event model retains the newest availability with tasks, epoch, sequence, and unsigned wait IDs. A reconnecting
   subscriber receives those values in its first snapshot, preserving the three-second recovery rule without a probe
   burst.
+
+## Stage 7, first PR: the reducer folds observations (2026-12-25)
+
+Stage 7's resident observer will notify changes instead of deciding every session from a fresh collection, so
+`Reduce` now takes the previous agent as the plan wrote `Reduce(prev, obs)`. This PR adds only that algebra: no
+watching, heartbeat, shadow observation, or resident-agent change. Every existing caller passes the zero agent, and
+the current screen and API keep their answers.
+
+- **Hook retraction uses observation order**: state-file evidence observed after hook evidence retracts that hook.
+  A hook record stays behind after its turn, and without retraction a later busy turn would revive the earlier
+  permission wait. Comparing `Since` was rejected: its meaning and precision are vendor-specific (a turn start, a
+  status update, or a hook record's seconds), while the valid hook of a turn normally begins after that turn's busy
+  state. `Observed` is the ordering the reducer already uses across repeated evidence, and a full collection reads
+  its evidence together, so equality keeps every existing one-observation answer unchanged.
+- **A later run supersedes an exit as process evidence, without a process-generation reset**: treating a session as
+  unable to run after `exited`, or deleting all state-file and hook evidence when it runs again, would be stricter
+  than the current fresh collection, which has no memory of an earlier exit and can observe a resumed session running
+  again. Evidence carries no process-generation identity with which to draw a stronger boundary. The exit therefore
+  decides `stop` only while it is the newest process evidence; other evidence is replaced by its own source's newest
+  evidence, as a fresh collection reads it.
+- **Folding is deterministic by construction**: evidence is first compacted to the newest piece of each source and
+  retraction is a function of that compacted set, so a property test can require any grouping of change
+  notifications to decide the same agent as one observation of all their evidence.

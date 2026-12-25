@@ -248,9 +248,16 @@ The collection code of each agent reads its files into evidence and decides no s
 - A hook's wait marked `Input given` no longer waits: the hook's record stays after its request
   was answered, while a state file says itself when its wait ends.
 - The wait signature is made in the same place, from the evidence that decided the wait.
-- Each collection decides a session from one observation. Within it the newest evidence of each
-  source holds (a process seen running and exited at once has exited), so the order the evidence
-  is listed in, and repeats, decide the same state.
+- The newest evidence of each source holds (a process seen running and exited at once has exited),
+  so the order the evidence is listed in, repeats, and the grouping of folded observations decide
+  the same state.
+- Each collection decides a session from one observation, passing no previous agent. Its evidence
+  is observed together, so the retraction rules below do not change its answer.
+- When observations are folded, state-file evidence observed after hook evidence retracts that
+  hook: a hook record can outlive its turn, and must not revive an earlier permission wait in a
+  later busy turn. Process evidence is superseded only by newer process evidence: a process
+  observed running after one observed exited is running again (a resume, for example), without
+  retracting the session's state-file or hook evidence by itself.
 
 ## Unreadable state files
 
