@@ -2,11 +2,10 @@ version: "2"
 
 run:
   timeout: 5m
-  # The fixture agent's files (issue #377) are linted, gosec included, though
-  # no shipped build compiles them. The files built only without the tag are
-  # each a one-line empty list, which the untagged `go vet` in lint-go reads.
-  build-tags:
-    - panemux_fixture_agent
+  # Build-tag selection belongs to the invoking gate rather than this shared
+  # configuration: `make lint-go` runs the full lint with panemux_fixture_agent,
+  # then the dependency boundary without it, because the two builds select
+  # disjoint files.
 
 linters:
   default: standard

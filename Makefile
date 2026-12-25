@@ -554,13 +554,16 @@ lint-go-deps:
 
 # golangci-lint caches in this checkout's own ignored .cache/golangci-lint/,
 # never in the user cache directory or another worktree's; an inherited
-# GOLANGCI_LINT_CACHE is overridden (issue #325).
+# GOLANGCI_LINT_CACHE is overridden (issue #325). The full lint selects the
+# fixture-agent build explicitly; the depguard pass then runs without that tag
+# because files constrained by !panemux_fixture_agent are invisible to the first.
 lint-go: fmt-check-go lint-go-deps
 	go vet ./...
 	go vet -tags '$(FIXTURE_AGENT_TAG)' ./...
 	go run ./scripts/vendorlint
 	cache="$$(sh '$(CURDIR)/scripts/golangci_lint_cache.sh')" && \
-	GOLANGCI_LINT_CACHE="$$cache" '$(GOLANGCI_LINT_BIN)' run ./...
+	GOLANGCI_LINT_CACHE="$$cache" '$(GOLANGCI_LINT_BIN)' run --build-tags '$(FIXTURE_AGENT_TAG)' ./... && \
+	GOLANGCI_LINT_CACHE="$$cache" '$(GOLANGCI_LINT_BIN)' run --enable-only depguard ./...
 
 lint-frontend:
 	cd frontend && npx tsc --noEmit
