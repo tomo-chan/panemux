@@ -220,7 +220,7 @@ jobs:
         run: make coverage-go-report
 
       - name: Generate octocov custom metrics
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         id: octocovmetrics
         run: |
           python3 scripts/octocov_metrics.py \
