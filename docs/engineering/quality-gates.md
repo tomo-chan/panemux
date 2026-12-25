@@ -67,6 +67,22 @@ fail when `CI` is set ([D13](../decisions/quality-gateway.md#d13-capability-prob
   `make check` and CI; live App publishing stays an operational check
   ([agmsg maintenance](agmsg-maintenance.md#the-agmsg-compatibility-contract-job)).
 
+### The architecture dependency lint
+
+`make lint-go` vets both build configurations and runs the pinned golangci-lint with the
+fixture-agent tag enabled; its `depguard` rules enforce the Go package dependency boundaries
+documented in [Architecture](../architecture.md#go-dependency-boundaries). The adapter rule is
+intentionally lax about lower-level machinery while denying the HTTP and WebSocket entry packages;
+the domain, ports, application, and API rules remain allowlists.
+
+`make test-depguard-architecture` runs in `make test` and proves that the lint configuration is
+itself effective. It builds throwaway Go module trees, runs the pinned golangci-lint with this
+repository's real `.golangci.yml` limited to depguard, and uses the checkout-local lint cache.
+A compliant tree must pass, while a domain file importing ports, an application file importing an
+adapter, and adapter files importing `internal/api`, an `internal/api` subpackage, `internal/ws`,
+or `internal/server` must each fail with a depguard finding. The fixture trees exercise the lint
+rule without changing production code or weakening the boundary for tests.
+
 ### The vendor identifier boundary
 
 `make lint-go` runs `go run ./scripts/vendorlint`, and CI reaches it through `make lint`. The
