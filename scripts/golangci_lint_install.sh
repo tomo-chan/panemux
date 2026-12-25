@@ -59,39 +59,45 @@ version_of() {
 	'
 }
 
-installed_state() { # destination; prints exact installed version for a replaceable binary
+installed_state() { # destination; 0 prints a replaceable version, 1 absent, 2 unsafe
 	[ -e "$1" ] || return 1
 	if [ -L "$1" ]; then
 		echo "golangci-lint install: refusing symlink at $1" >&2
-		exit 1
+		return 2
 	fi
 	if current=$(version_of "$1"); then
 		printf '%s\n' "$current"
 		return 0
 	fi
 	echo "golangci-lint install: existing binary at $1 does not start with a parseable version; inspect it before retrying" >&2
-	exit 1
+	return 2
 }
 
-if current=$(installed_state "$destination" 2>/dev/null); then
-	if [ "$current" = "$release" ]; then
-		exit 0
+# check_installed exits the script successfully when the exact pin is already
+# present; otherwise it returns normally for an absent or runnable older binary
+# and stops installation for a corrupt or unsafe one.
+check_installed() {
+	if current=$(installed_state "$destination"); then
+		if [ "$current" = "$release" ]; then
+			exit 0
+		fi
+		return 0
+	else
+		state=$?
+		if [ "$state" -eq 2 ]; then
+			exit 1
+		fi
 	fi
-elif [ -e "$destination" ]; then
-	# Run again outside the condition so its diagnostic reaches stderr.
-	installed_state "$destination" >/dev/null
-fi
+}
+
+check_installed
 
 install_dir=$(dirname -- "$destination")
 mkdir -p "$install_dir"
 lock="$install_dir.lock"
 attempts=0
 while ! mkdir "$lock" 2>/dev/null; do
-	if current=$(installed_state "$destination" 2>/dev/null); then
-		[ "$current" != "$release" ] || exit 0
-	elif [ -e "$destination" ]; then
-		installed_state "$destination" >/dev/null
-	fi
+	check_installed
 	attempts=$((attempts + 1))
 	if [ "$attempts" -ge 30 ]; then
 		echo "golangci-lint install: install lock unavailable; inspect $lock before retrying" >&2
@@ -105,13 +111,7 @@ trap '[ -z "$stage" ] || rm -r "$stage"; rmdir "$lock"' EXIT
 trap 'exit 1' HUP INT TERM
 
 # Another installer may have completed while this one waited for the lock.
-if current=$(installed_state "$destination" 2>/dev/null); then
-	if [ "$current" = "$release" ]; then
-		exit 0
-	fi
-elif [ -e "$destination" ]; then
-	installed_state "$destination" >/dev/null
-fi
+check_installed
 
 stage=$(mktemp -d "$install_dir/.golangci-lint-install.XXXXXX") || exit 1
 curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \

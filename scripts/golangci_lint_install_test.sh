@@ -97,6 +97,13 @@ installed_version() {
 	"$dest" --version | awk 'NR == 1 { print $4 }'
 }
 
+if sh "$installer" 2.16.0 "$dest" > "$work/invalid-pin.out" 2>&1; then
+	fail "a version without the v prefix passed"
+fi
+grep -q 'exact vX.Y.Z pin' "$work/invalid-pin.out" || fail "invalid pin failed without its diagnostic"
+[ ! -s "$trace" ] || fail "invalid pin used the network"
+echo 'ok only exact vX.Y.Z pins are accepted'
+
 run_install > "$work/install.out" 2>&1 || fail "first install failed: $(cat "$work/install.out")"
 [ -x "$dest" ] || fail "first install did not publish an executable"
 [ "$(installed_version)" = "$release" ] || fail "installed binary does not report $release"
@@ -135,6 +142,17 @@ fi
 [ "$(cat "$dest")" = "$before" ] || fail "corrupt installed binary changed"
 grep -q 'does not start with a parseable version' "$work/corrupt.out" || fail "corrupt install failed without its diagnostic"
 echo 'ok corrupt installed binary fails closed and is left untouched'
+
+reset_cache
+mkdir -p "$(dirname -- "$dest")"
+printf '%s\n' target > "$work/symlink-target"
+ln -s "$work/symlink-target" "$dest"
+if run_install > "$work/symlink.out" 2>&1; then
+	fail "a symlink at the destination passed"
+fi
+[ -L "$dest" ] || fail "the destination symlink was replaced"
+grep -q 'refusing symlink' "$work/symlink.out" || fail "symlink failed without its diagnostic"
+echo 'ok a symlink at the destination fails closed'
 
 for mode in corrupt-checksums tampered-archive wrong-archive-version; do
 	reset_cache
