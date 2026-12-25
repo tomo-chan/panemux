@@ -1,6 +1,6 @@
 import { AGENT_STATE, agentStateText } from '../utils/agentState'
 import React, { useCallback, useId, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Task, TaskDashboardPrefs, TaskSort, TaskHost, TaskIssueLink, TaskLaunchResponse, Workspace } from '../schemas'
+import type { Task, TaskDashboardPrefs, TaskSort, TaskHost, TaskEventHostTool, TaskIssueLink, TaskLaunchResponse, Workspace } from '../schemas'
 import type { HostTerminalType, TasksState } from '../hooks/useTasks'
 import type { TaskEventConnectionStatus } from '../hooks/useTaskEvents'
 import { TERMINAL_FONT_FAMILY } from '../utils/fonts'
@@ -54,6 +54,7 @@ import type { TaskBoardGroup, LaneMode, LaunchedTaskRef, TaskInputAction, TaskOp
 import { nextTaskSort, sortTaskGroups } from '../utils/taskTable'
 import { matchLabelSuggestions } from '../utils/labelSuggestions'
 import { unreadableRows } from '../utils/unreadableState'
+import { hostToolKey } from '../utils/taskEvents'
 import UnreadableStateDialog from './UnreadableStateDialog'
 
 // Layer 1 of issue #252: every agent session on every host, as a kanban by
@@ -140,6 +141,8 @@ export interface TaskDashboardProps {
   onListedTasksChange?: (taskIds: ReadonlySet<string>) => void
   /** The task event stream's state: the list follows it while live. */
   stream?: TaskEventConnectionStatus
+  /** The stream's latest host-tool answers, keyed by hostToolKey. */
+  hostTools?: ReadonlyMap<string, TaskEventHostTool>
 }
 
 // How long a task reached from a notification stays highlighted.
@@ -167,6 +170,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
   onFocusRequestHandled,
   onListedTasksChange,
   stream = 'live',
+  hostTools,
 }) => {
   const { data, error, loading, updatedAt, refresh, reconnect, saveRecord, launch, resume, requestSummary } = tasksState
   // One Input given per wait at a time, whichever control sent it: the
@@ -505,6 +509,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
                 codexHook: tasksState.codexHook,
                 installCodexHook: tasksState.installCodexHook,
                 setCodexHookAuto: tasksState.setCodexHookAuto,
+                hostTools,
               }}
             />
           ))}
@@ -842,6 +847,7 @@ interface HostChipMenu {
   codexHook: TasksState['codexHook']
   installCodexHook: TasksState['installCodexHook']
   setCodexHookAuto: TasksState['setCodexHookAuto']
+  hostTools?: ReadonlyMap<string, TaskEventHostTool>
 }
 
 // A reachable host has a menu; one that is connecting or failing has
@@ -915,8 +921,9 @@ const HostChip: React.FC<HostChipProps> = ({ host, running, onReconnect, menu })
                 label={label}
                 tools={[codexHookTool({ load: menu.codexHook, install: menu.installCodexHook, setAuto: menu.setCodexHookAuto }), ...(menu.agmsgEnabled ? [agmsgTool()] : [])]}
                 alone={!terminal}
+                hostTools={menu.hostTools}
               />
-              <HostAgentTool host={host.name} />
+              <HostAgentTool host={host.name} streamState={menu.hostTools?.get(hostToolKey(host.name, 'panemux-agent'))?.state} />
               </>
             }
           />

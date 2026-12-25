@@ -27,3 +27,12 @@ it('shows fallback reasons and sends only the fixed agent stop/remove actions', 
     body: JSON.stringify({ host: 'build', action: 'remove' }),
   })))
 })
+
+it('shows the stream’s agent answer without reading it again', async () => {
+  const fetchMock = vi.fn()
+  vi.stubGlobal('fetch', fetchMock)
+  render(<HostAgentTool host="build" streamState={{ status: 'installed', version: 'dev' }} />)
+
+  expect(await screen.findByText('Installed dev')).toBeInTheDocument()
+  expect(fetchMock).not.toHaveBeenCalled()
+})

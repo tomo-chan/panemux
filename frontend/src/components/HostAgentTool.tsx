@@ -13,11 +13,10 @@ const definition = {
   autoUpdatedNotice: '',
 }
 
-export const HostAgentTool: React.FC<{ host: string }> = ({ host }) => {
+export const HostAgentTool: React.FC<{ host: string; streamState?: AgmsgTool }> = ({ host, streamState }) => {
   const [state, setState] = useState<AgmsgTool | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [revision, setRevision] = useState(0)
   const load = useCallback(async (target: string) => {
     const result = await requestTaskAction(`/api/hosts/agent?host=${encodeURIComponent(target)}`, undefined, AgmsgToolSchema)
     if (result.ok) setState(result.launched)
@@ -32,19 +31,18 @@ export const HostAgentTool: React.FC<{ host: string }> = ({ host }) => {
     setBusy(true)
     setError(null)
     const result = await postTaskAction('/api/hosts/agent', { host, action }, AgmsgToolSchema)
-    if (result.ok) {
-      setState(result.launched)
-      setRevision(value => value + 1)
-    } else setError(result.error)
+    if (result.ok) setState(result.launched)
+    else setError(result.error)
     setBusy(false)
   }
+  const shown = streamState ?? state
   return <div>
-    <HostToolItem key={`${host}:${revision}`} tool={definition} host={host} label={host || 'Local'} load={load} install={install} />
-    {state?.error && state.status !== 'unknown' && state.status !== 'invalid' && <div role="status">{state.error}</div>}
-    {state && state.status !== 'missing' && state.status !== 'unknown' && state.status !== 'invalid' && <div>
-      {state.status === 'installed' && <button type="button" className="td-btn td-btn-sm" disabled={busy}
+    <HostToolItem tool={definition} host={host} label={host || 'Local'} load={load} install={install} observed={shown ?? undefined} />
+    {shown?.error && shown.status !== 'unknown' && shown.status !== 'invalid' && <div role="status">{shown.error}</div>}
+    {shown && shown.status !== 'missing' && shown.status !== 'unknown' && shown.status !== 'invalid' && <div>
+      {shown.status === 'installed' && <button type="button" className="td-btn td-btn-sm" disabled={busy}
         aria-label={`Update host agent on ${host || 'Local'}`} onClick={() => void manage('install')}>Update</button>}
-      {state.status === 'installed' && <button type="button" className="td-btn td-btn-sm" disabled={busy}
+      {shown.status === 'installed' && <button type="button" className="td-btn td-btn-sm" disabled={busy}
         aria-label={`Enable host agent on ${host || 'Local'}`} onClick={() => void manage('enable')}>Enable</button>}
       <button type="button" className="td-btn td-btn-sm" disabled={busy}
         aria-label={`Stop host agent on ${host || 'Local'}`} onClick={() => void manage('stop')}>Stop</button>

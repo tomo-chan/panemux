@@ -49,7 +49,7 @@ it('explains unattended installer consent even when the pinned version is instal
   expect(screen.getByRole('status')).toHaveTextContent(/Updated automatically.*Restart agents/)
 })
 
-it('refreshes global work after enabling from an already installed host', async () => {
+it('does not read global work again after enabling it: the stream carries the refresh', async () => {
   const tool = agmsgTool()
   tool.load = vi.fn()
     .mockResolvedValueOnce({ ok: true, launched: { status: 'installed', auto_update: false } })
@@ -57,10 +57,9 @@ it('refreshes global work after enabling from an already installed host', async 
   tool.setAuto = vi.fn().mockResolvedValue({ ok: true, launched: { auto_update: true } })
   await act(async () => { render(<HostTools host="build-box" tools={[tool]} />) })
   await act(async () => { fireEvent.click(screen.getByRole('checkbox')) })
-  expect(tool.load).toHaveBeenCalledTimes(2)
+  expect(tool.load).toHaveBeenCalledTimes(1)
   expect(screen.getByRole('checkbox', { name: /all hosts/ })).toBeChecked()
-  expect(screen.getByText(/reopen the menu/)).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: /Install|Update/ })).not.toBeInTheDocument()
+  expect(screen.queryByText(/reopen the menu/)).not.toBeInTheDocument()
 })
 
 it('posts only the global enabled value and validates the saved preference', async () => {

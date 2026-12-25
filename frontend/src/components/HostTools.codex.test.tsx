@@ -77,16 +77,15 @@ describe('HostTools Codex hook updating by itself (issue #402)', () => {
     expect(checkbox()).toBeDisabled()
   })
 
-  it('checks the hook again once it is turned on while it shows Update', async () => {
+  it('does not read the hook again once it is turned on: the stream carries the refresh', async () => {
     const load = vi.fn()
       .mockResolvedValueOnce({ ok: true, launched: { status: 'outdated', auto_update: false } })
       .mockResolvedValueOnce({ ok: true, launched: { status: 'installed', auto_update: true, auto_updated: true } })
     await renderItem(props({ status: 'outdated' }, { load }))
 
     await act(async () => fireEvent.click(checkbox()))
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(1)
     expect(checkbox()).toBeChecked()
-    expect(screen.getByRole('status')).toHaveTextContent('Updated automatically.')
   })
 
   it.each([
@@ -202,5 +201,47 @@ describe('HostTools Codex hook (issue #396)', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Could not install: run codex hook install on gpu-box: exit status 1')
     expect(button).toBeEnabled()
     expect(screen.queryByRole('status')).toBeNull()
+  })
+})
+
+describe('HostTools stream state', () => {
+  it('shows the stream’s answer without reading the tool again', async () => {
+    const p = props({ status: 'missing' })
+    const hostTools = new Map([[`gpu-box\0codex-hook`, {
+      host: 'gpu-box', tool: 'codex-hook', revision: 2,
+      state: { status: 'installed' as const, auto_update: true },
+    }]])
+    await act(async () => {
+      render(<HostTools host="gpu-box" tools={[codexHookTool(p)]} hostTools={hostTools} />)
+    })
+
+    expect(p.load).not.toHaveBeenCalled()
+    expect(screen.getByRole('group', { name: 'Codex input notifications' })).toHaveTextContent('Installed')
+    expect(checkbox()).toBeChecked()
+  })
+
+  it('follows a newer stream answer while the menu stays open', async () => {
+    const p = props({ status: 'missing' })
+    const before = new Map([[`gpu-box\0codex-hook`, {
+      host: 'gpu-box', tool: 'codex-hook', revision: 2,
+      state: { status: 'outdated' as const, auto_update: true },
+    }]])
+    const after = new Map([[`gpu-box\0codex-hook`, {
+      host: 'gpu-box', tool: 'codex-hook', revision: 3,
+      state: { status: 'installed' as const, auto_update: true, auto_updated: true },
+    }]])
+    let rerender!: (ui: React.ReactElement) => void
+    await act(async () => {
+      ;({ rerender } = render(<HostTools host="gpu-box" tools={[codexHookTool(p)]} hostTools={before} />))
+    })
+    expect(screen.getByRole('button', { name: 'Update Codex input notifications on gpu-box' })).toBeInTheDocument()
+
+    await act(async () => {
+      rerender(<HostTools host="gpu-box" tools={[codexHookTool(p)]} hostTools={after} />)
+    })
+
+    expect(p.load).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Update Codex input notifications on gpu-box' })).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('Updated automatically.')
   })
 })

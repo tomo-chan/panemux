@@ -77,7 +77,7 @@ function tasksState(overrides: Partial<TasksState> = {}): TasksState {
   }
 }
 
-function renderDashboard(state: TasksState) {
+function renderDashboard(state: TasksState, props: Partial<TaskDashboardProps> = {}) {
   render(
     <TaskDashboard
       tasksState={state}
@@ -87,6 +87,7 @@ function renderDashboard(state: TasksState) {
       onOpenHost={vi.fn()}
       onShowWorkspaces={vi.fn()}
       now={() => NOW}
+      {...props}
     />,
   )
   return screen.getByRole('button', { name: 'Open a terminal on dev-server' })
@@ -136,6 +137,31 @@ describe('TaskDashboard host menu Codex input notifications (issue #396)', () =>
     expect(state.codexHook).toHaveBeenCalledWith('dev-server')
     expect(screen.getByRole('button', { name: 'Update Codex input notifications on dev-server' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Type in pane: dev-server' })).toHaveFocus()
+  })
+})
+
+describe('TaskDashboard host-tool stream state', () => {
+  it('shows stream answers in the host menu without reading the tools again', async () => {
+    const state = tasksState()
+    const hostTools = new Map([
+      ['dev-server\0codex-hook', {
+        host: 'dev-server', tool: 'codex-hook', revision: 2,
+        state: { status: 'installed' as const, auto_update: false },
+      }],
+      ['dev-server\0panemux-agent', {
+        host: 'dev-server', tool: 'panemux-agent', revision: 4,
+        state: { status: 'installed' as const, version: 'dev', auto_update: false },
+      }],
+    ])
+    const chip = renderDashboard(state, { hostTools })
+
+    await act(async () => {
+      fireEvent.click(chip)
+    })
+
+    expect(state.codexHook).not.toHaveBeenCalled()
+    expect(screen.getByRole('group', { name: 'Codex input notifications' })).toHaveTextContent('Installed')
+    expect(screen.getByRole('group', { name: 'Host agent' })).toHaveTextContent('Installed dev')
   })
 })
 

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import type { AgmsgTool, CodexHook, CodexHookAuto as HostToolAuto } from '../schemas'
 import type { TaskActionResult } from '../hooks/useTasks'
 
-type HostToolState = AgmsgTool & Omit<CodexHook, 'status'>
+export type HostToolState = AgmsgTool & Omit<CodexHook, 'status'>
 
 export interface HostToolItemProps {
   tool: ToolDefinition
@@ -15,6 +15,8 @@ export interface HostToolItemProps {
   setAuto?: (host: string, enabled: boolean) => Promise<TaskActionResult<HostToolAuto>>
   /** The item is all the menu has: a host without the tool says so. */
   alone?: boolean
+  /** The newest state held outside the item: the stream's answer, or a fresh management response. */
+  observed?: HostToolState
 }
 
 type Phase =
@@ -22,7 +24,7 @@ type Phase =
   | { phase: 'ready'; hook: HostToolState }
   | { phase: 'failed'; error: string }
 
-export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = host, load, install, setAuto, alone = false }) => {
+export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = host, load, install, setAuto, alone = false, observed }) => {
   const [state, setState] = useState<Phase>({ phase: 'loading' })
   const [installing, setInstalling] = useState(false)
   const [installed, setInstalled] = useState(false)
@@ -30,18 +32,30 @@ export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = 
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   // An answer that arrives after the menu closed is dropped.
-  const mounted = useRef(true)
+  const mounted = useRef(false)
+  const loadGeneration = useRef(0)
+  const hasObserved = observed !== undefined
 
   useEffect(() => {
     mounted.current = true
-    void load(host).then((result) => {
-      if (!mounted.current) return
-      setState(result.ok ? { phase: 'ready', hook: result.launched } : { phase: 'failed', error: result.error })
-    })
     return () => {
       mounted.current = false
     }
-  }, [host, load])
+  }, [])
+
+  // A host tool is checked once when the menu needs an answer the stream does
+  // not have yet. After that the stream's frames are the refresh mechanism.
+  useEffect(() => {
+    if (hasObserved) return
+    const generation = ++loadGeneration.current
+    void load(host).then((result) => {
+      if (!mounted.current || loadGeneration.current !== generation) return
+      setState(result.ok ? { phase: 'ready', hook: result.launched } : { phase: 'failed', error: result.error })
+    })
+    return () => {
+      if (loadGeneration.current === generation) loadGeneration.current += 1
+    }
+  }, [host, load, hasObserved])
 
   const run = () => {
     setInstalling(true)
@@ -62,7 +76,7 @@ export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = 
     if (!setAuto) return
     setSaving(true)
     setSaveError(null)
-    void setAuto(host, !hook.auto_update).then(async (result) => {
+    void setAuto(host, !hook.auto_update).then((result) => {
       if (!mounted.current) return
       if (!result.ok) {
         setSaving(false)
@@ -70,28 +84,22 @@ export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = 
         return
       }
       setState({ phase: 'ready', hook: { ...hook, auto_update: result.launched.auto_update } })
-      // Refresh after opt-in: global work starts on the server; host work
-      // starts on an outdated check.
-      if (result.launched.auto_update && (hook.status === 'outdated' || tool.autoScope === 'global')) {
-        const checked = await load(host)
-        if (!mounted.current) return
-        if (checked.ok) setState({ phase: 'ready', hook: checked.launched })
-      }
       setSaving(false)
     })
   }
 
-  const hook = state.phase === 'ready' ? state.hook : null
+  const localHook = state.phase === 'ready' ? state.hook : null
+  const hook = observed ?? localHook
   if (hook?.status === 'absent' && !alone) return null
 
   let detail: React.ReactNode
   let action: string | null = null
-  if (state.phase === 'loading') {
-    detail = <span className="td-muted">Checking…</span>
-  } else if (state.phase === 'failed') {
-    detail = <span className="td-muted">Not checked: {state.error}</span>
+  if (!hook) {
+    detail = state.phase === 'failed'
+      ? <span className="td-muted">Not checked: {state.error}</span>
+      : <span className="td-muted">Checking…</span>
   } else {
-    switch (state.hook.status) {
+    switch (hook.status) {
       case 'absent':
         detail = <span className="td-muted">{tool.absent(label)}</span>
         break
@@ -104,20 +112,20 @@ export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = 
         action = 'Update'
         break
       case 'installed':
-        detail = <span className="td-host-menu-installed">Installed{state.hook.version ? ` ${state.hook.version}` : ''}</span>
+        detail = <span className="td-host-menu-installed">Installed{hook.version ? ` ${hook.version}` : ''}</span>
         break
       case 'newer':
-        detail = <span role="status">{state.hook.version} is newer than panemux’s tested version; kept unchanged.</span>
+        detail = <span role="status">{hook.version} is newer than panemux’s tested version; kept unchanged.</span>
         break
       case 'invalid':
         detail = (
           <span role="alert" data-tone="error">
-            Cannot install: {state.hook.error}
+            Cannot install: {hook.error}
           </span>
         )
         break
       default:
-        detail = <span className="td-muted">Not checked: {state.hook.error}</span>
+        detail = <span className="td-muted">Not checked: {hook.error}</span>
     }
   }
 
