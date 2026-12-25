@@ -196,6 +196,7 @@ jobs:
           sh scripts/require_pty.sh fail 'make test-e2e'
           cd frontend
           PLAYWRIGHT_JSON_OUTPUT_FILE=../test-results/e2e-playwright.json \
+            PLAYWRIGHT_HTML_OPEN=never \
             PANEMUX_E2E_BIN_DIR="$e2e_bin_dir" \
             npm run test:e2e -- --reporter=github,html,json
 

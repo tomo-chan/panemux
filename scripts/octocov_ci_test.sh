@@ -465,6 +465,7 @@ if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
 		grep -q 'scripts/octocov_ci.sh sanitize-config' "$ci_yml" &&
 		grep -q 'scripts/octocov_metrics.py' "$ci_yml" &&
 		grep -q 'PLAYWRIGHT_JSON_OUTPUT_FILE' "$ci_yml" &&
+		grep -q 'PLAYWRIGHT_HTML_OPEN=never' "$ci_yml" &&
 		grep -q -- '--reporter=github,html,json' "$ci_yml" &&
 		grep -q 'OCTOCOV_CUSTOM_METRICS_' "$ci_yml" &&
 		grep -q 'octocov-custom-metrics' "$ci_yml" &&
