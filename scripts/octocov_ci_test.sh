@@ -428,12 +428,13 @@ if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
 				OCTOCOV_GITHUB_TOKEN: "gh_tok",
 				ACTIONS_RUNTIME_TOKEN: "art_tok",
 				ACTIONS_RESULTS_URL: "https://results.example",
+				OCTOCOV_CUSTOM_METRICS_FRONTEND_COVERAGE: "/tmp/runner/frontend-coverage.json",
 				"INPUT_GITHUB-TOKEN": "leak_input",
 				UNRELATED_SECRET: "leak_secret",
 			};
 			process.env = { ...baseEnv };
 			const envWithCI = buildEnv();
-			const required = ["CI", "GITHUB_ACTIONS", "RUNNER_TEMP", "PATH", "OCTOCOV_GITHUB_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RESULTS_URL"];
+			const required = ["CI", "GITHUB_ACTIONS", "RUNNER_TEMP", "PATH", "OCTOCOV_GITHUB_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RESULTS_URL", "OCTOCOV_CUSTOM_METRICS_FRONTEND_COVERAGE"];
 			for (const key of required) {
 				if (!envWithCI[key]) process.exit(1);
 			}
@@ -455,6 +456,11 @@ if [ -f "$root/.octocov.yml" ] && [ -f "$root/.github/workflows/ci.yml" ]; then
 		grep -q 'scripts/octocov_ci.sh stage' "$ci_yml" &&
 		grep -q 'scripts/octocov_ci.sh select' "$ci_yml" &&
 		grep -q 'scripts/octocov_ci.sh sanitize-config' "$ci_yml" &&
+		grep -q 'scripts/octocov_metrics.py' "$ci_yml" &&
+		grep -q 'PLAYWRIGHT_JSON_OUTPUT_FILE' "$ci_yml" &&
+		grep -q -- '--reporter=github,html,json' "$ci_yml" &&
+		grep -q 'OCTOCOV_CUSTOM_METRICS_' "$ci_yml" &&
+		grep -q 'octocov-custom-metrics' "$ci_yml" &&
 		grep -q 'needs.ci.outputs.run_attempt' "$ci_yml" &&
 		grep -q 'GITHUB_RUN_ATTEMPT' "$ci_yml" &&
 		grep -q 'github.event.pull_request.head.repo.full_name == github.repository' "$ci_yml" &&
