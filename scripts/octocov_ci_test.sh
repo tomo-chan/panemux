@@ -24,6 +24,20 @@ fail() {
 	echo "FAIL $1" >&2
 }
 
+write_valid_metric() {
+	file=$1
+	value=${2:-1}
+	case "$(basename "$file")" in
+	frontend-coverage.json) key=frontend_coverage_breakdown ;;
+	go-coverage-blocks.json) key=go_unexecuted_blocks ;;
+	a11y-violations.json) key=a11y_violation_nodes ;;
+	test-suites.json) key=test_counts_and_suite_times ;;
+	*) return 1 ;;
+	esac
+	printf '{"key":"%s","name":"Metric set","metrics":[{"key":"m","name":"M","value":%s,"unit":" tests"}]}
+' 		"$key" "$value" > "$file"
+}
+
 # 1. stage: gotest=success + coverage.out exists
 case1="$work/case1"
 mkdir -p "$case1/out"
@@ -189,12 +203,13 @@ else
 	fail "select handles missing inputs dir properly for ci=success vs ci=failure"
 fi
 
+if command -v python3 >/dev/null 2>&1; then
 # 12a. stage: a complete custom-metrics directory is copied with fixed filenames only
 case12a="$work/case12a"
 mkdir -p "$case12a/out" "$case12a/metrics"
 printf 'mode: atomic\nexample.go:1.1,2.2 1 1\n' > "$case12a/coverage.out"
 for f in frontend-coverage.json go-coverage-blocks.json a11y-violations.json test-suites.json; do
-	printf '{"key":"%s"}\n' "$f" > "$case12a/metrics/$f"
+	write_valid_metric "$case12a/metrics/$f"
 done
 printf '{"key":"extra"}\n' > "$case12a/metrics/extra.json"
 if sh "$script" stage success "$case12a/coverage.out" 3 "$case12a/out" "$case12a/metrics" >/dev/null 2>&1 &&
@@ -212,7 +227,7 @@ fi
 case12b="$work/case12b"
 mkdir -p "$case12b/out" "$case12b/metrics"
 printf 'mode: atomic\nexample.go:1.1,2.2 1 1\n' > "$case12b/coverage.out"
-printf '{"key":"frontend"}\n' > "$case12b/metrics/frontend-coverage.json"
+write_valid_metric "$case12b/metrics/frontend-coverage.json"
 if sh "$script" stage success "$case12b/coverage.out" 3 "$case12b/out" "$case12b/metrics" >/dev/null 2>&1 &&
 	[ -f "$case12b/out/attempt-3/custom-metrics/frontend-coverage.json" ] &&
 	[ ! -e "$case12b/out/attempt-3/custom-metrics/go-coverage-blocks.json" ]; then
@@ -227,14 +242,14 @@ mkdir -p "$case12c/inputs/attempt-1/custom-metrics" "$case12c/inputs/attempt-2/c
 printf 'attempt-2\n' > "$case12c/inputs/attempt-2/coverage.out"
 printf 'stale\n' > "$case12c/inputs/attempt-1/coverage.out"
 for f in frontend-coverage.json go-coverage-blocks.json a11y-violations.json test-suites.json; do
-	printf '%s-2\n' "$f" > "$case12c/inputs/attempt-2/custom-metrics/$f"
-	printf '%s-1\n' "$f" > "$case12c/inputs/attempt-1/custom-metrics/$f"
+	write_valid_metric "$case12c/inputs/attempt-2/custom-metrics/$f" 2
+	write_valid_metric "$case12c/inputs/attempt-1/custom-metrics/$f" 1
 done
 out12c=$(sh "$script" select "$case12c/inputs" success 2 "$case12c/dest.out" "$case12c/dest-metrics" 2>/dev/null)
 rc12c=$?
 if [ "$rc12c" -eq 0 ] && [ "$out12c" = "selected" ] &&
-	[ "$(cat "$case12c/dest-metrics/frontend-coverage.json")" = "frontend-coverage.json-2" ] &&
-	[ "$(cat "$case12c/dest-metrics/test-suites.json")" = "test-suites.json-2" ]; then
+	grep -q '"value":2' "$case12c/dest-metrics/frontend-coverage.json" &&
+	grep -q '"value":2' "$case12c/dest-metrics/test-suites.json"; then
 	pass "select copies custom metrics from the exact expected attempt"
 else
 	fail "select copies custom metrics from the exact expected attempt"
@@ -256,9 +271,9 @@ fi
 case12e="$work/case12e"
 mkdir -p "$case12e/inputs/attempt-2/custom-metrics" "$case12e/dest-metrics"
 printf 'attempt-2\n' > "$case12e/inputs/attempt-2/coverage.out"
-printf 'partial\n' > "$case12e/inputs/attempt-2/custom-metrics/frontend-coverage.json"
+write_valid_metric "$case12e/inputs/attempt-2/custom-metrics/frontend-coverage.json" 3
 if sh "$script" select "$case12e/inputs" failure 2 "$case12e/dest.out" "$case12e/dest-metrics" >/dev/null 2>&1 &&
-	[ "$(cat "$case12e/dest-metrics/frontend-coverage.json")" = "partial" ] &&
+	grep -q '"value":3' "$case12e/dest-metrics/frontend-coverage.json" &&
 	[ ! -e "$case12e/dest-metrics/go-coverage-blocks.json" ]; then
 	pass "select copies a partial custom-metrics artifact"
 else
@@ -270,7 +285,7 @@ case12f="$work/case12f"
 mkdir -p "$case12f/inputs/attempt-2" "$case12f/real-metrics" "$case12f/dest-metrics"
 printf 'attempt-2\n' > "$case12f/inputs/attempt-2/coverage.out"
 for f in frontend-coverage.json go-coverage-blocks.json a11y-violations.json test-suites.json; do
-	printf '%s\n' "$f" > "$case12f/real-metrics/$f"
+	write_valid_metric "$case12f/real-metrics/$f"
 done
 ln -s "$case12f/real-metrics" "$case12f/inputs/attempt-2/custom-metrics"
 if sh "$script" select "$case12f/inputs" failure 2 "$case12f/dest.out" "$case12f/dest-metrics" >/dev/null 2>&1 &&
@@ -285,10 +300,20 @@ case12g="$work/case12g"
 mkdir -p "$case12g/out" "$case12g/metrics"
 printf 'mode: atomic\nexample.go:1.1,2.2 1 1\n' > "$case12g/coverage.out"
 for f in frontend-coverage.json go-coverage-blocks.json a11y-violations.json test-suites.json; do
-	printf '{"key":"%s"}\n' "$f" > "$case12g/metrics/$f"
+	write_valid_metric "$case12g/metrics/$f"
 done
 dd if=/dev/zero of="$case12g/metrics/test-suites.json" bs=262145 count=1 >/dev/null 2>&1
-dd if=/dev/zero of="$case12g/metrics/go-coverage-blocks.json" bs=262144 count=1 >/dev/null 2>&1
+python3 - "$case12g/metrics/go-coverage-blocks.json" <<'PYEOF'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+data = path.read_bytes()
+padding = 262144 - len(data)
+if padding < 0:
+    raise SystemExit("valid metric fixture already exceeds 256 KiB")
+path.write_bytes(data + b" " * padding)
+PYEOF
 if sh "$script" stage success "$case12g/coverage.out" 3 "$case12g/out" "$case12g/metrics" >/dev/null 2>&1 &&
 	[ -f "$case12g/out/attempt-3/custom-metrics/frontend-coverage.json" ] &&
 	[ -f "$case12g/out/attempt-3/custom-metrics/go-coverage-blocks.json" ] &&
@@ -306,8 +331,7 @@ example.go:1.1,2.2 1 1
 ' > "$case12h/coverage.out"
 printf 'target
 ' > "$case12h/target.json"
-printf '{"key":"frontend"}
-' > "$case12h/metrics/frontend-coverage.json"
+write_valid_metric "$case12h/metrics/frontend-coverage.json"
 ln -s "$case12h/target.json" "$case12h/metrics/go-coverage-blocks.json"
 if sh "$script" stage success "$case12h/coverage.out" 3 "$case12h/out" "$case12h/metrics" >/dev/null 2>&1 &&
 	[ -f "$case12h/out/attempt-3/custom-metrics/frontend-coverage.json" ] &&
@@ -315,6 +339,57 @@ if sh "$script" stage success "$case12h/coverage.out" 3 "$case12h/out" "$case12h
 	pass "stage ignores an individually symlinked custom metric file"
 else
 	fail "stage ignores an individually symlinked custom metric file"
+fi
+
+# 12i. stage: crafted metric JSON is omitted individually before upload
+case12i="$work/case12i"
+mkdir -p "$case12i/out" "$case12i/metrics"
+printf 'mode: atomic
+example.go:1.1,2.2 1 1
+' > "$case12i/coverage.out"
+cat > "$case12i/metrics/frontend-coverage.json" <<'JSON'
+{"key":"frontend_coverage_breakdown","name":"Metric set","metrics":[{"key":"m","name":"M","value":1,"unit":" tests"}],"acceptables":["current.m < 2"]}
+JSON
+cat > "$case12i/metrics/go-coverage-blocks.json" <<'JSON'
+{"key":"go_unexecuted_blocks","name":"Metric set","metrics":[{"key":"m","name":"M","value":1,"unit":" tests"},{"key":"m","name":"M","value":2,"unit":" tests"}]}
+JSON
+printf '{"key":' > "$case12i/metrics/a11y-violations.json"
+write_valid_metric "$case12i/metrics/test-suites.json" 4
+if sh "$script" stage success "$case12i/coverage.out" 3 "$case12i/out" "$case12i/metrics" >/dev/null 2>&1 &&
+	[ ! -e "$case12i/out/attempt-3/custom-metrics/frontend-coverage.json" ] &&
+	[ ! -e "$case12i/out/attempt-3/custom-metrics/go-coverage-blocks.json" ] &&
+	[ ! -e "$case12i/out/attempt-3/custom-metrics/a11y-violations.json" ] &&
+	[ -f "$case12i/out/attempt-3/custom-metrics/test-suites.json" ]; then
+	pass "stage omits acceptables duplicate-key and malformed metric JSON individually"
+else
+	fail "stage omits acceptables duplicate-key and malformed metric JSON individually"
+fi
+
+# 12j. select: crafted or multi-line display metric JSON is omitted individually
+case12j="$work/case12j"
+mkdir -p "$case12j/inputs/attempt-2/custom-metrics" "$case12j/dest-metrics"
+printf 'attempt-2
+' > "$case12j/inputs/attempt-2/coverage.out"
+cat > "$case12j/inputs/attempt-2/custom-metrics/frontend-coverage.json" <<'JSON'
+{"key":"frontend_coverage_breakdown","name":"Metric set","metrics":[{"key":"m","name":"safe
+
+**injected**","value":1,"unit":" tests"}]}
+JSON
+cat > "$case12j/inputs/attempt-2/custom-metrics/a11y-violations.json" <<'JSON'
+{"key":"a11y_violation_nodes","name":"Metric set","metrics":[{"key":"m","name":"M","value":1,"unit":" tests"}],"acceptables":["current.m < 2"]}
+JSON
+write_valid_metric "$case12j/inputs/attempt-2/custom-metrics/test-suites.json" 5
+if sh "$script" select "$case12j/inputs" success 2 "$case12j/dest.out" "$case12j/dest-metrics" >/dev/null 2>&1 &&
+	[ ! -e "$case12j/dest-metrics/frontend-coverage.json" ] &&
+	[ ! -e "$case12j/dest-metrics/a11y-violations.json" ] &&
+	[ -f "$case12j/dest-metrics/test-suites.json" ]; then
+	pass "select omits multi-line display and acceptables metric JSON while keeping valid sets"
+else
+	fail "select omits multi-line display and acceptables metric JSON while keeping valid sets"
+fi
+
+else
+	echo "SKIP custom metric copy/validation tests: python3 unavailable"
 fi
 
 # 13. sanitize-config: expands ${GITHUB_REPOSITORY} and rejects other $ or env references

@@ -5,7 +5,6 @@ import argparse
 import base64
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -14,13 +13,15 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
+import octocov_custom_metrics
+
 
 class MetricsError(ValueError):
     """An input needed for the custom metrics is missing or malformed."""
 
 
 def metric(key, name, value, unit):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if not octocov_custom_metrics.is_finite_number(value):
         raise MetricsError(f"metric {key!r}: expected a finite number, got {value!r}")
     return {"key": key, "name": name, "value": value, "unit": unit}
 
@@ -227,11 +228,6 @@ def parse_junit(path, label):
     return totals, durations
 
 
-def slugify(name):
-    slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
-    return slug or "unnamed"
-
-
 def test_suite_metrics(go_path, frontend_path):
     parsed = []
     metrics = []
@@ -257,14 +253,14 @@ def test_suite_metrics(go_path, frontend_path):
 
     used = {}
     for prefix, display, name, duration in sorted(all_durations, key=lambda item: (item[0], item[2])):
-        slug = slugify(name)
-        key = f"{prefix}_suite_{slug}_seconds"
+        key = octocov_custom_metrics.suite_metric_key(prefix, name)
         if key in used and used[key] != name:
             key = f"{key}_{hashlib.sha1(name.encode()).hexdigest()[:8]}"
-        if key in used:
+        if key in used or len(key) > octocov_custom_metrics.MAX_GENERATED_KEY_LENGTH:
             raise MetricsError(f"JUnit XML: duplicate duration metric key {key!r}")
         used[key] = name
-        metrics.append(metric(key, f"{display} suite {name}", duration, " s"))
+        display_name = octocov_custom_metrics.sanitize_display_text(f"{display} suite {name}")
+        metrics.append(metric(key, display_name, duration, " s"))
 
     return metric_set("test_counts_and_suite_times", "Test counts and suite execution times", metrics)
 
@@ -315,6 +311,11 @@ OUTPUT_FILES = {
 def write_metrics(metrics, out_dir):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    for filename in OUTPUT_FILES.values():
+        try:
+            (out_dir / filename).unlink()
+        except FileNotFoundError:
+            pass
     written = []
     for key in (
         "frontend_coverage_breakdown",
@@ -324,6 +325,7 @@ def write_metrics(metrics, out_dir):
     ):
         if key not in metrics:
             continue
+        octocov_custom_metrics.validate_metric_set(metrics[key], key)
         path = out_dir / OUTPUT_FILES[key]
         fd, tmp_name = tempfile.mkstemp(prefix=".octocov-metrics-", dir=out_dir)
         try:

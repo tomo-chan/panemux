@@ -11,6 +11,7 @@ import unittest
 SPEC = importlib.util.spec_from_file_location("octocov_metrics", Path(__file__).with_name("octocov_metrics.py"))
 octocov_metrics = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(octocov_metrics)
+import octocov_custom_metrics
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -147,6 +148,9 @@ class OctocovMetricsTests(unittest.TestCase):
                 "host_connect_menu_nodes": 3,
             })
 
+            for written_path in written:
+                octocov_custom_metrics.validate_metrics_file(written_path)
+
             suites = json.loads((out_dir / "test-suites.json").read_text())
             values = {m["key"]: m["value"] for m in suites["metrics"]}
             self.assertEqual(values["go_tests_total"], 5)
@@ -218,6 +222,37 @@ class OctocovMetricsTests(unittest.TestCase):
             with self.assertRaises(octocov_metrics.MetricsError):
                 self.build(paths)
 
+    def test_suite_display_names_are_single_line_and_markdown_safe(self):
+        self.assertNotRegex(
+            octocov_custom_metrics.sanitize_display_text("safe\n\n**injected** [link](x)|_`"),
+            r"[\\|\[\]<>\`*_#!()\x00-\x1f]",
+        )
+        long_name = "suite-" + "x" * 300
+        key = octocov_custom_metrics.suite_metric_key("frontend", long_name)
+        self.assertLessEqual(len(key), 120)
+        self.assertRegex(key, r"[a-z0-9_]+\Z")
+
+    def test_generated_suite_display_names_are_sanitized_and_validate(self):
+        with tempfile.TemporaryDirectory(prefix="panemux-octocov-metrics-test-") as tmp:
+            root = Path(tmp)
+            paths = self.write_fixtures(root)
+            paths["frontend_junit"].write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<testsuites>'
+                '<testsuite name="bad&#10;&#10;**[injected](https://example.invalid)|_`name`" tests="1" failures="0" errors="0" skipped="0">'
+                '<testcase name="runs" time="0.1"/>'
+                '</testsuite>'
+                '</testsuites>'
+            )
+            out_dir = root / "out"
+            written = octocov_metrics.write_metrics(self.build(paths), out_dir)
+            for written_path in written:
+                octocov_custom_metrics.validate_metrics_file(written_path)
+            suites = json.loads((out_dir / "test-suites.json").read_text())
+            display_names = [m["name"] for m in suites["metrics"] if m["key"].startswith("frontend_suite_")]
+            self.assertEqual(len(display_names), 1)
+            self.assertNotRegex(display_names[0], r"[\\|\[\]<>\`*_#!()\x00-\x1f]")
+
     def test_cli_writes_files_and_reports_input_errors(self):
         with tempfile.TemporaryDirectory(prefix="panemux-octocov-metrics-test-") as tmp:
             root = Path(tmp)
@@ -244,6 +279,8 @@ class OctocovMetricsTests(unittest.TestCase):
             self.assertTrue((out_dir / "test-suites.json").is_file())
 
             partial_out = root / "cli-partial-out"
+            partial_out.mkdir()
+            (partial_out / "a11y-violations.json").write_text('{"key":"a11y_violation_nodes","acceptables":["current.total_nodes < 1"],"metrics":[]}')
             partial_cmd = list(cmd)
             partial_cmd[partial_cmd.index(str(out_dir))] = str(partial_out)
             partial_cmd[partial_cmd.index(str(paths["playwright_json"]))] = str(root / "missing.json")

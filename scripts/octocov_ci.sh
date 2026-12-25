@@ -4,6 +4,9 @@
 
 set -eu
 
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+metrics_validator="$script_dir/octocov_metrics_validate.py"
+
 usage() {
 	echo "usage: $0 stage <gotest-outcome> <coverage-file> <run-attempt> <out-root> [custom-metrics-dir]" >&2
 	echo "       $0 select <inputs-dir> <ci-result> <expected-attempt> <dest-file> [custom-metrics-dest-dir]" >&2
@@ -41,6 +44,10 @@ copy_custom_metrics_dir() {
 		fi
 		if ! custom_metric_file_copyable "$file"; then
 			echo "octocov_ci: skipping custom metric '$file': not a regular file or too large" >&2
+			continue
+		fi
+		if ! python3 "$metrics_validator" "$file" >/dev/null; then
+			echo "octocov_ci: skipping custom metric '$file': invalid informational metric JSON" >&2
 			continue
 		fi
 		mkdir -p "$dest_dir"

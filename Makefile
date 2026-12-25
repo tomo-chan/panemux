@@ -350,6 +350,7 @@ test-octocov-ci:
 	sh scripts/octocov_ci_test.sh
 	@if command -v python3 >/dev/null 2>&1; then \
 		python3 -B scripts/octocov_metrics_test.py; \
+		python3 -B scripts/octocov_metrics_validate_test.py; \
 	elif [ -n "$$CI" ]; then \
 		echo "python3 is required for octocov metrics tests in CI" >&2; exit 1; \
 	else echo "SKIP octocov metrics tests: python3 unavailable"; fi
