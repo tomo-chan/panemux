@@ -139,6 +139,7 @@ func TestCodexHookUpdatesByItselfOnlyWhenTurnedOn(t *testing.T) {
 	assert.Zero(t, runs.count())
 
 	require.NoError(t, s.SetCodexHookAuto("", true))
+	s.manager.Wait()
 	got = codexHookStatus(t, s, "")
 	assert.Equal(t, hosttools.State{Status: hosttools.Installed, AutoUpdate: true, AutoUpdated: true}, got)
 	data, err := os.ReadFile(hookPath)
