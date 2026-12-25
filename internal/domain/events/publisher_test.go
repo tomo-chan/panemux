@@ -373,7 +373,7 @@ func TestFrame_MarshalJSONWritesOnlyItsTypesFields(t *testing.T) {
 	snap, err := json.Marshal(Frame{Type: FrameSnapshot, Epoch: testEpoch, Seq: 0})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"type":"snapshot","epoch":"`+testEpoch+`","seq":0,"hosts":[],"tasks":[],`+
-		`"availability":[]}`, string(snap))
+		`"availability":[],"host_tools":[]}`, string(snap))
 
 	task, err := json.Marshal(Frame{Type: FrameTask, Epoch: testEpoch, Seq: 5, Op: OpChanged, PrevState: agent.StateBusy,
 		Task: &TaskView{ID: "local:claude:a", Agent: "claude", State: agent.StateWait, WaitingFor: "input needed",
@@ -398,6 +398,13 @@ func TestFrame_MarshalJSONWritesOnlyItsTypesFields(t *testing.T) {
 	assert.JSONEq(t, `{"type":"availability","epoch":"`+testEpoch+`","seq":7,"host":"gpu-box",
 		"availability":[{"agent":"claude","capability":"resume","status":"unavailable",`+
 		`"reason":"cli_missing"}]}`, string(availability))
+
+	tool, err := json.Marshal(Frame{Type: FrameHostTool, Epoch: testEpoch, Seq: 8,
+		HostTool: &HostToolView{Host: "gpu-box", Tool: "agmsg", Revision: 3,
+			State: HostToolState{Status: "installed", Version: "1.2.3", AutoUpdate: true}}})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"type":"host_tool","epoch":"`+testEpoch+`","seq":8,"host":"gpu-box","tool":"agmsg",
+		"revision":3,"state":{"status":"installed","version":"1.2.3","auto_update":true}}`, string(tool))
 }
 
 func TestNew_DefaultsAnUnsetOrInvalidIntervalAndBuffer(t *testing.T) {
@@ -543,18 +550,90 @@ func TestPublisher_DerivedValueBeforeSubscriptionIsInTheSnapshot(t *testing.T) {
 	items := []agent.Availability{{
 		Agent: agent.ID("codex"), Capability: agent.Resume, Status: agent.Unavailable, Reason: agent.ReasonCLIMissing,
 	}}
+	tool := HostToolView{Host: "", Tool: "panemux-agent", Revision: 4,
+		State: HostToolState{Status: "installed", Version: "1.2.3"}}
 	p.PublishAvailability("", func() []agent.Availability { return items })
+	p.PublishHostTool(func() *HostToolView { return &tool })
 	snap, frames, cancel := p.Subscribe()
 	defer cancel()
 
 	require.Len(t, snap.Availability, 1)
 	assert.Equal(t, items, snap.Availability[0].Availability)
+	require.Len(t, snap.HostTools, 1)
+	assert.Equal(t, tool, snap.HostTools[0])
 	items[0].Status = agent.Available
 	p.PublishAvailability("", func() []agent.Availability { return items })
 	f := nextFrame(t, frames)
 	assert.Equal(t, FrameAvailability, f.Type)
 	assert.Equal(t, snap.Seq+1, f.Seq)
 	assert.Equal(t, items, f.AvailabilityView.Availability)
+
+	tool.Revision = 5
+	p.PublishHostTool(func() *HostToolView { return &tool })
+	f = nextFrame(t, frames)
+	assert.Equal(t, FrameHostTool, f.Type)
+	assert.Equal(t, tool, *f.HostTool)
+}
+
+func TestPublisher_PublishHostToolRecomputesInsideTheStreamSerialization(t *testing.T) {
+	p := newTestPublisher(t, newFakeSource())
+
+	var stateMu sync.Mutex
+	view := HostToolView{Host: "", Tool: "agmsg", State: HostToolState{Status: "missing"}}
+	recompute := func() *HostToolView {
+		stateMu.Lock()
+		defer stateMu.Unlock()
+		got := view
+		return &got
+	}
+
+	read := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	paused := func() *HostToolView {
+		got := recompute()
+		once.Do(func() {
+			close(read)
+			<-release
+		})
+		return got
+	}
+	firstDone := make(chan struct{})
+	go func() {
+		p.PublishHostTool(paused)
+		close(firstDone)
+	}()
+	select {
+	case <-read:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first host-tool recompute never ran")
+	}
+
+	stateMu.Lock()
+	view = HostToolView{Host: "", Tool: "agmsg", Revision: 1, State: HostToolState{Status: "installed"}}
+	stateMu.Unlock()
+	secondDone := make(chan struct{})
+	go func() {
+		p.PublishHostTool(recompute)
+		close(secondDone)
+	}()
+	select {
+	case <-secondDone:
+		// A recompute outside the serialization publishes at once; releasing
+		// the first then applies the stale view after it.
+	case <-time.After(200 * time.Millisecond):
+		// The serialized recompute waits for the paused one, as it must.
+	}
+	close(release)
+	<-firstDone
+	<-secondDone
+
+	snap, _, cancel := p.Subscribe()
+	defer cancel()
+	require.Len(t, snap.HostTools, 1)
+	assert.Equal(t, "installed", snap.HostTools[0].State.Status,
+		"the newest recompute, not the paused one, is what the model keeps")
+	assert.Equal(t, uint64(1), snap.HostTools[0].Revision)
 }
 
 // A probe can finish as the server shuts down: publishing into a closed

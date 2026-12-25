@@ -466,6 +466,26 @@ func (p *Publisher) PublishAvailability(host string, recompute func() []agent.Av
 	p.publishLocked(p.model.applyAvailability(host, recompute()))
 }
 
+// PublishHostTool recomputes, records and announces one host tool's view.
+// Like availability, the recompute runs with the publisher lock held so a
+// paused notification cannot apply an older answer after a newer one. The
+// recompute reads only the host-tool service's materialized cache and its
+// installer revision; it must not reach the configuration lock. A nil answer
+// means the service no longer knows the tool (for example its host was
+// forgotten) and publishes nothing.
+func (p *Publisher) PublishHostTool(recompute func() *HostToolView) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	view := recompute()
+	if view == nil {
+		return
+	}
+	p.publishLocked(p.model.applyHostTool(*view))
+}
+
 func (p *Publisher) flushTouches() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
