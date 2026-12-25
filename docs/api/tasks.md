@@ -283,7 +283,8 @@ Observation lifecycle and browser receiver rules live in [Task events](../backen
 ### Frames
 
 Every frame carries `type`, `epoch`, and `seq`. The first frame on every connection is a `snapshot`
-of all currently known hosts, running tasks, and newest availability answers:
+of all currently known hosts, running tasks, newest availability answers, and newest materialized
+host-tool answers:
 
 ```json
 {
@@ -315,6 +316,14 @@ of all currently known hosts, running tasks, and newest availability answers:
         { "agent": "claude", "capability": "resume", "status": "available" }
       ]
     }
+  ],
+  "host_tools": [
+    {
+      "host": "",
+      "tool": "codex-hook",
+      "revision": 0,
+      "state": { "status": "missing", "auto_update": false }
+    }
   ]
 }
 ```
@@ -335,17 +344,22 @@ Subsequent frames report one change each in order:
     { "agent": "claude", "capability": "resume", "status": "unavailable", "reason": "cli_missing" }
   ] }
 
-{ "type": "touch", "epoch": "9f2c41d07ab35e88", "seq": 124, "topic": "sessions" }
+{ "type": "host_tool", "epoch": "9f2c41d07ab35e88", "seq": 124,
+  "host": "", "tool": "codex-hook", "revision": 0,
+  "state": { "status": "missing", "auto_update": false } }
+
+{ "type": "touch", "epoch": "9f2c41d07ab35e88", "seq": 125, "topic": "sessions" }
 ```
 
 | `type` | `op` | Carries |
 |---|---|---|
-| `snapshot` | — | `hosts`, `tasks` (running tasks, `[]` when none), `availability` (newest availability answers, `[]` before any) |
+| `snapshot` | — | `hosts`, `tasks` (running tasks, `[]` when none), `availability` (newest availability answers, `[]` before any), `host_tools` (newest materialized host-tool answers, `[]` before any) |
 | `task` | `added` | `task`: new task view |
 | `task` | `changed` | `task`: new view; `prev_state`: prior state |
 | `task` | `removed` | `task`: last observed view; `prev_state`: its state |
 | `host` | `added`, `changed`, `removed` | `host` |
 | `availability` | — | `host`: host name; `availability`: its newest [agent availability](../backend/tasks/collection.md#agent-availability) |
+| `host_tool` | — | `host`: host name; `tool`: tool ID; `revision`: installer revision; `state`: its newest materialized state |
 | `touch` | — | `topic`: `tasks` or `sessions` in this version; what changed outside task observation ([touch frames](../backend/tasks/events.md#touch-frames)). Unknown topics are skipped as below |
 
 A state transition is a `changed` frame where `prev_state != task.state`; a `changed` frame with the
@@ -376,6 +390,17 @@ An `availability` frame, and each entry of a snapshot's `availability`, carries 
 current answer in the same shape as `hosts[].availability` in [`GET /api/tasks`](#get-apitasks):
 `agent`, `capability`, `status`, and optional `reason`, `detail`, and `observed_version`. A frame
 replaces the host's whole answer rather than patching one entry. A removed host's answer is dropped.
+
+### Host tool view
+
+A `host_tool` frame, and each entry of a snapshot's `host_tools`, carries one tool's complete newest
+materialized answer on one host. `tool` is `codex-hook`, `agmsg`, or `panemux-agent`; `revision`
+advances after installer attempts, including partial failures. `state` uses the host-tool response
+fields: `status` (`absent`, `missing`, `installed`, `outdated`, `newer`, `invalid`, or `unknown`),
+optional `version` and `error`, `auto_update`, and optional `auto_updated`, `auto_error`, and
+`auto_settings_error`. The frame replaces that host/tool answer rather than patching one field. Its
+absence means no answer has been materialized in this stream epoch (or the host was removed), not
+that the tool is absent. A removed host's entries are dropped.
 
 ### Ordering: `epoch` and `seq`
 

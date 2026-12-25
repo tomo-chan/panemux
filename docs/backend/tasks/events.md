@@ -79,6 +79,24 @@ publishes an `availability` frame only when that complete answer differs, so the
 drift from what `GET /api/tasks` would compute, and it keeps the newest answer in later snapshots
 while observation is stopped. A removed host's answer is dropped with it.
 
+### Host tools
+
+Host-tool state is materialized state rather than continuous probing: the newest answer produced
+by a check, install or lifecycle operation, by a Codex-hook check after collection or opt-in, or
+by an agmsg automatic update, together with the tool's installer revision. `internal/hosttools`
+keeps that answer by host and tool and reports only when the state or revision changes; changing
+an automatic-update setting reapplies it to the answers already known. The API hands the host
+tool's recomputation to the event model, which reads the materialized cache under the publisher's
+serialization for the same reason availability does. Connecting the stream also backfills answers
+materialized before composition finished, so a startup automatic update cannot be missing from
+the first snapshot merely because it finished before the subscriber wiring existed.
+
+A `host_tool` frame replaces one tool's whole answer on one host and carries no `op`; the model
+publishes one only when the answer or revision differs. The newest answers remain in later
+snapshots while observation is stopped. A removed host's answers are dropped with it, and a host
+added again under the same name waits for fresh checks rather than resurrecting the old identity's
+late answer.
+
 ## Lifecycle
 
 ```text
@@ -115,7 +133,8 @@ while observation is stopped. A removed host's answer is dropped with it.
   released. A config writer holds the configuration lock while its invalidation publishes
   availability, so any read of it under the publisher lock deadlocks both waits. The availability
   recompute does run under the publisher lock; it reads only the task service and the observer,
-  which never wait on the publisher while holding their own locks.
+  which never wait on the publisher while holding their own locks. A host-tool recompute is narrower:
+  it reads only the service's materialized state and revision, never configuration or a host.
 
 ## Touch frames
 
@@ -127,7 +146,7 @@ cannot outrun a subscriber's buffer.
 
 | Topic | Touched when |
 |---|---|
-| `tasks` | A successful launch, resume, record, Input given, host reconnect, Codex hook, agmsg or `panemux-agent` change, or connection setting change; each finished task summary; and a task's Git context (branch, PR) refreshed behind a read that was served the stale one. Attaching a terminal, asking for a summary, and opening a host terminal do not touch it, since every tab answers a touch by asking every host for a full collection |
+| `tasks` | A successful launch, resume, record, Input given, host reconnect, or connection setting change; each finished task summary; and a task's Git context (branch, PR) refreshed behind a read that was served the stale one. Codex hook, agmsg and `panemux-agent` changes do not touch it: their replacement state is already in `host_tool` frames. Attaching a terminal, asking for a summary, and opening a host terminal do not touch it, since every tab answers a touch by asking every host for a full collection |
 | `sessions` | A successful session creation, deletion or restart, workspace creation or deletion, or layout change (not a URL, preview or tab-bar change), any pane session appearing, leaving or changing state (the server compares the sessions in memory once a second; it runs nothing on a host), and a pane's Git context changing in the server's cache, including a refresh that finished after the read that started it |
 
 The mutation rule is one middleware on the API route table with an explicit list of the requests
@@ -142,9 +161,9 @@ notifications, and dashboard live states.
 
 ### Store and connection
 
-- Holds `epoch`, `seq`, tasks by `id`, hosts by name, each host's newest availability, and stream
-  status (`connecting` until the first snapshot, `live`, and `offline` from a lost stream until the
-  next snapshot).
+- Holds `epoch`, `seq`, tasks by `id`, hosts by name, each host's newest availability, each host
+  tool's newest materialized answer, and stream status (`connecting` until the first snapshot,
+  `live`, and `offline` from a lost stream until the next snapshot).
 - Every frame is Zod-validated; validation failures trigger reconnect like a `seq` gap. A frame of
   a type, or a `touch` of a topic, this build does not know (a newer server's) still takes its
   place in `seq` and is otherwise skipped, so adding one does not disconnect older tabs.
@@ -154,8 +173,8 @@ notifications, and dashboard live states.
   Stays open while the tab is hidden.
 - After applying a frame it tells the screens which topics it touched: a `touch` frame its own
   topic, a `host` frame `tasks`, and a `task` frame `sessions` (an agent may have switched a pane's
-  branch). An `availability` frame touches nothing: the receiver already holds the replacement
-  value. A task that is `added`, `removed`, or `changed` to
+  branch). An `availability` or `host_tool` frame touches nothing: the receiver already holds the
+  replacement value. A task that is `added`, `removed`, or `changed` to
   another state also touches `tasks`: the list read is what starts automatic summaries and answers
   which actions the new state allows. A change within one state (its wait reason, its directory) is
   only overlaid, since reading the task list asks every host for a full collection. A snapshot touches both, so a
@@ -169,7 +188,10 @@ notifications, and dashboard live states.
 - The dashboard overlays the stream's availability on the collected hosts and on probe-derived
   `resume` actions, so a CLI appearing or disappearing updates Resume without another full collection.
   It does not overwrite `session_info_missing`: that answer comes from the task's own record, not
-  the host probe, so recomputing it in the browser could disagree with the REST action.
+  the host probe, so recomputing it in the browser could disagree with the REST action. Host menus
+  show the stream's newest host-tool answer when they have one and make one REST check only when the
+  stream has none for that tool; they do not re-read it on a timer or after opting in, since the
+  service publishes the resulting materialized answer.
 
 ### Pane and workspace attention
 

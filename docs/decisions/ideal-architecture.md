@@ -1106,3 +1106,36 @@ until the following PR. Availability is the first derived value carried as data 
   event model retains the newest availability with tasks, epoch, sequence, and unsigned wait IDs. A reconnecting
   subscriber receives those values in its first snapshot, preserving the three-second recovery rule without a probe
   burst.
+
+## Host-tool state joins the event stream (2026-12-25)
+
+The third stage-6 PR carries host-tool management state on `/ws/events` and removes the host-tool
+uses of task-list touches and menu re-checks. This covers the Codex permission hook, agmsg, and the
+resident host agent; Git context remains outside the event stream for the next design step.
+
+- **The stream carries materialized answers, not continuous host truth**: host-tool checks are
+  potentially expensive and some tools are only relevant when their menu or automatic policy uses
+  them. `internal/hosttools` therefore records the newest answer produced by a check, install,
+  lifecycle operation, or automatic update, together with the installer revision. A `host_tool`
+  frame replaces that whole answer for one host/tool; its absence means no answer has been
+  materialized, not that the tool is absent. This is deliberately narrower than availability,
+  which can always be recomputed from the current collection and probe state.
+- **Notifications carry keys, not values**: the service reports only `(host, tool)` after releasing
+  its lock. The API's recomputation reads the materialized state and revision under the event
+  publisher's serialization, following the availability locking rule. A notification overtaken by
+  another completion therefore publishes the newer answer or nothing, never the stale value carried
+  by the earlier notification.
+- **Composition backfills the stream**: automatic agmsg checks can finish before `internal/server`
+  connects the publisher to the API handler. Connecting the publisher replays every materialized
+  host/tool key into the model, so snapshot contents do not depend on that startup race. The model
+  still deduplicates byte-identical state and revision.
+- **Host removal remains the removal signal**: host-tool frames have no `op`; a removed host's
+  entries disappear because the stream's host removal drops them from receiver state and later
+  snapshots. Late answers from the old configured identity stay retired, while a host added again
+  must be checked fresh. A same-name edit of connection fields is treated as a connection-identity
+  change for execution and availability, but this PR does not add a separate host-tool identity
+  generation; the next check is what replaces the retained answer.
+- **REST remains the cold-start probe**: when a menu has no stream answer for a tool it makes one
+  REST check, which itself materializes and publishes the answer. Once an answer exists the stream
+  is the refresh mechanism; management routes no longer touch `tasks`, and the menu neither polls
+  nor performs the former extra check after automatic-update opt-in.
