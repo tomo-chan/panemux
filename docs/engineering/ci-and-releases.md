@@ -45,9 +45,14 @@ For runtime version pins and local toolchain behavior, see
   (`--reporter=github,html,json` with `PLAYWRIGHT_JSON_OUTPUT_FILE`). Each metric set is
   independent: when its input is absent or malformed (for example because an earlier test step
   failed before writing the Playwright JSON), the generator logs a warning, omits only that set,
-  and still exits successfully. Before generation it removes the four fixed output filenames, so an
-  omitted set cannot reuse a pre-existing file, and it normalizes input-derived JUnit suite display
-  names to bounded single-line strings without control or Markdown-structure characters. The
+  and still exits successfully. If Go/Frontend JUnit input produces more suite-duration rows than
+  fit with the fixed count rows in the 256-metric limit, the generator keeps the complete fixed
+  counts plus the longest duration rows up to that limit (ties ordered by ecosystem and suite name)
+  and logs the omitted-row count as a warning. Generated-set validation is also per set, so one
+  invalid set cannot suppress the other valid sets. Before generation it removes the four fixed
+  output filenames, so an omitted set cannot reuse a pre-existing file, and it normalizes
+  input-derived JUnit suite display names to bounded single-line strings without control or
+  Markdown-structure characters. The
   workflow step is also `continue-on-error`, so even an unexpected generator failure leaves
   informational reporting out of the quality gates; its own offline fixtures run through
   `make test-octocov-ci`. `ci` stays at
