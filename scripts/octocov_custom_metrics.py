@@ -5,7 +5,6 @@ import json
 import math
 from pathlib import Path
 import re
-import unicodedata
 
 
 class CustomMetricValidationError(ValueError):
@@ -24,8 +23,8 @@ MAX_METRIC_KEY_LENGTH = 160
 MAX_GENERATED_KEY_LENGTH = 120
 MAX_DISPLAY_LENGTH = 120
 MAX_UNIT_LENGTH = 20
-METRIC_KEY_RE = re.compile(r"[a-z0-9_]{1,160}\Z")
-MARKDOWN_STRUCTURE_CHARS = set("\\|[]<>`*_#!()_")
+METRIC_KEY_RE = re.compile(r"[a-z0-9_]+\Z")
+MARKDOWN_STRUCTURE_CHARS = set("\\|[]<>`*_#!()")
 
 
 def slugify(name):
@@ -33,23 +32,29 @@ def slugify(name):
     return slug or "unnamed"
 
 
-def suite_metric_key(prefix, name):
+def suite_metric_key(prefix, name, digest=None):
     base = slugify(name)
-    key = f"{prefix}_suite_{base}_seconds"
+    prefix_part = f"{prefix}_suite_"
+    suffix = f"_{digest}_seconds" if digest else "_seconds"
+    key = f"{prefix_part}{base}{suffix}"
     if len(key) <= MAX_GENERATED_KEY_LENGTH:
         return key
-    digest = hashlib.sha1(name.encode()).hexdigest()[:10]
-    prefix_part = f"{prefix}_suite_"
-    suffix = f"_{digest}_seconds"
+    if digest is None:
+        digest = hashlib.sha1(name.encode()).hexdigest()[:10]
+        suffix = f"_{digest}_seconds"
     keep = MAX_GENERATED_KEY_LENGTH - len(prefix_part) - len(suffix)
     return prefix_part + (base[:keep].rstrip("_") or "unnamed") + suffix
+
+
+def unsafe_display_char(ch):
+    return not ch.isprintable() or ch in MARKDOWN_STRUCTURE_CHARS
 
 
 def sanitize_display_text(text, max_length=MAX_DISPLAY_LENGTH):
     """Return a single-line display string without Markdown structure characters."""
     chars = []
     for ch in text:
-        if unicodedata.category(ch) in {"Cc", "Cf"} or ch in MARKDOWN_STRUCTURE_CHARS:
+        if unsafe_display_char(ch):
             chars.append(" ")
         else:
             chars.append(ch)
@@ -65,7 +70,7 @@ def validate_display_string(value, label, max_length=MAX_DISPLAY_LENGTH):
     if len(value) > max_length:
         raise CustomMetricValidationError(f"{label}: display string exceeds {max_length} characters")
     for ch in value:
-        if unicodedata.category(ch) in {"Cc", "Cf"} or ch in MARKDOWN_STRUCTURE_CHARS:
+        if unsafe_display_char(ch):
             raise CustomMetricValidationError(
                 f"{label}: display string contains a control or Markdown structure character"
             )
@@ -131,7 +136,11 @@ def validate_metric_set(data, expected_key):
             raise CustomMetricValidationError(f"{label}: metric must be an object")
         validate_keys_exact(metric, {"key", "name", "value", "unit"}, label)
         key = metric["key"]
-        if not isinstance(key, str) or not METRIC_KEY_RE.fullmatch(key):
+        if (
+            not isinstance(key, str)
+            or not METRIC_KEY_RE.fullmatch(key)
+            or len(key) > MAX_METRIC_KEY_LENGTH
+        ):
             raise CustomMetricValidationError(
                 f"{label}: metric key must be 1-{MAX_METRIC_KEY_LENGTH} lowercase letters, digits, or underscores"
             )

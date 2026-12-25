@@ -224,13 +224,16 @@ class OctocovMetricsTests(unittest.TestCase):
 
     def test_suite_display_names_are_single_line_and_markdown_safe(self):
         self.assertNotRegex(
-            octocov_custom_metrics.sanitize_display_text("safe\n\n**injected** [link](x)|_`"),
-            r"[\\|\[\]<>\`*_#!()\x00-\x1f]",
+            octocov_custom_metrics.sanitize_display_text("safe\n\u2028\n**injected** [link](x)|_`"),
+            r"[\\|\[\]<>\`*_#!()\x00-\x1f\u2028\u2029]",
         )
         long_name = "suite-" + "x" * 300
         key = octocov_custom_metrics.suite_metric_key("frontend", long_name)
         self.assertLessEqual(len(key), 120)
         self.assertRegex(key, r"[a-z0-9_]+\Z")
+        collision_key = octocov_custom_metrics.suite_metric_key("frontend", long_name, "0123456789")
+        self.assertLessEqual(len(collision_key), 120)
+        self.assertRegex(collision_key, r"[a-z0-9_]+\Z")
 
     def test_generated_suite_display_names_are_sanitized_and_validate(self):
         with tempfile.TemporaryDirectory(prefix="panemux-octocov-metrics-test-") as tmp:

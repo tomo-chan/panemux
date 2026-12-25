@@ -93,7 +93,7 @@ class OctocovMetricsValidateTests(unittest.TestCase):
             self.assertIn("finite", result.stderr)
 
             injected = valid_set()
-            injected["metrics"][0]["name"] = "safe\n\n**injected**\n$INJECT"
+            injected["metrics"][0]["name"] = "safe\n\u2028\n**injected**\n$INJECT"
             result = self.validate(tmp, "frontend-coverage.json", injected)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("display string", result.stderr)
@@ -103,6 +103,24 @@ class OctocovMetricsValidateTests(unittest.TestCase):
             result = self.validate(tmp, "frontend-coverage.json", injected)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("display string", result.stderr)
+
+            injected = valid_set()
+            injected["metrics"][0]["name"] = "x" * 121
+            result = self.validate(tmp, "frontend-coverage.json", injected)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("exceeds 120", result.stderr)
+
+            injected = valid_set()
+            injected["metrics"][0]["key"] = "m" * 161
+            result = self.validate(tmp, "frontend-coverage.json", injected)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("metric key", result.stderr)
+
+            injected = valid_set()
+            injected["metrics"][0]["unit"] = "x" * 21
+            result = self.validate(tmp, "frontend-coverage.json", injected)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("exceeds 20", result.stderr)
 
     def test_rejects_empty_oversized_and_unknown_metric_collections(self):
         with tempfile.TemporaryDirectory(prefix="panemux-octocov-validate-test-") as tmp:

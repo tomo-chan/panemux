@@ -255,7 +255,8 @@ def test_suite_metrics(go_path, frontend_path):
     for prefix, display, name, duration in sorted(all_durations, key=lambda item: (item[0], item[2])):
         key = octocov_custom_metrics.suite_metric_key(prefix, name)
         if key in used and used[key] != name:
-            key = f"{key}_{hashlib.sha1(name.encode()).hexdigest()[:8]}"
+            digest = hashlib.sha1(name.encode()).hexdigest()[:10]
+            key = octocov_custom_metrics.suite_metric_key(prefix, name, digest)
         if key in used or len(key) > octocov_custom_metrics.MAX_GENERATED_KEY_LENGTH:
             raise MetricsError(f"JUnit XML: duplicate duration metric key {key!r}")
         used[key] = name
