@@ -1,4 +1,6 @@
-# octocov configuration (Phase 1: built-in metrics + PR diff comment).
+# octocov configuration (built-in metrics + PR diff comment).
+# Informational custom metrics are generated in ci.yml and passed as
+# OCTOCOV_CUSTOM_METRICS_* file paths.
 # Quality gates (80% coverage thresholds, per-block coverage, red-check,
 # mutation testing) stay enforced by Makefile and their dedicated workflows;
 # octocov focuses on reporting and main-branch diff visibility.

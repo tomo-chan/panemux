@@ -42,24 +42,29 @@ For runtime version pins and local toolchain behavior, see
   violation node counts, and Go/Frontend test counts with per-JUnit-suite execution times. The axe
   counts are decoded from the attachments `frontend/e2e/a11y.spec.ts` already writes, so CI's
   Playwright invocation keeps the same `github` and `html` reporters while adding `json`
-  (`--reporter=github,html,json` with `PLAYWRIGHT_JSON_OUTPUT_FILE`). The generator requires every
-  input in a successful `ci` run rather than silently publishing a partial baseline; its own offline
-  fixtures run through `make test-octocov-ci`. `ci` stays at
+  (`--reporter=github,html,json` with `PLAYWRIGHT_JSON_OUTPUT_FILE`). Each metric set is
+  independent: when its input is absent or malformed (for example because an earlier test step
+  failed before writing the Playwright JSON), the generator logs a warning, omits only that set,
+  and still exits successfully, so informational reporting never becomes another quality gate. Its
+  own offline fixtures run through `make test-octocov-ci`. `ci` stays at
   `contents: read` (with `persist-credentials: false`), records `outputs.run_attempt` from
   `GITHUB_RUN_ATTEMPT`, and stages an attempt-scoped `octocov-coverage-input-<attempt>` artifact
   via `scripts/octocov_ci.sh stage` (`make test-octocov-ci` covers the helper and workflow
   invariants), copying `coverage.out` only when `Test (Go)` succeeded and emitting a `no-coverage`
   sentinel on failed or skipped `Test (Go)` runs rather than publishing a partial profile. When the
-  generator succeeds, staging copies exactly `frontend-coverage.json`, `go-coverage-blocks.json`,
-  `a11y-violations.json`, and `test-suites.json` under `custom-metrics/`; the set must be complete,
-  regular files rather than symlinks, and at most 256 KiB each, and no other filenames are copied.
+  generator succeeds, staging copies whichever of `frontend-coverage.json`,
+  `go-coverage-blocks.json`, `a11y-violations.json`, and `test-suites.json` it wrote under
+  `custom-metrics/`; each copied file must be a regular file rather than a symlink and at most
+  256 KiB; missing, symlinked, or oversized entries are omitted, and no other filenames are
+  copied.
   A separate `octocov` job (`needs: ci`, `persist-credentials: false`, `pull-requests: write` and
   `actions: write` for artifact replacement/cleanup on re-runs) downloads and selects strictly
   `needs.ci.outputs.run_attempt` via `scripts/octocov_ci.sh select` (refusing to fall back to an
   older attempt if the latest `ci` attempt missed staging or upload). Selection copies the coverage
-  profile and the same four fixed custom-metrics files; a successful `ci` run must have them, a
-  failed `ci` run may omit them, and an incomplete, symlinked, or oversized set is rejected either
-  way. The preparation step exports only the files present as
+  profile and whichever of the same four fixed custom-metrics files are present and valid. Because
+  these metrics are informational, neither a successful nor a failed `ci` run requires them, and
+  missing, symlinked, or oversized entries are skipped rather than failing the `octocov` job. The
+  preparation step exports only the files present as
   `OCTOCOV_CUSTOM_METRICS_FRONTEND_COVERAGE`, `OCTOCOV_CUSTOM_METRICS_GO_COVERAGE_BLOCKS`,
   `OCTOCOV_CUSTOM_METRICS_A11Y_VIOLATIONS`, and `OCTOCOV_CUSTOM_METRICS_TEST_SUITES`, then downloads
   and verifies pinned `octocov` `v0.83.5` (`OCTOCOV_TARBALL_SHA256`, following the same

@@ -16,5 +16,5 @@ release and dependency maintenance procedures.
 
 ## CI, releases, and dependency maintenance
 
-* [CI and releases](ci-and-releases.md) - GitHub Actions pinning, runner image constraints, Renovate schedules, model-checking and E2E trace jobs, and release recovery runbooks.
+* [CI and releases](ci-and-releases.md) - GitHub Actions pinning, octocov metrics reporting, runner image constraints, Renovate schedules, model-checking and E2E trace jobs, and release recovery runbooks.
 * [agmsg compatibility maintenance](agmsg-maintenance.md) - Running the agmsg compatibility workflow and reviewing automated pin bump proposals.

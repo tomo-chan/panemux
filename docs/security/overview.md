@@ -83,6 +83,18 @@ required checks with zero failing or in-progress runs. Only after verification p
 `agmsg-automerge-merge` mint the App token and squash-merge using `--match-head-commit` to prevent
 TOCTOU swaps ([automated merging](../engineering/agmsg-maintenance.md#automated-merging-for-same-major-bump-prs)).
 
+## octocov CI reporting
+
+Metrics generation stays in the `ci` job at `contents: read`; PR comments and artifact writes stay
+in the separate `octocov` job with only `pull-requests: write` and `actions: write`. The jobs pass
+data through attempt-scoped artifacts selected by `needs.ci.outputs.run_attempt`. Custom-metric
+files are data-only inputs with fixed filenames, regular-file checks, and a size bound, and the
+`octocov` subprocess environment uses an allowlist whose only metric-specific expansion is the
+`OCTOCOV_CUSTOM_METRICS_` prefix. Missing, symlinked, or oversized custom metrics are omitted
+rather than failing either job; `octocov` remains informational-only, with authoritative quality
+gates outside it
+([CI and releases](../engineering/ci-and-releases.md#ci-workflows-and-verification-wiring)).
+
 ## `gosec` policy
 
 - Fix `gosec` findings structurally in shipped code rather than adding suppressions.
