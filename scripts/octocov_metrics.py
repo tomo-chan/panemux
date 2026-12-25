@@ -228,7 +228,7 @@ def parse_junit(path, label):
     return totals, durations
 
 
-def test_suite_metrics(go_path, frontend_path):
+def test_suite_metrics(go_path, frontend_path, warnings=None):
     parsed = []
     metrics = []
     for prefix, display, path in (
@@ -251,6 +251,19 @@ def test_suite_metrics(go_path, frontend_path):
         for name, duration in durations:
             all_durations.append((prefix, display, name, duration))
 
+    duration_cap = octocov_custom_metrics.MAX_METRICS_PER_SET - len(metrics)
+    cap_warning = None
+    if len(all_durations) > duration_cap:
+        omitted = len(all_durations) - duration_cap
+        all_durations = sorted(
+            all_durations,
+            key=lambda item: (-item[3], item[0], item[2]),
+        )[:duration_cap]
+        cap_warning = (
+            "test counts and suite times: capped suite duration rows "
+            f"at {duration_cap} by longest duration ({omitted} omitted); fixed test counts are complete"
+        )
+
     used = {}
     for prefix, display, name, duration in sorted(all_durations, key=lambda item: (item[0], item[2])):
         key = octocov_custom_metrics.suite_metric_key(prefix, name)
@@ -263,26 +276,39 @@ def test_suite_metrics(go_path, frontend_path):
         display_name = octocov_custom_metrics.sanitize_display_text(f"{display} suite {name}")
         metrics.append(metric(key, display_name, duration, " s"))
 
+    if cap_warning is not None and warnings is not None:
+        warnings.append(cap_warning)
     return metric_set("test_counts_and_suite_times", "Test counts and suite execution times", metrics)
 
 
-def metric_builders(frontend_coverage, go_coverage, go_junit, frontend_junit, playwright_json):
+def metric_builders(frontend_coverage, go_coverage, go_junit, frontend_junit, playwright_json, warnings=None):
     return (
         ("frontend_coverage_breakdown", lambda: frontend_coverage_metrics(Path(frontend_coverage))),
         ("go_unexecuted_blocks", lambda: go_coverage_block_metrics(Path(go_coverage))),
         ("a11y_violation_nodes", lambda: a11y_metrics(Path(playwright_json))),
-        ("test_counts_and_suite_times", lambda: test_suite_metrics(Path(go_junit), Path(frontend_junit))),
+        ("test_counts_and_suite_times", lambda: test_suite_metrics(Path(go_junit), Path(frontend_junit), warnings)),
     )
 
 
 def collect_metrics(frontend_coverage, go_coverage, go_junit, frontend_junit, playwright_json):
     metrics = {}
     warnings = []
-    for key, build in metric_builders(frontend_coverage, go_coverage, go_junit, frontend_junit, playwright_json):
+    for key, build in metric_builders(
+        frontend_coverage,
+        go_coverage,
+        go_junit,
+        frontend_junit,
+        playwright_json,
+        warnings,
+    ):
         try:
-            metrics[key] = build()
+            candidate = build()
+            octocov_custom_metrics.validate_metric_set(candidate, key)
+            metrics[key] = candidate
         except MetricsError as exc:
             warnings.append(str(exc))
+        except octocov_custom_metrics.CustomMetricValidationError as exc:
+            warnings.append(f"{key}: generated metric validation failed: {exc}")
         except Exception as exc:
             warnings.append(f"{key}: unexpected input processing error: {exc}")
     return metrics, warnings
@@ -296,7 +322,7 @@ def build_metrics(frontend_coverage, go_coverage, go_junit, frontend_junit, play
         frontend_junit=frontend_junit,
         playwright_json=playwright_json,
     )
-    if warnings:
+    if warnings and len(metrics) < len(OUTPUT_FILES):
         raise MetricsError(warnings[0])
     return metrics
 
@@ -326,7 +352,6 @@ def write_metrics(metrics, out_dir):
     ):
         if key not in metrics:
             continue
-        octocov_custom_metrics.validate_metric_set(metrics[key], key)
         path = out_dir / OUTPUT_FILES[key]
         fd, tmp_name = tempfile.mkstemp(prefix=".octocov-metrics-", dir=out_dir)
         try:

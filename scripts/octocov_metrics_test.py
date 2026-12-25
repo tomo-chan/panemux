@@ -29,6 +29,15 @@ def axe_attachment(label, rows):
 
 
 class OctocovMetricsTests(unittest.TestCase):
+    def write_many_frontend_suites(self, path, count):
+        suites = []
+        for index in range(count):
+            duration = (index + 1) / 1000
+            suites.append(
+                f'<testsuite name="src/suite-{index:03d}.test.ts" tests="1" failures="0" errors="0" skipped="0" time="{duration:.3f}"/>'
+            )
+        path.write_text('<?xml version="1.0" encoding="UTF-8"?><testsuites>' + "".join(suites) + '</testsuites>')
+
     def write_fixtures(self, root):
         (root / "frontend/coverage").mkdir(parents=True)
         (root / "test-results").mkdir()
@@ -234,6 +243,80 @@ class OctocovMetricsTests(unittest.TestCase):
         collision_key = octocov_custom_metrics.suite_metric_key("frontend", long_name, "0123456789")
         self.assertLessEqual(len(collision_key), 120)
         self.assertRegex(collision_key, r"[a-z0-9_]+\Z")
+
+    def test_oversized_suite_timing_set_is_capped_without_blocking_other_sets(self):
+        with tempfile.TemporaryDirectory(prefix="panemux-octocov-metrics-test-") as tmp:
+            root = Path(tmp)
+            paths = self.write_fixtures(root)
+            self.write_many_frontend_suites(paths["frontend_junit"], 247)
+            out_dir = root / "out"
+            cmd = [
+                sys.executable,
+                str(ROOT / "scripts/octocov_metrics.py"),
+                "--out-dir",
+                str(out_dir),
+                "--frontend-coverage",
+                str(paths["frontend_coverage"]),
+                "--go-coverage",
+                str(paths["go_coverage"]),
+                "--go-junit",
+                str(paths["go_junit"]),
+                "--frontend-junit",
+                str(paths["frontend_junit"]),
+                "--playwright-json",
+                str(paths["playwright_json"]),
+            ]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("capped suite duration rows", result.stderr)
+            for filename in ("frontend-coverage.json", "go-coverage-blocks.json", "a11y-violations.json", "test-suites.json"):
+                self.assertTrue((out_dir / filename).is_file(), filename)
+            suites = json.loads((out_dir / "test-suites.json").read_text())
+            self.assertEqual(len(suites["metrics"]), 256)
+            keys = {metric["key"] for metric in suites["metrics"]}
+            self.assertIn("frontend_suite_src_suite_246_test_ts_seconds", keys)
+            self.assertNotIn("frontend_suite_src_suite_000_test_ts_seconds", keys)
+            octocov_custom_metrics.validate_metrics_file(out_dir / "test-suites.json")
+
+    def test_exact_suite_timing_cap_is_not_truncated(self):
+        with tempfile.TemporaryDirectory(prefix="panemux-octocov-metrics-test-") as tmp:
+            root = Path(tmp)
+            paths = self.write_fixtures(root)
+            self.write_many_frontend_suites(paths["frontend_junit"], 246)
+            metrics, warnings = self.collect(paths)
+            self.assertIn("test_counts_and_suite_times", metrics)
+            self.assertEqual(len(metrics["test_counts_and_suite_times"]["metrics"]), 256)
+            self.assertFalse(any("capped suite duration rows" in warning for warning in warnings))
+
+            self.write_many_frontend_suites(paths["frontend_junit"], 247)
+            built = self.build(paths)
+            self.assertEqual(len(built["test_counts_and_suite_times"]["metrics"]), 256)
+
+    def test_generated_set_validation_failure_is_isolated_per_set(self):
+        with tempfile.TemporaryDirectory(prefix="panemux-octocov-metrics-test-") as tmp:
+            root = Path(tmp)
+            paths = self.write_fixtures(root)
+            original = octocov_metrics.frontend_coverage_metrics
+            octocov_metrics.frontend_coverage_metrics = lambda path: {
+                "key": "frontend_coverage_breakdown",
+                "name": "Frontend coverage breakdown",
+                "metrics": [],
+            }
+            try:
+                metrics, warnings = self.collect(paths)
+            finally:
+                octocov_metrics.frontend_coverage_metrics = original
+            self.assertNotIn("frontend_coverage_breakdown", metrics)
+            self.assertIn("go_unexecuted_blocks", metrics)
+            self.assertIn("a11y_violation_nodes", metrics)
+            self.assertIn("test_counts_and_suite_times", metrics)
+            self.assertTrue(any("validation failed" in warning for warning in warnings))
+            out_dir = root / "validated-out"
+            octocov_metrics.write_metrics(metrics, out_dir)
+            self.assertFalse((out_dir / "frontend-coverage.json").exists())
+            self.assertTrue((out_dir / "go-coverage-blocks.json").is_file())
+            self.assertTrue((out_dir / "a11y-violations.json").is_file())
+            self.assertTrue((out_dir / "test-suites.json").is_file())
 
     def test_generated_suite_display_names_are_sanitized_and_validate(self):
         with tempfile.TemporaryDirectory(prefix="panemux-octocov-metrics-test-") as tmp:
