@@ -266,13 +266,37 @@ def test_suite_metrics(go_path, frontend_path):
     return metric_set("test_counts_and_suite_times", "Test counts and suite execution times", metrics)
 
 
+def metric_builders(frontend_coverage, go_coverage, go_junit, frontend_junit, playwright_json):
+    return (
+        ("frontend_coverage_breakdown", lambda: frontend_coverage_metrics(Path(frontend_coverage))),
+        ("go_unexecuted_blocks", lambda: go_coverage_block_metrics(Path(go_coverage))),
+        ("a11y_violation_nodes", lambda: a11y_metrics(Path(playwright_json))),
+        ("test_counts_and_suite_times", lambda: test_suite_metrics(Path(go_junit), Path(frontend_junit))),
+    )
+
+
+def collect_metrics(frontend_coverage, go_coverage, go_junit, frontend_junit, playwright_json):
+    metrics = {}
+    warnings = []
+    for key, build in metric_builders(frontend_coverage, go_coverage, go_junit, frontend_junit, playwright_json):
+        try:
+            metrics[key] = build()
+        except MetricsError as exc:
+            warnings.append(str(exc))
+    return metrics, warnings
+
+
 def build_metrics(frontend_coverage, go_coverage, go_junit, frontend_junit, playwright_json):
-    return {
-        "frontend_coverage_breakdown": frontend_coverage_metrics(Path(frontend_coverage)),
-        "go_unexecuted_blocks": go_coverage_block_metrics(Path(go_coverage)),
-        "a11y_violation_nodes": a11y_metrics(Path(playwright_json)),
-        "test_counts_and_suite_times": test_suite_metrics(Path(go_junit), Path(frontend_junit)),
-    }
+    metrics, warnings = collect_metrics(
+        frontend_coverage=frontend_coverage,
+        go_coverage=go_coverage,
+        go_junit=go_junit,
+        frontend_junit=frontend_junit,
+        playwright_json=playwright_json,
+    )
+    if warnings:
+        raise MetricsError(warnings[0])
+    return metrics
 
 
 OUTPUT_FILES = {
@@ -294,7 +318,7 @@ def write_metrics(metrics, out_dir):
         "test_counts_and_suite_times",
     ):
         if key not in metrics:
-            raise MetricsError(f"internal error: metric set {key} was not built")
+            continue
         path = out_dir / OUTPUT_FILES[key]
         fd, tmp_name = tempfile.mkstemp(prefix=".octocov-metrics-", dir=out_dir)
         try:
@@ -325,18 +349,16 @@ def parse_args(argv):
 
 def main(argv=None):
     args = parse_args(argv)
-    try:
-        metrics = build_metrics(
-            frontend_coverage=args.frontend_coverage,
-            go_coverage=args.go_coverage,
-            go_junit=args.go_junit,
-            frontend_junit=args.frontend_junit,
-            playwright_json=args.playwright_json,
-        )
-        write_metrics(metrics, args.out_dir)
-    except MetricsError as exc:
-        print(f"octocov-metrics: {exc}", file=sys.stderr)
-        return 2
+    metrics, warnings = collect_metrics(
+        frontend_coverage=args.frontend_coverage,
+        go_coverage=args.go_coverage,
+        go_junit=args.go_junit,
+        frontend_junit=args.frontend_junit,
+        playwright_json=args.playwright_json,
+    )
+    for warning in warnings:
+        print(f"octocov-metrics: warning: {warning}", file=sys.stderr)
+    write_metrics(metrics, args.out_dir)
     return 0
 
 

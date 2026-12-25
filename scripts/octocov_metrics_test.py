@@ -101,6 +101,15 @@ class OctocovMetricsTests(unittest.TestCase):
             playwright_json=paths["playwright_json"],
         )
 
+    def collect(self, paths):
+        return octocov_metrics.collect_metrics(
+            frontend_coverage=paths["frontend_coverage"],
+            go_coverage=paths["go_coverage"],
+            go_junit=paths["go_junit"],
+            frontend_junit=paths["frontend_junit"],
+            playwright_json=paths["playwright_json"],
+        )
+
     def test_builds_and_writes_the_four_custom_metric_sets(self):
         with tempfile.TemporaryDirectory(prefix="panemux-octocov-metrics-test-") as tmp:
             paths = self.write_fixtures(Path(tmp))
@@ -151,7 +160,7 @@ class OctocovMetricsTests(unittest.TestCase):
             self.assertEqual(values["frontend_suite_src_hooks_usefoo_test_ts_seconds"], 0.3)
             self.assertEqual(len(values), 11)
 
-    def test_missing_and_malformed_inputs_fail_closed(self):
+    def test_strict_builder_rejects_missing_and_malformed_inputs(self):
         with tempfile.TemporaryDirectory(prefix="panemux-octocov-metrics-test-") as tmp:
             root = Path(tmp)
             paths = self.write_fixtures(root)
@@ -162,6 +171,24 @@ class OctocovMetricsTests(unittest.TestCase):
             paths["frontend_coverage"].write_text('{"total":{"lines":{"pct":"high"}}}')
             with self.assertRaises(octocov_metrics.MetricsError):
                 self.build(paths)
+
+    def test_collect_metrics_omits_unavailable_sets_and_reports_why(self):
+        with tempfile.TemporaryDirectory(prefix="panemux-octocov-metrics-test-") as tmp:
+            root = Path(tmp)
+            paths = self.write_fixtures(root)
+            missing = dict(paths, frontend_coverage=root / "missing.json")
+            metrics, warnings = self.collect(missing)
+            self.assertNotIn("frontend_coverage_breakdown", metrics)
+            self.assertIn("go_unexecuted_blocks", metrics)
+            self.assertIn("a11y_violation_nodes", metrics)
+            self.assertIn("test_counts_and_suite_times", metrics)
+            self.assertTrue(any("frontend coverage summary" in warning for warning in warnings))
+
+            paths["playwright_json"].write_text('{"suites": []}')
+            metrics, warnings = self.collect(paths)
+            self.assertIn("frontend_coverage_breakdown", metrics)
+            self.assertNotIn("a11y_violation_nodes", metrics)
+            self.assertTrue(any("playwright JSON" in warning for warning in warnings))
 
     def test_a11y_requires_every_scan_and_uses_the_latest_retry_attachment(self):
         with tempfile.TemporaryDirectory(prefix="panemux-octocov-metrics-test-") as tmp:
@@ -207,9 +234,17 @@ class OctocovMetricsTests(unittest.TestCase):
             self.assertEqual(ok.returncode, 0, ok.stderr)
             self.assertTrue((out_dir / "test-suites.json").is_file())
 
-            bad = subprocess.run(cmd[:-1] + [str(root / "missing.json")], capture_output=True, text=True)
-            self.assertNotEqual(bad.returncode, 0)
-            self.assertIn("playwright JSON", bad.stderr)
+            partial_out = root / "cli-partial-out"
+            partial_cmd = list(cmd)
+            partial_cmd[partial_cmd.index(str(out_dir))] = str(partial_out)
+            partial_cmd[partial_cmd.index(str(paths["playwright_json"]))] = str(root / "missing.json")
+            partial = subprocess.run(partial_cmd, capture_output=True, text=True)
+            self.assertEqual(partial.returncode, 0, partial.stderr)
+            self.assertIn("playwright JSON", partial.stderr)
+            self.assertFalse((partial_out / "a11y-violations.json").exists())
+            self.assertTrue((partial_out / "frontend-coverage.json").is_file())
+            self.assertTrue((partial_out / "go-coverage-blocks.json").is_file())
+            self.assertTrue((partial_out / "test-suites.json").is_file())
 
 
 if __name__ == "__main__":

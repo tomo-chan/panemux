@@ -14,27 +14,39 @@ usage() {
 CUSTOM_METRIC_FILES="frontend-coverage.json go-coverage-blocks.json a11y-violations.json test-suites.json"
 CUSTOM_METRIC_MAX_BYTES=262144
 
-validate_custom_metrics_dir() {
-	dir=$1
-	if [ ! -d "$dir" ] || [ -L "$dir" ]; then
+custom_metric_file_copyable() {
+	file=$1
+	if [ ! -f "$file" ] || [ -L "$file" ]; then
 		return 1
 	fi
-	for f in $CUSTOM_METRIC_FILES; do
-		file="$dir/$f"
-		if [ ! -f "$file" ] || [ -L "$file" ]; then
-			return 1
-		fi
-		size=$(wc -c < "$file" 2>/dev/null) || return 1
-		size=$(printf '%s' "$size" | tr -d '[:space:]')
-		[ "$size" -le "$CUSTOM_METRIC_MAX_BYTES" ] || return 1
-	done
+	size=$(wc -c < "$file" 2>/dev/null) || return 1
+	size=$(printf '%s' "$size" | tr -d '[:space:]')
+	[ "$size" -le "$CUSTOM_METRIC_MAX_BYTES" ]
 }
 
 copy_custom_metrics_dir() {
-	mkdir -p "$2"
+	src_dir=$1
+	dest_dir=$2
+	if [ ! -e "$src_dir" ] && [ ! -L "$src_dir" ]; then
+		return 0
+	fi
+	if [ ! -d "$src_dir" ] || [ -L "$src_dir" ]; then
+		echo "octocov_ci: skipping custom metrics directory '$src_dir': not a regular directory" >&2
+		return 0
+	fi
 	for f in $CUSTOM_METRIC_FILES; do
-		cp "$1/$f" "$2/$f"
+		file="$src_dir/$f"
+		if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+			continue
+		fi
+		if ! custom_metric_file_copyable "$file"; then
+			echo "octocov_ci: skipping custom metric '$file': not a regular file or too large" >&2
+			continue
+		fi
+		mkdir -p "$dest_dir"
+		cp "$file" "$dest_dir/$f"
 	done
+	return 0
 }
 
 is_positive_int() {
@@ -70,10 +82,6 @@ stage)
 		: > "$out_dir/no-coverage"
 	fi
 	if [ -n "$metrics_dir" ]; then
-		if ! validate_custom_metrics_dir "$metrics_dir"; then
-			echo "octocov_ci: custom metrics directory '$metrics_dir' is incomplete, not regular files, or too large" >&2
-			exit 1
-		fi
 		copy_custom_metrics_dir "$metrics_dir" "$out_dir/custom-metrics"
 	fi
 	;;
@@ -90,17 +98,7 @@ select)
 		if [ -f "$expected_dir/coverage.out" ]; then
 			cp "$expected_dir/coverage.out" "$dest_file"
 			if [ -n "$metrics_dest" ]; then
-				metrics_src="$expected_dir/custom-metrics"
-				if [ -d "$metrics_src" ]; then
-					if ! validate_custom_metrics_dir "$metrics_src"; then
-						echo "octocov_ci: custom metrics for attempt '$expected_attempt' are incomplete, not regular files, or too large" >&2
-						exit 1
-					fi
-					copy_custom_metrics_dir "$metrics_src" "$metrics_dest"
-				elif [ "$ci_result" = "success" ]; then
-					echo "octocov_ci: ci succeeded but no custom metrics were found for attempt '$expected_attempt'" >&2
-					exit 1
-				fi
+				copy_custom_metrics_dir "$expected_dir/custom-metrics" "$metrics_dest"
 			fi
 			echo "selected"
 			exit 0
