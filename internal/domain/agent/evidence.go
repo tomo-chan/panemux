@@ -52,7 +52,8 @@ type Evidence struct {
 	WaitKind string
 	Source   Source
 	// Observed is when the evidence was read. Of two pieces of one source
-	// the later one holds.
+	// the later one holds. It also orders evidence across sources where a
+	// retraction rule needs one ordering every source shares.
 	Observed int64
 	// Since is when what the evidence reads began.
 	Since int64

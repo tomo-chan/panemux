@@ -50,7 +50,7 @@ func Reduce(prev Agent, obs SessionObservation) Agent {
 func retractHookBeforeStateFile(evidence []Evidence) []Evidence {
 	file := slices.IndexFunc(evidence, func(e Evidence) bool { return e.Source == SourceStateFile })
 	hook := slices.IndexFunc(evidence, func(e Evidence) bool { return e.Source == SourceHook })
-	if file < 0 || hook < 0 || evidence[file].Observed <= evidence[hook].Observed {
+	if file == -1 || hook == -1 || evidence[file].Observed <= evidence[hook].Observed {
 		return evidence
 	}
 	return slices.Delete(evidence, hook, hook+1)
