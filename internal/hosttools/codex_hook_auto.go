@@ -121,7 +121,16 @@ func (s *Service) SetCodexHookAuto(host string, on bool) error {
 	if s.opts.CodexHookAuto == nil {
 		return errors.New("codex hook settings are not kept")
 	}
-	return s.opts.CodexHookAuto.Set(host, on)
+	if err := s.opts.CodexHookAuto.Set(host, on); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	known, ok := s.states[callKey{CodexHookTool, hostpkg.Host(host)}]
+	s.mu.Unlock()
+	if ok {
+		s.noteState(CodexHookTool, hostpkg.Host(host), s.withCodexHookAuto(host, known.state))
+	}
+	return nil
 }
 
 // withCodexHookAuto adds to got whether the host's hook is updated by itself
@@ -214,7 +223,8 @@ func (s *Service) checkCodexHookAfterStart(host string) {
 	s.mu.Unlock()
 	go func() {
 		defer s.runs.Done()
-		s.autoUpdateCodexHook(s.ctx, host, s.checkCodexHook(s.ctx, host))
+		got := s.autoUpdateCodexHook(s.ctx, host, s.checkCodexHook(s.ctx, host))
+		s.noteState(CodexHookTool, hostpkg.Host(host), got)
 	}()
 }
 

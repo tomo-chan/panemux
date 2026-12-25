@@ -135,7 +135,20 @@ func (s *Service) runGlobalAuto(id ID, h host.Host) {
 		result.err = got.Error
 	}
 
-	if s.finishGlobalAuto(id, h, revision, result) && result.err != "" {
+	if !s.finishGlobalAuto(id, h, revision, result) {
+		return
+	}
+	final := got
+	if err != nil {
+		final = State{Status: Unknown, Error: err.Error()}
+	}
+	if s.opts.GlobalAuto[id] != nil {
+		final.AutoUpdate = s.globalAutoEnabled(id)
+		final.AutoUpdated = result.updated
+		final.AutoError = result.err
+	}
+	s.noteState(id, h, final)
+	if result.err != "" {
 		s.opts.Logf("%s: automatic update on %s failed: %s", id, hostName(string(h)), result.err)
 	}
 }

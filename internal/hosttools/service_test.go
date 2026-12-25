@@ -273,3 +273,191 @@ func TestServiceCodexAutoSettingsErrors(t *testing.T) {
 	require.Contains(t, got.AutoSettingsError, "parsing codex hook settings file")
 	require.Empty(t, tool.installed)
 }
+
+func TestServiceReportsChangedToolStates(t *testing.T) {
+	tool := &fakeTool{}
+	var changes []Change
+	s := New(Options{
+		Tools:   map[ID]Tool{AgmsgTool: tool},
+		Changed: func(change Change) { changes = append(changes, change) },
+	})
+	defer s.Close()
+
+	got, err := s.Check(context.Background(), AgmsgTool, host.Local)
+	require.NoError(t, err)
+	require.Equal(t, Missing, got.Status)
+	require.Equal(t, []Change{{ID: AgmsgTool, Host: host.Local}}, changes)
+	known, revision, ok := s.KnownState(AgmsgTool, host.Local)
+	require.True(t, ok)
+	require.Equal(t, State{Status: Missing}, known)
+	require.Zero(t, revision)
+
+	_, err = s.Check(context.Background(), AgmsgTool, host.Local)
+	require.NoError(t, err)
+	require.Len(t, changes, 1, "a repeated answer is not another change")
+
+	tool.installState = &State{Status: Installed, Version: "1.2.3"}
+	got, err = s.Install(context.Background(), AgmsgTool, host.Local)
+	require.NoError(t, err)
+	require.Equal(t, Installed, got.Status)
+	require.Len(t, changes, 2)
+	known, revision, ok = s.KnownState(AgmsgTool, host.Local)
+	require.True(t, ok)
+	require.Equal(t, State{Status: Installed, Version: "1.2.3"}, known)
+	require.Equal(t, uint64(1), revision)
+
+	tool.fail = errors.New("write refused")
+	tool.installState = nil
+	_, err = s.Install(context.Background(), AgmsgTool, host.Local)
+	require.Error(t, err)
+	require.Len(t, changes, 3)
+	known, revision, ok = s.KnownState(AgmsgTool, host.Local)
+	require.True(t, ok)
+	require.Equal(t, Unknown, known.Status)
+	require.Contains(t, known.Error, "write refused")
+	require.Equal(t, uint64(2), revision)
+}
+
+func TestSetCodexHookAutoReportsTheChangedCachedState(t *testing.T) {
+	tool := &fakeTool{}
+	var changes []Change
+	s := New(Options{
+		Tools:         map[ID]Tool{CodexHookTool: tool},
+		CodexHookAuto: NewCodexHookAutoStore(filepath.Join(t.TempDir(), "codex-hook.json")),
+		Changed:       func(change Change) { changes = append(changes, change) },
+	})
+	defer s.Close()
+
+	_, err := s.Check(context.Background(), CodexHookTool, host.Local)
+	require.NoError(t, err)
+	require.Len(t, changes, 1)
+	require.NoError(t, s.SetCodexHookAuto("", true))
+	require.Len(t, changes, 2)
+	known, _, ok := s.KnownState(CodexHookTool, host.Local)
+	require.True(t, ok)
+	require.Equal(t, State{Status: Missing, AutoUpdate: true}, known)
+}
+
+func TestRefreshGlobalAutoReportsChangedCachedStates(t *testing.T) {
+	tool := &fakeTool{}
+	enabled := false
+	var changes []Change
+	s := New(Options{
+		Hosts:      func() []string { return []string{"build-box"} },
+		Tools:      map[ID]Tool{AgmsgTool: tool},
+		GlobalAuto: map[ID]func() bool{AgmsgTool: func() bool { return enabled }},
+		Changed:    func(change Change) { changes = append(changes, change) },
+	})
+	defer s.Close()
+
+	for _, target := range []host.Host{host.Local, "build-box"} {
+		_, err := s.Check(context.Background(), AgmsgTool, target)
+		require.NoError(t, err)
+	}
+	enabled = true
+	s.RefreshGlobalAuto(AgmsgTool)
+
+	require.Len(t, changes, 4, "the first checks and both setting changes are reported")
+	seen := map[host.Host]bool{}
+	for _, target := range []host.Host{host.Local, "build-box"} {
+		known, _, ok := s.KnownState(AgmsgTool, target)
+		require.True(t, ok)
+		require.True(t, known.AutoUpdate)
+		seen[target] = true
+	}
+	require.Len(t, seen, 2)
+}
+
+func TestAutomaticUpdateReportsTheFinishedToolState(t *testing.T) {
+	tool := &globalAutoTool{states: map[host.Host]State{host.Local: {Status: Outdated}}}
+	var changes []Change
+	s := New(Options{
+		Tools:      map[ID]Tool{AgmsgTool: tool},
+		GlobalAuto: map[ID]func() bool{AgmsgTool: func() bool { return true }},
+		Changed:    func(change Change) { changes = append(changes, change) },
+	})
+	defer s.Close()
+
+	s.StartAutoUpdates(AgmsgTool)
+	s.Wait()
+
+	require.NotEmpty(t, changes)
+	known, revision, ok := s.KnownState(AgmsgTool, host.Local)
+	require.True(t, ok)
+	require.Equal(t, uint64(1), revision)
+	require.Equal(t, Installed, known.Status)
+	require.True(t, known.AutoUpdate)
+	require.True(t, known.AutoUpdated)
+	require.Empty(t, known.AutoError)
+}
+
+func TestCollectionHookCheckReportsTheFinishedToolState(t *testing.T) {
+	tool := &fakeTool{}
+	store := NewCodexHookAutoStore(filepath.Join(t.TempDir(), "codex-hook.json"))
+	require.NoError(t, store.Set("", true))
+	var changes []Change
+	s := New(Options{
+		Tools:         map[ID]Tool{CodexHookTool: tool},
+		CodexHookAuto: store,
+		Changed:       func(change Change) { changes = append(changes, change) },
+	})
+	defer s.Close()
+
+	s.AfterCollection(host.Local)
+	s.Wait()
+
+	require.Equal(t, []Change{{ID: CodexHookTool, Host: host.Local}}, changes)
+	known, _, ok := s.KnownState(CodexHookTool, host.Local)
+	require.True(t, ok)
+	require.Equal(t, State{Status: Missing, AutoUpdate: true}, known)
+}
+
+func TestForgetHostDropsOnlyThatHostsKnownToolStates(t *testing.T) {
+	tool := &fakeTool{}
+	s := New(Options{
+		Hosts: func() []string { return []string{"build-box"} },
+		Tools: map[ID]Tool{AgmsgTool: tool},
+	})
+	defer s.Close()
+	for _, target := range []host.Host{host.Local, "build-box"} {
+		_, err := s.Check(context.Background(), AgmsgTool, target)
+		require.NoError(t, err)
+	}
+
+	s.ForgetHost("build-box")
+
+	_, _, ok := s.KnownState(AgmsgTool, "build-box")
+	require.False(t, ok)
+	_, _, ok = s.KnownState(AgmsgTool, host.Local)
+	require.True(t, ok)
+}
+
+type enableManagedAgent struct {
+	managedAgent
+	err error
+}
+
+func (a *enableManagedAgent) Enable(context.Context, host.Host) (State, error) {
+	return State{Status: Installed}, a.err
+}
+
+func TestEnableAgentKnownStateCarriesTheCompletedRevision(t *testing.T) {
+	agent := &enableManagedAgent{}
+	var changes []Change
+	s := New(Options{
+		Tools:   map[ID]Tool{AgentTool: agent},
+		Changed: func(change Change) { changes = append(changes, change) },
+	})
+	defer s.Close()
+
+	_, err := s.Check(context.Background(), AgentTool, host.Local)
+	require.NoError(t, err)
+	_, err = s.EnableAgent(context.Background(), host.Local)
+	require.NoError(t, err)
+
+	require.Len(t, changes, 2, "a repeated installed state still changes when its installer revision does")
+	known, revision, ok := s.KnownState(AgentTool, host.Local)
+	require.True(t, ok)
+	require.Equal(t, State{Status: Installed}, known)
+	require.Equal(t, uint64(1), revision)
+}
