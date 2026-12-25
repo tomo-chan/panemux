@@ -43,10 +43,10 @@ for inherited in auto local go1.26.1; do
  [ "$output" = "$(printf 'go1.25.0\ngo1.25.0')" ] || exit 1
  echo "ok inherited $inherited selects exact version for parent and child"
 done
-printf '\nprobe:\n\t@go version\n' >> "$work/repo/Makefile"
+printf '\nparse_time_gobin := $(shell go env GOBIN)\nprobe:\n\t@go version\n' >> "$work/repo/Makefile"
 output=$(GOTOOLCHAIN=local make -s -C "$work/repo" SHELL=/bin/sh probe)
 [ "$output" = go1.25.0 ]
-grep -q 'go1.25.0 env GOVERSION GOROOT' "$TRACE"
+grep -q 'go1.25.0 env GOBIN' "$TRACE"
 echo 'ok make initialization and recipes select exact version'
 for mode in failed wrong invalid missing; do
  export FAIL_GO=0 ACTUAL_VERSION=go1.25.0
