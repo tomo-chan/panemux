@@ -205,7 +205,7 @@ describe('HostTools Codex hook (issue #396)', () => {
 })
 
 describe('HostTools stream state', () => {
-  it('shows the stream’s answer without reading the tool again', async () => {
+  it('shows the stream’s answer while making the menu’s one fresh check', async () => {
     const p = props({ status: 'missing' })
     const hostTools = new Map([[`gpu-box\0codex-hook`, {
       host: 'gpu-box', tool: 'codex-hook', revision: 2,
@@ -215,7 +215,7 @@ describe('HostTools stream state', () => {
       render(<HostTools host="gpu-box" tools={[codexHookTool(p)]} hostTools={hostTools} />)
     })
 
-    expect(p.load).not.toHaveBeenCalled()
+    expect(p.load).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('group', { name: 'Codex input notifications' })).toHaveTextContent('Installed')
     expect(checkbox()).toBeChecked()
   })
@@ -240,7 +240,7 @@ describe('HostTools stream state', () => {
       rerender(<HostTools host="gpu-box" tools={[codexHookTool(p)]} hostTools={after} />)
     })
 
-    expect(p.load).not.toHaveBeenCalled()
+    expect(p.load).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('button', { name: 'Update Codex input notifications on gpu-box' })).toBeNull()
     expect(screen.getByRole('status')).toHaveTextContent('Updated automatically.')
   })

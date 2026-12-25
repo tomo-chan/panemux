@@ -189,9 +189,9 @@ notifications, and dashboard live states.
   `resume` actions, so a CLI appearing or disappearing updates Resume without another full collection.
   It does not overwrite `session_info_missing`: that answer comes from the task's own record, not
   the host probe, so recomputing it in the browser could disagree with the REST action. Host menus
-  show the stream's newest host-tool answer when they have one and make one REST check only when the
-  stream has none for that tool; they do not re-read it on a timer or after opting in, since the
-  service publishes the resulting materialized answer.
+  show the stream's newest host-tool answer immediately and still make one REST check when opened,
+  because the answer carries no host-identity generation; they do not re-read it on a timer or after
+  opting in, since the service publishes the resulting materialized answer.
 
 ### Pane and workspace attention
 

@@ -28,11 +28,14 @@ it('shows fallback reasons and sends only the fixed agent stop/remove actions', 
   })))
 })
 
-it('shows the stream’s agent answer without reading it again', async () => {
-  const fetchMock = vi.fn()
+it('shows the stream’s agent answer while making the menu’s one fresh check', async () => {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true, json: async () => ({ status: 'missing' }),
+  })
   vi.stubGlobal('fetch', fetchMock)
   render(<HostAgentTool host="build" streamState={{ status: 'installed', version: 'dev' }} />)
 
   expect(await screen.findByText('Installed dev')).toBeInTheDocument()
-  expect(fetchMock).not.toHaveBeenCalled()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(fetchMock).toHaveBeenCalledWith('/api/hosts/agent?host=build', undefined)
 })

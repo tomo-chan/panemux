@@ -34,7 +34,6 @@ export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = 
   // An answer that arrives after the menu closed is dropped.
   const mounted = useRef(false)
   const loadGeneration = useRef(0)
-  const hasObserved = observed !== undefined
 
   useEffect(() => {
     mounted.current = true
@@ -43,10 +42,10 @@ export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = 
     }
   }, [])
 
-  // A host tool is checked once when the menu needs an answer the stream does
-  // not have yet. After that the stream's frames are the refresh mechanism.
+  // Opening the menu makes one fresh check: a stream answer can have been
+  // materialized before the host's connection fields changed. While the menu
+  // stays open, the stream's frames are the refresh mechanism.
   useEffect(() => {
-    if (hasObserved) return
     const generation = ++loadGeneration.current
     void load(host).then((result) => {
       if (!mounted.current || loadGeneration.current !== generation) return
@@ -55,7 +54,7 @@ export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = 
     return () => {
       if (loadGeneration.current === generation) loadGeneration.current += 1
     }
-  }, [host, load, hasObserved])
+  }, [host, load])
 
   const run = () => {
     setInstalling(true)

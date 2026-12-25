@@ -1134,8 +1134,10 @@ resident host agent; Git context remains outside the event stream for the next d
   snapshots. Late answers from the old configured identity stay retired, while a host added again
   must be checked fresh. A same-name edit of connection fields is treated as a connection-identity
   change for execution and availability, but this PR does not add a separate host-tool identity
-  generation; the next check is what replaces the retained answer.
-- **REST remains the cold-start probe**: when a menu has no stream answer for a tool it makes one
-  REST check, which itself materializes and publishes the answer. Once an answer exists the stream
-  is the refresh mechanism; management routes no longer touch `tasks`, and the menu neither polls
-  nor performs the former extra check after automatic-update opt-in.
+  generation; an opening menu's fresh check is what replaces the retained answer.
+- **REST remains the menu-open probe**: opening a host menu makes one REST check, which itself
+  materializes and publishes the answer. The stream can therefore render an existing answer
+  immediately but never suppresses that revalidation, because it carries no host-identity
+  generation. While the menu stays open the stream is the refresh mechanism; management routes
+  no longer touch `tasks`, and the menu neither polls nor performs the former extra check after
+  automatic-update opt-in.

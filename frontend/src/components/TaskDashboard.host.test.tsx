@@ -141,7 +141,7 @@ describe('TaskDashboard host menu Codex input notifications (issue #396)', () =>
 })
 
 describe('TaskDashboard host-tool stream state', () => {
-  it('shows stream answers in the host menu without reading the tools again', async () => {
+  it('shows stream answers in the host menu while making its fresh checks', async () => {
     const state = tasksState()
     const hostTools = new Map([
       ['dev-server\0codex-hook', {
@@ -159,7 +159,7 @@ describe('TaskDashboard host-tool stream state', () => {
       fireEvent.click(chip)
     })
 
-    expect(state.codexHook).not.toHaveBeenCalled()
+    expect(state.codexHook).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('group', { name: 'Codex input notifications' })).toHaveTextContent('Installed')
     expect(screen.getByRole('group', { name: 'Host agent' })).toHaveTextContent('Installed dev')
   })
