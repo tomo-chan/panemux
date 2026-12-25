@@ -69,19 +69,26 @@ fail when `CI` is set ([D13](../decisions/quality-gateway.md#d13-capability-prob
 
 ### The architecture dependency lint
 
-`make lint-go` vets both build configurations and runs the pinned golangci-lint with the
-fixture-agent tag enabled; its `depguard` rules enforce the Go package dependency boundaries
-documented in [Architecture](../architecture.md#go-dependency-boundaries). The adapter rule is
-intentionally lax about lower-level machinery while denying the HTTP and WebSocket entry packages;
-the domain, ports, application, and API rules remain allowlists.
+`make lint-go` vets both build configurations. It runs the full pinned golangci-lint with the
+fixture-agent tag passed explicitly, then a depguard-only pass without that tag; both passes are
+needed because `panemux_fixture_agent` and `!panemux_fixture_agent` select disjoint adapter files.
+The `depguard` rules enforce the Go package dependency boundaries documented in
+[Architecture](../architecture.md#go-dependency-boundaries). The adapter rule is intentionally lax
+about lower-level machinery while denying the HTTP and WebSocket entry packages; the domain, ports,
+application, and API rules remain allowlists.
 
-`make test-depguard-architecture` runs in `make test` and proves that the lint configuration is
-itself effective. It builds throwaway Go module trees, runs the pinned golangci-lint with this
-repository's real `.golangci.yml` limited to depguard, and uses the checkout-local lint cache.
+`make test-depguard-architecture` runs in `make test` and CI's sandbox-safe scripts step, and proves
+that the lint configuration is itself effective. It first proves that the real `.golangci.yml`
+enables depguard, because the rule cases use `--enable-only depguard` to isolate depguard from the
+other linters. It then builds throwaway Go module trees, runs the pinned golangci-lint with this
+repository's real `.golangci.yml` in both fixture-tag build configurations, uses the checkout-local
+lint cache, and selects the throwaway modules with `GOWORK=off` and no inherited `GOFLAGS`.
 A compliant tree must pass, while a domain file importing ports, an application file importing an
-adapter, and adapter files importing `internal/api`, an `internal/api` subpackage, `internal/ws`,
-or `internal/server` must each fail with a depguard finding. The fixture trees exercise the lint
-rule without changing production code or weakening the boundary for tests.
+adapter, and adapter files importing `internal/api`, `internal/ws`, `internal/server`, or a
+subpackage of any of them must each fail with a depguard finding. Adapter violations constrained to
+either side of the fixture-agent build tag must also fail, so the boundary cannot disappear with
+the files one build configuration excludes. The fixture trees exercise the lint rule without
+changing production code or weakening the boundary for tests.
 
 ### The vendor identifier boundary
 
@@ -127,9 +134,11 @@ runs its tests, registry-wide adapter contract tests (`*_MatchTheRegistry`, work
 collection prefilter), HTTP route handling, and captures `tasks-fixture-agent.json`. It fails if
 any test named in `FIXTURE_AGENT_REQUIRED` does not run or a package matches none.
 
-`make lint-go` vets both builds and golangci-lint reads tagged files; `pre-push` vets and tests
-touched tagged packages. Coverage, red-check, mutation (which names ignored tagged files), and the
-Claude Code `PostToolUse` hook operate on the untagged build. Task-dashboard E2E runs the tagged
+`make lint-go` vets both builds; its full golangci-lint pass reads tagged files through an explicit
+build-tag argument, and its depguard pass also covers the untagged build. `pre-push` vets and tests
+touched tagged packages and mirrors the two golangci-lint passes. Coverage, red-check, mutation
+(which names ignored tagged files), and the Claude Code `PostToolUse` hook operate on the untagged
+build. Task-dashboard E2E runs the tagged
 build with a fixture `HOME` and stand-in `ps`/`lsof`/`claude`/`codex` commands that expose only
 fixture descendants and verify a detached simulated developer session is never listed
 (`make test-screenshots-check`). See [Adding an agent](../backend/agent-registry.md#adding-an-agent).
