@@ -237,12 +237,13 @@ func TestReduce_FoldingObservationsDecidesTheSameAgentAsOneObservation(t *testin
 			WaitingFor: []string{"", "x"}[rng.IntN(2)],
 		}
 	}
+	answered := map[string]bool{WaitSignature(key, 1, "a"): true}
 	for range 2000 {
 		all := make([]Evidence, rng.IntN(9))
 		for i := range all {
 			all[i] = random()
 		}
-		want := Reduce(Agent{}, SessionObservation{Key: key, Evidence: all})
+		want := Reduce(Agent{}, SessionObservation{Key: key, Answered: answered, Evidence: all})
 
 		chunks := make([][]Evidence, 1+rng.IntN(4))
 		for _, e := range all {
@@ -253,7 +254,7 @@ func TestReduce_FoldingObservationsDecidesTheSameAgentAsOneObservation(t *testin
 
 		got := Agent{}
 		for _, chunk := range chunks {
-			got = Reduce(got, SessionObservation{Key: key, Evidence: chunk})
+			got = Reduce(got, SessionObservation{Key: key, Answered: answered, Evidence: chunk})
 		}
 		require.Equal(t, want, got, "evidence %+v", all)
 	}

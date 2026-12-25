@@ -7,7 +7,8 @@ import "slices"
 // evidence, which is what a caller that observes everything at once passes.
 // Of each source the newest evidence holds (see Evidence.newer), so the order
 // the evidence is listed in, evidence listed twice, and the grouping of
-// observations folded one after another do not change the result.
+// observations folded one after another with the same current answered set do
+// not change the result.
 //
 // The order of trust:
 //
@@ -59,9 +60,10 @@ func retractHookBeforeStateFile(evidence []Evidence) []Evidence {
 // SessionObservation is evidence about one session.
 type SessionObservation struct {
 	// Answered are the waits the operator marked answered ("Input given",
-	// issue #384), by wait ID. Only a hook's wait is ended this way: a
-	// vendor's state file says when its own wait ends, but the record a
-	// hook leaves stays after its request was answered.
+	// issue #384), by wait ID. It is the current set, not a delta: a caller
+	// folding observations passes it with every observation. Only a hook's
+	// wait is ended this way: a vendor's state file says when its own wait
+	// ends, but the record a hook leaves stays after its request was answered.
 	Answered map[string]bool
 	Key      Key
 	Evidence []Evidence
