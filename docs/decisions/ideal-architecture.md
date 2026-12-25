@@ -1110,7 +1110,7 @@ until the following PR. Availability is the first derived value carried as data 
 ## Host-tool state joins the event stream (2026-12-25)
 
 The third stage-6 PR carries host-tool management state on `/ws/events` and removes the host-tool
-uses of task-list touches and menu re-checks. This covers the Codex permission hook, agmsg, and the
+uses of task-list touches, menu polling, and opt-in re-checks. This covers the Codex permission hook, agmsg, and the
 resident host agent; Git context remains outside the event stream for the next design step.
 
 - **The stream carries materialized answers, not continuous host truth**: host-tool checks are
