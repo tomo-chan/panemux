@@ -190,6 +190,11 @@ class OctocovMetricsTests(unittest.TestCase):
             self.assertNotIn("a11y_violation_nodes", metrics)
             self.assertTrue(any("playwright JSON" in warning for warning in warnings))
 
+            paths["playwright_json"].write_text('{"suites": [{"specs": ["not-a-spec"]}]}')
+            metrics, warnings = self.collect(paths)
+            self.assertNotIn("a11y_violation_nodes", metrics)
+            self.assertTrue(any("a11y" in warning or "playwright JSON" in warning for warning in warnings))
+
     def test_a11y_requires_every_scan_and_uses_the_latest_retry_attachment(self):
         with tempfile.TemporaryDirectory(prefix="panemux-octocov-metrics-test-") as tmp:
             root = Path(tmp)

@@ -283,6 +283,8 @@ def collect_metrics(frontend_coverage, go_coverage, go_junit, frontend_junit, pl
             metrics[key] = build()
         except MetricsError as exc:
             warnings.append(str(exc))
+        except Exception as exc:
+            warnings.append(f"{key}: unexpected input processing error: {exc}")
     return metrics, warnings
 
 
