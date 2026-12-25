@@ -225,10 +225,11 @@ EOF
 
 run_golangci() {
 	tree=$1
-	shift
+	lint_cache=$2
+	shift 2
 	(
 		cd "$tree" && \
-		GOFLAGS= GOWORK=off GOLANGCI_LINT_CACHE="$cache" \
+		GOFLAGS= GOWORK=off GOLANGCI_LINT_CACHE="$lint_cache" \
 			"$lint" run --config "$config" "$@" ./...
 	)
 }
@@ -236,13 +237,17 @@ run_golangci() {
 run_lint() {
 	tree=$1
 	out=$2
+	cache_root=${3:-$cache}
+	tagged_cache="$cache_root/with-$fixture_tag"
+	untagged_cache="$cache_root/without-$fixture_tag"
+	mkdir -p "$tagged_cache" "$untagged_cache" || exit 1
 	tagged_out="$out.tagged"
 	untagged_out="$out.untagged"
 
-	run_golangci "$tree" --build-tags "$fixture_tag" --enable-only depguard \
+	run_golangci "$tree" "$tagged_cache" --build-tags "$fixture_tag" --enable-only depguard \
 		> "$tagged_out" 2>&1
 	tagged_status=$?
-	run_golangci "$tree" --enable-only depguard \
+	run_golangci "$tree" "$untagged_cache" --enable-only depguard \
 		> "$untagged_out" 2>&1
 	untagged_status=$?
 
@@ -307,6 +312,45 @@ check_case() {
 	fi
 }
 
+check_cache_isolation() {
+	name=adapter-imports-api-cache-isolation
+	tree="$work/case-$name"
+	cache_root="$work/cache-isolation"
+	first_out="$work/$name.with-goflags.out"
+	second_out="$work/$name.after-goflags.out"
+	combined="$work/$name.out"
+
+	copy_base_tree "$tree"
+	add_adapter_fixture_untagged_violation "$tree"
+
+	(
+		GOFLAGS='-tags=panemux_fixture_agent'
+		export GOFLAGS
+		run_lint "$tree" "$first_out" "$cache_root"
+	)
+	first_status=$?
+	(
+		unset GOFLAGS
+		run_lint "$tree" "$second_out" "$cache_root"
+	)
+	second_status=$?
+
+	: > "$combined"
+	echo "--- with caller GOFLAGS ---" >> "$combined"
+	cat "$first_out" >> "$combined"
+	echo "--- after caller GOFLAGS ---" >> "$combined"
+	cat "$second_out" >> "$combined"
+
+	checks=$((checks + 1))
+	if [ "$first_status" -ne 0 ] && [ "$second_status" -ne 0 ] &&
+		grep -Fq 'depguard' "$first_out" && grep -Fq 'panemux/internal/api' "$first_out" &&
+		grep -Fq 'depguard' "$second_out" && grep -Fq 'panemux/internal/api' "$second_out"; then
+		echo "ok   $name"
+	else
+		report_failure "$name: an untagged violation disappeared through GOFLAGS or the lint cache" "$combined"
+	fi
+}
+
 write_base_tree "$work/base"
 
 # --enable-only isolates depguard's rule behavior below, so first prove that
@@ -355,6 +399,7 @@ check_case adapter-imports-server adapter panemux/internal/server
 check_case adapter-imports-server-subpackage adapter panemux/internal/server/sub
 check_case adapter-imports-api-with-fixture-tag adapter-fixture-tagged panemux/internal/api
 check_case adapter-imports-api-without-fixture-tag adapter-fixture-untagged panemux/internal/api
+check_cache_isolation
 
 if [ "$failures" -ne 0 ]; then
 	echo "depguard architecture tests: $failures of $checks failed"
