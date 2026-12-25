@@ -23,7 +23,7 @@ describe('event topics', () => {
   })
 
   it.each<[string, TaskEventFrame, EventTopic[]]>([
-    ['snapshot', { type: 'snapshot', ...at, hosts: [], tasks: [], availability: [] }, ['tasks', 'sessions']],
+    ['snapshot', { type: 'snapshot', ...at, hosts: [], tasks: [], availability: [], host_tools: [] }, ['tasks', 'sessions']],
     ['task added', { type: 'task', ...at, op: 'added', task }, ['tasks', 'sessions']],
     ['task removed', { type: 'task', ...at, op: 'removed', task }, ['tasks', 'sessions']],
     ['task state changed', { type: 'task', ...at, op: 'changed', prev_state: 'wait', task }, ['tasks', 'sessions']],
@@ -31,6 +31,7 @@ describe('event topics', () => {
     ['host', { type: 'host', ...at, op: 'changed', host: { name: '', status: 'ok' } }, ['tasks']],
     ['touch', { type: 'touch', ...at, topic: 'sessions' }, ['sessions']],
     ['availability', { type: 'availability', ...at, host: '', availability: [] }, []],
+    ['host tool', { type: 'host_tool', ...at, host: '', tool: 'agmsg', revision: 1, state: { status: 'installed', auto_update: false } }, []],
   ])('a %s frame touches what it can change', (_name, frame, topics) => {
     const seen: string[] = []
     const leaves = (['tasks', 'sessions'] as const).map((t) => onTopic(t, () => seen.push(t)))

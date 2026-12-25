@@ -108,7 +108,7 @@ let taskFrameSeq = 0
 
 function emitTaskSnapshot(tasks: unknown[], hosts: unknown[] = [{ name: '', status: 'ok' }]) {
   taskFrameSeq += 10
-  emitTaskFrame({ type: 'snapshot', epoch: 'e0', seq: taskFrameSeq, hosts, tasks, availability: [] })
+  emitTaskFrame({ type: 'snapshot', epoch: 'e0', seq: taskFrameSeq, hosts, tasks, availability: [], host_tools: [] })
 }
 
 function emitTaskChange(op: 'added' | 'changed' | 'removed', task: unknown, prevState?: string) {

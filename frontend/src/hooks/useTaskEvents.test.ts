@@ -36,7 +36,7 @@ const task = (id: string, state = 'busy', extra: Record<string, unknown> = {}) =
 })
 
 const snapshot = (seq: number, tasks: unknown[] = [], epoch = 'e0') => ({
-  type: 'snapshot', epoch, seq, hosts: [{ name: '', status: 'ok' }], tasks, availability: [],
+  type: 'snapshot', epoch, seq, hosts: [{ name: '', status: 'ok' }], tasks, availability: [], host_tools: [],
 })
 
 describe('useTaskEvents', () => {

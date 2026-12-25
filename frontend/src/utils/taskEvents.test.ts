@@ -35,7 +35,7 @@ function waiting(id: string, waitId: string, overrides: Partial<TaskEventTask> =
 }
 
 function snapshot(seq: number, tasks: TaskEventTask[], hosts = [{ name: '', status: 'ok' }], epoch = EPOCH) {
-  return { type: 'snapshot', epoch, seq, hosts, tasks, availability: [] }
+  return { type: 'snapshot', epoch, seq, hosts, tasks, availability: [], host_tools: [] }
 }
 
 function taskFrame(seq: number, op: 'added' | 'changed' | 'removed', task: TaskEventTask, prevState?: string, epoch = EPOCH) {
@@ -114,11 +114,35 @@ describe('applyTaskEventFrame', () => {
 
   it('drops availability when its host is removed', () => {
     const store = storeOf([
-      { ...snapshot(10, [], [{ name: 'gpu', status: 'ok' }]), availability: [{ host: 'gpu', availability: [] }] },
+      { ...snapshot(10, [], [{ name: 'gpu', status: 'ok' }]), availability: [{ host: 'gpu', availability: [], host_tools: [] }] },
       { type: 'host', epoch: EPOCH, seq: 11, op: 'removed', host: { name: 'gpu', status: 'ok' } },
     ])
 
     expect(store.availability.has('gpu')).toBe(false)
+  })
+
+
+  it('keeps host tools from the snapshot and replaces one tool from host_tool frames', () => {
+    const hook = { host: '', tool: 'codex-hook', revision: 1, state: { status: 'outdated', auto_update: false } }
+    const agmsg = { host: '', tool: 'agmsg', revision: 3, state: { status: 'installed', version: '1.2.0', auto_update: true } }
+    const store = storeOf([
+      { ...snapshot(10, [view('a')]), host_tools: [hook, agmsg] },
+      { type: 'host_tool', epoch: EPOCH, seq: 11, host: '', tool: 'codex-hook', revision: 2,
+        state: { status: 'installed', auto_update: false } },
+    ])
+
+    expect(store.hostTools.get(`${''}\0codex-hook`)).toMatchObject({ revision: 2, state: { status: 'installed' } })
+    expect(store.hostTools.get(`${''}\0agmsg`)).toMatchObject({ revision: 3, state: { status: 'installed' } })
+  })
+
+  it('drops every host tool when its host is removed', () => {
+    const tool = { host: 'gpu', tool: 'agmsg', revision: 1, state: { status: 'installed', auto_update: false } }
+    const store = storeOf([
+      { ...snapshot(10, [], [{ name: 'gpu', status: 'ok' }]), host_tools: [tool] },
+      { type: 'host', epoch: EPOCH, seq: 11, op: 'removed', host: { name: 'gpu', status: 'ok' } },
+    ])
+
+    expect([...store.hostTools.values()]).toEqual([])
   })
 
   it('takes a touch frame as the next position and changes nothing else', () => {
@@ -446,7 +470,7 @@ describe('overlayAvailability', () => {
   })
 
   it('replaces host availability in the collected host list', () => {
-    const hosts = [{ name: '', status: 'ok' as const, availability: [] }]
+    const hosts = [{ name: '', status: 'ok' as const, availability: [], host_tools: [] }]
     const availability = [{ agent: 'claude', capability: 'collect', status: 'degraded' as const }]
     expect(overlayHostAvailability(hosts, new Map([['', availability]]))[0].availability).toEqual(availability)
     expect(overlayHostAvailability(hosts, new Map())[0]).toBe(hosts[0])

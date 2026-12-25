@@ -1,4 +1,4 @@
-import { EventTopicSchema, TaskEventFrameSchema, TaskEventPositionSchema, type AgentAvailability, type Task, type TaskEventFrame, type TaskEventHost, type TaskEventTask, type TaskHost } from '../schemas'
+import { EventTopicSchema, TaskEventFrameSchema, TaskEventPositionSchema, type AgentAvailability, type Task, type TaskEventFrame, type TaskEventHost, type TaskEventHostTool, type TaskEventTask, type TaskHost } from '../schemas'
 import { hostLabel, isPermissionWait, type TaskPaneRef } from './taskBoard'
 
 // The browser's side of the task event stream (issue #279,
@@ -15,6 +15,13 @@ export interface TaskEventStore {
   hosts: ReadonlyMap<string, TaskEventHost>
   /** Each host's latest availability answer, by host name. */
   availability: ReadonlyMap<string, AgentAvailability[]>
+  /** Each tool's latest answer, keyed by hostToolKey. */
+  hostTools: ReadonlyMap<string, TaskEventHostTool>
+}
+
+/** The key one host tool has in the stream store. NUL cannot occur in either name. */
+export function hostToolKey(host: string, tool: string): string {
+  return `${host}\0${tool}`
 }
 
 export type TaskEventApplyResult =
@@ -22,7 +29,7 @@ export type TaskEventApplyResult =
   | { ok: true; store: TaskEventStore; frame: TaskEventFrame | null }
   | { ok: false; reason: string }
 
-const KNOWN_FRAME_TYPES: ReadonlySet<string> = new Set(['snapshot', 'task', 'host', 'availability', 'touch'])
+const KNOWN_FRAME_TYPES: ReadonlySet<string> = new Set(['snapshot', 'task', 'host', 'availability', 'host_tool', 'touch'])
 
 // A frame a newer server may send: a type this build does not know, or a
 // touch of a topic it does not know. Nothing reads it, so it is skipped.
@@ -61,6 +68,7 @@ export function applyTaskEventFrame(store: TaskEventStore | null, raw: unknown):
         tasks: new Map(frame.tasks.map((task) => [task.id, task])),
         hosts: new Map(frame.hosts.map((host) => [host.name, host])),
         availability: new Map(frame.availability.map((entry) => [entry.host, entry.availability])),
+        hostTools: new Map(frame.host_tools.map((entry) => [hostToolKey(entry.host, entry.tool), entry])),
       },
     }
   }
@@ -81,12 +89,23 @@ export function applyTaskEventFrame(store: TaskEventStore | null, raw: unknown):
       const availability = new Map(store.availability)
       availability.delete(frame.host.name)
       next.availability = availability
+      const hostTools = new Map(store.hostTools)
+      for (const [key, tool] of hostTools) {
+        if (tool.host === frame.host.name) hostTools.delete(key)
+      }
+      next.hostTools = hostTools
     } else hosts.set(frame.host.name, frame.host)
     next.hosts = hosts
   } else if (frame.type === 'availability') {
     const availability = new Map(store.availability)
     availability.set(frame.host, frame.availability)
     next.availability = availability
+  } else if (frame.type === 'host_tool') {
+    const hostTools = new Map(store.hostTools)
+    hostTools.set(hostToolKey(frame.host, frame.tool), {
+      host: frame.host, tool: frame.tool, revision: frame.revision, state: frame.state,
+    })
+    next.hostTools = hostTools
   }
   return { ok: true, store: next, frame }
 }

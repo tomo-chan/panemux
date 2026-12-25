@@ -73,7 +73,7 @@ describe('TaskEventFrameSchema', () => {
 
   it('accepts a snapshot, with or without tasks, and every host status', () => {
     for (const status of ['pending', 'ok', 'connecting']) {
-      expect(TaskEventFrameSchema.safeParse({ type: 'snapshot', ...position, hosts: [{ name: '', status }], tasks: [], availability: [] }).success)
+      expect(TaskEventFrameSchema.safeParse({ type: 'snapshot', ...position, hosts: [{ name: '', status }], tasks: [], availability: [], host_tools: [] }).success)
         .toBe(true)
     }
     expect(TaskEventFrameSchema.safeParse({
@@ -82,12 +82,20 @@ describe('TaskEventFrameSchema', () => {
       hosts: [{ name: 'gpu-box', status: 'error', error: 'dial tcp: i/o timeout' }],
       tasks: [view],
       availability: [{ host: 'gpu-box', availability: [{ agent: 'codex', capability: 'collect', status: 'degraded' }] }],
+      host_tools: [{ host: 'gpu-box', tool: 'agmsg', revision: 2, state: { status: 'installed', version: '1.2.0', auto_update: true } }],
     }).success).toBe(true)
   })
 
   it('needs a snapshot to carry hosts and tasks', () => {
     expect(TaskEventFrameSchema.safeParse({ type: 'snapshot', ...position, hosts: [] }).success).toBe(false)
     expect(TaskEventFrameSchema.safeParse({ type: 'snapshot', ...position, tasks: [] }).success).toBe(false)
+  })
+
+  it('accepts a host tool frame and rejects one whose state is not a tool state', () => {
+    const frame = { type: 'host_tool', ...position, host: '', tool: 'codex-hook', revision: 3,
+      state: { status: 'outdated', auto_update: true, auto_error: 'exit status 1' } }
+    expect(TaskEventFrameSchema.safeParse(frame).success).toBe(true)
+    expect(TaskEventFrameSchema.safeParse({ ...frame, state: { status: 'installed' } }).success).toBe(false)
   })
 
   it('accepts each task op, with prev_state on changed and removed', () => {

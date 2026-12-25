@@ -596,6 +596,30 @@ export const TaskEventAvailabilitySchema = z.object({
 
 export type TaskEventAvailability = z.infer<typeof TaskEventAvailabilitySchema>
 
+// One host tool's state in a host_tool frame. The meaning is the backend's
+// hostTools state; the stream carries it separately because installer
+// revisions are stream-only ordering information.
+export const TaskEventHostToolStateSchema = z.object({
+  version: z.string().optional(),
+  status: z.enum(['absent', 'missing', 'installed', 'outdated', 'invalid', 'unknown', 'newer']),
+  error: z.string().optional(),
+  auto_error: z.string().optional(),
+  auto_settings_error: z.string().optional(),
+  auto_update: z.boolean(),
+  auto_updated: z.boolean().optional(),
+})
+
+export type TaskEventHostToolState = z.infer<typeof TaskEventHostToolStateSchema>
+
+export const TaskEventHostToolSchema = z.object({
+  host: z.string(),
+  tool: z.string(),
+  state: TaskEventHostToolStateSchema,
+  revision: z.number().int().nonnegative(),
+})
+
+export type TaskEventHostTool = z.infer<typeof TaskEventHostToolSchema>
+
 const TaskEventOpSchema = z.enum(['added', 'changed', 'removed'])
 
 const taskEventPosition = {
@@ -614,6 +638,7 @@ export const TaskEventFrameSchema = z.discriminatedUnion('type', [
     hosts: z.array(TaskEventHostSchema),
     tasks: z.array(TaskEventTaskSchema),
     availability: z.array(TaskEventAvailabilitySchema),
+    host_tools: z.array(TaskEventHostToolSchema),
   }),
   z.object({
     type: z.literal('task'),
@@ -635,6 +660,14 @@ export const TaskEventFrameSchema = z.discriminatedUnion('type', [
     ...taskEventPosition,
     host: z.string(),
     availability: z.array(AgentAvailabilitySchema),
+  }),
+  z.object({
+    type: z.literal('host_tool'),
+    ...taskEventPosition,
+    host: z.string(),
+    tool: z.string(),
+    state: TaskEventHostToolStateSchema,
+    revision: z.number().int().nonnegative(),
   }),
   // Something changed outside task observation: the receivers of the topic
   // read it again (docs/backend/tasks/events.md).
