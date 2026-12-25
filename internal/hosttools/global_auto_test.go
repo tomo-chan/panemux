@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -280,7 +281,7 @@ func TestGlobalAutoRequiresUpdateOnlyAdapter(t *testing.T) {
 func TestGlobalAutoRetainsProbeFailuresAndLogsOnlyFailures(t *testing.T) {
 	for _, state := range []State{
 		{Status: Missing}, {Status: Installed},
-		{Status: Unknown, Error: "cannot probe this host"},
+		{Status: Unknown, Error: "cannot probe this host\nforged log line"},
 		{Status: Invalid, Error: "alternate installation needs cleanup"},
 	} {
 		t.Run(string(state.Status), func(t *testing.T) {
@@ -301,7 +302,7 @@ func TestGlobalAutoRetainsProbeFailuresAndLogsOnlyFailures(t *testing.T) {
 				require.Empty(t, messages)
 			} else {
 				require.Len(t, messages, 1)
-				require.Contains(t, messages[0], state.Error)
+				require.Contains(t, messages[0], strconv.Quote(state.Error))
 			}
 		})
 	}

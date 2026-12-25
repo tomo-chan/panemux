@@ -149,7 +149,7 @@ func (s *Service) runGlobalAuto(id ID, h host.Host) {
 	}
 	s.noteState(id, h, final)
 	if result.err != "" {
-		s.opts.Logf("%s: automatic update on %s failed: %s", id, hostName(string(h)), result.err)
+		s.opts.Logf("%s: automatic update on %s failed: %s", id, hostName(string(h)), sanitizeLogText(result.err))
 	}
 }
 
