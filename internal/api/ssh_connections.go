@@ -202,22 +202,29 @@ func (h *Handler) DeleteConfigSSHConnection(w http.ResponseWriter, r *http.Reque
 	}
 
 	h.cfgMu.Lock()
-	defer h.cfgMu.Unlock()
 	if _, exists := h.cfg.SSHConnections[name]; !exists {
+		h.cfgMu.Unlock()
 		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("ssh connection %q not found", name))
 		return
 	}
 	next := maps.Clone(h.cfg.SSHConnections)
 	delete(next, name)
 	if needed := h.brokenWithout(next); needed != "" {
+		h.cfgMu.Unlock()
 		writeJSONError(w, http.StatusConflict, fmt.Sprintf(
 			"ssh connection %q is needed by %s: without it they no longer resolve their connection; "+
 				"change them first", name, needed))
 		return
 	}
-	if !h.replaceSSHConnections(w, next) {
+	replaced := h.replaceSSHConnections(w, next)
+	h.cfgMu.Unlock()
+	if !replaced {
 		return
 	}
+	// Host-tool notifications recompute under the event publisher's lock. The
+	// configured identity is already gone here, but this cache eviction runs
+	// only after cfgMu was released so neither side waits on the other.
+	h.hostTools.ForgetHost(host.Host(name))
 	w.WriteHeader(http.StatusNoContent)
 }
 

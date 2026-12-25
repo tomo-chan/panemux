@@ -1,12 +1,16 @@
 package api
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/app"
+	"panemux/internal/domain/events"
+	"panemux/internal/host"
+	"panemux/internal/hosttools"
 	"panemux/internal/session"
 )
 
@@ -27,4 +31,32 @@ func TestDerivedEventPublishers(t *testing.T) {
 	require.NotNil(t, recompute,
 		"the handler hands the recomputation to the publisher, which runs it under its serialization")
 	require.NotEmpty(t, recompute(), "the registry's launch and resume capabilities are always answered")
+}
+
+func TestHostToolEventPublisher(t *testing.T) {
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
+	t.Cleanup(h.Close)
+	h.hostTools.Close()
+	h.hostTools = hosttools.New(hosttools.Options{
+		Tools: map[hosttools.ID]hosttools.Tool{hosttools.AgmsgTool: manualAgmsgTool{}},
+	})
+
+	change := hosttools.Change{ID: hosttools.AgmsgTool, Host: host.Local}
+	h.PublishHostTool(change) // nil publisher: inert
+	_, err := h.hostTools.Check(context.Background(), hosttools.AgmsgTool, host.Local)
+	require.NoError(t, err)
+
+	var recompute func() *events.HostToolView
+	h.SetHostToolPublisher(func(fn func() *events.HostToolView) { recompute = fn })
+	h.PublishHostTool(change)
+	require.NotNil(t, recompute,
+		"the handler hands the recomputation to the publisher, which runs it under its serialization")
+	view := recompute()
+	require.NotNil(t, view)
+	assert.Equal(t, "", view.Host)
+	assert.Equal(t, "agmsg", view.Tool)
+	assert.Equal(t, "missing", view.State.Status)
+
+	h.hostTools.ForgetHost(host.Local)
+	assert.Nil(t, recompute(), "a forgotten host has no fresh host-tool answer to resurrect")
 }

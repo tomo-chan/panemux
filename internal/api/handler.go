@@ -44,6 +44,7 @@ type Handler struct {
 	hostTools          *hosttools.Service
 	hostAgent          *hostagent.Client
 	availabilityEvents func(string, func() []app.Availability)
+	hostToolEvents     func(func() *events.HostToolView)
 	taskRecords        ports.TaskRecordStore
 	// pendingTaskLabels holds the labels of tasks whose agents choose their
 	// session IDs after launch (issue #264).
@@ -131,6 +132,7 @@ func NewHandler(
 		},
 		CodexHookAuto: hosttools.NewCodexHookAutoStore(""),
 		GlobalAuto:    map[hosttools.ID]func() bool{hosttools.AgmsgTool: h.agmsgAutoEnabled},
+		Changed:       h.PublishHostTool,
 	})
 	h.login = newLoginCodes(func() time.Time { return h.nowFn() })
 	h.pendingTaskLabels = app.NewPendingLabels(func() time.Time { return h.nowFn() }, log.Printf)
@@ -168,6 +170,42 @@ func (h *Handler) PublishAvailability(name string) {
 		return
 	}
 	h.availabilityEvents(name, func() []app.Availability { return h.tasks.Availability(name) })
+}
+
+// SetHostToolPublisher connects the host-tool half of /ws/events.
+func (h *Handler) SetHostToolPublisher(publish func(func() *events.HostToolView)) {
+	h.hostToolEvents = publish
+}
+
+// PublishHostTool hands a host tool's recomputation to the stream. The
+// recompute reads only the service's materialized cache and installer
+// revision, never configuration; like availability, the publisher runs it at
+// the same serialized point where the event model changes, so a notification
+// overtaken by a newer completion publishes the newer answer or nothing.
+func (h *Handler) PublishHostTool(change hosttools.Change) {
+	if h.hostTools == nil || h.hostToolEvents == nil {
+		return
+	}
+	h.hostToolEvents(func() *events.HostToolView {
+		state, revision, ok := h.hostTools.KnownState(change.ID, change.Host)
+		if !ok {
+			return nil
+		}
+		return &events.HostToolView{
+			Host:     string(change.Host),
+			Tool:     string(change.ID),
+			Revision: revision,
+			State: events.HostToolState{
+				Version:           state.Version,
+				Status:            string(state.Status),
+				Error:             state.Error,
+				AutoError:         state.AutoError,
+				AutoSettingsError: state.AutoSettingsError,
+				AutoUpdate:        state.AutoUpdate,
+				AutoUpdated:       state.AutoUpdated,
+			},
+		}
+	})
 }
 
 func writeValidationError(w http.ResponseWriter, msg string) {
