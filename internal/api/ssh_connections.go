@@ -315,15 +315,11 @@ func (h *Handler) replaceSSHConnections(w http.ResponseWriter, next map[string]c
 	return true
 }
 
-func sameSSHConnection(a, b config.SSHConnection) bool {
-	return config.ExpandSSHConnectionPaths(a) == config.ExpandSSHConnectionPaths(b)
-}
-
 func changedSSHConnectionKeys(previous, next map[string]config.SSHConnection) []string {
 	var changed []string
 	for name, old := range previous {
 		current, exists := next[name]
-		if !exists || !sameSSHConnection(current, old) {
+		if !exists || current != old {
 			changed = append(changed, name)
 		}
 	}
