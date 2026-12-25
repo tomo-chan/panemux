@@ -191,8 +191,14 @@ jobs:
         # The fixture servers start the binaries built here, embedding the
         # Build frontend step's dist, rather than each building its own.
         run: |
-          sh frontend/e2e/build-e2e-binaries.sh "$PWD/.cache/e2e"
-          PANEMUX_E2E_BIN_DIR="$PWD/.cache/e2e" make test-e2e
+          e2e_bin_dir="$PWD/.cache/e2e"
+          sh frontend/e2e/build-e2e-binaries.sh "$e2e_bin_dir"
+          sh scripts/require_pty.sh fail 'make test-e2e'
+          cd frontend
+          PLAYWRIGHT_JSON_OUTPUT_FILE=../test-results/e2e-playwright.json \
+            PLAYWRIGHT_HTML_OPEN=never \
+            PANEMUX_E2E_BIN_DIR="$e2e_bin_dir" \
+            npm run test:e2e -- --reporter=github,html,json
 
       # Keep what Playwright wrote when the E2E step failed: the retry's trace
       # (playwright.config.ts records one on the first retry) and the HTML
@@ -213,6 +219,19 @@ jobs:
         if: ${{ !cancelled() && steps.gotest.outcome != 'skipped' && hashFiles('coverage.out') != '' }}
         run: make coverage-go-report
 
+      - name: Generate octocov custom metrics
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        id: octocovmetrics
+        continue-on-error: true
+        run: |
+          python3 scripts/octocov_metrics.py \
+            --out-dir "$RUNNER_TEMP/octocov-custom-metrics" \
+            --frontend-coverage frontend/coverage/coverage-summary.json \
+            --go-coverage coverage.out \
+            --go-junit test-results/go-junit.xml \
+            --frontend-junit test-results/vitest.xml \
+            --playwright-json test-results/e2e-playwright.json
+
       # Stage the Go coverage profile (or a no-coverage sentinel when Test (Go)
       # did not succeed) as an attempt-scoped artifact so the downstream
       # `octocov` job can run with isolated write permissions without colliding
@@ -222,7 +241,13 @@ jobs:
         env:
           GOTEST_OUTCOME: ${{ steps.gotest.outcome }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
-        run: sh scripts/octocov_ci.sh stage "$GOTEST_OUTCOME" coverage.out "$RUN_ATTEMPT" "$RUNNER_TEMP/octocov-input"
+          METRICS_OUTCOME: ${{ steps.octocovmetrics.outcome }}
+        run: |
+          if [ "$METRICS_OUTCOME" = "success" ]; then
+            sh scripts/octocov_ci.sh stage "$GOTEST_OUTCOME" coverage.out "$RUN_ATTEMPT" "$RUNNER_TEMP/octocov-input" "$RUNNER_TEMP/octocov-custom-metrics"
+          else
+            sh scripts/octocov_ci.sh stage "$GOTEST_OUTCOME" coverage.out "$RUN_ATTEMPT" "$RUNNER_TEMP/octocov-input"
+          fi
 
       - name: Upload Go coverage input for octocov
         if: ${{ !cancelled() }}
@@ -393,12 +418,22 @@ jobs:
           OCTOCOV_TARBALL_SHA256: 3aa6973a8e68036b640dac6ef0c5456dda12289c7abbdaf7b919a036555d8e9c
         run: |
           set -euo pipefail
-          result="$(sh scripts/octocov_ci.sh select "$RUNNER_TEMP/octocov-inputs" "$CI_RESULT" "$EXPECTED_ATTEMPT" coverage.out)"
+          result="$(sh scripts/octocov_ci.sh select "$RUNNER_TEMP/octocov-inputs" "$CI_RESULT" "$EXPECTED_ATTEMPT" coverage.out "$RUNNER_TEMP/octocov-custom-metrics")"
           if [ "$result" != "selected" ]; then
             echo "Latest ci attempt produced no Go coverage profile; skipping octocov."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          metrics_dir="$RUNNER_TEMP/octocov-custom-metrics"
+          export_metric_path() {
+            if [ -f "$metrics_dir/$2" ]; then
+              echo "OCTOCOV_CUSTOM_METRICS_$1=$metrics_dir/$2" >> "$GITHUB_ENV"
+            fi
+          }
+          export_metric_path FRONTEND_COVERAGE frontend-coverage.json
+          export_metric_path GO_COVERAGE_BLOCKS go-coverage-blocks.json
+          export_metric_path A11Y_VIOLATIONS a11y-violations.json
+          export_metric_path TEST_SUITES test-suites.json
           sh scripts/octocov_ci.sh sanitize-config .octocov.yml "$GITHUB_REPOSITORY" "$RUNNER_TEMP/sanitized-octocov.yml"
           cp "$RUNNER_TEMP/sanitized-octocov.yml" .octocov.yml
           octocov_dir="$RUNNER_TEMP/octocov"
@@ -426,7 +461,7 @@ jobs:
               core.setFailed('Missing Actions runtime artifact environment variables');
               return;
             }
-            const ALLOWED_PREFIXES = ['GITHUB_', 'RUNNER_'];
+            const ALLOWED_PREFIXES = ['GITHUB_', 'RUNNER_', 'OCTOCOV_CUSTOM_METRICS_'];
             const ALLOWED_KEYS = new Set([
               'CI',
               'PATH',

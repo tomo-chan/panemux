@@ -35,21 +35,57 @@ For runtime version pins and local toolchain behavior, see
   `Test (Go, fixture agent)`, `Test (Frontend)`, `Test (runtime contracts)`,
   `Test (agent hooks)`, `Test (sandbox-safe scripts)`,
   `Test and validate the OKF documentation bundle`,
-  `Test (pre-push selector, red-check, model-check exporter)`, and `Test (E2E)`). `ci` stays at
+  `Test (pre-push selector, red-check, model-check exporter)`, and `Test (E2E)`). In addition,
+  `scripts/octocov_metrics.py` builds four informational custom-metric JSON sets: the Frontend
+  coverage summary's Lines/Branches/Functions/Statements percentages, the Go coverage profile's
+  unexecuted-block totals (reusing `scripts/coverage_blocks.sh`), per-page-state and total axe
+  violation node counts, and Go/Frontend test counts with per-JUnit-suite execution times. The axe
+  counts are decoded from the attachments `frontend/e2e/a11y.spec.ts` already writes, so CI's
+  Playwright invocation keeps the same `github` and `html` reporters while adding `json`
+  (`--reporter=github,html,json` with `PLAYWRIGHT_JSON_OUTPUT_FILE`). Each metric set is
+  independent: when its input is absent or malformed (for example because an earlier test step
+  failed before writing the Playwright JSON), the generator logs a warning, omits only that set,
+  and still exits successfully. If Go/Frontend JUnit input produces more suite-duration rows than
+  fit with the fixed count rows in the 256-metric limit, the generator keeps the complete fixed
+  counts plus the longest duration rows up to that limit (ties ordered by ecosystem and suite name)
+  and logs the omitted-row count as a warning. Generated-set validation is also per set, so one
+  invalid set cannot suppress the other valid sets. Before generation it removes the four fixed
+  output filenames, so an omitted set cannot reuse a pre-existing file, and it normalizes
+  input-derived JUnit suite display names to bounded single-line strings without control or
+  Markdown-structure characters. The
+  workflow step is also `continue-on-error`, so even an unexpected generator failure leaves
+  informational reporting out of the quality gates; its own offline fixtures run through
+  `make test-octocov-ci`. `ci` stays at
   `contents: read` (with `persist-credentials: false`), records `outputs.run_attempt` from
   `GITHUB_RUN_ATTEMPT`, and stages an attempt-scoped `octocov-coverage-input-<attempt>` artifact
   via `scripts/octocov_ci.sh stage` (`make test-octocov-ci` covers the helper and workflow
   invariants), copying `coverage.out` only when `Test (Go)` succeeded and emitting a `no-coverage`
-  sentinel on failed or skipped `Test (Go)` runs rather than publishing a partial profile. A separate
-  `octocov` job (`needs: ci`, `persist-credentials: false`, `pull-requests: write` and
+  sentinel on failed or skipped `Test (Go)` runs rather than publishing a partial profile. When the
+  generator succeeds, staging copies whichever of `frontend-coverage.json`,
+  `go-coverage-blocks.json`, `a11y-violations.json`, and `test-suites.json` it wrote under
+  `custom-metrics/`; each copied file must be a regular file rather than a symlink, at most
+  256 KiB, and valid under `scripts/octocov_metrics_validate.py`. Validation parses the JSON before
+  staging or selection, requires the exact fixed top-level metric-set key for the filename, allows
+  only the `key`/`name`/`metrics` object and exact metric fields, rejects duplicate object or metric
+  keys, `acceptables`, unknown fields, non-numeric or non-finite values, empty or oversized metric
+  collections, and unbounded/control/Markdown-structure display or unit strings. Invalid entries are
+  omitted individually with a warning, and no other filenames are copied.
+  A separate `octocov` job (`needs: ci`, `persist-credentials: false`, `pull-requests: write` and
   `actions: write` for artifact replacement/cleanup on re-runs) downloads and selects strictly
   `needs.ci.outputs.run_attempt` via `scripts/octocov_ci.sh select` (refusing to fall back to an
-  older attempt if the latest `ci` attempt missed staging or upload), downloads and verifies pinned
-  `octocov` `v0.83.5` (`OCTOCOV_TARBALL_SHA256`, following the same SHA256-verified binary download
-  pattern used in `model-check.yml`), and invokes the binary through SHA-pinned GitHub-owned
-  `actions/github-script` (without adding third-party `k1LoW/octocov-action`) so the Actions runner
-  injects `ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL` required for `artifact://` storage and
-  viewer page uploads. Event-based
+  older attempt if the latest `ci` attempt missed staging or upload). Selection copies the coverage
+  profile and whichever of the same four fixed custom-metrics files are present and valid. Because
+  these metrics are informational, neither a successful nor a failed `ci` run requires them, and
+  missing, symlinked, oversized, malformed, or schema-invalid entries are skipped rather than
+  failing the `octocov` job. The
+  preparation step exports only the files present as
+  `OCTOCOV_CUSTOM_METRICS_FRONTEND_COVERAGE`, `OCTOCOV_CUSTOM_METRICS_GO_COVERAGE_BLOCKS`,
+  `OCTOCOV_CUSTOM_METRICS_A11Y_VIOLATIONS`, and `OCTOCOV_CUSTOM_METRICS_TEST_SUITES`, then downloads
+  and verifies pinned `octocov` `v0.83.5` (`OCTOCOV_TARBALL_SHA256`, following the same
+  SHA256-verified binary download pattern used in `model-check.yml`), and invokes the binary through
+  SHA-pinned GitHub-owned `actions/github-script` (without adding third-party `k1LoW/octocov-action`)
+  so the Actions runner injects `ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL` required for
+  `artifact://` storage and viewer page uploads. Event-based
   conditions (`report.if: github.event_name == 'push' && is_default_branch` and
   `comment.if: github.event_name == 'pull_request'`) prevent inverse pull requests from blocking
   `main` baseline writes or receiving `push` comments. On `push` to `main`, `octocov` runs only
@@ -66,7 +102,8 @@ For runtime version pins and local toolchain behavior, see
   `acceptable:`, `make test-octocov-ci` explicitly checks `report.datastores`, `diff.datastores`,
   `coverage.paths`, `codeToTestRatio`, and `testExecutionTime.steps` (against `ci` step names). The
   `Run octocov` step invokes the binary with an explicit `env` allowlist (`CI`, `ALLOWED_PREFIXES`
-  `GITHUB_`/`RUNNER_`, and required runtime/token keys) inside `actions/github-script` while keeping
+  `GITHUB_`/`RUNNER_`/`OCTOCOV_CUSTOM_METRICS_`, and required runtime/token keys) inside
+  `actions/github-script` while keeping
   `GITHUB_TOKEN` out of the shell preparation step. Note the trust boundaries of keeping `octocov`
   in `ci.yml`
   (`workflow_run` would disconnect `GITHUB_RUN_ID` needed by `testExecutionTime.steps` and the
@@ -81,7 +118,10 @@ For runtime version pins and local toolchain behavior, see
   (including forked pull requests running `ci`) or workflow run able to upload artifacts in the
   repository can plant spoofed `octocov` metadata or baseline artifacts that alter subsequent PR
   diff comments until the next `push` to `main`; accordingly, `octocov` remains informational-only
-  with no `acceptable:` gates in `.octocov.yml`, and the existing `Generate summary` job summary and
+  with no `acceptable:` gates in `.octocov.yml` and no `acceptables` in generated custom-metric JSON.
+  The fixed-schema artifact validation above limits what a crafted input artifact can turn into
+  failing gates, malformed metric collections, or multi-line Markdown table content, but it is not
+  artifact provenance authentication; the existing `Generate summary` job summary and
   `Makefile`/Vitest coverage gates stay authoritative.
 - **One failure does not hide the rest**: after `Build frontend`, every check step in `ci` runs
   even when an earlier one failed (`if: !cancelled()` and a successful build); the job still
