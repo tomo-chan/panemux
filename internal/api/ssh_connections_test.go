@@ -415,69 +415,64 @@ func TestPutConfigSSHConnection_DropsTheDashboardConnection(t *testing.T) {
 	assert.Equal(t, 1, conn.closed)
 }
 
+type tildeSSHConnectionReplacementCase struct {
+	name              string
+	existingKey       string
+	requestKey        string
+	existingKnownHost string
+	requestKnownHost  string
+	wantClosed        int
+}
+
+var tildeSSHConnectionReplacementTests = []tildeSSHConnectionReplacementCase{
+	{
+		name:              "key file tilde request matches expanded existing",
+		existingKey:       "/remote/home/demo/.ssh/id_ed25519",
+		requestKey:        "~/.ssh/id_ed25519",
+		existingKnownHost: "/remote/home/demo/.ssh/known_hosts",
+		requestKnownHost:  "/remote/home/demo/.ssh/known_hosts",
+	},
+	{
+		name:              "key file expanded request matches tilde existing",
+		existingKey:       "~/.ssh/id_ed25519",
+		requestKey:        "/remote/home/demo/.ssh/id_ed25519",
+		existingKnownHost: "/remote/home/demo/.ssh/known_hosts",
+		requestKnownHost:  "/remote/home/demo/.ssh/known_hosts",
+	},
+	{
+		name:              "known hosts tilde request matches expanded existing",
+		existingKey:       "/remote/home/demo/.ssh/id_ed25519",
+		requestKey:        "/remote/home/demo/.ssh/id_ed25519",
+		existingKnownHost: "/remote/home/demo/.ssh/known_hosts",
+		requestKnownHost:  "~/.ssh/known_hosts",
+	},
+	{
+		name:              "known hosts expanded request matches tilde existing",
+		existingKey:       "/remote/home/demo/.ssh/id_ed25519",
+		requestKey:        "/remote/home/demo/.ssh/id_ed25519",
+		existingKnownHost: "~/.ssh/known_hosts",
+		requestKnownHost:  "/remote/home/demo/.ssh/known_hosts",
+	},
+	{
+		name:              "a different key file is a replacement",
+		existingKey:       "/remote/home/demo/.ssh/id_ed25519",
+		requestKey:        "/remote/home/demo/.ssh/other_ed25519",
+		existingKnownHost: "/remote/home/demo/.ssh/known_hosts",
+		requestKnownHost:  "/remote/home/demo/.ssh/known_hosts",
+		wantClosed:        1,
+	},
+	{
+		name:              "a different known hosts file is a replacement",
+		existingKey:       "/remote/home/demo/.ssh/id_ed25519",
+		requestKey:        "/remote/home/demo/.ssh/id_ed25519",
+		existingKnownHost: "/remote/home/demo/.ssh/known_hosts",
+		requestKnownHost:  "/remote/home/demo/.ssh/other_known_hosts",
+		wantClosed:        1,
+	},
+}
+
 func TestPutConfigSSHConnection_TildeSpellingIsNotAReplacement(t *testing.T) {
-	const (
-		key        = "/remote/home/demo/.ssh/id_ed25519"
-		knownHosts = "/remote/home/demo/.ssh/known_hosts"
-		otherKey   = "/remote/home/demo/.ssh/other_ed25519"
-		otherKnown = "/remote/home/demo/.ssh/other_known_hosts"
-		tildeKey   = "~/.ssh/id_ed25519"
-		tildeKnown = "~/.ssh/known_hosts"
-	)
-	tests := []struct {
-		name              string
-		existingKey       string
-		requestKey        string
-		existingKnownHost string
-		requestKnownHost  string
-		wantClosed        int
-	}{
-		{
-			name:              "key file tilde request matches expanded existing",
-			existingKey:       key,
-			requestKey:        tildeKey,
-			existingKnownHost: knownHosts,
-			requestKnownHost:  knownHosts,
-		},
-		{
-			name:              "key file expanded request matches tilde existing",
-			existingKey:       tildeKey,
-			requestKey:        key,
-			existingKnownHost: knownHosts,
-			requestKnownHost:  knownHosts,
-		},
-		{
-			name:              "known hosts tilde request matches expanded existing",
-			existingKey:       key,
-			requestKey:        key,
-			existingKnownHost: knownHosts,
-			requestKnownHost:  tildeKnown,
-		},
-		{
-			name:              "known hosts expanded request matches tilde existing",
-			existingKey:       key,
-			requestKey:        key,
-			existingKnownHost: tildeKnown,
-			requestKnownHost:  knownHosts,
-		},
-		{
-			name:              "a different key file is a replacement",
-			existingKey:       key,
-			requestKey:        otherKey,
-			existingKnownHost: knownHosts,
-			requestKnownHost:  knownHosts,
-			wantClosed:        1,
-		},
-		{
-			name:              "a different known hosts file is a replacement",
-			existingKey:       key,
-			requestKey:        key,
-			existingKnownHost: knownHosts,
-			requestKnownHost:  otherKnown,
-			wantClosed:        1,
-		},
-	}
-	for _, tt := range tests {
+	for _, tt := range tildeSSHConnectionReplacementTests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newSSHConnectionsEnv(t, fromSSHConfigBlock)
 			existing := e.cfg.SSHConnections["secret"]
