@@ -1,7 +1,7 @@
 # Applies before $(shell go env ...) as well as recipes and their children.
 override SHELL := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/scripts/runtime-shell.sh
 
-.PHONY: all build build-frontend build-backend dev clean run install-deps install-deps-ci install-hooks test-install-hooks test-pre-push test-tmpdir-guard test-golangci-lint-cache test-require-pty test-octocov-ci \
+.PHONY: all build build-frontend build-backend dev clean run install-deps install-deps-ci install-hooks test-install-hooks test-pre-push test-tmpdir-guard test-golangci-lint-cache test-depguard-architecture test-require-pty test-octocov-ci \
         test-node-toolchain test-go-toolchain test test-go test-go-fixture-agent test-frontend test-e2e test-agmsg-contract test-sshd test-hooks test-efficacy efficacy \
         test-scenarios-check check-scenarios check-docs-links test-docs-links check-docs-okf test-docs-okf screenshots test-screenshots-check \
         coverage-blocks test-coverage-blocks \
@@ -42,7 +42,7 @@ install-hooks:
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
-test: test-agmsg-automation test-verify test-node-toolchain test-go-toolchain test-go test-frontend test-hooks test-pre-push test-tmpdir-guard test-install-hooks test-golangci-lint-cache test-require-pty test-octocov-ci test-efficacy test-scenarios-check test-docs-links test-screenshots-check \
+test: test-agmsg-automation test-verify test-node-toolchain test-go-toolchain test-go test-frontend test-hooks test-pre-push test-tmpdir-guard test-install-hooks test-golangci-lint-cache test-depguard-architecture test-require-pty test-octocov-ci test-efficacy test-scenarios-check test-docs-links test-screenshots-check \
       test-coverage-blocks test-mutation test-model-check test-docs-okf
 
 .PHONY: test-agmsg-automation
@@ -342,6 +342,11 @@ test-pre-push:
 # inherited GOLANGCI_LINT_CACHE says (issue #325).
 test-golangci-lint-cache:
 	sh scripts/golangci_lint_cache_test.sh
+
+# The depguard architecture rules are only a gate if violating fixture trees
+# fail and compliant ones pass under this repository's real .golangci.yml.
+test-depguard-architecture: lint-go-deps
+	sh scripts/depguard_architecture_test.sh
 
 test-require-pty:
 	sh scripts/require_pty_test.sh
