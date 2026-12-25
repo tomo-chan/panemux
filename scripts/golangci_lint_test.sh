@@ -40,6 +40,15 @@ expect_file() { # name expected actual
 	fi
 }
 
+expect_command_line() { # name file exact-command-line-without-indent
+	checks=$((checks + 1))
+	if sed 's/^[[:space:]]*//' "$2" | grep -Fx "$3" >/dev/null 2>&1; then
+		pass "$1"
+	else
+		fail "$1" "missing exact line: $3"
+	fi
+}
+
 mkdir -p "$work/bin"
 cat > "$work/bin/golangci-lint" <<'SH'
 #!/bin/sh
@@ -123,16 +132,16 @@ else
 		"status=$failure_status $(cat "$work/failure.out")"
 fi
 
-# The wrapper only protects the gate if the production entry points use it.
-checks=$((checks + 1))
-if grep -vE '^[[:space:]]*#' "$root/Makefile" |
-	grep -Fq "sh '\$(CURDIR)/scripts/golangci_lint.sh'" &&
-	grep -vE '^[[:space:]]*#' "$root/scripts/pre_push_check.sh" |
-	grep -Fq 'sh "$toolchain_root/scripts/golangci_lint.sh"'; then
-	pass "make lint-go and pre-push use the shared wrapper"
-else
-	fail "make lint-go and pre-push use the shared wrapper"
-fi
+# The wrapper only protects the gate if the production entry points pass it the
+# checkout-local cache, the fixture tag, and the intended packages.
+expect_command_line "make lint-go derives the checkout-local cache" "$root/Makefile" \
+	"cache=\"\$\$(sh '\$(CURDIR)/scripts/golangci_lint_cache.sh')\" && \\"
+expect_command_line "make lint-go passes the cache, tag, and packages to the wrapper" "$root/Makefile" \
+	"sh '\$(CURDIR)/scripts/golangci_lint.sh' '\$(GOLANGCI_LINT_BIN)' \"\$\$cache\" '\$(FIXTURE_AGENT_TAG)' ./..."
+expect_command_line "pre-push derives the checkout-local cache" "$root/scripts/pre_push_check.sh" \
+	"lint_cache=\$(sh \"\$toolchain_root/scripts/golangci_lint_cache.sh\") || return 1"
+expect_command_line "pre-push passes the cache, tag, and packages to the wrapper" "$root/scripts/pre_push_check.sh" \
+	"sh \"\$toolchain_root/scripts/golangci_lint.sh\" \"\$lint_bin/golangci-lint\" \"\$lint_cache\" panemux_fixture_agent \"\$@\""
 
 if [ "$failures" -ne 0 ]; then
 	echo "golangci-lint wrapper tests: $failures of $checks failed"

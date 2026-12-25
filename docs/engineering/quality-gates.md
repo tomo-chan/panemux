@@ -95,8 +95,8 @@ A compliant tree must pass, while a domain file importing ports, an application 
 adapter, and adapter files importing `internal/api`, `internal/ws`, `internal/server`, or a
 subpackage of any of them must each fail with a depguard finding. Adapter violations constrained to
 either side of the fixture-agent build tag must also fail, so the boundary cannot disappear with
-the files one build configuration excludes. One fixture repeats the two passes with a hostile
-caller `GOFLAGS` and then without it against the same cache root; both runs must report the
+the files one build configuration excludes. One fixture runs the production wrapper itself with a
+hostile caller `GOFLAGS` and then without it against the same cache root; both runs must report the
 untagged violation, reproducing the cache-poisoning failure mode the wrapper prevents. The fixture
 trees exercise the lint rule without changing production code or weakening the boundary for tests.
 

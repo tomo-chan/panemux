@@ -9,7 +9,10 @@
 # is linted in both build configurations that this repository selects: once
 # with panemux_fixture_agent and once without it, because those tags select
 # disjoint adapter files. The two build selections use separate directories
-# beneath the checkout-local cache root shared with `make lint-go`.
+# beneath the checkout-local cache root shared with `make lint-go`. One fixture
+# runs scripts/golangci_lint.sh itself with a hostile caller GOFLAGS and then
+# without it, reusing the same cache root, so the production wrapper cannot let
+# the first run hide an untagged adapter violation from the second.
 #
 # Run with: make test-depguard-architecture
 
@@ -223,6 +226,40 @@ var _ = transportapi.Export{}
 EOF
 }
 
+write_wrapper_tree() {
+	tree=$1
+	mkdir -p "$tree/internal/api" "$tree/internal/adapters/probe"
+	cp "$config" "$tree/.golangci.yml"
+	cat > "$tree/go.mod" <<'EOF'
+module panemux
+
+go 1.25.0
+EOF
+	cat > "$tree/internal/api/api.go" <<'EOF'
+// Package api is a fixture transport package.
+package api
+
+// Export is a fixture export.
+type Export struct{}
+EOF
+	cat > "$tree/internal/adapters/probe/base.go" <<'EOF'
+// Package probe is a fixture adapter package.
+package probe
+
+// Base is a fixture export.
+type Base struct{}
+EOF
+	cat > "$tree/internal/adapters/probe/violation.go" <<'EOF'
+//go:build !panemux_fixture_agent
+
+package probe
+
+import transportapi "panemux/internal/api"
+
+var _ = transportapi.Export{}
+EOF
+}
+
 run_golangci() {
 	tree=$1
 	lint_cache=$2
@@ -320,19 +357,20 @@ check_cache_isolation() {
 	second_out="$work/$name.after-goflags.out"
 	combined="$work/$name.out"
 
-	copy_base_tree "$tree"
-	add_adapter_fixture_untagged_violation "$tree"
+	write_wrapper_tree "$tree"
 
 	(
-		GOFLAGS='-tags=panemux_fixture_agent'
-		export GOFLAGS
-		run_lint "$tree" "$first_out" "$cache_root"
-	)
+		cd "$tree" || exit 1
+		GOFLAGS='-tags=panemux_fixture_agent' GOWORK=off \
+			sh "$root/scripts/golangci_lint.sh" "$lint" "$cache_root" "$fixture_tag" ./...
+	) > "$first_out" 2>&1
 	first_status=$?
 	(
+		cd "$tree" || exit 1
 		unset GOFLAGS
-		run_lint "$tree" "$second_out" "$cache_root"
-	)
+		GOWORK=off \
+			sh "$root/scripts/golangci_lint.sh" "$lint" "$cache_root" "$fixture_tag" ./...
+	) > "$second_out" 2>&1
 	second_status=$?
 
 	: > "$combined"
@@ -343,10 +381,10 @@ check_cache_isolation() {
 
 	checks=$((checks + 1))
 	if [ "$first_status" -ne 0 ] && [ "$second_status" -ne 0 ] &&
-		! grep -Fq 'panemux/internal/api' "$first_out.tagged" &&
-		grep -Fq 'depguard' "$first_out.untagged" && grep -Fq 'panemux/internal/api' "$first_out.untagged" &&
-		! grep -Fq 'panemux/internal/api' "$second_out.tagged" &&
-		grep -Fq 'depguard' "$second_out.untagged" && grep -Fq 'panemux/internal/api' "$second_out.untagged"; then
+		[ "$(grep -c '^0 issues\.' "$first_out")" -eq 1 ] &&
+		grep -Fq 'depguard' "$first_out" && grep -Fq 'panemux/internal/api' "$first_out" &&
+		[ "$(grep -c '^0 issues\.' "$second_out")" -eq 1 ] &&
+		grep -Fq 'depguard' "$second_out" && grep -Fq 'panemux/internal/api' "$second_out"; then
 		echo "ok   $name"
 	else
 		report_failure "$name: an untagged violation disappeared through GOFLAGS or the lint cache" "$combined"
