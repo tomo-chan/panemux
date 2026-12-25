@@ -572,3 +572,64 @@ func TestPublisher_PublishAvailabilityAfterCloseIsDropped(t *testing.T) {
 	_, open := <-closed
 	assert.False(t, open, "the close, not the late publish, is what a subscriber sees")
 }
+
+// gatedHostsSource gates the host read behind a lock the test holds, the
+// way the composed source's read enters the configuration lock a config
+// writer holds while it publishes availability.
+type gatedHostsSource struct {
+	*fakeSource
+	cfgMu   *sync.Mutex
+	entered chan<- struct{}
+	once    sync.Once
+}
+
+func (s *gatedHostsSource) Hosts() []string {
+	s.once.Do(func() { close(s.entered) })
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	return s.fakeSource.Hosts()
+}
+
+// A config writer holds the configuration lock while its ForgetHost publishes
+// availability. The publisher must never read the source's hosts with its own
+// lock held: that read waits for the configuration lock, and the writer's
+// publish waiting for the publisher lock is a deadlock (the ci e2e freeze on
+// saving a dashboard host).
+func TestPublisher_PublishingNeverWaitsBehindTheSourceHostRead(t *testing.T) {
+	var cfgMu sync.Mutex
+	entered := make(chan struct{})
+	src := &gatedHostsSource{fakeSource: newFakeSource(), cfgMu: &cfgMu, entered: entered}
+	p := newTestPublisher(t, src)
+
+	cfgMu.Lock()
+	subscribeDone := make(chan struct{})
+	go func() {
+		_, _, cancel := p.Subscribe()
+		cancel()
+		close(subscribeDone)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		cfgMu.Unlock()
+		t.Fatal("the subscriber never read the hosts")
+	}
+
+	// The writer publishes while it still holds the lock. If the host read
+	// happens under the publisher lock, this never returns: the subscriber
+	// holds that lock waiting for cfgMu.
+	published := make(chan struct{})
+	go func() {
+		p.PublishAvailability("gpu-box", nil)
+		close(published)
+	}()
+	select {
+	case <-published:
+	case <-time.After(2 * time.Second):
+		cfgMu.Unlock()
+		<-published
+		t.Fatal("publishing deadlocked behind a host read waiting for the writer")
+	}
+	cfgMu.Unlock()
+	<-subscribeDone
+}

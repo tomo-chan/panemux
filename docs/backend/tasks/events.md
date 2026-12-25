@@ -107,6 +107,10 @@ while observation is stopped. A removed host's answer is dropped with it.
 - **Non-blocking fan-out**: publishing never waits on a slow subscriber. Frames are never dropped
   mid-stream; a stalled connection is closed so its tab reconnects from a fresh snapshot. Socket
   writes carry no deadline, so only the stalled connection's handler waits for its socket to close.
+- **Publisher lock never reaches the configuration lock**: host membership and Board references are
+  read with the publisher lock released, and a collection's accept callback runs after it is
+  released. A config writer holds the configuration lock while its invalidation publishes
+  availability, so any read of it under the publisher lock deadlocks both waits.
 
 ## Touch frames
 

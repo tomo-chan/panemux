@@ -15,7 +15,10 @@ import (
 // Source supplies host collections without owning publication policy.
 type Source interface {
 	// Hosts is the configured hosts besides the panemux host, read on every
-	// cycle.
+	// cycle. The publisher reads it only with its own lock released: the
+	// read enters the configuration's lock, which a config writer holds
+	// while it publishes availability — reading it under the publisher lock
+	// is a deadlock.
 	Hosts() []string
 	// CollectHostLive observes one host's running tasks within its timeout.
 	// The event model excludes stopped tasks from publication.
@@ -34,6 +37,7 @@ type SnapshotSource interface {
 }
 
 // BoardSource limits lifetime observation to hosts referenced by Board panes.
+// Like Hosts, the publisher reads it only with its own lock released.
 type BoardSource interface{ BoardHosts() []string }
 
 // VersionedSource marks host mutations without adding another observation loop.
@@ -80,6 +84,10 @@ type Publisher struct {
 	stop chan struct{}
 	// looping is the hosts whose observation loop is running.
 	looping map[string]bool
+	// boardHosts is the BoardSource read of the last host synchronization,
+	// cached because hostNeededLocked runs under the lock the read must
+	// never be made under.
+	boardHosts []string
 	readers int
 	opts    Options
 	mu      sync.Mutex
@@ -138,6 +146,7 @@ func newEpoch() string {
 // closing, or when the subscriber falls Buffer frames behind. Observation
 // stops after the last consumer leaves unless Board keeps it active.
 func (p *Publisher) Subscribe() (Frame, <-chan Frame, func()) {
+	names, board := p.readHosts()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	sub := &eventSubscriber{frames: make(chan Frame, p.opts.Buffer)}
@@ -146,10 +155,10 @@ func (p *Publisher) Subscribe() (Frame, <-chan Frame, func()) {
 		return p.model.snapshot(), sub.frames, func() {}
 	}
 	if !p.observing {
-		p.startLocked()
+		p.startLocked(names, board)
 	}
 	p.subs[sub] = struct{}{}
-	p.syncHostsLocked()
+	p.syncHostsLocked(names, board)
 	// The publisher lock keeps every later frame behind this snapshot, so the
 	// subscriber can start listening once the synchronization it must not see
 	// has finished.
@@ -161,6 +170,7 @@ func (p *Publisher) Subscribe() (Frame, <-chan Frame, func()) {
 // Observe keeps host observation active for the server's Board projection,
 // without allocating a stream subscriber that could fall behind.
 func (p *Publisher) Observe() {
+	names, board := p.readHosts()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
@@ -168,7 +178,7 @@ func (p *Publisher) Observe() {
 	}
 	p.keepAlive = true
 	if !p.observing {
-		p.startLocked()
+		p.startLocked(names, board)
 	}
 }
 
@@ -204,25 +214,38 @@ func (p *Publisher) Close() {
 	}
 }
 
+// readHosts reads the configured and Board-referenced hosts. It always runs
+// with the publisher lock released: the composed source's reads enter the
+// configuration lock, and a config writer holding that lock publishes
+// availability — a read made under the publisher lock deadlocks against it.
+func (p *Publisher) readHosts() (names, board []string) {
+	names = append([]string{""}, p.src.Hosts()...)
+	if source, ok := p.src.(BoardSource); ok {
+		board = source.BoardHosts()
+	}
+	return names, board
+}
+
 // startLocked starts observation: every host becomes pending and is
 // observed at once.
-func (p *Publisher) startLocked() {
+func (p *Publisher) startLocked(names, board []string) {
 	p.observing = true
 	p.latest = map[string]agent.Snapshot{}
 	p.fullRequested = map[string]bool{}
 	p.stop = make(chan struct{})
 	p.publishLocked(p.model.markPending())
-	p.syncHostsLocked()
+	p.syncHostsLocked(names, board)
 	if !p.supervised {
 		p.supervised = true
 		p.runs.Go(p.superviseHosts)
 	}
 }
 
-// syncHostsLocked reads the hosts, publishes the hosts added and removed
-// and starts an observation loop for each host that has none.
-func (p *Publisher) syncHostsLocked() {
-	names := append([]string{""}, p.src.Hosts()...)
+// syncHostsLocked publishes the hosts added and removed and starts an
+// observation loop for each host that has none. The names are read by the
+// caller with the lock released; see readHosts.
+func (p *Publisher) syncHostsLocked(names, board []string) {
+	p.boardHosts = board
 	p.publishLocked(p.model.syncHosts(names))
 	for name := range p.latest {
 		if _, known := p.model.hosts[name]; !known {
@@ -271,9 +294,10 @@ func (p *Publisher) superviseHosts() {
 		case <-time.After(p.opts.Interval):
 		case <-stop:
 		}
+		names, board := p.readHosts()
 		p.mu.Lock()
 		if p.observing {
-			p.syncHostsLocked()
+			p.syncHostsLocked(names, board)
 		}
 		p.mu.Unlock()
 	}
@@ -300,10 +324,8 @@ func (p *Publisher) observeHost(name string) {
 			return
 		}
 		p.syncRevisionLocked(name)
-		if revision == p.revisions[name] {
-			if accept != nil {
-				accept()
-			}
+		accepted := revision == p.revisions[name]
+		if accepted {
 			_, separateFull := p.src.(SnapshotSource)
 			if full || !separateFull {
 				p.latest[name] = agent.Snapshot{Hosts: []agent.HostResult{result}, Tasks: observed}
@@ -317,6 +339,15 @@ func (p *Publisher) observeHost(name string) {
 		}
 		stop := p.stop
 		p.mu.Unlock()
+
+		// accept enters the configuration lock (the generation check reads
+		// the connections), so it runs with the publisher lock released: a
+		// config writer holding that lock publishes availability, and the
+		// two waits would deadlock. Publication does not depend on the
+		// outcome, so the order against publishLocked does not matter.
+		if accepted && accept != nil {
+			accept()
+		}
 
 		select {
 		case <-time.After(p.opts.Interval):
@@ -457,12 +488,13 @@ func (p *Publisher) stopIfUnusedLocked() {
 // Collect requests full snapshots through each existing host loop. Cached full
 // results are reused until a live cycle or revision invalidates them.
 func (p *Publisher) Collect(ctx context.Context) agent.Snapshot {
+	names, board := p.readHosts()
 	p.mu.Lock()
 	p.readers++
 	if !p.closed && !p.observing {
-		p.startLocked()
+		p.startLocked(names, board)
 	} else if !p.closed {
-		p.syncHostsLocked()
+		p.syncHostsLocked(names, board)
 	}
 	defer func() {
 		p.readers--
@@ -500,8 +532,8 @@ func (p *Publisher) hostNeededLocked(name string) bool {
 	if p.readers > 0 || len(p.subs) > 0 {
 		return true
 	}
-	if source, ok := p.src.(BoardSource); ok {
-		return p.keepAlive && slices.Contains(source.BoardHosts(), name)
+	if _, ok := p.src.(BoardSource); ok {
+		return p.keepAlive && slices.Contains(p.boardHosts, name)
 	}
 	return p.keepAlive
 }
