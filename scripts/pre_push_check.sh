@@ -278,16 +278,15 @@ gofmt_check() {
 }
 
 # golangci_lint <pkg>... — the pinned golangci-lint `make lint-go` runs, with
-# this checkout's own cache, over the given packages only. The full pass uses
-# the fixture-agent tag explicitly; the depguard pass then runs without it,
-# because files constrained by !panemux_fixture_agent are invisible to the first.
+# this checkout's own cache, over the given packages only. The shared wrapper
+# controls the fixture-agent and untagged build selections, inherited GOFLAGS,
+# and their separate cache directories.
 golangci_lint() {
 	make -s -C "$toolchain_root" lint-go-deps || return 1
 	lint_bin=$(go env GOBIN)
 	[ -n "$lint_bin" ] || lint_bin="$(go env GOPATH)/bin"
 	lint_cache=$(sh "$toolchain_root/scripts/golangci_lint_cache.sh") || return 1
-	GOLANGCI_LINT_CACHE="$lint_cache" "$lint_bin/golangci-lint" run --build-tags panemux_fixture_agent "$@" || return 1
-	GOLANGCI_LINT_CACHE="$lint_cache" "$lint_bin/golangci-lint" run --enable-only depguard "$@"
+	sh "$toolchain_root/scripts/golangci_lint.sh" "$lint_bin/golangci-lint" "$lint_cache" panemux_fixture_agent "$@"
 }
 
 go_pkgs=$(args go-test | tr '\n' ' ')

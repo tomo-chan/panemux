@@ -89,7 +89,7 @@ fi
 cat > "$work/expected-first" <<EXPECTED
 GOFLAGS=<>
 GOLANGCI_LINT_CACHE=<$cache_root/with-$fixture_tag>
-ARGS=<run> <--build-tags> <$fixture_tag> <$packages>
+ARGS=<run><--build-tags><$fixture_tag><$packages>
 EXPECTED
 expect_file "the first pass controls tags, GOFLAGS, cache, and packages" \
 	"$work/expected-first" "$work/records-success/1"
@@ -97,7 +97,7 @@ expect_file "the first pass controls tags, GOFLAGS, cache, and packages" \
 cat > "$work/expected-second" <<EXPECTED
 GOFLAGS=<>
 GOLANGCI_LINT_CACHE=<$cache_root/without-$fixture_tag>
-ARGS=<run> <--enable-only> <depguard> <$packages>
+ARGS=<run><--enable-only><depguard><$packages>
 EXPECTED
 expect_file "the second pass is the untagged depguard boundary" \
 	"$work/expected-second" "$work/records-success/2"
