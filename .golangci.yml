@@ -177,8 +177,14 @@ linters:
       # callers must still wrap. A package-wide waiver would have let the next
       # one through unflagged, at the one choke point every persisted-file write
       # is invited to route through.
+      #
+      # internal/session.NewGitContextError is likewise the constructor that
+      # attaches the Git-transport context and preserves the cause for Unwrap;
+      # wrapping its result again at each call site would only duplicate that
+      # context.
       extra-ignore-sigs:
         - panemux/internal/fileops.AtomicWrite(
+        - panemux/internal/session.NewGitContextError(
   exclusions:
     presets:
       # Keep standard-library edge cases from drowning out project-specific

@@ -60,6 +60,9 @@ fail when `CI` is set ([D13](../decisions/quality-gateway.md#d13-capability-prob
 - **Toolchain consistency**: Gates use exact versions from `go.mod` and `.node-version`
   ([Runtime and sandbox](runtime-and-sandbox.md)); `make test-go-toolchain` and
   `make test-node-toolchain` run in `make check` and CI.
+- **Error-constructor wrapcheck waivers**: `fileops.AtomicWrite` and `session.NewGitContextError`
+  already construct contextual errors (the latter preserving its cause for `Unwrap`), so callers
+  must not add a redundant wrapper.
 - **Local verification wrappers**: `make verify-*` preserves original gate exit codes, stores
   checkout-local logs, and requires a valid saved PR base for diff gates (`make test-verify`;
   [Codex verification](codex-verification.md)).
