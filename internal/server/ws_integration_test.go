@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -472,6 +473,51 @@ func TestWSIntegration_TaskEventsRoute_PublishesAvailability(t *testing.T) {
 	require.NotNil(t, codexResume, "codex resume availability missing from the stream")
 	assert.Equal(t, "unavailable", codexResume["status"])
 	assert.Equal(t, "cli_missing", codexResume["reason"])
+}
+
+func TestWSIntegration_TaskEventsHostToolFrameAndSnapshot(t *testing.T) {
+	e := newWSEnv(t)
+	require.NoError(t, os.Mkdir(filepath.Join(e.home, ".codex"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(e.home, ".codex", "hooks.json"), []byte(`{"hooks":{}}`), 0o600))
+
+	conn, _ := e.dial(t, "/ws/events")
+	require.NotNil(t, conn)
+	first := readControl(t, conn)
+	require.Equal(t, "snapshot", first["type"])
+	require.Empty(t, first["host_tools"])
+
+	resp, err := e.get(t, "/api/tasks/codex-hook?host=")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+
+	var frame map[string]any
+	for range 20 {
+		got := readControl(t, conn)
+		if got["type"] == "host_tool" {
+			frame = got
+			break
+		}
+	}
+	require.NotNil(t, frame, "the check's materialized state must reach the stream")
+	assert.Equal(t, "", frame["host"])
+	assert.Equal(t, "codex-hook", frame["tool"])
+	assert.Equal(t, float64(0), frame["revision"])
+	state, ok := frame["state"].(map[string]any)
+	require.True(t, ok, "host_tool state must be an object: %#v", frame["state"])
+	assert.Equal(t, "missing", state["status"])
+	assert.Equal(t, false, state["auto_update"])
+
+	second, _ := e.dial(t, "/ws/events")
+	require.NotNil(t, second)
+	snapshot := readControl(t, second)
+	tools, ok := snapshot["host_tools"].([]any)
+	require.True(t, ok, "snapshot host_tools must be an array: %#v", snapshot["host_tools"])
+	require.Len(t, tools, 1)
+	tool, ok := tools[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "codex-hook", tool["tool"])
+	assert.Equal(t, "missing", tool["state"].(map[string]any)["status"])
 }
 
 // Cross-site requests are refused before upgrading, through the real router.

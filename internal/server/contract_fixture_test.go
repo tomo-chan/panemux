@@ -1223,7 +1223,7 @@ func assertNoMachinePaths(t *testing.T, name, written string) {
 }
 
 // captureTaskEventFrames records GET /ws/events (issue #293): a
-// snapshot, and each kind of task and host frame. The panemux host answers
+// snapshot, and each kind of task, host and derived-value frame. The panemux host answers
 // fixtureLocalTaskCollection first and then the same collection with its
 // waiting task busy, its outside-tmux task waiting and its codex process 104
 // gone; gpu-box fails to dial. The second subscriber's snapshot therefore
@@ -1270,6 +1270,10 @@ func captureTaskEventFrames(t *testing.T) ([]byte, map[string]string) {
 	taskEventOptions = events.Options{Interval: 10 * time.Millisecond}
 	t.Cleanup(func() { taskEventOptions = previous })
 	e := newWSEnv(t)
+	// A valid but empty hooks.json makes the local hook check deterministic:
+	// codex is present enough to manage, and the hook itself is missing.
+	require.NoError(t, os.Mkdir(filepath.Join(e.home, ".codex"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(e.home, ".codex", "hooks.json"), []byte(`{"hooks":{}}`), 0o600))
 	var observations atomic.Int32
 	later := strings.Replace(fixtureLocalTaskCollection, `"status":"waiting"`, `"status":"busy"`, 1)
 	later = strings.Replace(later, `"cwd":"/workspace/user/panemux-docs","status":"busy"`,
@@ -1289,6 +1293,13 @@ func captureTaskEventFrames(t *testing.T) ([]byte, map[string]string) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.NoError(t, resp.Body.Close())
 	close(probeGate)
+
+	// A host-tool check materializes through the same production service and
+	// publishes its value rather than touching the task list.
+	resp, err = e.get(t, "/api/tasks/codex-hook?host=")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
 
 	picked, epoch := pickTaskEventFrames(t, conn)
 
@@ -1341,12 +1352,16 @@ type taskEventHostShape struct {
 }
 
 type taskEventFrameShape struct {
+	State struct {
+		Status string `json:"status"`
+	} `json:"state"`
 	Availability []struct {
 		Agent      string `json:"agent"`
 		Capability string `json:"capability"`
 		Status     string `json:"status"`
 	} `json:"availability"`
 	Type      string `json:"type"`
+	Tool      string `json:"tool"`
 	Epoch     string `json:"epoch"`
 	Op        string `json:"op"`
 	PrevState string `json:"prev_state"`
@@ -1406,6 +1421,9 @@ func pickTaskEventFrames(t *testing.T, conn *websocket.Conn) ([]json.RawMessage,
 				}
 			}
 			return false
+		},
+		func(f taskEventFrameShape) bool {
+			return f.Type == "host_tool" && f.Tool == "codex-hook" && f.State.Status == "missing"
 		},
 	}
 	picked := make([]json.RawMessage, len(wanted))

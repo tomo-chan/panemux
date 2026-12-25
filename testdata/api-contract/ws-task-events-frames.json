@@ -2,6 +2,7 @@
   {
     "availability": [],
     "epoch": "0000000000000000",
+    "host_tools": [],
     "hosts": [
       {
         "name": "",
@@ -169,6 +170,17 @@
       }
     ],
     "epoch": "0000000000000000",
+    "host_tools": [
+      {
+        "host": "",
+        "revision": 0,
+        "state": {
+          "auto_update": false,
+          "status": "missing"
+        },
+        "tool": "codex-hook"
+      }
+    ],
     "hosts": [
       {
         "name": "",
@@ -428,7 +440,19 @@
   },
   {
     "epoch": "0000000000000000",
+    "host": "",
+    "revision": 0,
     "seq": 9,
+    "state": {
+      "auto_update": false,
+      "status": "missing"
+    },
+    "tool": "codex-hook",
+    "type": "host_tool"
+  },
+  {
+    "epoch": "0000000000000000",
+    "seq": 10,
     "topic": "sessions",
     "type": "touch"
   }

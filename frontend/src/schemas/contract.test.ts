@@ -178,6 +178,8 @@ const fixtureless: Record<string, string> = {
   TaskEventTaskSchema: 'component of TaskEventFrameSchema, via ws-task-events-frames',
   TaskEventHostSchema: 'component of TaskEventFrameSchema, via ws-task-events-frames',
   TaskEventAvailabilitySchema: 'component of TaskEventFrameSchema, via ws-task-events-frames',
+  TaskEventHostToolSchema: 'component of TaskEventFrameSchema, via ws-task-events-frames',
+  TaskEventHostToolStateSchema: 'component of TaskEventHostToolSchema, via ws-task-events-frames',
   EventTopicSchema: 'component of TaskEventFrameSchema, via ws-task-events-frames',
   TaskEventPositionSchema: 'a lenient read of any ws-task-events-frames frame, for kinds this build does not know',
 }
@@ -471,6 +473,16 @@ const unexercisedOptionals: Record<string, string> = {
   'task-codex-hook.auto_updated': 'needs a hook updated by itself, and the captured hooks.json cannot be updated',
   'task-codex-hook.auto_error': 'needs an update by itself that fails, and the captured hooks.json cannot be updated',
   'task-codex-hook.auto_settings_error': 'needs a codex hook settings file that cannot be read, and the capture has none',
+  'ws-task-events-frames[].host_tools[].state.version': 'the captured host tool is the codex hook, which has no version field',
+  'ws-task-events-frames[].host_tools[].state.error': 'the captured codex hook check succeeds and reports missing',
+  'ws-task-events-frames[].host_tools[].state.auto_error': 'the captured codex hook has no automatic-update failure',
+  'ws-task-events-frames[].host_tools[].state.auto_settings_error': 'the captured codex hook settings file is readable',
+  'ws-task-events-frames[].host_tools[].state.auto_updated': 'the captured codex hook was not updated automatically',
+  'ws-task-events-frames[].state.version': 'the captured host tool is the codex hook, which has no version field',
+  'ws-task-events-frames[].state.error': 'the captured codex hook check succeeds and reports missing',
+  'ws-task-events-frames[].state.auto_error': 'the captured codex hook has no automatic-update failure',
+  'ws-task-events-frames[].state.auto_settings_error': 'the captured codex hook settings file is readable',
+  'ws-task-events-frames[].state.auto_updated': 'the captured codex hook was not updated automatically',
   'task-launch.records_error': 'needs an unreadable task record file, and the capture records the labels instead',
   // A claude launch records its labels at once; the codex capture pins the
   // held ones (issue #264).
