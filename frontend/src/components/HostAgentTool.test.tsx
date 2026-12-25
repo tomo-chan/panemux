@@ -39,3 +39,16 @@ it('shows the stream’s agent answer while making the menu’s one fresh check'
   expect(fetchMock).toHaveBeenCalledTimes(1)
   expect(fetchMock).toHaveBeenCalledWith('/api/hosts/agent?host=build', undefined)
 })
+
+it('lets the management answer replace the stream answer it superseded', async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'missing' }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'installed', version: 'dev' }) })
+  vi.stubGlobal('fetch', fetchMock)
+  render(<HostAgentTool host="build" streamState={{ status: 'missing' }} />)
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Install Host agent on build' }))
+
+  expect(await screen.findByText('Installed dev')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Stop host agent on build' })).toBeInTheDocument()
+})

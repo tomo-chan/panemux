@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { AgmsgToolSchema } from '../schemas'
 import { postTaskAction, requestTaskAction } from '../hooks/useTasks'
 import type { AgmsgTool } from '../schemas'
@@ -17,6 +17,12 @@ export const HostAgentTool: React.FC<{ host: string; streamState?: AgmsgTool }> 
   const [state, setState] = useState<AgmsgTool | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // A management response is newer than the stream answer the action started
+  // from; the next stream frame replaces it.
+  const [managed, setManaged] = useState<AgmsgTool | null>(null)
+  useEffect(() => {
+    setManaged(null)
+  }, [streamState])
   const load = useCallback(async (target: string) => {
     const result = await requestTaskAction(`/api/hosts/agent?host=${encodeURIComponent(target)}`, undefined, AgmsgToolSchema)
     if (result.ok) setState(result.launched)
@@ -24,18 +30,23 @@ export const HostAgentTool: React.FC<{ host: string; streamState?: AgmsgTool }> 
   }, [])
   const install = useCallback(async (target: string) => {
     const result = await postTaskAction('/api/hosts/agent', { host: target, action: 'install' }, AgmsgToolSchema)
-    if (result.ok) setState(result.launched)
+    if (result.ok) {
+      setManaged(result.launched)
+      setState(result.launched)
+    }
     return result
   }, [])
   const manage = async (action: 'stop' | 'remove' | 'install' | 'enable') => {
     setBusy(true)
     setError(null)
     const result = await postTaskAction('/api/hosts/agent', { host, action }, AgmsgToolSchema)
-    if (result.ok) setState(result.launched)
-    else setError(result.error)
+    if (result.ok) {
+      setManaged(result.launched)
+      setState(result.launched)
+    } else setError(result.error)
     setBusy(false)
   }
-  const shown = streamState ?? state
+  const shown = managed ?? streamState ?? state
   return <div>
     <HostToolItem tool={definition} host={host} label={host || 'Local'} load={load} install={install} observed={shown ?? undefined} />
     {shown?.error && shown.status !== 'unknown' && shown.status !== 'invalid' && <div role="status">{shown.error}</div>}

@@ -31,6 +31,10 @@ export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = 
   const [installError, setInstallError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  // A management response is newer than the stream answer the action started
+  // from. It wins until the stream's own replacement arrives, so a lost stream
+  // cannot keep the action's result invisible.
+  const [fresh, setFresh] = useState<HostToolState | null>(null)
   // An answer that arrives after the menu closed is dropped.
   const mounted = useRef(false)
   const loadGeneration = useRef(0)
@@ -41,6 +45,10 @@ export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = 
       mounted.current = false
     }
   }, [])
+
+  useEffect(() => {
+    setFresh(null)
+  }, [observed])
 
   // Opening the menu makes one fresh check: a stream answer can have been
   // materialized before the host's connection fields changed. While the menu
@@ -63,6 +71,7 @@ export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = 
       if (!mounted.current) return
       setInstalling(false)
       if (result.ok) {
+        setFresh(result.launched)
         setState({ phase: 'ready', hook: result.launched })
         setInstalled(true)
       } else {
@@ -82,13 +91,15 @@ export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = 
         setSaveError(result.error)
         return
       }
-      setState({ phase: 'ready', hook: { ...hook, auto_update: result.launched.auto_update } })
+      const next = { ...hook, auto_update: result.launched.auto_update }
+      setFresh(next)
+      setState({ phase: 'ready', hook: next })
       setSaving(false)
     })
   }
 
   const localHook = state.phase === 'ready' ? state.hook : null
-  const hook = observed ?? localHook
+  const hook = fresh ?? observed ?? localHook
   if (hook?.status === 'absent' && !alone) return null
 
   let detail: React.ReactNode

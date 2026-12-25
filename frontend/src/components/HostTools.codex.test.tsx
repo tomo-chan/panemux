@@ -220,6 +220,27 @@ describe('HostTools stream state', () => {
     expect(checkbox()).toBeChecked()
   })
 
+
+  it('lets the management answer replace the stream answer it superseded', async () => {
+    const p = props({ status: 'outdated' }, {
+      install: vi.fn().mockResolvedValue({ ok: true, launched: { status: 'installed' } }),
+    })
+    const hostTools = new Map([[`gpu-box codex-hook`, {
+      host: 'gpu-box', tool: 'codex-hook', revision: 2,
+      state: { status: 'outdated' as const, auto_update: false },
+    }]])
+    await act(async () => {
+      render(<HostTools host="gpu-box" tools={[codexHookTool(p)]} hostTools={hostTools} />)
+    })
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Update Codex input notifications on gpu-box' }))
+    })
+
+    expect(screen.queryByRole('button', { name: 'Update Codex input notifications on gpu-box' })).toBeNull()
+    expect(screen.getByRole('group', { name: 'Codex input notifications' })).toHaveTextContent('Installed')
+  })
+
   it('follows a newer stream answer while the menu stays open', async () => {
     const p = props({ status: 'missing' })
     const before = new Map([[`gpu-box\0codex-hook`, {
