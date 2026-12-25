@@ -283,10 +283,9 @@ gofmt_check() {
 # and their separate cache directories.
 golangci_lint() {
 	make -s -C "$toolchain_root" lint-go-deps || return 1
-	lint_bin=$(go env GOBIN)
-	[ -n "$lint_bin" ] || lint_bin="$(go env GOPATH)/bin"
+	lint_bin="$toolchain_root/.cache/tools/golangci-lint/golangci-lint"
 	lint_cache=$(sh "$toolchain_root/scripts/golangci_lint_cache.sh") || return 1
-	sh "$toolchain_root/scripts/golangci_lint.sh" "$lint_bin/golangci-lint" "$lint_cache" panemux_fixture_agent "$@"
+	sh "$toolchain_root/scripts/golangci_lint.sh" "$lint_bin" "$lint_cache" panemux_fixture_agent "$@"
 }
 
 go_pkgs=$(args go-test | tr '\n' ' ')

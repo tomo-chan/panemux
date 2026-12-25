@@ -24,11 +24,7 @@ root=$(CDPATH='' cd -- "$here/.." && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/panemux-depguard-architecture.XXXXXX") || exit 1
 trap 'rm -r "$work"' EXIT
 
-lint_bin=$(go env GOBIN)
-if [ -z "$lint_bin" ]; then
-	lint_bin=$(go env GOPATH)/bin
-fi
-lint="$lint_bin/golangci-lint"
+lint="$root/.cache/tools/golangci-lint/golangci-lint"
 if [ ! -x "$lint" ]; then
 	echo "depguard architecture tests: pinned golangci-lint is missing at $lint" >&2
 	echo "run make lint-go-deps first" >&2

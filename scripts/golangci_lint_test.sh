@@ -141,7 +141,7 @@ expect_command_line "make lint-go passes the cache, tag, and packages to the wra
 expect_command_line "pre-push derives the checkout-local cache" "$root/scripts/pre_push_check.sh" \
 	"lint_cache=\$(sh \"\$toolchain_root/scripts/golangci_lint_cache.sh\") || return 1"
 expect_command_line "pre-push passes the cache, tag, and packages to the wrapper" "$root/scripts/pre_push_check.sh" \
-	"sh \"\$toolchain_root/scripts/golangci_lint.sh\" \"\$lint_bin/golangci-lint\" \"\$lint_cache\" panemux_fixture_agent \"\$@\""
+	"sh \"\$toolchain_root/scripts/golangci_lint.sh\" \"\$lint_bin\" \"\$lint_cache\" panemux_fixture_agent \"\$@\""
 
 if [ "$failures" -ne 0 ]; then
 	echo "golangci-lint wrapper tests: $failures of $checks failed"
