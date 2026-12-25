@@ -409,10 +409,18 @@ func TestPutConfigSSHConnection_DropsTheDashboardConnection(t *testing.T) {
 	getTasks(t, e.h)
 	require.Equal(t, 0, conn.closed)
 
+	identityBefore := e.h.hostTools.HostIdentityRevision("used")
 	rec := e.do(t, http.MethodPut, sshConnectionsPath+"/used", `{"host":"used2.invalid"}`)
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, 1, conn.closed)
+	assert.Equal(t, identityBefore+1, e.h.hostTools.HostIdentityRevision("used"),
+		"a replacement connection retires host-tool answers in flight")
+
+	rec = e.do(t, http.MethodPut, sshConnectionsPath+"/used", `{"host":"used2.invalid"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, identityBefore+1, e.h.hostTools.HostIdentityRevision("used"),
+		"an unchanged save is not a new identity")
 }
 
 func TestDeleteConfigSSHConnection_RemovesAndPersists(t *testing.T) {

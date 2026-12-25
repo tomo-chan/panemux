@@ -227,7 +227,7 @@ func TestServiceCodexAutomaticUpdateAndManualReset(t *testing.T) {
 					if fails {
 						require.Equal(t, Outdated, got.Status)
 						require.Equal(t, "write refused", got.AutoError)
-						require.Contains(t, logs.String(), "failed: write refused")
+						require.Contains(t, logs.String(), `failed: "write refused"`)
 					} else {
 						require.Equal(t, Installed, got.Status)
 						require.Empty(t, got.AutoError)

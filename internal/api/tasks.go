@@ -276,6 +276,10 @@ func (s taskEventSource) ObservationRevision(name string) uint64 {
 	return s.h.tasks.ObservationRevision(name)
 }
 
+func (s taskEventSource) HostIdentityRevision(name string) uint64 {
+	return s.h.hostTools.HostIdentityRevision(host.Host(name))
+}
+
 func (s taskEventSource) CollectHostLive(ctx context.Context, name string) (app.HostResult, []app.Task) {
 	result, list, accept := s.CollectHostLiveDeferred(ctx, name)
 	accept()

@@ -299,6 +299,47 @@ func (m *eventModel) applyHostTool(view HostToolView) []Frame {
 	return []Frame{m.next(Frame{Type: FrameHostTool, HostTool: &view})}
 }
 
+// removeHost drops one host and its derived answers, after each of its tasks.
+func (m *eventModel) removeHost(name string) []Frame {
+	h := m.hosts[name]
+	var frames []Frame
+	if h != nil {
+		for _, id := range sortedTaskIDs(h.tasks) {
+			view := h.tasks[id]
+			frames = append(frames, m.taskFrame(OpRemoved, view.State, view))
+		}
+	}
+	delete(m.hosts, name)
+	delete(m.availability, name)
+	for key, tool := range m.hostTools {
+		if tool.Host == name {
+			delete(m.hostTools, key)
+		}
+	}
+	m.availabilityRetired[name] = true
+	m.hostToolsRetired[name] = true
+	if h == nil {
+		return nil
+	}
+	return append(frames, m.hostFrame(OpRemoved, h.view))
+}
+
+// replaceHosts retires and immediately re-adds configured identities whose
+// name stayed in the host list. The removal frame is what drops their derived
+// answers in every receiving tab.
+func (m *eventModel) replaceHosts(names []string) []Frame {
+	var frames []Frame
+	for _, name := range names {
+		frames = append(frames, m.removeHost(name)...)
+		delete(m.availabilityRetired, name)
+		delete(m.hostToolsRetired, name)
+		h := &eventHost{view: HostView{Name: name, Status: HostPending}, tasks: map[string]TaskView{}}
+		m.hosts[name] = h
+		frames = append(frames, m.hostFrame(OpAdded, h.view))
+	}
+	return frames
+}
+
 // syncHosts makes the model's hosts names: a host no longer listed is
 // removed, after each of its tasks, and a new one is added as pending.
 func (m *eventModel) syncHosts(names []string) []Frame {
@@ -311,21 +352,7 @@ func (m *eventModel) syncHosts(names []string) []Frame {
 		if keep[name] {
 			continue
 		}
-		h := m.hosts[name]
-		for _, id := range sortedTaskIDs(h.tasks) {
-			view := h.tasks[id]
-			frames = append(frames, m.taskFrame(OpRemoved, view.State, view))
-		}
-		delete(m.hosts, name)
-		delete(m.availability, name)
-		for key, tool := range m.hostTools {
-			if tool.Host == name {
-				delete(m.hostTools, key)
-			}
-		}
-		m.availabilityRetired[name] = true
-		m.hostToolsRetired[name] = true
-		frames = append(frames, m.hostFrame(OpRemoved, h.view))
+		frames = append(frames, m.removeHost(name)...)
 	}
 	added := append([]string(nil), names...)
 	sort.Strings(added)

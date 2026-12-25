@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"maps"
 	"slices"
 	"sort"
 	"sync"
@@ -43,6 +44,10 @@ type BoardSource interface{ BoardHosts() []string }
 // VersionedSource marks host mutations without adding another observation loop.
 type VersionedSource interface{ ObservationRevision(string) uint64 }
 
+// HostIdentitySource marks configured-host identity replacements. Its read
+// must not enter the configuration lock: it runs under the publisher's lock.
+type HostIdentitySource interface{ HostIdentityRevision(string) uint64 }
+
 // Options configures a Publisher. Every field has a default.
 type Options struct {
 	// Interval is how long after one observation of a host finished the
@@ -78,6 +83,7 @@ type Publisher struct {
 	updated       chan struct{}
 	wake          map[string]chan struct{}
 	revisions     map[string]uint64
+	hostIdentity  map[string]uint64
 	// touched is the topics touched since the pending flush was scheduled.
 	touched map[Topic]bool
 	// stop is closed when observation stops.
@@ -131,6 +137,7 @@ func New(src Source, opts Options) *Publisher {
 		updated:       make(chan struct{}),
 		wake:          map[string]chan struct{}{},
 		revisions:     map[string]uint64{},
+		hostIdentity:  map[string]uint64{},
 	}
 }
 
@@ -241,12 +248,37 @@ func (p *Publisher) startLocked(names, board []string) {
 	}
 }
 
+// hostIdentityReplacementsLocked compares the configured identity revisions
+// with the ones the model last synchronized. A host removed and added again
+// between two membership reads has the same name but not the same identity.
+func (p *Publisher) hostIdentityReplacementsLocked(names []string) []string {
+	source, ok := p.src.(HostIdentitySource)
+	if !ok {
+		return nil
+	}
+	var replaced []string
+	for _, name := range names {
+		revision := source.HostIdentityRevision(name)
+		previous, seen := p.hostIdentity[name]
+		p.hostIdentity[name] = revision
+		if seen && previous != revision {
+			replaced = append(replaced, name)
+		}
+	}
+	maps.DeleteFunc(p.hostIdentity, func(name string, _ uint64) bool { return !slices.Contains(names, name) })
+	sort.Strings(replaced)
+	return replaced
+}
+
 // syncHostsLocked publishes the hosts added and removed and starts an
 // observation loop for each host that has none. The names are read by the
 // caller with the lock released; see readHosts.
 func (p *Publisher) syncHostsLocked(names, board []string) {
 	p.boardHosts = board
-	p.publishLocked(p.model.syncHosts(names))
+	replaced := p.hostIdentityReplacementsLocked(names)
+	frames := p.model.replaceHosts(replaced)
+	frames = append(frames, p.model.syncHosts(names)...)
+	p.publishLocked(frames)
 	for name := range p.latest {
 		if _, known := p.model.hosts[name]; !known {
 			delete(p.latest, name)
@@ -482,6 +514,11 @@ func (p *Publisher) PublishHostTool(recompute func() *HostToolView) {
 	view := recompute()
 	if view == nil {
 		return
+	}
+	if source, ok := p.src.(HostIdentitySource); ok {
+		if _, seen := p.hostIdentity[view.Host]; !seen {
+			p.hostIdentity[view.Host] = source.HostIdentityRevision(view.Host)
+		}
 	}
 	p.publishLocked(p.model.applyHostTool(*view))
 }

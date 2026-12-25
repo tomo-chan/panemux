@@ -185,6 +185,9 @@ func (h *Handler) PutConfigSSHConnection(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	if existing != conn {
+		h.hostTools.ForgetHost(host.Host(name))
+	}
 	writeJSON(w, saved)
 }
 

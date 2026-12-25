@@ -115,16 +115,21 @@ func (s *Service) runGlobalAuto(id ID, h host.Host) {
 	s.mu.Unlock()
 	tool, err := s.tool(id, h)
 	var got State
+	var token stateToken
 	attempted := false
 	if err == nil {
-		got, err = s.check(ctx, id, h, tool)
+		got, token, err = s.check(ctx, id, h, tool)
 		if err == nil && got.Status == Outdated && s.globalAutoEnabled(id) {
 			// Recheck under the same reservation used by manual updates. A tool
 			// removed since discovery must never turn an automatic Update into Install.
-			got, err = s.installWhen(ctx, id, h, tool, func(state State) bool {
+			var installToken stateToken
+			got, installToken, err = s.installWhen(ctx, id, h, tool, func(state State) bool {
 				attempted = state.Status == Outdated && s.globalAutoEnabled(id)
 				return attempted
 			})
+			if installToken.operation != 0 {
+				token = installToken
+			}
 		}
 	}
 	// A fresh worker clears success; only its own queued confirmations can carry it.
@@ -147,7 +152,7 @@ func (s *Service) runGlobalAuto(id ID, h host.Host) {
 		final.AutoUpdated = result.updated
 		final.AutoError = result.err
 	}
-	s.noteState(id, h, final)
+	s.noteState(id, h, token, final)
 	if result.err != "" {
 		s.opts.Logf("%s: automatic update on %s failed: %s", id, hostName(string(h)), sanitizeLogText(result.err))
 	}

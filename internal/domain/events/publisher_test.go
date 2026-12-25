@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -809,4 +810,62 @@ func TestPublisher_PausedAvailabilityRecomputeCannotOverwriteANewerOne(t *testin
 	require.Len(t, snap.Availability[0].Availability, 1)
 	assert.Equal(t, agent.Available, snap.Availability[0].Availability[0].Status,
 		"the newest recompute, not the paused invalidation, is what the model keeps")
+}
+
+type hostIdentityTestSource struct {
+	Source
+	revision atomic.Uint64
+}
+
+func (s *hostIdentityTestSource) HostIdentityRevision(string) uint64 { return s.revision.Load() }
+
+func TestPublisherTransientHostIdentityReplacementRetiresHostTools(t *testing.T) {
+	base := newFakeSource("gpu-box")
+	src := &hostIdentityTestSource{Source: base}
+	p := New(src, Options{Interval: time.Hour, Buffer: 16})
+	t.Cleanup(p.Close)
+	_, frames, cancel := p.Subscribe()
+	defer cancel()
+
+	p.PublishHostTool(func() *HostToolView {
+		return &HostToolView{Host: "gpu-box", Tool: "agmsg", Revision: 1,
+			State: HostToolState{Status: "installed", Version: "1.2.0"}}
+	})
+	require.Equal(t, FrameHostTool, nextFrame(t, frames).Type)
+
+	// The configured host was removed and added back before this membership
+	// synchronization, so its name set is unchanged and only its identity
+	// revision shows the replacement.
+	src.revision.Add(2)
+	p.mu.Lock()
+	p.syncHostsLocked([]string{"gpu-box"}, nil)
+	snap := p.model.snapshot()
+	p.mu.Unlock()
+
+	removed := nextFrame(t, frames)
+	require.Equal(t, FrameHost, removed.Type)
+	require.Equal(t, OpRemoved, removed.Op)
+	require.Equal(t, "gpu-box", removed.Host.Name)
+	added := nextFrame(t, frames)
+	require.Equal(t, FrameHost, added.Type)
+	require.Equal(t, OpAdded, added.Op)
+	require.Equal(t, HostPending, added.Host.Status)
+	require.Empty(t, snap.HostTools, "the old identity's tool answer is not resurrected in a later snapshot")
+}
+
+func TestPublisherHostToolIdentityIsBaselinedBeforeFirstSynchronization(t *testing.T) {
+	base := newFakeSource("gpu-box")
+	src := &hostIdentityTestSource{Source: base}
+	p := New(src, Options{Interval: time.Hour, Buffer: 16})
+	t.Cleanup(p.Close)
+
+	p.PublishHostTool(func() *HostToolView {
+		return &HostToolView{Host: "gpu-box", Tool: "agmsg", State: HostToolState{Status: "installed"}}
+	})
+	src.revision.Store(1)
+
+	snap, _, cancel := p.Subscribe()
+	defer cancel()
+	require.Empty(t, snap.HostTools,
+		"an answer published before the first host sync still retires with a replaced identity")
 }

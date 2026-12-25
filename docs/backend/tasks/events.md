@@ -58,8 +58,11 @@ and re-entering `wait` always produces a new `wait_id`.
 **A non-`ok` host publishes no task events**: its tasks stay as last observed until it answers
 again, when differences publish (waits starting and ending while failing are never published). One
 slow or failing host never delays others. Added `ssh_connections` hosts publish as `added` in
-`pending`; removed hosts publish as `removed` along with their tasks. Unreadable/missing/unknown
-agent files publish as `unknown` or `run` without a wait ID.
+`pending`; removed hosts publish as `removed` along with their tasks. Replacing a host's
+connection details retires the old configured identity as `removed` and immediately publishes the
+same name as `added` in `pending`, even when the replacement happens between two host-list
+synchronizations. Unreadable/missing/unknown agent files publish as `unknown` or `run` without a
+wait ID.
 
 ### Availability
 
@@ -93,9 +96,9 @@ the first snapshot merely because it finished before the subscriber wiring exist
 
 A `host_tool` frame replaces one tool's whole answer on one host and carries no `op`; the model
 publishes one only when the answer or revision differs. The newest answers remain in later
-snapshots while observation is stopped. A removed host's answers are dropped with it, and a host
-added again under the same name waits for fresh checks rather than resurrecting the old identity's
-late answer.
+snapshots while observation is stopped. A removed or replaced host's answers are dropped with its
+`removed` frame, and a host added again under the same name waits for fresh checks rather than
+resurrecting the old identity's late answer.
 
 ## Lifecycle
 
@@ -190,8 +193,9 @@ notifications, and dashboard live states.
   It does not overwrite `session_info_missing`: that answer comes from the task's own record, not
   the host probe, so recomputing it in the browser could disagree with the REST action. Host menus
   show the stream's newest host-tool answer immediately and still make one REST check when opened,
-  because the answer carries no host-identity generation; they do not re-read it on a timer or after
-  opting in, since the service publishes the resulting materialized answer.
+  because the stream is the newest materialized answer rather than continuous probing; they do not
+  re-read it on a timer or after opting in, since the service publishes the resulting materialized
+  answer.
 
 ### Pane and workspace attention
 

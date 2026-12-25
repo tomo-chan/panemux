@@ -128,7 +128,7 @@ func (s *Service) SetCodexHookAuto(host string, on bool) error {
 	known, ok := s.states[callKey{CodexHookTool, hostpkg.Host(host)}]
 	s.mu.Unlock()
 	if ok {
-		s.noteState(CodexHookTool, hostpkg.Host(host), s.withCodexHookAuto(host, known.state))
+		s.noteState(CodexHookTool, hostpkg.Host(host), known.token, s.withCodexHookAuto(host, known.state))
 		if on && known.state.Status == Outdated {
 			// The menu used to read the hook again after opting in. Now that
 			// the answer arrives as an event, the service itself makes that one
@@ -159,26 +159,31 @@ func (s *Service) withCodexHookAuto(host string, got State) State {
 
 // autoUpdateCodexHook updates the hook got describes when the host has it
 // turned on, it shows Update, and this process has not tried already.
-func (s *Service) autoUpdateCodexHook(ctx context.Context, host string, got State) State {
+func (s *Service) autoUpdateCodexHook(
+	ctx context.Context, host string, got State, token stateToken,
+) (State, stateToken) {
 	got = s.withCodexHookAuto(host, got)
 	if !got.AutoUpdate || got.Status != Outdated {
-		return got
+		return got, token
 	}
 	s.mu.Lock()
 	auto := s.codexHookAuto[host]
 	if auto.tried {
 		s.mu.Unlock()
-		return got
+		return got, token
 	}
 	auto.tried = true
 	s.codexHookAuto[host] = auto
 	s.mu.Unlock()
 
-	updated, err := s.installCodexHook(ctx, host)
+	updated, installToken, err := s.installCodexHook(ctx, host)
+	if installToken.operation != 0 {
+		token = installToken
+	}
 	reason := ""
 	if err != nil {
 		reason = err.Error()
-		s.opts.Logf("codex hook: updating it by itself on %s failed: %v", hostName(host), err)
+		s.opts.Logf("codex hook: updating it by itself on %s failed: %s", hostName(host), sanitizeLogText(err.Error()))
 	} else {
 		got = updated
 		s.opts.Logf("codex hook: updated it by itself on %s", hostName(host))
@@ -188,7 +193,7 @@ func (s *Service) autoUpdateCodexHook(ctx context.Context, host string, got Stat
 	auto.updated, auto.err = err == nil, reason
 	s.codexHookAuto[host] = auto
 	s.mu.Unlock()
-	return s.withCodexHookAuto(host, got)
+	return s.withCodexHookAuto(host, got), token
 }
 
 // forgetCodexHookAuto drops what came of updating host's hook by itself,
@@ -235,8 +240,9 @@ func (s *Service) runCodexHookCheck(host string) {
 	s.mu.Unlock()
 	go func() {
 		defer s.runs.Done()
-		got := s.autoUpdateCodexHook(s.ctx, host, s.checkCodexHook(s.ctx, host))
-		s.noteState(CodexHookTool, hostpkg.Host(host), got)
+		got, token := s.checkCodexHook(s.ctx, host)
+		got, token = s.autoUpdateCodexHook(s.ctx, host, got, token)
+		s.noteState(CodexHookTool, hostpkg.Host(host), token, got)
 	}()
 }
 

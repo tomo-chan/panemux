@@ -78,22 +78,33 @@ type Change struct {
 	Host host.Host
 }
 
+// stateToken is the host identity and host×tool operation generation an
+// operation was admitted under. A completion whose token no longer matches
+// has been overtaken and is not a materialized answer.
+type stateToken struct {
+	operation uint64
+	host      uint64
+}
+
 type knownToolState struct {
 	state    State
 	revision uint64
+	token    stateToken
 }
 
 type Service struct {
-	opts          Options
-	globalAuto    map[callKey]globalAutoResult
-	codexHookAuto map[string]codexHookAuto
-	states        map[callKey]knownToolState
-	ctx           context.Context
-	cancel        context.CancelFunc
-	calls         CallGate
-	mu            sync.Mutex
-	runs          sync.WaitGroup
-	closed        bool
+	opts             Options
+	globalAuto       map[callKey]globalAutoResult
+	codexHookAuto    map[string]codexHookAuto
+	states           map[callKey]knownToolState
+	stateGenerations map[callKey]uint64
+	hostGenerations  map[host.Host]uint64
+	ctx              context.Context
+	cancel           context.CancelFunc
+	calls            CallGate
+	mu               sync.Mutex
+	runs             sync.WaitGroup
+	closed           bool
 }
 
 func New(opts Options) *Service {
@@ -102,6 +113,7 @@ func New(opts Options) *Service {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{opts: opts, ctx: ctx, cancel: cancel, states: map[callKey]knownToolState{},
+		stateGenerations: map[callKey]uint64{}, hostGenerations: map[host.Host]uint64{},
 		codexHookAuto: map[string]codexHookAuto{}, globalAuto: map[callKey]globalAutoResult{}}
 }
 
@@ -135,15 +147,15 @@ func (s *Service) Check(ctx context.Context, id ID, h host.Host) (State, error) 
 	if err != nil {
 		return State{}, err
 	}
-	got, err := s.check(ctx, id, h, tool)
+	got, token, err := s.check(ctx, id, h, tool)
 	if err != nil {
 		got = State{Status: Unknown, Error: err.Error()}
 	}
 	if id == CodexHookTool {
-		got = s.autoUpdateCodexHook(ctx, string(h), got)
+		got, token = s.autoUpdateCodexHook(ctx, string(h), got, token)
 	}
 	got = s.withGlobalAuto(id, h, got)
-	s.noteState(id, h, got)
+	s.noteState(id, h, token, got)
 	return got, nil
 }
 
@@ -152,10 +164,10 @@ func (s *Service) Install(ctx context.Context, id ID, h host.Host) (State, error
 	if err != nil {
 		return State{}, err
 	}
-	got, err := s.install(ctx, id, h, tool)
+	got, token, err := s.install(ctx, id, h, tool)
 	if err != nil {
 		s.opts.Logf("%s: install on %s failed: %s", id, hostName(string(h)), sanitizeLogText(err.Error()))
-		s.noteState(id, h, State{Status: Unknown, Error: err.Error()})
+		s.noteState(id, h, token, State{Status: Unknown, Error: err.Error()})
 		return State{}, err //nolint:wrapcheck // preserve adapter errors
 	}
 	if got.Status == Unknown || got.Status == Invalid {
@@ -168,7 +180,7 @@ func (s *Service) Install(ctx context.Context, id ID, h host.Host) (State, error
 	}
 	s.resetGlobalAuto(id, h)
 	got = s.withGlobalAuto(id, h, got)
-	s.noteState(id, h, got)
+	s.noteState(id, h, token, got)
 	return got, nil
 }
 
@@ -198,16 +210,17 @@ func (s *Service) EnableAgent(ctx context.Context, h host.Host) (State, error) {
 		return State{}, err
 	}
 	defer resume()
+	token := s.beginStateOperation(AgentTool, h)
 	state, err := enabler.Enable(ctx, h)
 	// The attempt is complete before its result is remembered: KnownState and
 	// the frame recomputed from it must carry this attempt's revision.
 	s.invalidate(AgentTool, h)
 	if err != nil {
 		err = fmt.Errorf("enable host agent: %w", err)
-		s.noteState(AgentTool, h, State{Status: Unknown, Error: err.Error()})
+		s.noteState(AgentTool, h, token, State{Status: Unknown, Error: err.Error()})
 		return State{}, err
 	}
-	s.noteState(AgentTool, h, state)
+	s.noteState(AgentTool, h, token, state)
 	return state, nil
 }
 
@@ -228,6 +241,7 @@ func (s *Service) agentLifecycle(ctx context.Context, h host.Host, remove bool) 
 		return err
 	}
 	defer resume()
+	token := s.beginStateOperation(AgentTool, h)
 	var opErr error
 	operation := "stop host agent"
 	if remove {
@@ -240,22 +254,40 @@ func (s *Service) agentLifecycle(ctx context.Context, h host.Host, remove bool) 
 	s.invalidate(AgentTool, h)
 	if opErr != nil {
 		opErr = fmt.Errorf("%s: %w", operation, opErr)
-		s.noteState(AgentTool, h, State{Status: Unknown, Error: opErr.Error()})
+		s.noteState(AgentTool, h, token, State{Status: Unknown, Error: opErr.Error()})
 		return opErr
 	}
 	return nil
 }
 
+// beginStateOperation admits one operation into its host×tool generation.
+// Newer admissions supersede completions of older operations, whatever order
+// their probes finish in.
+func (s *Service) beginStateOperation(id ID, h host.Host) stateToken {
+	key := callKey{id, h}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stateGenerations[key]++
+	return stateToken{operation: s.stateGenerations[key], host: s.hostGenerations[h]}
+}
+
 // noteState keeps one host tool's latest materialized answer and installer
-// revision, and reports when either changes. The callback runs after the
-// service lock is released; consumers re-read KnownState so a notification
-// overtaken by another completion cannot publish the older value.
-func (s *Service) noteState(id ID, h host.Host, state State) {
+// revision when the operation is still the newest one for the same configured
+// identity. The callback runs after the service lock is released; consumers
+// re-read KnownState so a notification overtaken by another completion cannot
+// publish the older value.
+func (s *Service) noteState(id ID, h host.Host, token stateToken, state State) {
 	key := callKey{id, h}
 	revision := s.Revision(id, h)
-	known := knownToolState{state: state, revision: revision}
+	known := knownToolState{state: state, revision: revision, token: token}
 	s.mu.Lock()
-	if s.states[key] == known {
+	if token.operation == 0 || s.hostGenerations[h] != token.host || s.stateGenerations[key] != token.operation {
+		s.mu.Unlock()
+		return
+	}
+	previous := s.states[key]
+	if previous.state == state && previous.revision == revision {
+		s.states[key] = known
 		s.mu.Unlock()
 		return
 	}
@@ -295,24 +327,26 @@ func (s *Service) KnownTools() []Change {
 // state to update; their first check carries the setting.
 func (s *Service) RefreshGlobalAuto(id ID) {
 	s.mu.Lock()
-	targets := make(map[host.Host]State, len(s.states))
+	targets := make(map[host.Host]knownToolState, len(s.states))
 	for key, known := range s.states {
 		if key.id == id {
-			targets[key.host] = known.state
+			targets[key.host] = known
 		}
 	}
 	s.mu.Unlock()
-	for h, state := range targets {
-		s.noteState(id, h, s.withGlobalAuto(id, h, state))
+	for h, known := range targets {
+		s.noteState(id, h, known.token, s.withGlobalAuto(id, h, known.state))
 	}
 }
 
 // ForgetHost drops every cached tool state of a host whose configured
-// identity is gone. A host later added under the same name is checked again
-// even when its answer is byte-identical to the old host's.
+// identity is gone and retires answers from operations admitted under it. A
+// host later added under the same name is checked again even when its answer
+// is byte-identical to the old host's.
 func (s *Service) ForgetHost(h host.Host) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.hostGenerations[h]++
 	for key := range s.states {
 		if key.host == h {
 			delete(s.states, key)
@@ -320,50 +354,59 @@ func (s *Service) ForgetHost(h host.Host) {
 	}
 }
 
-func (s *Service) checkCodexHook(ctx context.Context, name string) State {
-	got, err := s.check(ctx, CodexHookTool, host.Host(name), s.opts.Tools[CodexHookTool])
-	if err != nil {
-		return State{Status: Unknown, Error: err.Error()}
-	}
-	return got
+// HostIdentityRevision is ForgetHost's generation for event-model retirement.
+func (s *Service) HostIdentityRevision(h host.Host) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hostGenerations[h]
 }
-func (s *Service) installCodexHook(ctx context.Context, name string) (State, error) {
+
+func (s *Service) checkCodexHook(ctx context.Context, name string) (State, stateToken) {
+	got, token, err := s.check(ctx, CodexHookTool, host.Host(name), s.opts.Tools[CodexHookTool])
+	if err != nil {
+		return State{Status: Unknown, Error: err.Error()}, token
+	}
+	return got, token
+}
+func (s *Service) installCodexHook(ctx context.Context, name string) (State, stateToken, error) {
 	return s.install(ctx, CodexHookTool, host.Host(name), s.opts.Tools[CodexHookTool])
 }
 
-func (s *Service) check(ctx context.Context, id ID, h host.Host, tool Tool) (State, error) {
+func (s *Service) check(ctx context.Context, id ID, h host.Host, tool Tool) (State, stateToken, error) {
 	release, err := s.calls.Begin(id, h)
 	if err != nil {
-		return State{}, err
+		return State{}, stateToken{}, err
 	}
 	defer release()
-	return tool.Check(ctx, h), nil
+	token := s.beginStateOperation(id, h)
+	return tool.Check(ctx, h), token, nil
 }
 
-func (s *Service) install(ctx context.Context, id ID, h host.Host, tool Tool) (State, error) {
+func (s *Service) install(ctx context.Context, id ID, h host.Host, tool Tool) (State, stateToken, error) {
 	return s.installWhen(ctx, id, h, tool, nil)
 }
 
 func (s *Service) installWhen(
 	ctx context.Context, id ID, h host.Host, tool Tool, eligible func(State) bool,
-) (State, error) {
+) (State, stateToken, error) {
 	resume, err := s.calls.Pause(ctx, id, h)
 	if err != nil {
-		return State{}, err
+		return State{}, stateToken{}, err
 	}
 	defer resume()
+	token := s.beginStateOperation(id, h)
 	var checked State
 	if eligible != nil {
 		checked = tool.Check(ctx, h)
 		if !eligible(checked) {
-			return checked, nil
+			return checked, token, nil
 		}
 	}
 	install := tool.Install
 	if eligible != nil {
 		updater, ok := tool.(UpdateTool)
 		if !ok {
-			return State{}, errors.New("tool does not support update without installation")
+			return State{}, token, errors.New("tool does not support update without installation")
 		}
 		install = updater.Update
 	}
@@ -371,17 +414,18 @@ func (s *Service) installWhen(
 	if p, ok := tool.(PrerequisiteTool); ok {
 		checks = p.Prerequisites(h)
 	}
-	if err := CheckPrerequisites(ctx, checks); err != nil {
-		return State{}, err
+	if prereqErr := CheckPrerequisites(ctx, checks); prereqErr != nil {
+		return State{}, token, prereqErr
 	}
 	// Acquisition may have waited for another host's source preparation.
 	// Honor opt-out again before admitting the installer, using the same
 	// checked state; UpdateTool performs its own final host probe.
 	if eligible != nil && !eligible(checked) {
-		return checked, nil
+		return checked, token, nil
 	}
 	defer s.invalidate(id, h)
-	return install(ctx, h) //nolint:wrapcheck // preserve adapter errors
+	got, err := install(ctx, h) //nolint:wrapcheck // preserve adapter errors
+	return got, token, err
 }
 
 const localHostLabel = "the panemux host"

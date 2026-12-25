@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"panemux/internal/agmsg"
@@ -44,7 +45,7 @@ type Handler struct {
 	hostTools          *hosttools.Service
 	hostAgent          *hostagent.Client
 	availabilityEvents func(string, func() []app.Availability)
-	hostToolEvents     func(func() *events.HostToolView)
+	hostToolEvents     atomic.Value
 	taskRecords        ports.TaskRecordStore
 	// pendingTaskLabels holds the labels of tasks whose agents choose their
 	// session IDs after launch (issue #264).
@@ -174,7 +175,7 @@ func (h *Handler) PublishAvailability(name string) {
 
 // SetHostToolPublisher connects the host-tool half of /ws/events.
 func (h *Handler) SetHostToolPublisher(publish func(func() *events.HostToolView)) {
-	h.hostToolEvents = publish
+	h.hostToolEvents.Store(publish)
 	if h.hostTools == nil {
 		return
 	}
@@ -183,16 +184,25 @@ func (h *Handler) SetHostToolPublisher(publish func(func() *events.HostToolView)
 	}
 }
 
+func (h *Handler) hostToolPublish() func(func() *events.HostToolView) {
+	connected := h.hostToolEvents.Load()
+	if connected == nil {
+		return nil
+	}
+	return connected.(func(func() *events.HostToolView))
+}
+
 // PublishHostTool hands a host tool's recomputation to the stream. The
 // recompute reads only the service's materialized cache and installer
 // revision, never configuration; like availability, the publisher runs it at
 // the same serialized point where the event model changes, so a notification
 // overtaken by a newer completion publishes the newer answer or nothing.
 func (h *Handler) PublishHostTool(change hosttools.Change) {
-	if h.hostTools == nil || h.hostToolEvents == nil {
+	publish := h.hostToolPublish()
+	if h.hostTools == nil || publish == nil {
 		return
 	}
-	h.hostToolEvents(func() *events.HostToolView {
+	publish(func() *events.HostToolView {
 		state, revision, ok := h.hostTools.KnownState(change.ID, change.Host)
 		if !ok {
 			return nil

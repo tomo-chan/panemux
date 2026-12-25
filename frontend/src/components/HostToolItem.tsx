@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AgmsgTool, CodexHook, CodexHookAuto as HostToolAuto } from '../schemas'
 import type { TaskActionResult } from '../hooks/useTasks'
 
@@ -38,6 +38,7 @@ export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = 
   // An answer that arrives after the menu closed is dropped.
   const mounted = useRef(false)
   const loadGeneration = useRef(0)
+  const observedRef = useRef(observed)
 
   useEffect(() => {
     mounted.current = true
@@ -46,13 +47,14 @@ export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = 
     }
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    observedRef.current = observed
     setFresh(null)
   }, [observed])
 
-  // Opening the menu makes one fresh check: a stream answer can have been
-  // materialized before the host's connection fields changed. While the menu
-  // stays open, the stream's frames are the refresh mechanism.
+  // Opening the menu makes one fresh check: the stream carries materialized
+  // answers rather than continuous probing. While the menu stays open, the
+  // stream's frames are the refresh mechanism.
   useEffect(() => {
     const generation = ++loadGeneration.current
     void load(host).then((result) => {
@@ -82,6 +84,7 @@ export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = 
 
   const toggleAuto = (hook: HostToolState) => {
     if (!setAuto) return
+    const startedObserved = observed
     setSaving(true)
     setSaveError(null)
     void setAuto(host, !hook.auto_update).then((result) => {
@@ -91,7 +94,16 @@ export const HostToolItem: React.FC<HostToolItemProps> = ({ tool, host, label = 
         setSaveError(result.error)
         return
       }
-      const next = { ...hook, auto_update: result.launched.auto_update }
+      const currentObserved = observedRef.current
+      let base = hook
+      if (currentObserved !== startedObserved) {
+        if (!currentObserved) {
+          setSaving(false)
+          return
+        }
+        base = currentObserved
+      }
+      const next = { ...base, auto_update: result.launched.auto_update }
       setFresh(next)
       setState({ phase: 'ready', hook: next })
       setSaving(false)

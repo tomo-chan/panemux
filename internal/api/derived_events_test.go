@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -69,4 +70,34 @@ func TestHostToolEventPublisher(t *testing.T) {
 
 	h.hostTools.ForgetHost(host.Local)
 	assert.Nil(t, recompute(), "a forgotten host has no fresh host-tool answer to resurrect")
+}
+
+func TestHostToolPublisherConnectionIsSynchronized(t *testing.T) {
+	h := &Handler{hostTools: hosttools.New(hosttools.Options{})}
+	t.Cleanup(h.hostTools.Close)
+	publish := func(func() *events.HostToolView) {}
+	change := hosttools.Change{ID: hosttools.AgmsgTool, Host: host.Local}
+
+	var wg sync.WaitGroup
+	for range 100 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			h.SetHostToolPublisher(publish)
+		}()
+		go func() {
+			defer wg.Done()
+			h.PublishHostTool(change)
+		}()
+	}
+	wg.Wait()
+}
+
+func TestTaskEventSourceReadsHostToolIdentityRevisions(t *testing.T) {
+	h := newTestHandler(defaultTestConfig(), session.NewManager())
+	t.Cleanup(h.Close)
+	source := h.TaskEventSource().(events.HostIdentitySource)
+	before := source.HostIdentityRevision("gpu-box")
+	h.hostTools.ForgetHost("gpu-box")
+	assert.Equal(t, before+1, source.HostIdentityRevision("gpu-box"))
 }
