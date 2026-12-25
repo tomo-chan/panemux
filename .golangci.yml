@@ -68,6 +68,29 @@ linters:
             - $gostd
             - panemux/internal/domain
             - panemux/internal/ports
+        # Adapters implement ports over low-level machinery. They may use the
+        # machinery their implementation needs, but the dependency never runs
+        # back into the HTTP and WebSocket entries that consume them. Each
+        # transport package needs an exact rule and a child-package rule:
+        # depguard entries are prefixes, while a trailing dollar is exact.
+        adapters:
+          list-mode: lax
+          files:
+            - "**/internal/adapters/**"
+            - "!$test"
+          deny:
+            - pkg: panemux/internal/api$
+              desc: transport entries consume adapters; depend on internal/ports instead
+            - pkg: panemux/internal/api/
+              desc: transport entries consume adapters; depend on internal/ports instead
+            - pkg: panemux/internal/ws$
+              desc: transport entries consume adapters; depend on internal/ports instead
+            - pkg: panemux/internal/ws/
+              desc: transport entries consume adapters; depend on internal/ports instead
+            - pkg: panemux/internal/server$
+              desc: transport entries consume adapters; depend on internal/ports instead
+            - pkg: panemux/internal/server/
+              desc: transport entries consume adapters; depend on internal/ports instead
         # The API is a transport entry. It may use the task application, the
         # domain and ports, plus the not-yet-separated HTTP-adjacent packages
         # it already owns composition for; adapters, the registry catalog and
