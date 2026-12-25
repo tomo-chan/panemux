@@ -129,6 +129,12 @@ func (s *Service) SetCodexHookAuto(host string, on bool) error {
 	s.mu.Unlock()
 	if ok {
 		s.noteState(CodexHookTool, hostpkg.Host(host), s.withCodexHookAuto(host, known.state))
+		if on && known.state.Status == Outdated {
+			// The menu used to read the hook again after opting in. Now that
+			// the answer arrives as an event, the service itself makes that one
+			// fresh check; automatic installation still follows only Outdated.
+			s.runCodexHookCheck(host)
+		}
 	}
 	return nil
 }
@@ -214,6 +220,12 @@ func (s *Service) checkCodexHookAfterStart(host string) {
 	if on, err := s.opts.CodexHookAuto.Enabled(host); err != nil || !on {
 		return
 	}
+	s.runCodexHookCheck(host)
+}
+
+// runCodexHookCheck makes one fresh hook check in the background, applies its
+// automatic update decision, and remembers the materialized answer.
+func (s *Service) runCodexHookCheck(host string) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()

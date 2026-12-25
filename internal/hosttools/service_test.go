@@ -461,3 +461,25 @@ func TestEnableAgentKnownStateCarriesTheCompletedRevision(t *testing.T) {
 	require.Equal(t, State{Status: Installed}, known)
 	require.Equal(t, uint64(1), revision)
 }
+
+func TestSetCodexHookAutoRechecksAnOutdatedCachedHook(t *testing.T) {
+	tool := &globalAutoTool{states: map[host.Host]State{host.Local: {Status: Outdated}}}
+	store := NewCodexHookAutoStore(filepath.Join(t.TempDir(), "codex-hook.json"))
+	s := New(Options{
+		Tools:         map[ID]Tool{CodexHookTool: tool},
+		CodexHookAuto: store,
+	})
+	defer s.Close()
+
+	_, err := s.Check(context.Background(), CodexHookTool, host.Local)
+	require.NoError(t, err)
+	require.NoError(t, s.SetCodexHookAuto("", true))
+	s.Wait()
+
+	require.Equal(t, []host.Host{host.Local}, tool.installs)
+	known, _, ok := s.KnownState(CodexHookTool, host.Local)
+	require.True(t, ok)
+	require.Equal(t, Installed, known.Status)
+	require.True(t, known.AutoUpdate)
+	require.True(t, known.AutoUpdated)
+}
