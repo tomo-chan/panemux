@@ -1263,6 +1263,15 @@ func useChangingTaskCollection(e *wsEnv, later string, observations *atomic.Int3
 	e.srv.api.SetTaskService(composedTaskService(options, dial, runLocal, nil))
 }
 
+// getFixtureOK requires one GET in a fixture capture to answer 200.
+func getFixtureOK(t *testing.T, e *wsEnv, path string) {
+	t.Helper()
+	resp, err := e.get(t, path)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+}
+
 func captureTaskEventFrames(t *testing.T) ([]byte, map[string]string) {
 	t.Helper()
 
@@ -1288,18 +1297,12 @@ func captureTaskEventFrames(t *testing.T) ([]byte, map[string]string) {
 
 	// The stream's own observations are lightweight and never probe. A full
 	// REST collection is what starts one; its answer is part of this fixture.
-	resp, err := e.get(t, "/api/tasks")
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.NoError(t, resp.Body.Close())
+	getFixtureOK(t, e, "/api/tasks")
 	close(probeGate)
 
 	// A host-tool check materializes through the same production service and
 	// publishes its value rather than touching the task list.
-	resp, err = e.get(t, "/api/tasks/codex-hook?host=")
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.NoError(t, resp.Body.Close())
+	getFixtureOK(t, e, "/api/tasks/codex-hook?host=")
 
 	picked, epoch := pickTaskEventFrames(t, conn)
 

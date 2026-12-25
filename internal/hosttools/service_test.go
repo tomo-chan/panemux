@@ -433,10 +433,13 @@ func TestForgetHostDropsOnlyThatHostsKnownToolStates(t *testing.T) {
 }
 
 type enableManagedAgent struct {
-	managedAgent
 	err error
 }
 
+func (*enableManagedAgent) Check(context.Context, host.Host) State { return State{Status: Installed} }
+func (*enableManagedAgent) Install(context.Context, host.Host) (State, error) {
+	return State{Status: Installed}, nil
+}
 func (a *enableManagedAgent) Enable(context.Context, host.Host) (State, error) {
 	return State{Status: Installed}, a.err
 }
