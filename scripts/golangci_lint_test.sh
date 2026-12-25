@@ -125,8 +125,10 @@ fi
 
 # The wrapper only protects the gate if the production entry points use it.
 checks=$((checks + 1))
-if grep -Fq 'scripts/golangci_lint.sh' "$root/Makefile" &&
-	grep -Fq 'scripts/golangci_lint.sh' "$root/scripts/pre_push_check.sh"; then
+if grep -vE '^[[:space:]]*#' "$root/Makefile" |
+	grep -Fq "sh '\$(CURDIR)/scripts/golangci_lint.sh'" &&
+	grep -vE '^[[:space:]]*#' "$root/scripts/pre_push_check.sh" |
+	grep -Fq 'sh "$toolchain_root/scripts/golangci_lint.sh"'; then
 	pass "make lint-go and pre-push use the shared wrapper"
 else
 	fail "make lint-go and pre-push use the shared wrapper"

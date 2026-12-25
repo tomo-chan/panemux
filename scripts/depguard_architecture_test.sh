@@ -8,8 +8,8 @@
 # — not a compile error or another linter — caught the violation. Every fixture
 # is linted in both build configurations that this repository selects: once
 # with panemux_fixture_agent and once without it, because those tags select
-# disjoint adapter files. The lint cache is the checkout-local one shared with
-# `make lint-go`.
+# disjoint adapter files. The two build selections use separate directories
+# beneath the checkout-local cache root shared with `make lint-go`.
 #
 # Run with: make test-depguard-architecture
 
@@ -343,8 +343,10 @@ check_cache_isolation() {
 
 	checks=$((checks + 1))
 	if [ "$first_status" -ne 0 ] && [ "$second_status" -ne 0 ] &&
-		grep -Fq 'depguard' "$first_out" && grep -Fq 'panemux/internal/api' "$first_out" &&
-		grep -Fq 'depguard' "$second_out" && grep -Fq 'panemux/internal/api' "$second_out"; then
+		! grep -Fq 'panemux/internal/api' "$first_out.tagged" &&
+		grep -Fq 'depguard' "$first_out.untagged" && grep -Fq 'panemux/internal/api' "$first_out.untagged" &&
+		! grep -Fq 'panemux/internal/api' "$second_out.tagged" &&
+		grep -Fq 'depguard' "$second_out.untagged" && grep -Fq 'panemux/internal/api' "$second_out.untagged"; then
 		echo "ok   $name"
 	else
 		report_failure "$name: an untagged violation disappeared through GOFLAGS or the lint cache" "$combined"

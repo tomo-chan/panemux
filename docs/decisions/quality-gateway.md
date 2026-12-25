@@ -184,9 +184,12 @@ regression protection relies on deterministic zero-allocation unit tests
 
 ## golangci-lint caches inside each checkout (2026-10-09, issue #325)
 
-`make lint-go` derives `GOLANGCI_LINT_CACHE` from the checkout's own `.cache/golangci-lint/` and
+`make lint-go` derives its cache root from the checkout's own `.cache/golangci-lint/` and
 overrides any inherited environment variable so concurrent worktrees cannot share stale findings or
-rely on unpredictable sandbox fallbacks. Failure to create the cache directory errors out.
+rely on unpredictable sandbox fallbacks. The fixture-tag and untagged lint passes use separate
+directories beneath that root, and the shared invocation wrapper empties inherited `GOFLAGS`, so a
+caller's tag flags cannot make one build selection's result satisfy the other. Failure to create
+the cache directory errors out.
 
 ## Agent hooks check the checkout that holds the change (2026-10-11, issue #350)
 
