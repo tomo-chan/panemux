@@ -144,7 +144,8 @@ follow [Red-check](docs/engineering/quality-gates.md#red-check-make-efficacy) fo
   official release binary below `.cache/tools/golangci-lint/`; its lint cache is checkout-local
   `.cache/golangci-lint/`, shared by the two build passes because golangci-lint v2.16.0
   distinguishes entries for the files each build selection compiles or ignores (inherited cache
-  settings are overridden; user caches are left untouched).
+  settings are overridden; user caches are left untouched). The two lint passes set non-empty
+  `GOFLAGS` explicitly, so exported or persistent tag settings cannot retag them.
 - Tagged fixture-agent verification follows [the build contract](docs/engineering/quality-gates.md#the-fixture-agents-tagged-build).
 - Run `make lint-go` or `make lint` after every Go code change before committing.
 - [docs/engineering/quality-gates.md](docs/engineering/quality-gates.md) explains what these gates are responsible for and how they are enforced. Read it before changing the gate set itself.

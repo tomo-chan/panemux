@@ -13,7 +13,9 @@
 # files each build selection compiles or ignores. One fixture runs
 # scripts/golangci_lint.sh itself with a hostile caller GOFLAGS and then
 # without it, reusing the same cache root, so the production wrapper cannot
-# let the first run hide an untagged adapter violation from the second.
+# let the first run hide an untagged adapter violation from the second. Another
+# fixture keeps that tag in a persistent GOENV file; the wrapper's explicit
+# empty-tag GOFLAGS must still select and report the untagged violation.
 #
 # Run with: make test-depguard-architecture
 
@@ -260,10 +262,11 @@ EOF
 run_golangci() {
 	tree=$1
 	lint_cache=$2
-	shift 2
+	goflags=$3
+	shift 3
 	(
 		cd "$tree" && \
-		GOFLAGS= GOWORK=off GOLANGCI_LINT_CACHE="$lint_cache" \
+		GOFLAGS="$goflags" GOWORK=off GOLANGCI_LINT_CACHE="$lint_cache" \
 			"$lint" run --config "$config" "$@" ./...
 	)
 }
@@ -276,10 +279,10 @@ run_lint() {
 	tagged_out="$out.tagged"
 	untagged_out="$out.untagged"
 
-	run_golangci "$tree" "$cache_root" --build-tags "$fixture_tag" --enable-only depguard \
+	run_golangci "$tree" "$cache_root" "-tags=$fixture_tag" --build-tags "$fixture_tag" --enable-only depguard \
 		> "$tagged_out" 2>&1
 	tagged_status=$?
-	run_golangci "$tree" "$cache_root" --enable-only depguard \
+	run_golangci "$tree" "$cache_root" "-tags=" --enable-only depguard \
 		> "$untagged_out" 2>&1
 	untagged_status=$?
 
@@ -386,6 +389,47 @@ check_shared_cache_build_selection() {
 	fi
 }
 
+check_persistent_goenv_build_selection() {
+	name=adapter-imports-api-persistent-goenv
+	tree="$work/case-$name"
+	cache_root="$work/persistent-goenv-cache"
+	goenv_file="$work/persistent-goenv"
+	out="$work/$name.out"
+	selection_out="$work/$name.selection.out"
+	combined="$work/$name.combined.out"
+
+	write_wrapper_tree "$tree"
+	printf '%s\n' 'GOFLAGS=-tags=panemux_fixture_agent' > "$goenv_file"
+
+	(
+		cd "$tree" || exit 1
+		GOENV="$goenv_file" GOWORK=off GOFLAGS='-tags=' \
+			go list -f '{{.GoFiles}}' ./internal/adapters/probe
+	) > "$selection_out" 2>&1
+	selection_status=$?
+	(
+		cd "$tree" || exit 1
+		GOENV="$goenv_file" GOWORK=off \
+			sh "$root/scripts/golangci_lint.sh" "$lint" "$cache_root" "$fixture_tag" ./...
+	) > "$out" 2>&1
+	lint_status=$?
+
+	: > "$combined"
+	echo "--- explicit empty tags selection ---" >> "$combined"
+	cat "$selection_out" >> "$combined"
+	echo "--- wrapper with persistent tagged GOENV ---" >> "$combined"
+	cat "$out" >> "$combined"
+
+	checks=$((checks + 1))
+	if [ "$selection_status" -eq 0 ] && grep -Fq 'violation.go' "$selection_out" &&
+		[ "$lint_status" -ne 0 ] && [ "$(grep -c '^0 issues\.' "$out")" -eq 1 ] &&
+		grep -Fq 'depguard' "$out" && grep -Fq 'panemux/internal/api' "$out"; then
+		echo "ok   $name"
+	else
+		report_failure "$name: persistent GOENV GOFLAGS kept the untagged pass tagged" "$combined"
+	fi
+}
+
 write_base_tree "$work/base"
 
 # --enable-only isolates depguard's rule behavior below, so first prove that
@@ -435,6 +479,7 @@ check_case adapter-imports-server-subpackage adapter panemux/internal/server/sub
 check_case adapter-imports-api-with-fixture-tag adapter-fixture-tagged panemux/internal/api
 check_case adapter-imports-api-without-fixture-tag adapter-fixture-untagged panemux/internal/api
 check_shared_cache_build_selection
+check_persistent_goenv_build_selection
 
 if [ "$failures" -ne 0 ]; then
 	echo "depguard architecture tests: $failures of $checks failed"

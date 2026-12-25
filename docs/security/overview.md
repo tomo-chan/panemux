@@ -68,9 +68,10 @@ see [Runtime toolchain contract](../engineering/runtime-and-sandbox.md#runtime-t
 
 The pinned golangci-lint tool follows the same download rules: only macOS/Linux x64 and arm64
 archives from the official golangci/golangci-lint GitHub release over HTTPS, official SHA256 verification
-before extraction, startup version validation, checkout-local atomic publication under an exclusive
-lock, offline reuse of an exact cached binary, and fail-closed handling of a corrupt installed
-binary. It is a tool binary, not a second Go runtime for panemux; see
+before extraction, regular-file validation before startup version validation, checkout-local atomic
+publication under an exclusive lock, offline reuse of an exact cached binary, and fail-closed handling
+of a destination symlink or corrupt installed binary. It is a tool binary, not a second Go runtime
+for panemux; see
 [golangci-lint bootstrap](../engineering/runtime-and-sandbox.md#golangci-lint-bootstrap).
 
 ## agmsg release proposal CI

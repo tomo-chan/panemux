@@ -6,9 +6,10 @@
 #
 # Usage: scripts/golangci_lint.sh <golangci-lint> <cache-root> <fixture-tag> <package>...
 #
-# GOFLAGS is emptied for both invocations: an inherited -tags would otherwise
-# change the very build selection these passes are meant to control. Both
-# selections share the checkout-local cache root. golangci-lint v2.16.0
+# GOFLAGS is set explicitly for both invocations: an empty process GOFLAGS
+# would still let Go's persistent GOENV file supply tags, while these non-empty
+# values control the very build selections these passes are meant to make.
+# Both selections share the checkout-local cache root. golangci-lint v2.16.0
 # distinguishes entries for the files each build selection compiles or
 # ignores, so a result for one selection is not reused for the other.
 
@@ -30,11 +31,11 @@ if ! mkdir -p "$cache_root"; then
 fi
 
 status=0
-if ! GOFLAGS= GOLANGCI_LINT_CACHE="$cache_root" \
+if ! GOFLAGS="-tags=$fixture_tag" GOLANGCI_LINT_CACHE="$cache_root" \
 	"$lint" run --build-tags "$fixture_tag" "$@"; then
 	status=1
 fi
-if ! GOFLAGS= GOLANGCI_LINT_CACHE="$cache_root" \
+if ! GOFLAGS='-tags=' GOLANGCI_LINT_CACHE="$cache_root" \
 	"$lint" run --enable-only depguard "$@"; then
 	status=1
 fi

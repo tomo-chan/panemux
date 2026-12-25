@@ -3,7 +3,8 @@
 # make lint-go and pre-push.
 #
 # What it protects: the first pass must select the fixture-agent build, the
-# second must run depguard without that tag, and neither may inherit GOFLAGS.
+# second must run depguard without that tag, and neither may inherit exported
+# or persistent GOFLAGS.
 # Both passes share one cache because golangci-lint v2.16.0 distinguishes
 # entries for the files each build selection compiles or ignores. A stand-in
 # golangci-lint records exactly what the production wrapper passes, while a
@@ -97,7 +98,7 @@ else
 fi
 
 cat > "$work/expected-first" <<EXPECTED
-GOFLAGS=<>
+GOFLAGS=<-tags=$fixture_tag>
 GOLANGCI_LINT_CACHE=<$cache_root>
 ARGS=<run><--build-tags><$fixture_tag><$packages>
 EXPECTED
@@ -105,7 +106,7 @@ expect_file "the first pass controls tags, GOFLAGS, cache, and packages" \
 	"$work/expected-first" "$work/records-success/1"
 
 cat > "$work/expected-second" <<EXPECTED
-GOFLAGS=<>
+GOFLAGS=<-tags=>
 GOLANGCI_LINT_CACHE=<$cache_root>
 ARGS=<run><--enable-only><depguard><$packages>
 EXPECTED

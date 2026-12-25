@@ -154,6 +154,38 @@ fi
 grep -q 'refusing symlink' "$work/symlink.out" || fail "symlink failed without its diagnostic"
 echo 'ok a symlink at the destination fails closed'
 
+reset_cache
+mkdir -p "$work/archive-symlink/$asset"
+cat > "$work/archive-symlink/$asset/real-binary" <<'MOCK'
+#!/bin/sh
+printf '%s\n' 'golangci-lint has version 2.16.0 built with test'
+MOCK
+chmod +x "$work/archive-symlink/$asset/real-binary"
+ln -s real-binary "$work/archive-symlink/$asset/golangci-lint"
+tar -czf "$work/archive-symlink.tar.gz" -C "$work/archive-symlink" "$asset"
+GLCI_TEST_ARCHIVE="$work/archive-symlink.tar.gz"
+export GLCI_TEST_ARCHIVE
+if run_install > "$work/archive-symlink.out" 2>&1; then
+	fail "an archive whose binary is a symlink passed"
+fi
+if [ -e "$dest" ] || [ -L "$dest" ]; then
+	fail "an archive binary symlink published a destination"
+fi
+grep -q 'not a regular file' "$work/archive-symlink.out" || fail "archive binary symlink failed without its diagnostic"
+GLCI_TEST_ARCHIVE="$work/archive.tar.gz"
+export GLCI_TEST_ARCHIVE
+echo 'ok an archive binary symlink fails closed without publishing'
+
+reset_cache
+mkdir -p "$(dirname -- "$dest")"
+ln -s "$work/missing-golangci-lint-target" "$dest"
+if run_install > "$work/dangling-symlink.out" 2>&1; then
+	fail "a dangling symlink at the destination passed"
+fi
+[ -L "$dest" ] || fail "the dangling destination symlink was replaced"
+grep -q 'refusing symlink' "$work/dangling-symlink.out" || fail "dangling symlink failed without its diagnostic"
+echo 'ok a dangling symlink at the destination fails closed'
+
 for mode in corrupt-checksums tampered-archive wrong-archive-version; do
 	reset_cache
 	: > "$trace"

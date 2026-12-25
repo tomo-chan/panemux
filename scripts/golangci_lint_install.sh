@@ -6,10 +6,11 @@
 # Only macOS/Linux x64 and arm64 archives are accepted. Both the checksums
 # file and archive come from the golangci-lint GitHub release over HTTPS; the
 # archive's official SHA256 is verified before extraction, the extracted
-# binary must start with the requested version, and publication is an atomic
-# rename within the destination directory. An existing runnable binary at the
-# wrong version is replaced; one that cannot start with a parseable version is
-# left untouched and fails closed for inspection.
+# binary must be a regular non-symlink file and start with the requested
+# version, and publication is an atomic rename within the destination
+# directory. An existing runnable binary at the wrong version is replaced;
+# any destination symlink, or an installed file that cannot start with a
+# parseable version, is left untouched and fails closed for inspection.
 
 set -eu
 
@@ -60,11 +61,11 @@ version_of() {
 }
 
 installed_state() { # destination; 0 prints a replaceable version, 1 absent, 2 unsafe
-	[ -e "$1" ] || return 1
 	if [ -L "$1" ]; then
 		echo "golangci-lint install: refusing symlink at $1" >&2
 		return 2
 	fi
+	[ -e "$1" ] || return 1
 	if current=$(version_of "$1"); then
 		printf '%s\n' "$current"
 		return 0
@@ -141,6 +142,10 @@ fi
 
 tar -xzf "$stage/archive.tar.gz" -C "$stage"
 binary="$stage/$asset/golangci-lint"
+if [ ! -f "$binary" ] || [ -L "$binary" ]; then
+	echo "golangci-lint install: official archive binary is not a regular file" >&2
+	exit 1
+fi
 if [ ! -x "$binary" ]; then
 	echo "golangci-lint install: official archive does not contain an executable binary" >&2
 	exit 1
