@@ -42,6 +42,7 @@ write_base_tree() {
 		"$tree/internal/adapters/hostlink" \
 		"$tree/internal/adapters/store" \
 		"$tree/internal/api" \
+		"$tree/internal/api/sub" \
 		"$tree/internal/ws" \
 		"$tree/internal/server"
 
@@ -107,6 +108,10 @@ EOF
 
 	cat > "$tree/internal/api/api.go" <<'EOF'
 package api
+EOF
+
+	cat > "$tree/internal/api/sub/sub.go" <<'EOF'
+package sub
 EOF
 
 	cat > "$tree/internal/ws/ws.go" <<'EOF'
@@ -209,6 +214,7 @@ check_case clean clean
 check_case domain-imports-ports domain panemux/internal/ports
 check_case app-imports-adapter app panemux/internal/adapters/store
 check_case adapter-imports-api adapter panemux/internal/api
+check_case adapter-imports-api-subpackage adapter panemux/internal/api/sub
 check_case adapter-imports-ws adapter panemux/internal/ws
 check_case adapter-imports-server adapter panemux/internal/server
 
