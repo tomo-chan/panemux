@@ -172,6 +172,10 @@ class OctocovMetricsTests(unittest.TestCase):
             with self.assertRaises(octocov_metrics.MetricsError):
                 self.build(paths)
 
+            paths["frontend_coverage"].write_text('{"total":{"lines":{"pct":1e999},"branches":{"pct":1},"functions":{"pct":1},"statements":{"pct":1}}}')
+            with self.assertRaises(octocov_metrics.MetricsError):
+                self.build(paths)
+
     def test_collect_metrics_omits_unavailable_sets_and_reports_why(self):
         with tempfile.TemporaryDirectory(prefix="panemux-octocov-metrics-test-") as tmp:
             root = Path(tmp)

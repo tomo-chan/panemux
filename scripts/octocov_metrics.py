@@ -5,6 +5,7 @@ import argparse
 import base64
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -19,6 +20,8 @@ class MetricsError(ValueError):
 
 
 def metric(key, name, value, unit):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise MetricsError(f"metric {key!r}: expected a finite number, got {value!r}")
     return {"key": key, "name": name, "value": value, "unit": unit}
 
 
