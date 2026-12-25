@@ -8,9 +8,9 @@
 #
 # GOFLAGS is emptied for both invocations: an inherited -tags would otherwise
 # change the very build selection these passes are meant to control. Both
-# selections share the checkout-local cache root. golangci-lint v2.16.0 keys
-# cache entries by the selected build context, so a result for one selection
-# is not reused for the other.
+# selections share the checkout-local cache root. golangci-lint v2.16.0
+# distinguishes entries for the files each build selection compiles or
+# ignores, so a result for one selection is not reused for the other.
 
 set -u
 

@@ -9,11 +9,11 @@
 # is linted in both build configurations that this repository selects: once
 # with panemux_fixture_agent and once without it, because those tags select
 # disjoint adapter files. Both selections share the checkout-local cache root
-# with `make lint-go`; golangci-lint v2.16.0 keys entries by build selection.
-# One fixture runs scripts/golangci_lint.sh itself with a hostile caller
-# GOFLAGS and then without it, reusing the same cache root, so the production
-# wrapper cannot let the first run hide an untagged adapter violation from the
-# second.
+# with `make lint-go`; golangci-lint v2.16.0 distinguishes entries for the
+# files each build selection compiles or ignores. One fixture runs
+# scripts/golangci_lint.sh itself with a hostile caller GOFLAGS and then
+# without it, reusing the same cache root, so the production wrapper cannot
+# let the first run hide an untagged adapter violation from the second.
 #
 # Run with: make test-depguard-architecture
 

@@ -4,10 +4,10 @@
 #
 # What it protects: the first pass must select the fixture-agent build, the
 # second must run depguard without that tag, and neither may inherit GOFLAGS.
-# Both passes share one cache because golangci-lint v2.16.0 keys entries by
-# build selection. A stand-in golangci-lint records exactly what the
-# production wrapper passes, while a text check keeps the two production entry
-# points wired to the wrapper.
+# Both passes share one cache because golangci-lint v2.16.0 distinguishes
+# entries for the files each build selection compiles or ignores. A stand-in
+# golangci-lint records exactly what the production wrapper passes, while a
+# text check keeps the two production entry points wired to the wrapper.
 #
 # Run with: make test-golangci-lint
 

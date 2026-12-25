@@ -280,7 +280,8 @@ gofmt_check() {
 # golangci_lint <pkg>... — the pinned golangci-lint `make lint-go` runs, with
 # this checkout's own cache, over the given packages only. The shared wrapper
 # controls the fixture-agent and untagged build selections and inherited
-# GOFLAGS. Both selections share the cache; v2.16.0 keys entries by selection.
+# GOFLAGS. Both selections share the cache; v2.16.0 distinguishes entries for
+# the files each selection compiles or ignores.
 golangci_lint() {
 	make -s -C "$toolchain_root" lint-go-deps || return 1
 	lint_bin="$toolchain_root/.cache/tools/golangci-lint/golangci-lint"

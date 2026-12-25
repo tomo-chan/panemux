@@ -73,32 +73,38 @@ fail when `CI` is set ([D13](../decisions/quality-gateway.md#d13-capability-prob
 the pre-push hook uses. The wrapper runs the full pinned golangci-lint with the fixture-agent tag
 passed explicitly, then a depguard-only pass without that tag; both passes are needed because
 `panemux_fixture_agent` and `!panemux_fixture_agent` select disjoint adapter files. It empties an
-inherited `GOFLAGS` for both invocations and uses separate `with-panemux_fixture_agent` and
-`without-panemux_fixture_agent` directories beneath the checkout-local lint cache, so a caller's
-tag flags cannot change the selected build or poison the other build's cached result. The
-`depguard` rules enforce the Go package dependency boundaries documented in
+inherited process `GOFLAGS` for both invocations so exported tag flags cannot change the build
+selections the gate intends to make. Both invocations share the checkout-local lint cache;
+golangci-lint v2.16.0 distinguishes entries for the files each build selection compiles or
+ignores, so a caller-controlled selection does not poison another selection's cached result. The
+`depguard` rules enforce the Go package
+dependency boundaries documented in
 [Architecture](../architecture.md#go-dependency-boundaries). The adapter rule is intentionally lax
 about lower-level machinery while denying the HTTP and WebSocket entry packages; the domain, ports,
 application, and API rules remain allowlists.
 
 `make test-golangci-lint` runs in `make test` and CI's sandbox-safe scripts step, and protects the
 production wiring itself. A stand-in golangci-lint records the wrapper's two invocations, proving
-their order, build-tag arguments, empty `GOFLAGS`, distinct cache directories, package arguments,
-and failure propagation; the same test asserts that both `make lint-go` and the pre-push hook call
-the wrapper. `make test-depguard-architecture` proves that the lint configuration is itself
-effective. It first proves that the real `.golangci.yml` enables depguard, because the rule cases
-use `--enable-only depguard` to isolate depguard from the other linters. It then builds throwaway
-Go module trees, runs the pinned golangci-lint with this repository's real `.golangci.yml` in both
-fixture-tag build configurations, uses per-build directories beneath a checkout-local lint cache,
-and selects the throwaway modules with `GOWORK=off` and no inherited `GOFLAGS`.
+their order, build-tag arguments, empty `GOFLAGS`, shared cache root, package arguments, and
+failure propagation; the same test asserts that both `make lint-go` and the pre-push hook call the
+wrapper. `make test-golangci-lint-install` drives the release installer with fixture archives and
+a mock network, covering the allowlisted platforms, official URLs, checksum verification, startup
+version check, offline reuse, fail-closed corruption handling, and concurrent atomic publication.
+`make test-depguard-architecture` proves that the lint configuration is itself effective. It first
+proves that the real `.golangci.yml` enables depguard, because the rule cases use
+`--enable-only depguard` to isolate depguard from the other linters. It then builds throwaway Go
+module trees, runs the pinned golangci-lint with this repository's real `.golangci.yml` in both
+fixture-tag build configurations, uses one checkout-local lint cache for both selections, and
+selects the throwaway modules with `GOWORK=off` and no inherited `GOFLAGS`.
 A compliant tree must pass, while a domain file importing ports, an application file importing an
 adapter, and adapter files importing `internal/api`, `internal/ws`, `internal/server`, or a
 subpackage of any of them must each fail with a depguard finding. Adapter violations constrained to
 either side of the fixture-agent build tag must also fail, so the boundary cannot disappear with
 the files one build configuration excludes. One fixture runs the production wrapper itself with a
 hostile caller `GOFLAGS` and then without it against the same cache root; both runs must report the
-untagged violation, reproducing the cache-poisoning failure mode the wrapper prevents. The fixture
-trees exercise the lint rule without changing production code or weakening the boundary for tests.
+untagged violation, proving that exported tag flags cannot change the intended selections and that
+the shared cache does not hide the untagged violation. The fixture trees exercise the lint rule
+without changing production code or weakening the boundary for tests.
 
 ### The vendor identifier boundary
 

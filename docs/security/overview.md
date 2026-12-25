@@ -66,6 +66,13 @@ the exact version; a bad cache fails closed rather than silently falling back. E
 requires a conforming `mkdir` (Ubuntu 26.04 uutils 0.10.0 is unsuitable for concurrent acquisition;
 see [Runtime toolchain contract](../engineering/runtime-and-sandbox.md#runtime-toolchain-contract)).
 
+The pinned golangci-lint tool follows the same download rules: only macOS/Linux x64 and arm64
+archives from the official golangci/golangci-lint GitHub release over HTTPS, official SHA256 verification
+before extraction, startup version validation, checkout-local atomic publication under an exclusive
+lock, offline reuse of an exact cached binary, and fail-closed handling of a corrupt installed
+binary. It is a tool binary, not a second Go runtime for panemux; see
+[golangci-lint bootstrap](../engineering/runtime-and-sandbox.md#golangci-lint-bootstrap).
+
 ## agmsg release proposal CI
 
 Upstream installers and agmsg scripts run in jobs without GitHub App secrets. Publication uses a

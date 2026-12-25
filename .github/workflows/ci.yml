@@ -164,8 +164,8 @@ jobs:
       # The same reasoning as the step above, for the scripts that keep the
       # gates safe and runnable inside the Claude Code sandbox (issue #315):
       # every temporary directory under $TMPDIR, stopping when one cannot be
-      # made; install-hooks, golangci-lint's cache and invocation wiring, the
-      # architecture dependency fixtures and the pty gate.
+      # made; install-hooks, golangci-lint's installation, cache and invocation
+      # wiring, architecture dependency fixtures and the pty gate.
       - name: Test (sandbox-safe scripts)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: make test-tmpdir-guard test-install-hooks test-golangci-lint-cache test-golangci-lint test-golangci-lint-install test-depguard-architecture test-require-pty test-verify test-octocov-ci
