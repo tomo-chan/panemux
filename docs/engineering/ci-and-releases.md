@@ -35,21 +35,38 @@ For runtime version pins and local toolchain behavior, see
   `Test (Go, fixture agent)`, `Test (Frontend)`, `Test (runtime contracts)`,
   `Test (agent hooks)`, `Test (sandbox-safe scripts)`,
   `Test and validate the OKF documentation bundle`,
-  `Test (pre-push selector, red-check, model-check exporter)`, and `Test (E2E)`). `ci` stays at
+  `Test (pre-push selector, red-check, model-check exporter)`, and `Test (E2E)`). In addition,
+  `scripts/octocov_metrics.py` builds four informational custom-metric JSON sets: the Frontend
+  coverage summary's Lines/Branches/Functions/Statements percentages, the Go coverage profile's
+  unexecuted-block totals (reusing `scripts/coverage_blocks.sh`), per-page-state and total axe
+  violation node counts, and Go/Frontend test counts with per-JUnit-suite execution times. The axe
+  counts are decoded from the attachments `frontend/e2e/a11y.spec.ts` already writes, so CI's
+  Playwright invocation keeps the same `github` and `html` reporters while adding `json`
+  (`--reporter=github,html,json` with `PLAYWRIGHT_JSON_OUTPUT_FILE`). The generator requires every
+  input in a successful `ci` run rather than silently publishing a partial baseline; its own offline
+  fixtures run through `make test-octocov-ci`. `ci` stays at
   `contents: read` (with `persist-credentials: false`), records `outputs.run_attempt` from
   `GITHUB_RUN_ATTEMPT`, and stages an attempt-scoped `octocov-coverage-input-<attempt>` artifact
   via `scripts/octocov_ci.sh stage` (`make test-octocov-ci` covers the helper and workflow
   invariants), copying `coverage.out` only when `Test (Go)` succeeded and emitting a `no-coverage`
-  sentinel on failed or skipped `Test (Go)` runs rather than publishing a partial profile. A separate
-  `octocov` job (`needs: ci`, `persist-credentials: false`, `pull-requests: write` and
+  sentinel on failed or skipped `Test (Go)` runs rather than publishing a partial profile. When the
+  generator succeeds, staging copies exactly `frontend-coverage.json`, `go-coverage-blocks.json`,
+  `a11y-violations.json`, and `test-suites.json` under `custom-metrics/`; the set must be complete,
+  regular files rather than symlinks, and at most 256 KiB each, and no other filenames are copied.
+  A separate `octocov` job (`needs: ci`, `persist-credentials: false`, `pull-requests: write` and
   `actions: write` for artifact replacement/cleanup on re-runs) downloads and selects strictly
   `needs.ci.outputs.run_attempt` via `scripts/octocov_ci.sh select` (refusing to fall back to an
-  older attempt if the latest `ci` attempt missed staging or upload), downloads and verifies pinned
-  `octocov` `v0.83.5` (`OCTOCOV_TARBALL_SHA256`, following the same SHA256-verified binary download
-  pattern used in `model-check.yml`), and invokes the binary through SHA-pinned GitHub-owned
-  `actions/github-script` (without adding third-party `k1LoW/octocov-action`) so the Actions runner
-  injects `ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL` required for `artifact://` storage and
-  viewer page uploads. Event-based
+  older attempt if the latest `ci` attempt missed staging or upload). Selection copies the coverage
+  profile and the same four fixed custom-metrics files; a successful `ci` run must have them, a
+  failed `ci` run may omit them, and an incomplete, symlinked, or oversized set is rejected either
+  way. The preparation step exports only the files present as
+  `OCTOCOV_CUSTOM_METRICS_FRONTEND_COVERAGE`, `OCTOCOV_CUSTOM_METRICS_GO_COVERAGE_BLOCKS`,
+  `OCTOCOV_CUSTOM_METRICS_A11Y_VIOLATIONS`, and `OCTOCOV_CUSTOM_METRICS_TEST_SUITES`, then downloads
+  and verifies pinned `octocov` `v0.83.5` (`OCTOCOV_TARBALL_SHA256`, following the same
+  SHA256-verified binary download pattern used in `model-check.yml`), and invokes the binary through
+  SHA-pinned GitHub-owned `actions/github-script` (without adding third-party `k1LoW/octocov-action`)
+  so the Actions runner injects `ACTIONS_RUNTIME_TOKEN` and `ACTIONS_RESULTS_URL` required for
+  `artifact://` storage and viewer page uploads. Event-based
   conditions (`report.if: github.event_name == 'push' && is_default_branch` and
   `comment.if: github.event_name == 'pull_request'`) prevent inverse pull requests from blocking
   `main` baseline writes or receiving `push` comments. On `push` to `main`, `octocov` runs only
@@ -66,7 +83,8 @@ For runtime version pins and local toolchain behavior, see
   `acceptable:`, `make test-octocov-ci` explicitly checks `report.datastores`, `diff.datastores`,
   `coverage.paths`, `codeToTestRatio`, and `testExecutionTime.steps` (against `ci` step names). The
   `Run octocov` step invokes the binary with an explicit `env` allowlist (`CI`, `ALLOWED_PREFIXES`
-  `GITHUB_`/`RUNNER_`, and required runtime/token keys) inside `actions/github-script` while keeping
+  `GITHUB_`/`RUNNER_`/`OCTOCOV_CUSTOM_METRICS_`, and required runtime/token keys) inside
+  `actions/github-script` while keeping
   `GITHUB_TOKEN` out of the shell preparation step. Note the trust boundaries of keeping `octocov`
   in `ci.yml`
   (`workflow_run` would disconnect `GITHUB_RUN_ID` needed by `testExecutionTime.steps` and the
@@ -81,8 +99,9 @@ For runtime version pins and local toolchain behavior, see
   (including forked pull requests running `ci`) or workflow run able to upload artifacts in the
   repository can plant spoofed `octocov` metadata or baseline artifacts that alter subsequent PR
   diff comments until the next `push` to `main`; accordingly, `octocov` remains informational-only
-  with no `acceptable:` gates in `.octocov.yml`, and the existing `Generate summary` job summary and
-  `Makefile`/Vitest coverage gates stay authoritative.
+  with no `acceptable:` gates in `.octocov.yml` and no `acceptables` in generated custom-metric JSON,
+  and the existing `Generate summary` job summary and `Makefile`/Vitest coverage gates stay
+  authoritative.
 - **One failure does not hide the rest**: after `Build frontend`, every check step in `ci` runs
   even when an earlier one failed (`if: !cancelled()` and a successful build); the job still
   fails.
