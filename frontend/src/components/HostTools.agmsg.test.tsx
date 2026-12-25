@@ -53,13 +53,13 @@ it('does not read global work again after enabling it: the stream carries the re
   const tool = agmsgTool()
   tool.load = vi.fn()
     .mockResolvedValueOnce({ ok: true, launched: { status: 'installed', auto_update: false } })
-    .mockResolvedValueOnce({ ok: true, launched: { status: 'unknown', auto_update: true, error: 'Checking or updating automatically; reopen the menu for the result.' } })
+    .mockResolvedValueOnce({ ok: true, launched: { status: 'unknown', auto_update: true, error: 'Checking or updating automatically; the result appears here when it finishes.' } })
   tool.setAuto = vi.fn().mockResolvedValue({ ok: true, launched: { auto_update: true } })
   await act(async () => { render(<HostTools host="build-box" tools={[tool]} />) })
   await act(async () => { fireEvent.click(screen.getByRole('checkbox')) })
   expect(tool.load).toHaveBeenCalledTimes(1)
   expect(screen.getByRole('checkbox', { name: /all hosts/ })).toBeChecked()
-  expect(screen.queryByText(/reopen the menu/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/the result appears here/)).not.toBeInTheDocument()
 })
 
 it('posts only the global enabled value and validates the saved preference', async () => {

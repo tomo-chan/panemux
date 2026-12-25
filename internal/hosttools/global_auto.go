@@ -178,7 +178,7 @@ func (s *Service) withGlobalAuto(id ID, h host.Host, got State) State {
 	got.AutoUpdated, got.AutoError = auto.updated, auto.err
 	if auto.running {
 		got.Status = Unknown
-		got.Error = "Checking or updating automatically; reopen the menu for the result."
+		got.Error = "Checking or updating automatically; the result appears here when it finishes."
 	}
 	return got
 }
