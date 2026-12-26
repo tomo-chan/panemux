@@ -47,6 +47,8 @@ write_base_tree() {
 		"$tree/internal/app" \
 		"$tree/internal/adapters/hostlink" \
 		"$tree/internal/adapters/store" \
+		"$tree/internal/hostagent" \
+		"$tree/internal/session" \
 		"$tree/internal/api" \
 		"$tree/internal/api/sub" \
 		"$tree/internal/apiserver" \
@@ -117,6 +119,14 @@ EOF
 package store
 EOF
 
+	cat > "$tree/internal/hostagent/hostagent.go" <<'EOF'
+package hostagent
+EOF
+
+	cat > "$tree/internal/session/session.go" <<'EOF'
+package session
+EOF
+
 	cat > "$tree/internal/api/api.go" <<'EOF'
 package api
 
@@ -170,6 +180,22 @@ add_app_violation() {
 package app
 
 import _ "panemux/internal/adapters/store"
+EOF
+}
+
+add_api_violation() {
+	cat > "$1/internal/api/violation.go" <<EOF
+package api
+
+import _ "$2"
+EOF
+}
+
+add_hostagent_violation() {
+	cat > "$1/internal/hostagent/violation.go" <<EOF
+package hostagent
+
+import _ "$2"
 EOF
 }
 
@@ -321,6 +347,8 @@ check_case() {
 	clean) ;;
 	domain) add_domain_violation "$tree" ;;
 	app) add_app_violation "$tree" ;;
+	api) add_api_violation "$tree" "$bad_import" ;;
+	hostagent) add_hostagent_violation "$tree" "$bad_import" ;;
 	adapter) add_adapter_violation "$tree" "$bad_import" ;;
 	adapter-alias) add_adapter_alias_violation "$tree" ;;
 	adapter-dot) add_adapter_dot_violation "$tree" ;;
@@ -468,6 +496,10 @@ export GOWORK
 check_case clean clean
 check_case domain-imports-ports domain panemux/internal/ports
 check_case app-imports-adapter app panemux/internal/adapters/store
+check_case api-imports-adapter api panemux/internal/adapters/store
+check_case api-imports-os-exec api os/exec
+check_case hostagent-imports-app hostagent panemux/internal/app
+check_case hostagent-imports-session hostagent panemux/internal/session
 check_case adapter-imports-api adapter panemux/internal/api
 check_case adapter-imports-api-with-alias adapter-alias panemux/internal/api
 check_case adapter-imports-api-with-dot adapter-dot panemux/internal/api
