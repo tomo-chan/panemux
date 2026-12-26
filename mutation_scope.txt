@@ -24,6 +24,14 @@ internal/session/workdir_host_remote.go
 internal/session/browseropen.go
 internal/session/loopback.go
 
+# Local workspace process execution and the shared Git working-directory
+# validation behind it (docs/security/process-and-ssh.md). API transport files
+# stay out of this scope: they select the response or local/remote argv shape,
+# while process mechanics and input grammars live in these entries or in the
+# already-scoped sshconfig package.
+internal/adapters/localtools
+internal/ports/git.go
+
 # SSH config parsing and host execution (docs/security/process-and-ssh.md).
 internal/sshconfig
 internal/hostexec

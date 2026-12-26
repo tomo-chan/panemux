@@ -11,6 +11,7 @@ import (
 
 	"panemux/internal/ports"
 	"panemux/internal/session"
+	"panemux/internal/sshconfig"
 )
 
 type openVSCodeResponse struct {
@@ -108,7 +109,7 @@ func vscodeArgs(sess session.Session, cwd string) ([]string, error) {
 			return nil, errors.New("SSH session missing connection name")
 		}
 		connName := namer.ConnectionName()
-		if !validHostName.MatchString(connName) {
+		if !sshconfig.IsValidHostName(connName) {
 			return nil, errors.New("SSH connection name contains invalid characters")
 		}
 		return []string{"--remote", "ssh-remote+" + connName, cwd}, nil

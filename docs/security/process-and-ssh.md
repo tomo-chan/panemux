@@ -73,7 +73,7 @@ Only `NewTmuxLocalAttach` and `NewTmuxSSHAttach` reach tmux for task attaches
 VS Code application CLI path, or a trusted internal composition/test override; request input never
 selects it. Local and tmux working directories pass `ports.SanitizeGitExecDir` and an accessibility
 check before becoming the single positional argument. SSH and tmux-over-SSH sessions validate the
-configured connection name against `validHostName` and pass `--remote`, `ssh-remote+<connection>`,
+configured connection name with `sshconfig.IsValidHostName` and pass `--remote`, `ssh-remote+<connection>`,
 and the working directory as discrete argv items. The process starts detached, so request handling
 does not inherit editor stdout/stderr or wait for editor lifetime.
 
