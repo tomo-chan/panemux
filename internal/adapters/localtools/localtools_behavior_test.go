@@ -150,9 +150,9 @@ func TestInspectGitContext_GitNotInstalled_IsNamedAsTheCause(t *testing.T) {
 	assert.Equal(t, "git is not installed or not available in PATH", ctxErr.CauseMessage)
 }
 
-func TestFindGH_ResolutionOrder(t *testing.T) {
+func TestFindGHResolutionOrder(t *testing.T) {
 	t.Run("configured path wins", func(t *testing.T) {
-		path, err := New().FindGH("/opt/gh/bin/gh")
+		path, err := New().findGH("/opt/gh/bin/gh")
 
 		require.NoError(t, err)
 		assert.Equal(t, "/opt/gh/bin/gh", path)
@@ -163,7 +163,7 @@ func TestFindGH_ResolutionOrder(t *testing.T) {
 		want := writeFakeBinary(t, dir, "gh", "#!/bin/sh\nexit 0\n")
 		t.Setenv("PATH", dir)
 
-		path, err := New().FindGH("")
+		path, err := New().findGH("")
 
 		require.NoError(t, err)
 		assert.Equal(t, want, path)
@@ -172,7 +172,7 @@ func TestFindGH_ResolutionOrder(t *testing.T) {
 	t.Run("reports not found", func(t *testing.T) {
 		emptyPATH(t)
 
-		path, err := New().FindGH("")
+		path, err := New().findGH("")
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "finding gh binary")
@@ -223,11 +223,8 @@ func TestFindVSCode_ResolutionOrder(t *testing.T) {
 // the arm clears it — a test built that way stays green with
 // `branchOut = nil` deleted, which is how this fixture came to be.
 //
-// Also worth recording, since the code says otherwise: the arm's comment
-// attributes the failure to a detached HEAD, and on current git that is not
-// true — `git branch --show-current` on a detached HEAD exits 0 with empty
-// output (verified). The fallback is right either way; its stated reason is
-// stale.
+// The probe is optional even when failure is not a detached HEAD: repository
+// corruption or a git error must not make an otherwise valid context unusable.
 func TestLocalGitOptionalMetadataDiscardsOutputFromAFailedProbe(t *testing.T) {
 	stubGitOnPath(t, "printf 'not-a-branch-name\n'\nexit 1\n")
 

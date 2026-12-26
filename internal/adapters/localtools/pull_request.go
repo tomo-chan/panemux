@@ -12,8 +12,8 @@ import (
 	"panemux/internal/ports"
 )
 
-// FindGH returns the GitHub CLI binary path, preferring a trusted composition override.
-func (Tools) FindGH(override string) (string, error) {
+// findGH returns the GitHub CLI binary path, preferring a trusted composition override.
+func (Tools) findGH(override string) (string, error) {
 	if override != "" {
 		return override, nil
 	}
@@ -52,7 +52,7 @@ func (t Tools) LookupPullRequest(
 		return ports.PullRequest{}, ports.ErrNoPullRequest
 	}
 
-	ghPath, err := t.FindGH(query.BinaryPath)
+	ghPath, err := t.findGH(query.BinaryPath)
 	if err != nil {
 		return ports.PullRequest{}, ports.ErrNoPullRequest
 	}

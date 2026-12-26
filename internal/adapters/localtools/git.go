@@ -73,8 +73,8 @@ func localGitOptionalMetadata(safeCWD string) ([]byte, []byte) {
 	branchCmd.Dir = safeCWD
 	branchOut, err := branchCmd.Output()
 	if err != nil {
-		// Detached HEAD returns non-zero for --show-current. Treat that as
-		// a valid git context with an empty branch instead of a fatal error.
+		// Branch metadata is optional. Discard output from a failed probe
+		// rather than showing partial stdout as a branch name.
 		branchOut = nil
 	}
 	branchOut = bytes.TrimSpace(branchOut)
