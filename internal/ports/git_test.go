@@ -110,6 +110,11 @@ func TestClassifyGitFailureCause(t *testing.T) {
 		want   GitContextErrorCause
 	}{
 		{name: "not a git repository", stderr: "fatal: not a git repository", want: GitContextCauseNotGitRepo},
+		{
+			name:   "case and whitespace are normalized",
+			stderr: "  FATAL: NOT A GIT REPOSITORY\n",
+			want:   GitContextCauseNotGitRepo,
+		},
 		{name: "not git repository spelling", stderr: "fatal: not git repository", want: GitContextCauseNotGitRepo},
 		{name: "command not found in stderr", stderr: "git: command not found", want: GitContextCauseGitNotInstalled},
 		{name: "git not found in error", err: errors.New("exec: git: not found"), want: GitContextCauseGitNotInstalled},
@@ -139,6 +144,13 @@ func TestSanitizeGitExecDir_ValidAbsolutePath(t *testing.T) {
 	got, err := SanitizeGitExecDir(dir)
 	require.NoError(t, err)
 	assert.Equal(t, dir, got)
+}
+
+func TestSanitizeGitExecDirCleansBeforeValidating(t *testing.T) {
+	got, err := SanitizeGitExecDir("/workspace/user/project/../project/")
+
+	require.NoError(t, err)
+	assert.Equal(t, "/workspace/user/project", got)
 }
 
 func TestSanitizeGitExecDir_RejectsRelativePath(t *testing.T) {

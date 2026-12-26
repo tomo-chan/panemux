@@ -45,14 +45,15 @@ func TestInspectGitContextReadsLocalRepositoryMetadata(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "feature/test", ctx.Branch)
 	assert.Equal(t, "git@github-work:example/panemux.git", ctx.OriginURL)
-	assert.Equal(t, "panemux", filepath.Base(ctx.Repo))
+	assert.Equal(t, "panemux", ctx.Repo)
 	assert.NotEmpty(t, ctx.Root)
 	assert.NotEmpty(t, ctx.CommonDir)
 }
 
 func TestLookupPullRequestUsesDiscreteArgumentsAndRepositoryOverride(t *testing.T) {
 	calls := filepath.Join(t.TempDir(), "calls")
-	gh := writeExecutable(t, "gh", "#!/bin/sh\nprintf '%s\\n' \"$*\" > '"+calls+"'\n"+
+	gh := writeExecutable(t, "gh", "#!/bin/sh\nprintf '%s\\n' \"$#\" > '"+calls+"'\n"+
+		"for arg; do printf '%s\\n' \"$arg\" >> '"+calls+"'; done\n"+
 		"echo '{\"url\":\"https://github.com/example/panemux/pull/87\",\"number\":87,"+
 		"\"title\":\"PAY-418 retry backoff\",\"closingIssuesReferences\":["+
 		"{\"number\":41,\"url\":\"https://github.com/example/payment/issues/41\","+
@@ -77,10 +78,16 @@ func TestLookupPullRequestUsesDiscreteArgumentsAndRepositoryOverride(t *testing.
 	assert.Equal(t, "payment", pr.ClosingIssues[0].RepositoryName)
 	logged, err := os.ReadFile(calls)
 	require.NoError(t, err)
-	assert.Equal(t,
-		"pr view feature/test --json url,number,title,closingIssuesReferences --repo github.com/example/panemux",
-		strings.TrimSpace(string(logged)),
-	)
+	assert.Equal(t, []string{
+		"7",
+		"pr",
+		"view",
+		"feature/test",
+		"--json",
+		"url,number,title,closingIssuesReferences",
+		"--repo",
+		"github.com/example/panemux",
+	}, strings.Fields(string(logged)))
 }
 
 func TestLookupPullRequestReportsUnknownJSONField(t *testing.T) {
@@ -98,7 +105,7 @@ func TestLookupPullRequestReportsUnknownJSONField(t *testing.T) {
 	assert.True(t, errors.Is(err, ports.ErrPullRequestUnknownJSONField))
 }
 
-func TestLookupPullRequestRejectsAnEmptyBranchBeforeResolvingGH(t *testing.T) {
+func TestLookupPullRequestRejectsAnEmptyBranch(t *testing.T) {
 	emptyPATH(t)
 
 	_, err := New().LookupPullRequest(context.Background(), ports.PullRequestQuery{
@@ -141,7 +148,8 @@ func TestLookupPullRequestUsesTheDefaultTimeoutWhenUnset(t *testing.T) {
 }
 
 func TestLookupPullRequestRemoteWithoutARepositorySpecDoesNotRunGH(t *testing.T) {
-	gh := writeExecutable(t, "gh", "#!/bin/sh\necho must-not-run >&2\nexit 42\n")
+	gh := writeExecutable(t, "gh", "#!/bin/sh\n"+
+		"echo '{\"url\":\"https://github.com/example/panemux/pull/87\",\"number\":87}'\n")
 
 	_, err := New().LookupPullRequest(context.Background(), ports.PullRequestQuery{
 		BinaryPath: gh,
