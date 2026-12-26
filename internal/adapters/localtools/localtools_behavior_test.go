@@ -125,6 +125,7 @@ func TestInspectGitContext_CommonDirFailure_ReturnsTheLookupError(t *testing.T) 
 	printf '/tmp/stubbed-repo\n'
 	exit 0
 fi
+echo 'fatal: bad object HEAD' >&2
 exit 1
 `)
 
@@ -135,6 +136,8 @@ exit 1
 	var ctxErr *ports.GitContextError
 	require.ErrorAs(t, err, &ctxErr)
 	assert.Equal(t, "git rev-parse --path-format=absolute --git-common-dir", ctxErr.Operation)
+	assert.Equal(t, ports.GitContextCauseGitMetadata, ctxErr.Cause)
+	assert.Equal(t, "fatal: bad object HEAD", ctxErr.Stderr)
 }
 
 func TestInspectGitContext_GitNotInstalled_IsNamedAsTheCause(t *testing.T) {
