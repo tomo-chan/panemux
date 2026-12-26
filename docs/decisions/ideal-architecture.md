@@ -1112,8 +1112,9 @@ until the following PR. Availability is the first derived value carried as data 
 The API transport no longer starts `git`, `gh`, or VS Code itself. The panemux host's workspace
 tool capability is a `ports.LocalWorkspaceTools` contract implemented by
 `internal/adapters/localtools`, and server composition injects that adapter into the API handler.
-The same port owns host-local workspace directory reads so the transport needs no direct `os`
-filesystem capability.
+The constructor requires the port rather than relying on a post-construction setter, so a partial
+custom composition fails immediately instead of crashing in a request loader. The same port owns
+host-local workspace directory reads so the transport needs no direct `os` filesystem capability.
 The behavior contract is unchanged: Git execution uses the same validated working directory and
 argument list, pull-request lookup keeps the same timeout, repository override, remote-shape rule,
 and unknown-field fallback, and editor launch keeps the same discovery order and detached process.

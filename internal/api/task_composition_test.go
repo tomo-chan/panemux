@@ -3,7 +3,10 @@ package api
 import (
 	"context"
 	"io"
+	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"panemux/internal/adapters/hostlink"
 	"panemux/internal/adapters/localtools"
@@ -17,6 +20,12 @@ import (
 	"panemux/internal/ports"
 	"panemux/internal/session"
 )
+
+func TestNewHandlerRequiresLocalWorkspaceTools(t *testing.T) {
+	require.PanicsWithValue(t, "api.NewHandler: local workspace tools are required", func() {
+		NewHandler(&config.Config{}, session.NewManager(), nil)
+	})
+}
 
 // newTestHandler preserves the handler construction the task-route tests had
 // when NewHandler itself composed the collector. Production composition now

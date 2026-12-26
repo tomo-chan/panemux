@@ -93,10 +93,14 @@ type Handler struct {
 
 const responseErrorKey = "error"
 
-// NewHandler creates a new API handler.
+// NewHandler creates a new API handler. The workspace-tools port is required:
+// Git metadata, editor launching, and local directory browsing all flow through it.
 func NewHandler(
 	cfg *config.Config, manager *session.Manager, tools ports.LocalWorkspaceTools,
 ) *Handler {
+	if tools == nil {
+		panic("api.NewHandler: local workspace tools are required")
+	}
 	h := &Handler{
 		cfg:                   cfg,
 		manager:               manager,
