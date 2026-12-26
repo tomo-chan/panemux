@@ -521,11 +521,12 @@ func (c *noOriginConn) InspectGitContext(_ context.Context, cwd string) (session
 }
 
 func TestTaskGitInfo_NoGitBinary(t *testing.T) {
-	original := gitExistsFn
-	gitExistsFn = func() error { return errors.New("no git") }
-	t.Cleanup(func() { gitExistsFn = original })
-
 	h := newTestHandler(defaultTestConfig(), session.NewManager())
+	h.localTools = localToolsTestStub{
+		LocalWorkspaceTools: h.localTools,
+		gitAvailableErr:     errors.New("no git"),
+	}
+
 	assert.Nil(t, h.lookupTaskGit(context.Background(), "", t.TempDir(), true))
 }
 

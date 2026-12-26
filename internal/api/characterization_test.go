@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"panemux/internal/adapters/localtools"
 	"panemux/internal/api"
 	"panemux/internal/cachedir"
 	"panemux/internal/config"
@@ -99,7 +100,7 @@ func newCharacterizedRouter(t *testing.T) *chi.Mux {
 			"build-box": {Host: "build.example.test", User: "demo", Port: 22},
 		},
 	}}
-	h := api.NewHandler(cfg, session.NewManager())
+	h := api.NewHandler(cfg, session.NewManager(), localtools.New())
 	h.SetTaskRecordStore(composedTaskRecordStore(""))
 	h.SetTaskService(composedTaskService(
 		characterizedTaskOptions{

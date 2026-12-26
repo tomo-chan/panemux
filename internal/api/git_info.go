@@ -2,23 +2,19 @@
 package api
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"net/url"
-	"os/exec"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"panemux/internal/ports"
 	"panemux/internal/session"
 	"panemux/internal/sshconfig"
 )
@@ -39,14 +35,6 @@ const gitInfoCacheTTL = 30 * time.Second
 type activeGitContext struct {
 	CWD string
 	Ctx session.GitContext
-}
-
-var gitExistsFn = func() error {
-	_, err := exec.LookPath("git")
-	if err != nil {
-		return fmt.Errorf("finding git binary: %w", err)
-	}
-	return nil
 }
 
 var prLookupTimeout = 5 * time.Second
@@ -102,7 +90,7 @@ func (h *Handler) computeGitInfo(ctx context.Context, sess session.Session) (git
 		return gitInfoResponse{IsGit: false}, false
 	}
 
-	err = gitExistsFn()
+	err = h.localTools.GitAvailable()
 	if err != nil {
 		return gitInfoResponse{IsGit: false}, true
 	}
@@ -288,115 +276,7 @@ func (h *Handler) inspectGitContextForSession(sess session.Session, cwd string) 
 		}
 		return ctx, nil
 	}
-	return h.inspectLocalGitContext(cwd)
-}
-
-func (h *Handler) inspectLocalGitContext(cwd string) (session.GitContext, error) {
-	safeCWD, err := sanitizeGitExecDir(cwd)
-	if err != nil {
-		return session.GitContext{}, session.NewGitContextError(
-			"local",
-			"validate local working directory",
-			cwd,
-			session.GitContextCauseInvalidCWD,
-			err,
-			"",
-		)
-	}
-
-	toplevelOut, err := runLocalGitContextCommand(
-		safeCWD,
-		cwd,
-		"git rev-parse --show-toplevel",
-		"rev-parse",
-		"--show-toplevel",
-	)
-	if err != nil {
-		return session.GitContext{}, err
-	}
-	toplevelOut = bytes.TrimSpace(toplevelOut)
-
-	commonDirOut, err := runLocalGitContextCommand(
-		safeCWD,
-		cwd,
-		"git rev-parse --path-format=absolute --git-common-dir",
-		"rev-parse",
-		"--path-format=absolute",
-		"--git-common-dir",
-	)
-	if err != nil {
-		return session.GitContext{}, err
-	}
-	commonDirOut = bytes.TrimSpace(commonDirOut)
-
-	branchOut, originOut := localGitOptionalMetadata(safeCWD)
-	root := string(toplevelOut)
-	return session.GitContext{
-		Branch:    string(branchOut),
-		CommonDir: string(commonDirOut),
-		OriginURL: string(originOut),
-		Repo:      filepath.Base(root),
-		Root:      root,
-	}, nil
-}
-
-func localGitOptionalMetadata(safeCWD string) ([]byte, []byte) {
-	branchCmd := exec.Command("git", "branch", "--show-current")
-	branchCmd.Dir = safeCWD
-	branchOut, err := branchCmd.Output()
-	if err != nil {
-		// Detached HEAD returns non-zero for --show-current. Treat that as
-		// a valid git context with an empty branch instead of a fatal error.
-		branchOut = nil
-	}
-	branchOut = bytes.TrimSpace(branchOut)
-
-	originCmd := exec.Command("git", "config", "--get", "remote.origin.url")
-	originCmd.Dir = safeCWD
-	originOut, err := originCmd.Output()
-	if err != nil {
-		originOut = nil
-	}
-	originOut = bytes.TrimSpace(originOut)
-	return branchOut, originOut
-}
-
-func runLocalGitContextCommand(safeCWD, originalCWD, operation string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", args...)
-	cmd.Dir = safeCWD
-	out, err := cmd.Output()
-	if err == nil {
-		return out, nil
-	}
-
-	stderr := ""
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		stderr = string(exitErr.Stderr)
-	}
-
-	cause := session.ClassifyGitFailureCause(stderr, err)
-	if cause == session.GitContextCauseUnknown && errors.Is(err, exec.ErrNotFound) {
-		cause = session.GitContextCauseGitNotInstalled
-	}
-	if cause == session.GitContextCauseUnknown {
-		cause = session.GitContextCauseGitMetadata
-	}
-
-	return nil, session.NewGitContextError("local", operation, originalCWD, cause, err, stderr)
-}
-
-var validGitExecDir = regexp.MustCompile(`^(/[^[:cntrl:]\x00]*)+$`)
-
-func sanitizeGitExecDir(cwd string) (string, error) {
-	if !filepath.IsAbs(cwd) {
-		return "", errors.New("working directory must be an absolute path")
-	}
-	cleaned := filepath.Clean(cwd)
-	if !validGitExecDir.MatchString(cleaned) {
-		return "", fmt.Errorf("working directory contains invalid characters: %q", cwd)
-	}
-	return cleaned, nil
+	return h.localTools.InspectGitContext(cwd) //nolint:wrapcheck // preserve the port's structured git error
 }
 
 func formatGitContextLookupError(logScope, source string, err error) string {
@@ -433,17 +313,6 @@ func singleLineLogValue(value string) string {
 	return strings.Join(strings.Fields(strings.TrimSpace(value)), " ")
 }
 
-func (h *Handler) findGH() (string, error) {
-	if h.ghBinaryPath != "" {
-		return h.ghBinaryPath, nil
-	}
-	path, err := exec.LookPath("gh")
-	if err != nil {
-		return "", fmt.Errorf("finding gh binary: %w", err)
-	}
-	return path, nil
-}
-
 func (h *Handler) lookupPRInfo(
 	ctx context.Context, sess session.Session, cwd string, gitCtx session.GitContext,
 ) (string, int) {
@@ -464,89 +333,24 @@ func (h *Handler) lookupPR(parent context.Context, remote bool, cwd string, gitC
 // prBasicFields is what a pane header shows of a pull request.
 const prBasicFields = "url,number"
 
-// ghPullRequest is the part of `gh pr view --json` output panemux reads.
-// closingIssuesReferences is shaped as gh 2.101.0 exports it
-// (api/export_pr.go): id, number, url and repository{id, name, owner{id, login}}.
-type ghPullRequest struct {
-	URL           string `json:"url"`
-	Title         string `json:"title"`
-	ClosingIssues []struct {
-		URL        string `json:"url"`
-		Repository struct {
-			Name  string `json:"name"`
-			Owner struct {
-				Login string `json:"login"`
-			} `json:"owner"`
-		} `json:"repository"`
-		Number int `json:"number"`
-	} `json:"closingIssuesReferences"`
-	Number int `json:"number"`
-}
-
-// errGHUnknownJSONField is a `gh pr view` that refused a --json field this
-// gh does not have: closingIssuesReferences before gh 2.72.0. gh checks the
-// fields before it contacts GitHub, and fails the whole call.
-var errGHUnknownJSONField = errors.New("gh does not know a requested --json field")
-
-// errNoPullRequest is a lookup that found no pull request, or could not run.
-var errNoPullRequest = errors.New("no pull request")
-
-// lookupPullRequest runs `gh pr view --json <fields>` for gitCtx's branch on
-// the panemux host. remote is whether cwd is on another host, where `gh`
-// cannot run inside it: the repository is then named from its origin URL,
-// and without one there is no lookup. The error is errGHUnknownJSONField
-// when gh refused a field, and errNoPullRequest otherwise.
+// lookupPullRequest runs `gh pr view --json <fields>` for gitCtx's branch
+// through the local workspace tools port. remote is whether cwd is on another
+// host, where `gh` cannot run inside it: the repository is then named from
+// its origin URL, and without one there is no lookup. The error is
+// ports.ErrPullRequestUnknownJSONField when gh refused a field, and
+// ports.ErrNoPullRequest otherwise.
 func (h *Handler) lookupPullRequest(
 	parent context.Context, remote bool, cwd string, gitCtx session.GitContext, fields string,
-) (ghPullRequest, error) {
-	if gitCtx.Branch == "" {
-		return ghPullRequest{}, errNoPullRequest
-	}
-
-	ghPath, err := h.findGH()
-	if err != nil {
-		return ghPullRequest{}, errNoPullRequest
-	}
-
-	timeout := prLookupTimeout
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(
-		ctx,
-		ghPath,
-		"pr",
-		"view",
-		gitCtx.Branch,
-		"--json",
-		fields,
-	)
-	if repoSpec := h.repoSpecFromOriginURL(gitCtx.OriginURL); repoSpec != "" {
-		cmd.Args = append(cmd.Args, "--repo", repoSpec)
-	} else if remote {
-		// Remote SSH-backed sessions may point at repositories that do not exist
-		// on the local filesystem. Without an origin-derived repo spec, `gh`
-		// cannot resolve PR metadata for that remote-only checkout.
-		return ghPullRequest{}, errNoPullRequest
-	} else {
-		cmd.Dir = cwd
-	}
-	out, err := cmd.Output()
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && strings.Contains(string(exitErr.Stderr), "Unknown JSON field") {
-			return ghPullRequest{}, errGHUnknownJSONField
-		}
-		return ghPullRequest{}, errNoPullRequest
-	}
-
-	var resp ghPullRequest
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return ghPullRequest{}, errNoPullRequest
-	}
-	return resp, nil
+) (ports.PullRequest, error) {
+	return h.localTools.LookupPullRequest(parent, ports.PullRequestQuery{ //nolint:wrapcheck // sentinel errors
+		BinaryPath: h.ghBinaryPath,
+		Branch:     gitCtx.Branch,
+		CWD:        cwd,
+		Fields:     fields,
+		RepoSpec:   h.repoSpecFromOriginURL(gitCtx.OriginURL),
+		Timeout:    prLookupTimeout,
+		Remote:     remote,
+	})
 }
 
 func repoSpecFromOriginURL(origin string) string {

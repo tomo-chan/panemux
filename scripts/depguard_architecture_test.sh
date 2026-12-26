@@ -47,6 +47,8 @@ write_base_tree() {
 		"$tree/internal/app" \
 		"$tree/internal/adapters/hostlink" \
 		"$tree/internal/adapters/store" \
+		"$tree/internal/hostagent" \
+		"$tree/internal/session" \
 		"$tree/internal/api" \
 		"$tree/internal/api/sub" \
 		"$tree/internal/apiserver" \
@@ -117,6 +119,24 @@ EOF
 package store
 EOF
 
+	cat > "$tree/internal/hostagent/hostagent.go" <<'EOF'
+package hostagent
+EOF
+
+	cat > "$tree/internal/hostagent/cli.go" <<'EOF'
+package hostagent
+
+import (
+	_ "panemux/internal/adapters/hostlink"
+	_ "panemux/internal/app"
+	_ "panemux/internal/session"
+)
+EOF
+
+	cat > "$tree/internal/session/session.go" <<'EOF'
+package session
+EOF
+
 	cat > "$tree/internal/api/api.go" <<'EOF'
 package api
 
@@ -170,6 +190,39 @@ add_app_violation() {
 package app
 
 import _ "panemux/internal/adapters/store"
+EOF
+}
+
+add_api_violation() {
+	cat > "$1/internal/api/violation.go" <<EOF
+package api
+
+import _ "$2"
+EOF
+}
+
+add_api_process_violation() {
+	cat > "$1/internal/api/process_violation.go" <<'EOF'
+package api
+
+import (
+	"os"
+	"syscall"
+)
+
+var (
+	_ = os.StartProcess
+	_ = syscall.ForkExec
+	_ = syscall.Exec
+)
+EOF
+}
+
+add_hostagent_violation() {
+	cat > "$1/internal/hostagent/violation.go" <<EOF
+package hostagent
+
+import _ "$2"
 EOF
 }
 
@@ -259,6 +312,23 @@ var _ = transportapi.Export{}
 EOF
 }
 
+write_process_tree() {
+	tree=$1
+	mkdir -p "$tree/internal/api"
+	cat > "$tree/go.mod" <<'EOF'
+module panemux
+
+go 1.25.0
+EOF
+	cat > "$tree/internal/api/api.go" <<'EOF'
+// Package api is a fixture transport package.
+package api
+
+// Export is a fixture export.
+type Export struct{}
+EOF
+}
+
 run_golangci() {
 	tree=$1
 	lint_cache=$2
@@ -321,6 +391,8 @@ check_case() {
 	clean) ;;
 	domain) add_domain_violation "$tree" ;;
 	app) add_app_violation "$tree" ;;
+	api) add_api_violation "$tree" "$bad_import" ;;
+	hostagent) add_hostagent_violation "$tree" "$bad_import" ;;
 	adapter) add_adapter_violation "$tree" "$bad_import" ;;
 	adapter-alias) add_adapter_alias_violation "$tree" ;;
 	adapter-dot) add_adapter_dot_violation "$tree" ;;
@@ -386,6 +458,41 @@ check_shared_cache_build_selection() {
 		echo "ok   $name"
 	else
 		report_failure "$name: an untagged violation disappeared through GOFLAGS or the shared lint cache" "$combined"
+	fi
+}
+
+check_api_process_execution_full_lint() {
+	name=api-process-execution-full-lint
+	tree="$work/case-$name"
+	out="$work/$name.out"
+	tagged_out="$out.tagged"
+	untagged_out="$out.untagged"
+
+	write_process_tree "$tree"
+	add_api_process_violation "$tree"
+
+	run_golangci "$tree" "$cache" "-tags=$fixture_tag" --build-tags "$fixture_tag" \
+		> "$tagged_out" 2>&1
+	tagged_status=$?
+	run_golangci "$tree" "$cache" "-tags=" \
+		> "$untagged_out" 2>&1
+	untagged_status=$?
+
+	: > "$out"
+	echo "--- $fixture_tag build ---" >> "$out"
+	cat "$tagged_out" >> "$out"
+	echo "--- untagged build ---" >> "$out"
+	cat "$untagged_out" >> "$out"
+
+	checks=$((checks + 1))
+	if [ "$tagged_status" -ne 0 ] && [ "$untagged_status" -ne 0 ] &&
+		grep -Fq 'forbidigo' "$out" &&
+		grep -Fq 'os.StartProcess' "$out" &&
+		grep -Fq 'syscall.ForkExec' "$out" &&
+		grep -Fq 'syscall.Exec' "$out"; then
+		echo "ok   $name"
+	else
+		report_failure "$name: the full lint did not reject direct process-spawning symbols" "$out"
 	fi
 }
 
@@ -468,6 +575,10 @@ export GOWORK
 check_case clean clean
 check_case domain-imports-ports domain panemux/internal/ports
 check_case app-imports-adapter app panemux/internal/adapters/store
+check_case api-imports-adapter api panemux/internal/adapters/store
+check_case api-imports-os-exec api os/exec
+check_case hostagent-imports-app hostagent panemux/internal/app
+check_case hostagent-imports-session hostagent panemux/internal/session
 check_case adapter-imports-api adapter panemux/internal/api
 check_case adapter-imports-api-with-alias adapter-alias panemux/internal/api
 check_case adapter-imports-api-with-dot adapter-dot panemux/internal/api
@@ -480,6 +591,7 @@ check_case adapter-imports-api-with-fixture-tag adapter-fixture-tagged panemux/i
 check_case adapter-imports-api-without-fixture-tag adapter-fixture-untagged panemux/internal/api
 check_shared_cache_build_selection
 check_persistent_goenv_build_selection
+check_api_process_execution_full_lint
 
 if [ "$failures" -ne 0 ]; then
 	echo "depguard architecture tests: $failures of $checks failed"

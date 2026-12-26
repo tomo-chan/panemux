@@ -2797,9 +2797,10 @@ func TestGetGitInfo_GitNotFound_IsGitFalse(t *testing.T) {
 		cwd:         dir,
 	})
 	h := newTestHandler(defaultTestConfig(), mgr)
-	prev := gitExistsFn
-	gitExistsFn = func() error { return errors.New("git not found") }
-	t.Cleanup(func() { gitExistsFn = prev })
+	h.localTools = localToolsTestStub{
+		LocalWorkspaceTools: h.localTools,
+		gitAvailableErr:     errors.New("git not found"),
+	}
 	r := setupRouterWithHandler(h)
 
 	rec := httptest.NewRecorder()
@@ -3143,15 +3144,6 @@ func TestLookupPRInfo_RemoteSessionWithSSHConfigAliasOrigin_UsesResolvedRepoSpec
 	assert.Equal(t, 999, number)
 }
 
-func TestSanitizeGitExecDir_ValidAbsolutePath(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "repo")
-	require.NoError(t, os.MkdirAll(dir, 0755))
-
-	got, err := sanitizeGitExecDir(dir)
-	require.NoError(t, err)
-	assert.Equal(t, dir, got)
-}
-
 func TestRepoSpecFromOriginURL(t *testing.T) {
 	credentialOrigin := "https://user:" + "placeholder" + "@github.com/example/panemux.git"
 	tests := []struct {
@@ -3274,12 +3266,6 @@ func TestHandlerRepoSpecFromOriginURL_ResolvesSSHConfigAlias(t *testing.T) {
 	got := h.repoSpecFromOriginURL("git@github-work:example/panemux.git")
 
 	assert.Equal(t, "github.com/example/panemux", got)
-}
-
-func TestSanitizeGitExecDir_RejectsRelativePath(t *testing.T) {
-	_, err := sanitizeGitExecDir("relative/path")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "absolute")
 }
 
 func TestGetDirectories_LocalPathReturnsDirectories(t *testing.T) {

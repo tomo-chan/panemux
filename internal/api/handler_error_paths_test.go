@@ -86,28 +86,28 @@ const readdirOp = "readdir"
 // exec.LookPath for a BARE name in the test's scope fails.
 //
 // It does not neutralize a lookup of an absolute path: exec.LookPath checks a
-// name containing a slash directly and never consults PATH. findVSCode's darwin
-// fallback is exactly that shape, which is what requireNoVSCodeAppBundle below
-// exists for.
+// name containing a slash directly and never consults PATH. The local workspace
+// adapter's darwin fallback is exactly that shape, which is what
+// requireNoVSCodeAppBundle below exists for.
 func emptyPATH(t *testing.T) {
 	t.Helper()
 
 	t.Setenv("PATH", t.TempDir())
 }
 
-// vscodeAppBundleBin mirrors the darwin fallback path findVSCode probes. It is
+// vscodeAppBundleBin mirrors the darwin fallback path the adapter probes. It is
 // duplicated here rather than exported, because what the tests below need is
-// not the value the handler uses but the answer to "can this machine make
-// findVSCode fail at all".
+// not the value the handler uses but the answer to "can this machine make VS
+// Code discovery fail at all".
 const vscodeAppBundleBin = "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
 
-// requireNoVSCodeAppBundle skips a test that needs findVSCode to report "not
+// requireNoVSCodeAppBundle skips a test that needs discovery to report "not
 // found" when this machine has VSCode installed where the darwin fallback looks.
 //
-// emptyPATH cannot hide that copy (see above), so on such a machine findVSCode
-// succeeds. For TestFindVSCode_ResolutionOrder that would be a false failure;
-// for the handler test it would be worse — the request runs on to cmd.Start()
-// and launches the operator's real editor. CI is linux, where the branch is not
+// emptyPATH cannot hide that copy (see above), so on such a machine discovery
+// succeeds. For the adapter resolution test that would be a false failure;
+// for the handler test it would be worse — the request runs on to the launch
+// and opens the operator's real editor. CI is linux, where the branch is not
 // reachable at all, so this only ever fires on a developer's Mac.
 func requireNoVSCodeAppBundle(t *testing.T) {
 	t.Helper()
@@ -116,18 +116,8 @@ func requireNoVSCodeAppBundle(t *testing.T) {
 		return
 	}
 	if _, err := exec.LookPath(vscodeAppBundleBin); err == nil {
-		t.Skip("VSCode is installed at " + vscodeAppBundleBin + ", so findVSCode cannot be made to fail here")
+		t.Skip("VSCode is installed at " + vscodeAppBundleBin + ", so discovery cannot be made to fail here")
 	}
-}
-
-// writeFakeBinary writes an executable script named name and returns its path.
-func writeFakeBinary(t *testing.T, dir, name, body string) string {
-	t.Helper()
-
-	path := filepath.Join(dir, name)
-	require.NoError(t, os.WriteFile(path, []byte(body), 0600))
-	require.NoError(t, os.Chmod(path, 0755))
-	return path
 }
 
 func doRequest(t *testing.T, h *Handler, method, path, body string) *httptest.ResponseRecorder {
@@ -602,44 +592,6 @@ func TestVSCodeArgs_SSHSessionWithoutConnectionName_Errors(t *testing.T) {
 	}
 }
 
-func TestFindVSCode_ResolutionOrder(t *testing.T) {
-	t.Run("configured path wins", func(t *testing.T) {
-		h := newTestHandler(defaultTestConfig(), session.NewManager())
-		h.codeBinaryPath = "/opt/vscode/bin/code"
-
-		path, err := h.findVSCode()
-
-		require.NoError(t, err)
-		assert.Equal(t, "/opt/vscode/bin/code", path)
-	})
-
-	t.Run("falls back to PATH", func(t *testing.T) {
-		dir := t.TempDir()
-		want := writeFakeBinary(t, dir, "code", "#!/bin/sh\nexit 0\n")
-		t.Setenv("PATH", dir)
-
-		h := newTestHandler(defaultTestConfig(), session.NewManager())
-
-		path, err := h.findVSCode()
-
-		require.NoError(t, err)
-		assert.Equal(t, want, path)
-	})
-
-	t.Run("reports not found", func(t *testing.T) {
-		requireNoVSCodeAppBundle(t)
-		emptyPATH(t)
-
-		h := newTestHandler(defaultTestConfig(), session.NewManager())
-
-		path, err := h.findVSCode()
-
-		require.Error(t, err)
-		assert.Equal(t, "code binary not found", err.Error())
-		assert.Empty(t, path)
-	})
-}
-
 // ── Browsing directories ─────────────────────────────────────────────────────
 
 func TestGetDirectories_InvalidShowHidden_Returns400(t *testing.T) {
@@ -853,19 +805,10 @@ func mustAbs(t *testing.T, path string) string {
 
 // ── Git and PR metadata ──────────────────────────────────────────────────────
 
-func TestGitExistsFn_ReportsAMissingGitBinary(t *testing.T) {
-	emptyPATH(t)
-
-	err := gitExistsFn()
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "finding git binary")
-}
-
 // The cwd this session would have reported is a real repository, so a handler
 // that ignored the error would answer IsGit true. Without that, the test passes
-// with the error check deleted: an empty cwd fails sanitizeGitExecDir a few
-// frames later and reaches the same IsGit false by a different route.
+// with the error check deleted: an empty cwd fails ports.SanitizeGitExecDir
+// a few frames later and reaches the same IsGit false by a different route.
 func TestGetGitInfo_CWDLookupFails_IsGitFalse(t *testing.T) {
 	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t, ghNoPRScript)
@@ -966,67 +909,6 @@ func TestGetGitInfo_RepoWithoutOrigin_ReturnsBranchWithoutRepoURL(t *testing.T) 
 	assert.Empty(t, resp.PRURL)
 }
 
-func TestInspectLocalGitContext_RelativeCWD_ReportsInvalidCWD(t *testing.T) {
-	h := newTestHandler(defaultTestConfig(), session.NewManager())
-
-	ctx, err := h.inspectLocalGitContext("relative/path")
-
-	require.Error(t, err)
-	assert.Equal(t, session.GitContext{}, ctx)
-
-	var ctxErr *session.GitContextError
-	require.ErrorAs(t, err, &ctxErr)
-	assert.Equal(t, "local", ctxErr.Transport)
-	assert.Equal(t, "validate local working directory", ctxErr.Operation)
-	assert.Equal(t, "relative/path", ctxErr.CWD)
-}
-
-// The toplevel lookup succeeding is no proof the worktree stays readable:
-// the common-dir query is a second round trip and its failure must surface as
-// the lookup's own error rather than a silently empty CommonDir. The stub git
-// answers the first query and fails every other, so the test cannot pass by
-// git being broken outright.
-func TestInspectLocalGitContext_CommonDirFailure_ReturnsTheLookupError(t *testing.T) {
-	stubGitOnPath(t, `if [ "$*" = "rev-parse --show-toplevel" ]; then
-	printf '/tmp/stubbed-repo\n'
-	exit 0
-fi
-exit 1
-`)
-	h := newTestHandler(defaultTestConfig(), session.NewManager())
-
-	ctx, err := h.inspectLocalGitContext(t.TempDir())
-
-	require.Error(t, err)
-	assert.Equal(t, session.GitContext{}, ctx)
-	var ctxErr *session.GitContextError
-	require.ErrorAs(t, err, &ctxErr)
-	assert.Equal(t, "git rev-parse --path-format=absolute --git-common-dir", ctxErr.Operation)
-}
-
-func TestInspectLocalGitContext_GitNotInstalled_IsNamedAsTheCause(t *testing.T) {
-	dir := t.TempDir()
-	emptyPATH(t)
-
-	h := newTestHandler(defaultTestConfig(), session.NewManager())
-
-	_, err := h.inspectLocalGitContext(dir)
-
-	require.Error(t, err)
-	var ctxErr *session.GitContextError
-	require.ErrorAs(t, err, &ctxErr)
-	assert.Equal(t, session.GitContextCauseGitNotInstalled, ctxErr.Cause)
-	assert.Equal(t, "git is not installed or not available in PATH", ctxErr.CauseMessage)
-}
-
-func TestSanitizeGitExecDir_RejectsControlCharacters(t *testing.T) {
-	cleaned, err := sanitizeGitExecDir("/tmp/sample\x01project")
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "working directory contains invalid characters")
-	assert.Empty(t, cleaned)
-}
-
 // Every git lookup failure this package raises is a *session.GitContextError,
 // so the fallback arm is unreachable from today's callers. It stays because the
 // alternative for a future caller that wraps a plain error is a `%v` log with
@@ -1038,43 +920,6 @@ func TestFormatGitContextLookupError_PlainError_StillNamesCauseAndRemediation(t 
 	assert.Contains(t, msg, `cause="Git context lookup failed for an unknown reason"`)
 	assert.Contains(t, msg, `remediation="inspect the raw error details to determine the next action"`)
 	assert.Contains(t, msg, `raw_error="boom and more"`)
-}
-
-func TestFindGH_ResolutionOrder(t *testing.T) {
-	t.Run("configured path wins", func(t *testing.T) {
-		h := newTestHandler(defaultTestConfig(), session.NewManager())
-		h.ghBinaryPath = "/opt/gh/bin/gh"
-
-		path, err := h.findGH()
-
-		require.NoError(t, err)
-		assert.Equal(t, "/opt/gh/bin/gh", path)
-	})
-
-	t.Run("falls back to PATH", func(t *testing.T) {
-		dir := t.TempDir()
-		want := writeFakeBinary(t, dir, "gh", "#!/bin/sh\nexit 0\n")
-		t.Setenv("PATH", dir)
-
-		h := newTestHandler(defaultTestConfig(), session.NewManager())
-
-		path, err := h.findGH()
-
-		require.NoError(t, err)
-		assert.Equal(t, want, path)
-	})
-
-	t.Run("reports not found", func(t *testing.T) {
-		emptyPATH(t)
-
-		h := newTestHandler(defaultTestConfig(), session.NewManager())
-
-		path, err := h.findGH()
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "finding gh binary")
-		assert.Empty(t, path)
-	})
 }
 
 // `gh pr view` exiting zero is not enough — the pane header only shows a PR it

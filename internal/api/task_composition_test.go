@@ -3,9 +3,13 @@ package api
 import (
 	"context"
 	"io"
+	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"panemux/internal/adapters/hostlink"
+	"panemux/internal/adapters/localtools"
 	"panemux/internal/adapters/store"
 	"panemux/internal/agent"
 	"panemux/internal/app"
@@ -17,15 +21,35 @@ import (
 	"panemux/internal/session"
 )
 
+func TestNewHandlerRequiresLocalWorkspaceTools(t *testing.T) {
+	require.PanicsWithValue(t, "api.NewHandler: local workspace tools are required", func() {
+		NewHandler(&config.Config{}, session.NewManager(), nil)
+	})
+}
+
 // newTestHandler preserves the handler construction the task-route tests had
 // when NewHandler itself composed the collector. Production composition now
 // lives in internal/server; tests that substitute transport replace this
 // service with their own through SetTaskService.
 func newTestHandler(cfg *config.Config, manager *session.Manager) *Handler {
-	h := NewHandler(cfg, manager)
+	h := NewHandler(cfg, manager, localtools.New())
 	h.SetTaskService(composedTaskServiceWithExecution(taskServiceOptions(h), h.execution, nil))
 	h.SetTaskRecordStore(newTaskRecordStore(""))
 	return h
+}
+
+// localToolsTestStub overrides selected port methods while delegating the
+// rest to the real local adapter the test handler was composed with.
+type localToolsTestStub struct {
+	ports.LocalWorkspaceTools
+	gitAvailableErr error
+}
+
+func (s localToolsTestStub) GitAvailable() error {
+	if s.gitAvailableErr != nil {
+		return s.gitAvailableErr
+	}
+	return s.LocalWorkspaceTools.GitAvailable()
 }
 
 // taskServiceTestOptions is the narrow set of application-service inputs the

@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-	"os/exec"
-	"runtime"
 
 	"github.com/go-chi/chi/v5"
 
+	"panemux/internal/ports"
 	"panemux/internal/session"
+	"panemux/internal/sshconfig"
 )
 
 type openVSCodeResponse struct {
@@ -52,7 +52,7 @@ func (h *Handler) PostOpenVSCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	codePath, err := h.findVSCode()
+	codePath, err := h.localTools.FindVSCode(h.codeBinaryPath)
 	if err != nil {
 		http.Error(
 			w,
@@ -69,12 +69,10 @@ func (h *Handler) PostOpenVSCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Launch VSCode detached — we do not wait for it to exit.
-	cmd := exec.Command(codePath, args...)
-	if err := cmd.Start(); err != nil {
+	if err := h.localTools.LaunchVSCode(codePath, args); err != nil {
 		http.Error(w, fmt.Sprintf("failed to launch VSCode: %v", err), http.StatusInternalServerError)
 		return
 	}
-	go cmd.Wait() //nolint:errcheck
 
 	writeJSON(w, openVSCodeResponse{Cwd: cwd})
 }
@@ -90,7 +88,7 @@ func (h *Handler) validateVSCodeCWD(
 ) bool {
 	switch sess.Type() {
 	case session.TypeLocal, session.TypeTmux:
-		safeCWD, err := sanitizeGitExecDir(cwd)
+		safeCWD, err := ports.SanitizeGitExecDir(cwd)
 		if err != nil {
 			writeValidationError(w, err.Error())
 			return false
@@ -111,30 +109,11 @@ func vscodeArgs(sess session.Session, cwd string) ([]string, error) {
 			return nil, errors.New("SSH session missing connection name")
 		}
 		connName := namer.ConnectionName()
-		if !validHostName.MatchString(connName) {
+		if !sshconfig.IsValidHostName(connName) {
 			return nil, errors.New("SSH connection name contains invalid characters")
 		}
 		return []string{"--remote", "ssh-remote+" + connName, cwd}, nil
 	default:
 		return []string{cwd}, nil
 	}
-}
-
-// findVSCode returns the path to the VSCode CLI binary.
-func (h *Handler) findVSCode() (string, error) {
-	if h.codeBinaryPath != "" {
-		return h.codeBinaryPath, nil
-	}
-	if p, err := exec.LookPath("code"); err == nil {
-		return p, nil
-	}
-	// macOS fallback: bundled binary inside the .app
-	if runtime.GOOS == "darwin" { //coverage:exempt darwin-only fallback; the coverage profile is built on Linux
-		const appBin = "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
-		//coverage:exempt darwin-only fallback; the coverage profile is built on Linux
-		if p, err := exec.LookPath(appBin); err == nil {
-			return p, nil
-		}
-	}
-	return "", errors.New("code binary not found")
 }

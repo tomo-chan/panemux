@@ -92,8 +92,9 @@ linters:
               desc: transport entries consume adapters; depend on internal/ports instead
         # The API is a transport entry. It may use the task application, the
         # domain and ports, plus the not-yet-separated HTTP-adjacent packages
-        # it already owns composition for; adapters, the registry catalog and
-        # the removed internal/tasks shell stay behind the server composition.
+        # it already owns composition for; adapters, the registry catalog, the
+        # removed internal/tasks shell, and direct process execution stay
+        # behind server composition and ports.
         api:
           files:
             - "**/internal/api/**"
@@ -117,6 +118,48 @@ linters:
             - panemux/internal/requestsecurity
             - panemux/internal/session
             - panemux/internal/sshconfig
+          deny:
+            - pkg: os$
+              desc: transport entries use injected ports for host-local filesystem and process capabilities
+            - pkg: syscall$
+              desc: transport entries use injected ports for host-local filesystem and process capabilities
+            - pkg: os/exec$
+              desc: transport entries call ports for process execution; adapters own os/exec
+        # The resident host agent's protocol, client, socket lifecycle, and
+        # tool management are runtime machinery, not composition. Outside the
+        # one composition file below they must not depend on use cases,
+        # adapters, or terminal sessions.
+        hostagent:
+          files:
+            - "**/internal/hostagent/**"
+            - "!**/internal/hostagent/cli.go"
+            - "!$test"
+          allow:
+            - $gostd
+            - panemux/internal/agent
+            - panemux/internal/cachedir
+            - panemux/internal/domain
+            - panemux/internal/host
+            - panemux/internal/hostexec
+            - panemux/internal/hosttools
+            - panemux/internal/ports
+        # cli.go is panemux-agent's composition root: it assembles the local
+        # observation application with hostlink and session validation before
+        # serving the hostagent protocol. Keeping that composition in this one
+        # file lets the rest of internal/hostagent stay runtime machinery.
+        hostagent-composition:
+          files:
+            - "**/internal/hostagent/cli.go"
+            - "!$test"
+          allow:
+            - $gostd
+            - panemux/internal/adapters/hostlink
+            - panemux/internal/agent
+            - panemux/internal/app
+            - panemux/internal/domain
+            - panemux/internal/hostexec
+            - panemux/internal/ports
+            - panemux/internal/session
     dupl:
       threshold: 100
     forbidigo:
@@ -147,6 +190,18 @@ linters:
             cachedir.SetForTest / cachedir.SetFailingForTest rather than
             t.Setenv("XDG_CACHE_HOME", ...) / t.Setenv("HOME", ...). See
             internal/cachedir and DEVELOPMENT.md's testability rule.
+        - pattern: ^os\.StartProcess$
+          msg: >-
+            spawn processes through os/exec inside the owning adapter or
+            session machinery; transport entries must use an injected port.
+        - pattern: ^syscall\.ForkExec$
+          msg: >-
+            spawn processes through os/exec inside the owning adapter or
+            session machinery; transport entries must use an injected port.
+        - pattern: ^syscall\.Exec$
+          msg: >-
+            replace the process only inside explicitly owned runtime
+            machinery; transport entries must use an injected port.
     govet:
       enable:
         - fieldalignment

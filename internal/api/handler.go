@@ -4,9 +4,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"log"
 	"net/http"
-	"os"
 	"sync"
 	"time"
 
@@ -29,7 +29,7 @@ import (
 //
 //nolint:govet // keeps test injection hooks and binary-path overrides on one handler value
 type Handler struct {
-	readDirFn          func(name string) ([]os.DirEntry, error)
+	readDirFn          func(name string) ([]fs.DirEntry, error)
 	manager            *session.Manager
 	login              *loginCodes
 	touch              func(events.Topic)
@@ -72,11 +72,15 @@ type Handler struct {
 	previewRelays   *preview.Relays
 	previewHosts    *previewHosts
 	restartInFlight map[string]struct{}
-	ghBinaryPath    string
-	codeBinaryPath  string
-	sshConfigPath   string
-	restartMu       sync.Mutex
-	preferredCWDMu  sync.Mutex
+	// localTools is the panemux host's workspace tool boundary: directory reads,
+	// Git metadata, pull-request lookup, and editor launching. Composition
+	// injects the adapter; the handler only sees the port.
+	localTools     ports.LocalWorkspaceTools
+	ghBinaryPath   string
+	codeBinaryPath string
+	sshConfigPath  string
+	restartMu      sync.Mutex
+	preferredCWDMu sync.Mutex
 	// cfgMu guards the parts of cfg the routes change — the workspaces and
 	// layout, and ssh_connections — and every write of config.yaml, which
 	// serializes all of cfg. A route that changes cfg or saves it holds it
@@ -89,10 +93,14 @@ type Handler struct {
 
 const responseErrorKey = "error"
 
-// NewHandler creates a new API handler.
+// NewHandler creates a new API handler. The workspace-tools port is required:
+// Git metadata, editor launching, and local directory browsing all flow through it.
 func NewHandler(
-	cfg *config.Config, manager *session.Manager,
+	cfg *config.Config, manager *session.Manager, tools ports.LocalWorkspaceTools,
 ) *Handler {
+	if tools == nil {
+		panic("api.NewHandler: local workspace tools are required")
+	}
 	h := &Handler{
 		cfg:                   cfg,
 		manager:               manager,
@@ -100,6 +108,7 @@ func NewHandler(
 		preferredCWDBySession: make(map[string][]preferredCWDState),
 		restartInFlight:       make(map[string]struct{}),
 		nowFn:                 time.Now,
+		localTools:            tools,
 		previews:              preview.NewRegistry(),
 		previewRelays:         preview.NewRelays(),
 		previewHosts:          newPreviewHosts(),
@@ -139,7 +148,7 @@ func NewHandler(
 	h.boardAttaches = newBoardAttaches()
 	h.detectLocalShellFn = session.DetectLocalShell
 	h.detectRemoteShellFn = session.DetectRemoteShell
-	h.readDirFn = os.ReadDir
+	h.readDirFn = tools.ReadDir
 	h.listLocalDirectoriesFn = h.listLocalDirectories
 	h.listRemoteDirectoriesFn = listRemoteDirectories
 	return h

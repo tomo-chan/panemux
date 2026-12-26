@@ -4,7 +4,6 @@ package api
 import (
 	"encoding/json"
 	"net/http"
-	"regexp"
 	"sort"
 
 	"panemux/internal/sshconfig"
@@ -33,8 +32,6 @@ type sshConfigHostRequest struct {
 	IdentityFile string `json:"identity_file,omitempty"`
 	Port         int    `json:"port,omitempty"`
 }
-
-var validHostName = regexp.MustCompile(`^[a-zA-Z0-9_.\-]+$`)
 
 // GetSSHConnections returns the sorted names of configured SSH connections,
 // merging both yaml ssh_connections and ~/.ssh/config hosts (yaml takes precedence on conflict).
@@ -94,7 +91,7 @@ func (h *Handler) PostSSHConfigHost(w http.ResponseWriter, r *http.Request) {
 		writeValidationError(w, "name is required")
 		return
 	}
-	if !validHostName.MatchString(req.Name) {
+	if !sshconfig.IsValidHostName(req.Name) {
 		writeValidationError(w, "name must contain only alphanumeric characters, hyphens, underscores, or dots")
 		return
 	}

@@ -1106,3 +1106,46 @@ until the following PR. Availability is the first derived value carried as data 
   event model retains the newest availability with tasks, epoch, sequence, and unsigned wait IDs. A reconnecting
   subscriber receives those values in its first snapshot, preserving the three-second recovery rule without a probe
   burst.
+
+## Workspace tool execution leaves the API (2026-12-26)
+
+The API transport no longer starts `git`, `gh`, or VS Code itself. The panemux host's workspace
+tool capability is a `ports.LocalWorkspaceTools` contract implemented by
+`internal/adapters/localtools`, and server composition injects that adapter into the API handler.
+The constructor requires the port rather than relying on a post-construction setter, so a partial
+custom composition fails immediately instead of crashing in a request loader. The same port owns
+host-local workspace directory reads so the transport needs no direct `os` filesystem capability.
+The behavior contract is unchanged: Git execution uses the same validated working directory and
+argument list, pull-request lookup keeps the same timeout, repository override, remote-shape rule,
+and unknown-field fallback, and editor launch keeps the same discovery order and detached process.
+
+- **The capability is a port, not an application use case**: the task application owns dashboard
+  task semantics, while these operations are transport-triggered workspace utilities whose
+  implementation is host-local process execution. Putting them behind a port still satisfies the
+  layering rule because the API knows only data and capability, never `os/exec` or the adapter.
+- **The adapter owns process mechanics**: `internal/adapters/localtools` resolves binaries, builds
+  discrete argv, applies timeouts, sets the validated local working directory, and starts the
+  editor detached. No shell string is constructed. Moving this code does not change remote Git
+  inspection, which remains a session capability.
+- **The error model stays shared through ports**: `GitContextError` and its cause classification
+  moved beside the port because API and session callers both consume those values. The session
+  package keeps aliases for its existing capability surface rather than creating a second error
+  vocabulary.
+- **depguard and forbidigo make the boundary executable**: non-test API files cannot import
+  adapters, `os`, `syscall`, or `os/exec`; depguard therefore closes both the direct import and
+  the `os.StartProcess`/`syscall.ForkExec`/`syscall.Exec` bypass at the transport boundary.
+  forbidigo also rejects those process-spawning symbols repository-wide, and a full-lint fixture
+  proves the rejection. Test files may still create fake executables because they verify process
+  behavior rather than serving production requests.
+- **`internal/hostagent/cli.go` is panemux-agent's composition root**: `cmd/panemux-agent` is only
+  the binary entry point, while the command implementation composes the observation application,
+  hostlink adapter, session validation, and hostagent server. Treating that one file as the
+  composition point follows the same pattern as `internal/server` for the main server. Moving the
+  wiring to the command package would relocate composition-only imports without removing any
+  dependency or changing the runtime boundary. Because `cli.go` is already the command
+  implementation, file-scoped enforcement gives the same protection without another indirection.
+  The boundary is explicit in depguard: every other
+  non-test hostagent file is runtime machinery limited to domain/registry vocabulary and host
+  execution machinery, while `cli.go` alone may import the application, session, hostlink, and
+  ports needed for composition. Runtime files therefore cannot acquire use-case or adapter
+  dependencies incidentally.

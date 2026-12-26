@@ -30,8 +30,8 @@ every `ssh_connections` host without letting request, config, or host text becom
   [SSH connection API](../api/workspace.md#apiconfigssh-connections) (rejecting control
   characters, never returning passwords, no `ProxyCommand`/`ProxyJump` fields).
 - Remote Git inspection validates host-reported CWD with `validRemotePath` + `shellQuotePath`;
-  local Git uses `sanitizeGitExecDir` + `cmd.Dir`; `gh pr view` uses discrete argv and constant
-  `prTaskFields`.
+  local Git execution in `internal/adapters/localtools` uses `ports.SanitizeGitExecDir` +
+  `cmd.Dir`; `gh pr view` uses discrete argv with caller-fixed field lists.
 - Only the collecting user's processes are listed (`ps -U "$(id -u)"`). On Linux their executable
   values are `readlink /proc/<pid>/exe` after the kernel's ` (deleted)` suffix is removed, while on
   macOS `ps -o comm=` supplies argv[0] instead of executable provenance. Either value is
