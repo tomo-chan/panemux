@@ -128,7 +128,10 @@ For runtime version pins and local toolchain behavior, see
   fails.
 - **Explicit script and OKF jobs**: Because `ci.yml` and `scenarios.yml` do not invoke `make test`
   or `make check`, CI runs `make test-verify`, `make test-go-toolchain`, `make test-node-toolchain`,
-  `make check-docs-okf`, and `make test-docs-okf` explicitly. `scripts/docsokf` is included in
+  `make test-golangci-lint`, `make test-golangci-lint-install`,
+  `make test-depguard-architecture`, `make check-docs-okf`, and
+  `make test-docs-okf` explicitly.
+  `scripts/docsokf` is included in
   coverage, red-check, and mutation (its package name matches its directory for gremlins v0.6.0,
   with a thin CLI entrypoint in `scripts/docsokf/cmd`).
 - **GitHub Actions pinning**: Pin every workflow `uses:` entry to a full commit SHA, never floating

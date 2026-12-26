@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: "Quality gateway decisions"
-description: "Design rationale for quality gateway decisions D1–D16, checkout-local lint caches, and worktree-aware agent hooks."
+description: "Design rationale for quality gateway decisions D1–D16, checkout-local lint caches, lint binary acquisition, and worktree-aware agent hooks."
 ---
 
 # Quality gateway decisions
@@ -184,9 +184,35 @@ regression protection relies on deterministic zero-allocation unit tests
 
 ## golangci-lint caches inside each checkout (2026-10-09, issue #325)
 
-`make lint-go` derives `GOLANGCI_LINT_CACHE` from the checkout's own `.cache/golangci-lint/` and
+`make lint-go` derives its cache root from the checkout's own `.cache/golangci-lint/` and
 overrides any inherited environment variable so concurrent worktrees cannot share stale findings or
-rely on unpredictable sandbox fallbacks. Failure to create the cache directory errors out.
+rely on unpredictable sandbox fallbacks. The fixture-tag and untagged lint passes share that root,
+and the shared invocation wrapper passes explicit non-empty `GOFLAGS` values so neither exported nor
+persistent tag flags can change the two build selections the gate intends to run. Failure to create
+the cache directory errors out.
+
+## golangci-lint uses golangci/golangci-lint's cache fix and binary distribution (2026-12-25, PR #660)
+
+The earlier per-build cache directories separated only the fixture-tag dimension. They did not
+cover persistent `GOENV` settings or the `CGO_ENABLED`, `GOOS`/`GOARCH`, and `GOEXPERIMENT` file
+selection dimensions. golangci/golangci-lint fixed the underlying cache aliasing in v2.16.0
+(#6918 salts the cache with `GOOS`/`GOARCH`; #6919 hashes compiled and ignored files separately),
+so panemux uses v2.16.0 and no longer adds its own cache partitioning. Shared-cache probes covered
+persistent `GOENV` `GOFLAGS`, `CGO_ENABLED`, `GOOS`/`GOARCH`, and `GOEXPERIMENT=jsonv2`; after a
+selection without the violation, the selection including it reported the depguard finding from the
+same cache in every probe. The two lint passes remain because they control which build selections
+the gate runs, not because the cache needs them. Their `GOFLAGS` values are explicit and non-empty
+(`-tags=panemux_fixture_agent` and `-tags=`): Go treats an empty process `GOFLAGS` as unspecified,
+so merely clearing it still allowed a persistent `GOENV` file to retag the untagged pass.
+
+v2.16.0 requires Go 1.26 or newer to compile from source, while panemux's exact runtime remains Go
+1.25.0. The
+[golangci-lint installation guide](https://golangci-lint.run/docs/welcome/install/local/)
+recommends official binary releases and does not guarantee `go install`, so `make lint-go-deps`
+downloads the pinned official archive instead. The installer verifies the release SHA256 before
+extraction, requires the extracted binary to be a regular non-symlink file, checks its startup
+version, refuses every destination symlink including a dangling one, and publishes atomically inside
+the checkout; it does not add a parallel Go toolchain pin or override.
 
 ## Agent hooks check the checkout that holds the change (2026-10-11, issue #350)
 

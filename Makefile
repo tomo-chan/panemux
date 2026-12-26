@@ -1,7 +1,7 @@
 # Applies before $(shell go env ...) as well as recipes and their children.
 override SHELL := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/scripts/runtime-shell.sh
 
-.PHONY: all build build-frontend build-backend dev clean run install-deps install-deps-ci install-hooks test-install-hooks test-pre-push test-tmpdir-guard test-golangci-lint-cache test-require-pty test-octocov-ci \
+.PHONY: all build build-frontend build-backend dev clean run install-deps install-deps-ci install-hooks test-install-hooks test-pre-push test-tmpdir-guard test-golangci-lint-cache test-golangci-lint test-golangci-lint-install test-depguard-architecture test-require-pty test-octocov-ci \
         test-node-toolchain test-go-toolchain test test-go test-go-fixture-agent test-frontend test-e2e test-agmsg-contract test-sshd test-hooks test-efficacy efficacy \
         test-scenarios-check check-scenarios check-docs-links test-docs-links check-docs-okf test-docs-okf screenshots test-screenshots-check \
         coverage-blocks test-coverage-blocks \
@@ -12,20 +12,14 @@ override SHELL := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/scripts/runtime
         coverage coverage-go coverage-go-report test-go-ci coverage-frontend \
         check release-snapshot package
 
-GOLANGCI_LINT_VERSION := v2.12.2
+GOLANGCI_LINT_VERSION := v2.16.0
 
-# Resolve the exact path `go install` places golangci-lint at (GOBIN if set,
-# otherwise $GOPATH/bin), and always invoke that path explicitly rather than
-# a bare `golangci-lint` from $PATH. A bare invocation can silently resolve
-# to an unrelated, unpinned golangci-lint earlier on $PATH (e.g. one
-# preinstalled system-wide) even after this file's own install step just
-# put the correct pinned version at $GOBIN/$GOPATH/bin — the install would
-# succeed and the very next lint run would still lint with the wrong
-# binary. Pinning the invocation path removes that ambiguity entirely.
-GOLANGCI_LINT_BIN := $(shell bin="$$(go env GOBIN)"; if [ -z "$$bin" ]; then bin="$$(go env GOPATH)/bin"; fi; echo "$$bin")/golangci-lint
-ifeq ($(GOLANGCI_LINT_BIN),/golangci-lint)
-$(error Runtime initialization failed; see runtime diagnostic above)
-endif
+# Keep the pinned golangci-lint in this checkout, never at a caller-dependent
+# GOBIN/GOPATH path. `make lint-go-deps` installs the official release binary
+# there after SHA256 verification; invoking this exact path prevents an
+# unrelated golangci-lint earlier on PATH from silently linting with the
+# wrong version.
+GOLANGCI_LINT_BIN := $(CURDIR)/.cache/tools/golangci-lint/golangci-lint
 
 # ── Dependencies ──────────────────────────────────────────────────────────────
 
@@ -42,7 +36,7 @@ install-hooks:
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
-test: test-agmsg-automation test-verify test-node-toolchain test-go-toolchain test-go test-frontend test-hooks test-pre-push test-tmpdir-guard test-install-hooks test-golangci-lint-cache test-require-pty test-octocov-ci test-efficacy test-scenarios-check test-docs-links test-screenshots-check \
+test: test-agmsg-automation test-verify test-node-toolchain test-go-toolchain test-go test-frontend test-hooks test-pre-push test-tmpdir-guard test-install-hooks test-golangci-lint-cache test-golangci-lint test-golangci-lint-install test-depguard-architecture test-require-pty test-octocov-ci test-efficacy test-scenarios-check test-docs-links test-screenshots-check \
       test-coverage-blocks test-mutation test-model-check test-docs-okf
 
 .PHONY: test-agmsg-automation
@@ -343,6 +337,21 @@ test-pre-push:
 test-golangci-lint-cache:
 	sh scripts/golangci_lint_cache_test.sh
 
+# The two production lint passes must control their build tags, GOFLAGS, cache
+# selection, and packages consistently in `make lint-go` and the pre-push hook.
+test-golangci-lint:
+	sh scripts/golangci_lint_test.sh
+
+# The pinned lint binary must come only from the verified official release
+# archive, fail closed on bad checksums or platforms, and publish atomically.
+test-golangci-lint-install:
+	sh scripts/golangci_lint_install_test.sh
+
+# The depguard architecture rules are only a gate if violating fixture trees
+# fail and compliant ones pass under this repository's real .golangci.yml.
+test-depguard-architecture: lint-go-deps
+	sh scripts/depguard_architecture_test.sh
+
 test-require-pty:
 	sh scripts/require_pty_test.sh
 
@@ -544,24 +553,20 @@ fmt-check-go:
 lint: lint-go lint-frontend
 
 lint-go-deps:
-	@expected_version="$$(printf '%s' '$(GOLANGCI_LINT_VERSION)' | sed 's/^v//')"; \
-	current_version="$$(test -x '$(GOLANGCI_LINT_BIN)' && '$(GOLANGCI_LINT_BIN)' --version 2>/dev/null | awk 'NR==1 {print $$4; exit}' || true)"; \
-	if [ "$$current_version" = "$$expected_version" ]; then \
-	  :; \
-	else \
-	  echo "Installing golangci-lint $(GOLANGCI_LINT_VERSION) to $(GOLANGCI_LINT_BIN)"; \
-	  go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION); \
-	fi
+	@sh '$(CURDIR)/scripts/golangci_lint_install.sh' '$(GOLANGCI_LINT_VERSION)' '$(GOLANGCI_LINT_BIN)'
 
 # golangci-lint caches in this checkout's own ignored .cache/golangci-lint/,
 # never in the user cache directory or another worktree's; an inherited
-# GOLANGCI_LINT_CACHE is overridden (issue #325).
+# GOLANGCI_LINT_CACHE is overridden (issue #325). The shared wrapper selects the
+# fixture-agent and untagged builds explicitly, empties inherited GOFLAGS, and
+# shares the cache root; golangci-lint v2.16.0 distinguishes entries for the
+# files each build selection compiles or ignores.
 lint-go: fmt-check-go lint-go-deps
 	go vet ./...
 	go vet -tags '$(FIXTURE_AGENT_TAG)' ./...
 	go run ./scripts/vendorlint
 	cache="$$(sh '$(CURDIR)/scripts/golangci_lint_cache.sh')" && \
-	GOLANGCI_LINT_CACHE="$$cache" '$(GOLANGCI_LINT_BIN)' run ./...
+	sh '$(CURDIR)/scripts/golangci_lint.sh' '$(GOLANGCI_LINT_BIN)' "$$cache" '$(FIXTURE_AGENT_TAG)' ./...
 
 lint-frontend:
 	cd frontend && npx tsc --noEmit

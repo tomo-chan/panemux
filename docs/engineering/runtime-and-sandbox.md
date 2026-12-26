@@ -36,6 +36,29 @@ version pins or require per-command environment overrides.
   `node-version-file: .node-version`. Run `make test-go-toolchain`, `make test-node-toolchain`, and
   `make check` when changing pins (CI runs both runtime suites explicitly).
 
+## golangci-lint bootstrap
+
+`Makefile` pins the lint tool with `GOLANGCI_LINT_VERSION`. This is not a second Go runtime for
+panemux: the Go runtime remains the exact `go.mod` toolchain, while golangci-lint is an
+independently distributed executable. `make lint-go-deps` runs `scripts/golangci_lint_install.sh`,
+which accepts only macOS/Linux x64 and arm64, downloads only the pinned archive and its checksums
+from the official golangci/golangci-lint GitHub release over HTTPS, verifies the archive's official SHA256
+before extraction, requires the extracted binary to be a regular non-symlink file that starts with
+the requested version, and publishes it atomically at `.cache/tools/golangci-lint/golangci-lint`
+under an exclusive `mkdir` lock.
+
+An exact cached binary is reusable offline. A runnable older binary may be replaced by the pin,
+but any destination symlink, including a dangling one, or an installed file that cannot start with
+a parseable version fails closed and is left for inspection. Invalid pins, unsupported platforms,
+missing or invalid checksums, checksum mismatches, archive binaries that are not regular files,
+downloaded binaries with the wrong version, unavailable locks, and corrupt archives stop
+installation without publishing. The pin uses the official binary because
+golangci-lint v2.16.0 requires a newer Go toolchain to compile from source than panemux's exact Go
+1.25.0 runtime, and the
+[golangci-lint install documentation](https://golangci-lint.run/docs/welcome/install/local/)
+recommends the binary distribution rather than guaranteeing `go install`. Run
+`make test-golangci-lint-install` when changing this acquisition path.
+
 ## Claude Code sandbox
 
 Shared `.claude/settings.json` sets `sandbox.network.allowLocalBinding: true` on **macOS** so

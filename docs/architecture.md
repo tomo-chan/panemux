@@ -64,6 +64,23 @@ layout rendering, terminal emulation, interaction state, and presentation.
 | `internal/homedir`, `internal/cachedir` | Centralize OS directory lookups and provide scoped test substitutions. |
 | `internal/fileops` | Centralize atomic persistent writes and injectable filesystem operations. |
 
+## Go dependency boundaries
+
+`depguard` keeps the inward dependency direction of the domain, ports, application, adapter, and
+transport packages in non-test Go files:
+
+- `internal/domain` imports only the standard library and `internal/domain/agent`; it knows no
+  panemux package outside the domain.
+- `internal/ports` imports only the standard library and `internal/domain`.
+- `internal/app` imports only the standard library, `internal/domain`, and `internal/ports`.
+- `internal/adapters` implements ports over lower-level machinery and never imports the HTTP or
+  WebSocket entry packages `internal/api`, `internal/ws`, or `internal/server`, including their
+  subpackages. Package-specific boundary tests continue to cover narrower adapter rules, such as
+  the prohibition on importing `internal/app`.
+- `internal/api` is a transport entry and may use the application, domain, ports, and the
+  documented not-yet-separated HTTP-adjacent packages; adapters, the registry catalog, and any
+  revived task compatibility package stay behind server composition.
+
 ## Frontend component map
 
 | Component | Current responsibility |

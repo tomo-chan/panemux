@@ -60,12 +60,60 @@ fail when `CI` is set ([D13](../decisions/quality-gateway.md#d13-capability-prob
 - **Toolchain consistency**: Gates use exact versions from `go.mod` and `.node-version`
   ([Runtime and sandbox](runtime-and-sandbox.md)); `make test-go-toolchain` and
   `make test-node-toolchain` run in `make check` and CI.
+- **Error-constructor wrapcheck waivers**: `fileops.AtomicWrite` and `session.NewGitContextError`
+  already construct contextual errors (the latter preserving its cause for `Unwrap`), so callers
+  must not add a redundant wrapper.
 - **Local verification wrappers**: `make verify-*` preserves original gate exit codes, stores
   checkout-local logs, and requires a valid saved PR base for diff gates (`make test-verify`;
   [Codex verification](codex-verification.md)).
 - **agmsg proposal automation**: `make test-agmsg-automation` runs offline Python tests in
   `make check` and CI; live App publishing stays an operational check
   ([agmsg maintenance](agmsg-maintenance.md#the-agmsg-compatibility-contract-job)).
+
+### The architecture dependency lint
+
+`make lint-go` vets both build configurations through `scripts/golangci_lint.sh`, the same wrapper
+the pre-push hook uses. The wrapper runs the full pinned golangci-lint with the fixture-agent tag
+passed explicitly, then a depguard-only pass without that tag; both passes are needed because
+`panemux_fixture_agent` and `!panemux_fixture_agent` select disjoint adapter files. It passes a
+non-empty `GOFLAGS` to both invocations — `-tags=panemux_fixture_agent` for the tagged pass and
+`-tags=` for the untagged pass — because Go treats an empty process `GOFLAGS` as unspecified and
+then still reads a persistent `GOENV` value. Neither exported nor persistent tag flags can change
+the build selections the gate intends to make. Both invocations share the checkout-local lint cache;
+golangci-lint v2.16.0 distinguishes entries for the files each build selection compiles or
+ignores, so a caller-controlled selection does not poison another selection's cached result. The
+`depguard` rules enforce the Go package
+dependency boundaries documented in
+[Architecture](../architecture.md#go-dependency-boundaries). The adapter rule is intentionally lax
+about lower-level machinery while denying the HTTP and WebSocket entry packages; the domain, ports,
+application, and API rules remain allowlists.
+
+`make test-golangci-lint` runs in `make test` and CI's sandbox-safe scripts step, and protects the
+production wiring itself. A stand-in golangci-lint records the wrapper's two invocations, proving
+their order, build-tag arguments, explicit tagged/empty-tag `GOFLAGS` values, shared cache root,
+package arguments, and failure propagation; the same test asserts that both `make lint-go` and
+the pre-push hook call the wrapper. `make test-golangci-lint-install` drives the release installer with fixture archives and
+a mock network, covering the allowlisted platforms, official URLs, checksum verification,
+regular-file and startup version checks, destination symlink refusal, offline reuse, fail-closed
+corruption handling, and concurrent atomic publication.
+`make test-depguard-architecture` proves that the lint configuration is itself effective. It first
+proves that the real `.golangci.yml` enables depguard, because the rule cases use
+`--enable-only depguard` to isolate depguard from the other linters. It then builds throwaway Go
+module trees, runs the pinned golangci-lint with this repository's real `.golangci.yml` in both
+fixture-tag build configurations, uses one checkout-local lint cache for both selections, and
+selects the throwaway modules with `GOWORK=off` plus explicit tagged or empty-tag `GOFLAGS`.
+A compliant tree must pass, while a domain file importing ports, an application file importing an
+adapter, and adapter files importing `internal/api`, `internal/ws`, `internal/server`, or a
+subpackage of any of them must each fail with a depguard finding. Adapter violations constrained to
+either side of the fixture-agent build tag must also fail, so the boundary cannot disappear with
+the files one build configuration excludes. One fixture runs the production wrapper itself with a
+hostile caller `GOFLAGS` and then without it against the same cache root; both runs must report the
+untagged violation, proving that exported tag flags cannot change the intended selections and that
+the shared cache does not hide the untagged violation. Another fixture points `GOENV` at a file
+containing `GOFLAGS=-tags=panemux_fixture_agent`: `-tags=` must still select the untagged violation
+file, and the production wrapper must report the depguard finding instead of running both passes as
+tagged. The fixture trees exercise the lint rule
+without changing production code or weakening the boundary for tests.
 
 ### The vendor identifier boundary
 
@@ -111,9 +159,11 @@ runs its tests, registry-wide adapter contract tests (`*_MatchTheRegistry`, work
 collection prefilter), HTTP route handling, and captures `tasks-fixture-agent.json`. It fails if
 any test named in `FIXTURE_AGENT_REQUIRED` does not run or a package matches none.
 
-`make lint-go` vets both builds and golangci-lint reads tagged files; `pre-push` vets and tests
-touched tagged packages. Coverage, red-check, mutation (which names ignored tagged files), and the
-Claude Code `PostToolUse` hook operate on the untagged build. Task-dashboard E2E runs the tagged
+`make lint-go` vets both builds; its full golangci-lint pass reads tagged files through an explicit
+build-tag argument, and its depguard pass also covers the untagged build. `pre-push` vets and tests
+touched tagged packages and mirrors the two golangci-lint passes. Coverage, red-check, mutation
+(which names ignored tagged files), and the Claude Code `PostToolUse` hook operate on the untagged
+build. Task-dashboard E2E runs the tagged
 build with a fixture `HOME` and stand-in `ps`/`lsof`/`claude`/`codex` commands that expose only
 fixture descendants and verify a detached simulated developer session is never listed
 (`make test-screenshots-check`). See [Adding an agent](../backend/agent-registry.md#adding-an-agent).

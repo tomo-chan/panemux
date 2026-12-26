@@ -2,11 +2,10 @@ version: "2"
 
 run:
   timeout: 5m
-  # The fixture agent's files (issue #377) are linted, gosec included, though
-  # no shipped build compiles them. The files built only without the tag are
-  # each a one-line empty list, which the untagged `go vet` in lint-go reads.
-  build-tags:
-    - panemux_fixture_agent
+  # Build-tag selection belongs to the invoking gate rather than this shared
+  # configuration: `make lint-go` runs the full lint with panemux_fixture_agent,
+  # then the dependency boundary without it, because the two builds select
+  # disjoint files.
 
 linters:
   default: standard
@@ -68,6 +67,29 @@ linters:
             - $gostd
             - panemux/internal/domain
             - panemux/internal/ports
+        # Adapters implement ports over low-level machinery. They may use the
+        # machinery their implementation needs, but the dependency never runs
+        # back into the HTTP and WebSocket entries that consume them. Each
+        # transport package needs an exact rule and a child-package rule:
+        # depguard entries are prefixes, while a trailing dollar is exact.
+        adapters:
+          list-mode: lax
+          files:
+            - "**/internal/adapters/**"
+            - "!$test"
+          deny:
+            - pkg: panemux/internal/api$
+              desc: transport entries consume adapters; depend on internal/ports instead
+            - pkg: panemux/internal/api/
+              desc: transport entries consume adapters; depend on internal/ports instead
+            - pkg: panemux/internal/ws$
+              desc: transport entries consume adapters; depend on internal/ports instead
+            - pkg: panemux/internal/ws/
+              desc: transport entries consume adapters; depend on internal/ports instead
+            - pkg: panemux/internal/server$
+              desc: transport entries consume adapters; depend on internal/ports instead
+            - pkg: panemux/internal/server/
+              desc: transport entries consume adapters; depend on internal/ports instead
         # The API is a transport entry. It may use the task application, the
         # domain and ports, plus the not-yet-separated HTTP-adjacent packages
         # it already owns composition for; adapters, the registry catalog and
@@ -155,8 +177,14 @@ linters:
       # callers must still wrap. A package-wide waiver would have let the next
       # one through unflagged, at the one choke point every persisted-file write
       # is invited to route through.
+      #
+      # internal/session.NewGitContextError is likewise the constructor that
+      # attaches the Git-transport context and preserves the cause for Unwrap;
+      # wrapping its result again at each call site would only duplicate that
+      # context.
       extra-ignore-sigs:
         - panemux/internal/fileops.AtomicWrite(
+        - panemux/internal/session.NewGitContextError(
   exclusions:
     presets:
       # Keep standard-library edge cases from drowning out project-specific
