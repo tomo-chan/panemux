@@ -123,6 +123,16 @@ EOF
 package hostagent
 EOF
 
+	cat > "$tree/internal/hostagent/cli.go" <<'EOF'
+package hostagent
+
+import (
+	_ "panemux/internal/adapters/hostlink"
+	_ "panemux/internal/app"
+	_ "panemux/internal/session"
+)
+EOF
+
 	cat > "$tree/internal/session/session.go" <<'EOF'
 package session
 EOF
