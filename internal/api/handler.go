@@ -4,9 +4,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"log"
 	"net/http"
-	"os"
 	"sync"
 	"time"
 
@@ -29,7 +29,7 @@ import (
 //
 //nolint:govet // keeps test injection hooks and binary-path overrides on one handler value
 type Handler struct {
-	readDirFn          func(name string) ([]os.DirEntry, error)
+	readDirFn          func(name string) ([]fs.DirEntry, error)
 	manager            *session.Manager
 	login              *loginCodes
 	touch              func(events.Topic)
@@ -72,9 +72,9 @@ type Handler struct {
 	previewRelays   *preview.Relays
 	previewHosts    *previewHosts
 	restartInFlight map[string]struct{}
-	// localTools is the panemux host's workspace tool boundary: Git metadata,
-	// pull-request lookup, and editor launching. Composition injects the
-	// adapter; the handler only sees the port.
+	// localTools is the panemux host's workspace tool boundary: directory reads,
+	// Git metadata, pull-request lookup, and editor launching. Composition
+	// injects the adapter; the handler only sees the port.
 	localTools     ports.LocalWorkspaceTools
 	ghBinaryPath   string
 	codeBinaryPath string
@@ -95,7 +95,7 @@ const responseErrorKey = "error"
 
 // NewHandler creates a new API handler.
 func NewHandler(
-	cfg *config.Config, manager *session.Manager,
+	cfg *config.Config, manager *session.Manager, tools ports.LocalWorkspaceTools,
 ) *Handler {
 	h := &Handler{
 		cfg:                   cfg,
@@ -104,6 +104,7 @@ func NewHandler(
 		preferredCWDBySession: make(map[string][]preferredCWDState),
 		restartInFlight:       make(map[string]struct{}),
 		nowFn:                 time.Now,
+		localTools:            tools,
 		previews:              preview.NewRegistry(),
 		previewRelays:         preview.NewRelays(),
 		previewHosts:          newPreviewHosts(),
@@ -143,7 +144,7 @@ func NewHandler(
 	h.boardAttaches = newBoardAttaches()
 	h.detectLocalShellFn = session.DetectLocalShell
 	h.detectRemoteShellFn = session.DetectRemoteShell
-	h.readDirFn = os.ReadDir
+	h.readDirFn = tools.ReadDir
 	h.listLocalDirectoriesFn = h.listLocalDirectories
 	h.listRemoteDirectoriesFn = listRemoteDirectories
 	return h
@@ -160,11 +161,6 @@ func (h *Handler) ReadBoardConfig(visit func(*config.Config)) {
 // SetAvailabilityPublisher connects the availability half of /ws/events.
 func (h *Handler) SetAvailabilityPublisher(publish func(string, func() []app.Availability)) {
 	h.availabilityEvents = publish
-}
-
-// SetLocalTools injects the panemux host's workspace tool adapter.
-func (h *Handler) SetLocalTools(tools ports.LocalWorkspaceTools) {
-	h.localTools = tools
 }
 
 // PublishAvailability hands the host's recomputation to the stream, which

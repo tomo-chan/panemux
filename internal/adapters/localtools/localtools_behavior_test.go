@@ -84,6 +84,18 @@ func runGit(t *testing.T, dir string, args ...string) {
 	require.NoError(t, err, "git %s failed: %s", strings.Join(args, " "), string(out))
 }
 
+func TestReadDirReturnsLocalDirectoryEntries(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "child"), 0o755))
+
+	entries, err := New().ReadDir(dir)
+
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "child", entries[0].Name())
+	assert.True(t, entries[0].IsDir())
+}
+
 func TestGitAvailable_ReportsAMissingGitBinary(t *testing.T) {
 	emptyPATH(t)
 

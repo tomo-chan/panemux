@@ -119,6 +119,10 @@ linters:
             - panemux/internal/session
             - panemux/internal/sshconfig
           deny:
+            - pkg: os$
+              desc: transport entries use injected ports for host-local filesystem and process capabilities
+            - pkg: syscall$
+              desc: transport entries use injected ports for host-local filesystem and process capabilities
             - pkg: os/exec$
               desc: transport entries call ports for process execution; adapters own os/exec
         # The resident host agent's protocol, client, socket lifecycle, and
@@ -186,6 +190,18 @@ linters:
             cachedir.SetForTest / cachedir.SetFailingForTest rather than
             t.Setenv("XDG_CACHE_HOME", ...) / t.Setenv("HOME", ...). See
             internal/cachedir and DEVELOPMENT.md's testability rule.
+        - pattern: ^os\.StartProcess$
+          msg: >-
+            spawn processes through os/exec inside the owning adapter or
+            session machinery; transport entries must use an injected port.
+        - pattern: ^syscall\.ForkExec$
+          msg: >-
+            spawn processes through os/exec inside the owning adapter or
+            session machinery; transport entries must use an injected port.
+        - pattern: ^syscall\.Exec$
+          msg: >-
+            replace the process only inside explicitly owned runtime
+            machinery; transport entries must use an injected port.
     govet:
       enable:
         - fieldalignment

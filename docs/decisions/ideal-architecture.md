@@ -1112,6 +1112,8 @@ until the following PR. Availability is the first derived value carried as data 
 The API transport no longer starts `git`, `gh`, or VS Code itself. The panemux host's workspace
 tool capability is a `ports.LocalWorkspaceTools` contract implemented by
 `internal/adapters/localtools`, and server composition injects that adapter into the API handler.
+The same port owns host-local workspace directory reads so the transport needs no direct `os`
+filesystem capability.
 The behavior contract is unchanged: Git execution uses the same validated working directory and
 argument list, pull-request lookup keeps the same timeout, repository override, remote-shape rule,
 and unknown-field fallback, and editor launch keeps the same discovery order and detached process.
@@ -1128,9 +1130,12 @@ and unknown-field fallback, and editor launch keeps the same discovery order and
   moved beside the port because API and session callers both consume those values. The session
   package keeps aliases for its existing capability surface rather than creating a second error
   vocabulary.
-- **depguard makes the boundary executable**: non-test API files cannot import adapters or
-  `os/exec`; violating fixtures fail the architecture lint test. Test files may still create fake
-  executables because they verify process behavior rather than serving production requests.
+- **depguard and forbidigo make the boundary executable**: non-test API files cannot import
+  adapters, `os`, `syscall`, or `os/exec`; depguard therefore closes both the direct import and
+  the `os.StartProcess`/`syscall.ForkExec`/`syscall.Exec` bypass at the transport boundary.
+  forbidigo also rejects those process-spawning symbols repository-wide, and a full-lint fixture
+  proves the rejection. Test files may still create fake executables because they verify process
+  behavior rather than serving production requests.
 - **`internal/hostagent/cli.go` is panemux-agent's composition root**: `cmd/panemux-agent` is only
   the binary entry point, while the command implementation composes the observation application,
   hostlink adapter, session validation, and hostagent server. Treating that one file as the

@@ -100,8 +100,7 @@ func newCharacterizedRouter(t *testing.T) *chi.Mux {
 			"build-box": {Host: "build.example.test", User: "demo", Port: 22},
 		},
 	}}
-	h := api.NewHandler(cfg, session.NewManager())
-	h.SetLocalTools(localtools.New())
+	h := api.NewHandler(cfg, session.NewManager(), localtools.New())
 	h.SetTaskRecordStore(composedTaskRecordStore(""))
 	h.SetTaskService(composedTaskService(
 		characterizedTaskOptions{

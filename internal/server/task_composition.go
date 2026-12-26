@@ -19,8 +19,7 @@ import (
 // service through the process's host adapters. Composition lives at the
 // entry side so the API consumes only application, domain and port values.
 func ComposeAPIHandler(cfg *config.Config, manager *session.Manager) *api.Handler {
-	h := api.NewHandler(cfg, manager)
-	h.SetLocalTools(localtools.New())
+	h := api.NewHandler(cfg, manager, localtools.New())
 	composeTaskApplication(h)
 	return h
 }

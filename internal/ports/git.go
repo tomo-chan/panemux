@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -191,10 +192,12 @@ var (
 	ErrNoPullRequest = errors.New("no pull request")
 )
 
-// LocalWorkspaceTools is the panemux host's tool boundary for workspace Git
-// metadata and editor launching. Implementations own process lookup and
-// execution; callers pass validated values as data, never shell text.
+// LocalWorkspaceTools is the panemux host's tool boundary for workspace
+// directory reads, Git metadata and editor launching. Implementations own
+// filesystem access, process lookup and process execution; callers pass
+// validated values as data, never shell text.
 type LocalWorkspaceTools interface {
+	ReadDir(name string) ([]fs.DirEntry, error)
 	GitAvailable() error
 	InspectGitContext(cwd string) (GitContext, error)
 	LookupPullRequest(context.Context, PullRequestQuery) (PullRequest, error)

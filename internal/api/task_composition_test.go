@@ -23,8 +23,7 @@ import (
 // lives in internal/server; tests that substitute transport replace this
 // service with their own through SetTaskService.
 func newTestHandler(cfg *config.Config, manager *session.Manager) *Handler {
-	h := NewHandler(cfg, manager)
-	h.SetLocalTools(localtools.New())
+	h := NewHandler(cfg, manager, localtools.New())
 	h.SetTaskService(composedTaskServiceWithExecution(taskServiceOptions(h), h.execution, nil))
 	h.SetTaskRecordStore(newTaskRecordStore(""))
 	return h
