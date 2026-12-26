@@ -1,5 +1,40 @@
 # Changelog
 
+## [1.0.0](https://github.com/tomo-chan/panemux/compare/v0.32.1...v1.0.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* remove the Agent Board panel, its REST routes, the Command Center and the Board MCP server ([#615](https://github.com/tomo-chan/panemux/issues/615))
+
+### Features
+
+* add full Devin CLI support ([#625](https://github.com/tomo-chan/panemux/issues/625)) ([dea9a10](https://github.com/tomo-chan/panemux/commit/dea9a1073a051a7c1825d49fec3da94b8847128b))
+* an Attention queue of waiting tasks above the task board ([#604](https://github.com/tomo-chan/panemux/issues/604)) ([42c9e09](https://github.com/tomo-chan/panemux/commit/42c9e090994e556c0cc11dfb2aef061b5018ece5))
+* bind a task to a pane only when exactly one pane shows it ([#623](https://github.com/tomo-chan/panemux/issues/623)) ([87fa218](https://github.com/tomo-chan/panemux/commit/87fa218bcd0d9318700959c145334ab5847bb245))
+* collect agy tasks ([#653](https://github.com/tomo-chan/panemux/issues/653)) ([395ab74](https://github.com/tomo-chan/panemux/commit/395ab7436324f7147d3d42c6130e169a0c035a24))
+* launch and resume Antigravity CLI tasks ([#652](https://github.com/tomo-chan/panemux/issues/652)) ([7fb431d](https://github.com/tomo-chan/panemux/commit/7fb431d264a627266b4611f23f741741b507cb9b))
+* one glyph, label and color for each agent state ([#602](https://github.com/tomo-chan/panemux/issues/602)) ([f233227](https://github.com/tomo-chan/panemux/commit/f233227c84f4cb5417f6131f195699ebd6fa4155))
+* publish availability changes on the event stream ([#658](https://github.com/tomo-chan/panemux/issues/658)) ([03ed58f](https://github.com/tomo-chan/panemux/commit/03ed58f35cc221bec875e553e94260b403fb467d))
+* register Antigravity CLI process detection ([#650](https://github.com/tomo-chan/panemux/issues/650)) ([d84fbfc](https://github.com/tomo-chan/panemux/commit/d84fbfc180b4b977ff23fb8894609ee5e731152f))
+* replace the browser's periodic reads with event stream touches ([#603](https://github.com/tomo-chan/panemux/issues/603)) ([44b47d8](https://github.com/tomo-chan/panemux/commit/44b47d80b7db44bdf265ede28c9957d05f7c457b))
+* require the instance token on every API and WebSocket ([#601](https://github.com/tomo-chan/panemux/issues/601)) ([cf40a73](https://github.com/tomo-chan/panemux/commit/cf40a730510c9ab3b23f4827feaba8ad6a7b0235))
+* resolve Antigravity CLI pane working directories ([#651](https://github.com/tomo-chan/panemux/issues/651)) ([36e74ff](https://github.com/tomo-chan/panemux/commit/36e74ff78d426b27afa485be008ff8112197ee02))
+* serve the event stream at /ws/events ([#656](https://github.com/tomo-chan/panemux/issues/656)) ([fe95af5](https://github.com/tomo-chan/panemux/commit/fe95af510f563bc0ba541c5c01d3a5063288ed59))
+* summarize agy tasks ([#654](https://github.com/tomo-chan/panemux/issues/654)) ([61c2ea4](https://github.com/tomo-chan/panemux/commit/61c2ea404fed89605838faea36b182d3587c7dd8))
+
+
+### Bug Fixes
+
+* bump pinned agmsg to v1.9.6 ([#655](https://github.com/tomo-chan/panemux/issues/655)) ([d43e46b](https://github.com/tomo-chan/panemux/commit/d43e46b72882c07c21ab4f401ffa79a056dad898))
+* **session:** keep slow ssh_tmux panes live when a redraw misses its deadline ([#608](https://github.com/tomo-chan/panemux/issues/608)) ([10a96c5](https://github.com/tomo-chan/panemux/commit/10a96c502e1d7a17ef2e40f598c77d1371efd417))
+* use executable paths for agent detection ([#637](https://github.com/tomo-chan/panemux/issues/637)) ([939b207](https://github.com/tomo-chan/panemux/commit/939b207282782ade81680d2d5498526d6528a42a))
+
+
+### Code Refactoring
+
+* remove the Agent Board panel, its REST routes, the Command Center and the Board MCP server ([#615](https://github.com/tomo-chan/panemux/issues/615)) ([7e54e2b](https://github.com/tomo-chan/panemux/commit/7e54e2b0bcdcd4608c7746bf601c0fb9e5b1c07c))
+
 ## [0.32.1](https://github.com/tomo-chan/panemux/compare/v0.32.0...v0.32.1) (2026-12-09)
 
 
