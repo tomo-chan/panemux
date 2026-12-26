@@ -120,16 +120,6 @@ func requireNoVSCodeAppBundle(t *testing.T) {
 	}
 }
 
-// writeFakeBinary writes an executable script named name and returns its path.
-func writeFakeBinary(t *testing.T, dir, name, body string) string {
-	t.Helper()
-
-	path := filepath.Join(dir, name)
-	require.NoError(t, os.WriteFile(path, []byte(body), 0600))
-	require.NoError(t, os.Chmod(path, 0755))
-	return path
-}
-
 func doRequest(t *testing.T, h *Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 

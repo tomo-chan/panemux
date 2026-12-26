@@ -11,7 +11,7 @@ import (
 )
 
 func TestNewGitContextErrorCarriesContextAndUnwrapsTheCause(t *testing.T) {
-	cause := errors.New(" git exited \n")
+	cause := errors.New(" git exited \n") //nolint:revive // trailing newline tests error normalization
 
 	err := NewGitContextError(
 		"local",
@@ -117,7 +117,12 @@ func TestClassifyGitFailureCause(t *testing.T) {
 		{name: "repository metadata unreadable", stderr: "error: unable to read object", want: GitContextCauseGitMetadata},
 		{name: "bad object", stderr: "fatal: bad object HEAD", want: GitContextCauseGitMetadata},
 		{name: "invalid gitfile", stderr: "fatal: invalid gitfile format", want: GitContextCauseGitMetadata},
-		{name: "unknown", stderr: "fatal: unexpected failure", err: errors.New("exit status 1"), want: GitContextCauseUnknown},
+		{
+			name:   "unknown",
+			stderr: "fatal: unexpected failure",
+			err:    errors.New("exit status 1"),
+			want:   GitContextCauseUnknown,
+		},
 	}
 
 	for _, tt := range tests {

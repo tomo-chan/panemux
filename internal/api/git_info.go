@@ -276,7 +276,7 @@ func (h *Handler) inspectGitContextForSession(sess session.Session, cwd string) 
 		}
 		return ctx, nil
 	}
-	return h.localTools.InspectGitContext(cwd)
+	return h.localTools.InspectGitContext(cwd) //nolint:wrapcheck // preserve the port's structured git error
 }
 
 func formatGitContextLookupError(logScope, source string, err error) string {
@@ -342,7 +342,7 @@ const prBasicFields = "url,number"
 func (h *Handler) lookupPullRequest(
 	parent context.Context, remote bool, cwd string, gitCtx session.GitContext, fields string,
 ) (ports.PullRequest, error) {
-	return h.localTools.LookupPullRequest(parent, ports.PullRequestQuery{
+	return h.localTools.LookupPullRequest(parent, ports.PullRequestQuery{ //nolint:wrapcheck // sentinel errors
 		BinaryPath: h.ghBinaryPath,
 		Branch:     gitCtx.Branch,
 		CWD:        cwd,

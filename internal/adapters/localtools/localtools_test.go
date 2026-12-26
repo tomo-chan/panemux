@@ -22,7 +22,9 @@ func initLocalGitRepo(t *testing.T) string {
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	out, err := exec.Command("git", "init", "-b", "feature/test", dir).CombinedOutput()
 	require.NoError(t, err, string(out))
-	out, err = exec.Command("git", "-C", dir, "remote", "add", "origin", "git@github-work:example/panemux.git").CombinedOutput()
+	out, err = exec.Command(
+		"git", "-C", dir, "remote", "add", "origin", "git@github-work:example/panemux.git",
+	).CombinedOutput()
 	require.NoError(t, err, string(out))
 	return dir
 }
@@ -124,7 +126,8 @@ func TestLookupPullRequestReportsAMissingGHBinary(t *testing.T) {
 }
 
 func TestLookupPullRequestUsesTheDefaultTimeoutWhenUnset(t *testing.T) {
-	gh := writeExecutable(t, "gh", "#!/bin/sh\necho '{\"url\":\"https://github.com/example/panemux/pull/87\",\"number\":87}'\n")
+	gh := writeExecutable(t, "gh", "#!/bin/sh\n"+
+		"echo '{\"url\":\"https://github.com/example/panemux/pull/87\",\"number\":87}'\n")
 
 	pr, err := New().LookupPullRequest(context.Background(), ports.PullRequestQuery{
 		BinaryPath: gh,

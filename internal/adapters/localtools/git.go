@@ -23,8 +23,7 @@ func (Tools) GitAvailable() error {
 func (Tools) InspectGitContext(cwd string) (ports.GitContext, error) {
 	safeCWD, err := ports.SanitizeGitExecDir(cwd)
 	if err != nil {
-		return ports.GitContext{}, ports.NewGitContextError(
-			"local",
+		return ports.GitContext{}, newLocalGitContextError(
 			"validate local working directory",
 			cwd,
 			ports.GitContextCauseInvalidCWD,
@@ -112,5 +111,17 @@ func runLocalGitContextCommand(safeCWD, originalCWD, operation string, args ...s
 		cause = ports.GitContextCauseGitMetadata
 	}
 
-	return nil, ports.NewGitContextError("local", operation, originalCWD, cause, err, stderr)
+	return nil, newLocalGitContextError(operation, originalCWD, cause, err, stderr)
+}
+
+func newLocalGitContextError(
+	operation string,
+	cwd string,
+	cause ports.GitContextErrorCause,
+	err error,
+	stderr string,
+) *ports.GitContextError {
+	return ports.NewGitContextError( //nolint:wrapcheck // the constructor adds operation, cwd, and cause
+		"local", operation, cwd, cause, err, stderr,
+	)
 }
