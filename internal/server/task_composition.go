@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"panemux/internal/adapters/hostlink"
+	"panemux/internal/adapters/localtools"
 	"panemux/internal/adapters/store"
 	"panemux/internal/agent"
 	"panemux/internal/api"
@@ -19,6 +20,7 @@ import (
 // entry side so the API consumes only application, domain and port values.
 func ComposeAPIHandler(cfg *config.Config, manager *session.Manager) *api.Handler {
 	h := api.NewHandler(cfg, manager)
+	h.SetLocalTools(localtools.New())
 	composeTaskApplication(h)
 	return h
 }

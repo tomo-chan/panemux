@@ -129,15 +129,15 @@ func isASCIIAlnum(b byte) bool {
 // closingIssueLinks is the issues a pull request closes, keeping only those
 // with an issue number and an http(s) URL: the browser validates every link
 // in the response and would reject all of it for one bad entry.
-func closingIssueLinks(pr ghPullRequest) []taskIssueLink {
+func closingIssueLinks(pr ports.PullRequest) []taskIssueLink {
 	var links []taskIssueLink
 	for _, issue := range pr.ClosingIssues {
 		if issue.Number <= 0 || !isHTTPURL(issue.URL) {
 			continue
 		}
 		link := taskIssueLink{Number: issue.Number, URL: issue.URL}
-		if issue.Repository.Owner.Login != "" && issue.Repository.Name != "" {
-			link.Repo = issue.Repository.Owner.Login + "/" + issue.Repository.Name
+		if issue.RepositoryOwner != "" && issue.RepositoryName != "" {
+			link.Repo = issue.RepositoryOwner + "/" + issue.RepositoryName
 		}
 		links = append(links, link)
 	}
@@ -611,10 +611,10 @@ func (h *Handler) lookupTaskGitWithStatus(ctx context.Context, host, cwd string,
 		err    error
 	)
 	if host == "" {
-		if err = gitExistsFn(); err != nil {
+		if err = h.localTools.GitAvailable(); err != nil {
 			return nil, true
 		}
-		gitCtx, err = h.inspectLocalGitContext(cwd)
+		gitCtx, err = h.localTools.InspectGitContext(cwd)
 	} else {
 		lookupCtx, cancel := context.WithTimeout(ctx, taskGitLookupTimeout)
 		defer cancel()
@@ -636,7 +636,7 @@ func (h *Handler) lookupTaskGitWithStatus(ctx context.Context, host, cwd string,
 	prTitle := ""
 	if withPR {
 		pr, err := h.lookupPullRequest(ctx, host != "", cwd, gitCtx, prTaskFields)
-		if errors.Is(err, errGHUnknownJSONField) {
+		if errors.Is(err, ports.ErrPullRequestUnknownJSONField) {
 			// A gh older than 2.72.0: keep the PR link the pane header shows,
 			// without the issues and the title this gh cannot give.
 			pr, err = h.lookupPullRequest(ctx, host != "", cwd, gitCtx, prBasicFields)

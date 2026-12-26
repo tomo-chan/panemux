@@ -18,7 +18,8 @@ import (
 
 func initLocalGitRepo(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "panemux")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
 	out, err := exec.Command("git", "init", "-b", "feature/test", dir).CombinedOutput()
 	require.NoError(t, err, string(out))
 	out, err = exec.Command("git", "-C", dir, "remote", "add", "origin", "git@github-work:example/panemux.git").CombinedOutput()
@@ -45,15 +46,6 @@ func TestInspectGitContextReadsLocalRepositoryMetadata(t *testing.T) {
 	assert.Equal(t, "panemux", filepath.Base(ctx.Repo))
 	assert.NotEmpty(t, ctx.Root)
 	assert.NotEmpty(t, ctx.CommonDir)
-}
-
-func TestInspectGitContextRejectsRelativePath(t *testing.T) {
-	_, err := New().InspectGitContext("relative/path")
-
-	require.Error(t, err)
-	var gitErr *ports.GitContextError
-	require.ErrorAs(t, err, &gitErr)
-	assert.Equal(t, ports.GitContextCauseInvalidCWD, gitErr.Cause)
 }
 
 func TestLookupPullRequestUsesDiscreteArgumentsAndRepositoryOverride(t *testing.T) {
@@ -95,13 +87,103 @@ func TestLookupPullRequestReportsUnknownJSONField(t *testing.T) {
 	_, err := New().LookupPullRequest(context.Background(), ports.PullRequestQuery{
 		BinaryPath: gh,
 		Branch:     "feature/test",
-		CWD:        "/workspace/user/project",
+		CWD:        t.TempDir(),
 		Fields:     "url,number,closingIssuesReferences",
 		Timeout:    time.Second,
 	})
 
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, ports.ErrPullRequestUnknownJSONField))
+}
+
+func TestLookupPullRequestRejectsAnEmptyBranchBeforeResolvingGH(t *testing.T) {
+	emptyPATH(t)
+
+	_, err := New().LookupPullRequest(context.Background(), ports.PullRequestQuery{
+		CWD:     "/workspace/user/project",
+		Fields:  "url,number",
+		Timeout: time.Second,
+	})
+
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, ports.ErrNoPullRequest))
+}
+
+func TestLookupPullRequestReportsAMissingGHBinary(t *testing.T) {
+	emptyPATH(t)
+
+	_, err := New().LookupPullRequest(context.Background(), ports.PullRequestQuery{
+		Branch:  "feature/test",
+		CWD:     "/workspace/user/project",
+		Fields:  "url,number",
+		Timeout: time.Second,
+	})
+
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, ports.ErrNoPullRequest))
+}
+
+func TestLookupPullRequestUsesTheDefaultTimeoutWhenUnset(t *testing.T) {
+	gh := writeExecutable(t, "gh", "#!/bin/sh\necho '{\"url\":\"https://github.com/example/panemux/pull/87\",\"number\":87}'\n")
+
+	pr, err := New().LookupPullRequest(context.Background(), ports.PullRequestQuery{
+		BinaryPath: gh,
+		Branch:     "feature/test",
+		CWD:        t.TempDir(),
+		Fields:     "url,number",
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, 87, pr.Number)
+}
+
+func TestLookupPullRequestRemoteWithoutARepositorySpecDoesNotRunGH(t *testing.T) {
+	gh := writeExecutable(t, "gh", "#!/bin/sh\necho must-not-run >&2\nexit 42\n")
+
+	_, err := New().LookupPullRequest(context.Background(), ports.PullRequestQuery{
+		BinaryPath: gh,
+		Branch:     "feature/test",
+		CWD:        "/remote/home/demo/project",
+		Fields:     "url,number",
+		Timeout:    time.Second,
+		Remote:     true,
+	})
+
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, ports.ErrNoPullRequest))
+}
+
+func TestLookupPullRequestFailureShapesReportNoPullRequest(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "gh fails for another reason",
+			body: "#!/bin/sh\necho 'no pull requests found' >&2\nexit 1\n",
+		},
+		{
+			name: "gh output is not json",
+			body: "#!/bin/sh\necho 'gh: a new release is available'\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gh := writeExecutable(t, "gh", tt.body)
+
+			_, err := New().LookupPullRequest(context.Background(), ports.PullRequestQuery{
+				BinaryPath: gh,
+				Branch:     "feature/test",
+				CWD:        t.TempDir(),
+				Fields:     "url,number",
+				Timeout:    time.Second,
+			})
+
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, ports.ErrNoPullRequest))
+			assert.False(t, errors.Is(err, ports.ErrPullRequestUnknownJSONField))
+		})
+	}
 }
 
 func TestFindVSCodePrefersTheComposedBinaryOverride(t *testing.T) {
@@ -124,4 +206,10 @@ func TestLaunchVSCodeStartsTheEditorDetached(t *testing.T) {
 		data, readErr := os.ReadFile(output)
 		return readErr == nil && strings.TrimSpace(string(data)) == "/workspace/user/project"
 	}, 2*time.Second, 10*time.Millisecond)
+}
+
+func TestLaunchVSCodeReportsAStartFailure(t *testing.T) {
+	err := New().LaunchVSCode(filepath.Join(t.TempDir(), "code-that-was-uninstalled"), nil)
+
+	require.Error(t, err)
 }

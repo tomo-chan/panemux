@@ -4,6 +4,7 @@ import (
 	"io"
 
 	"panemux/internal/config"
+	"panemux/internal/ports"
 )
 
 // Type represents the type of terminal session.
@@ -73,13 +74,7 @@ type ActiveWorkdirGetter interface {
 }
 
 // GitContext describes the repository state for a session's working directory.
-type GitContext struct {
-	Branch    string
-	CommonDir string
-	OriginURL string
-	Repo      string
-	Root      string
-}
+type GitContext = ports.GitContext
 
 // GitContextGetter is implemented by sessions that must inspect Git state
 // somewhere other than the local filesystem, such as a remote SSH host.

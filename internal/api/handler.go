@@ -72,11 +72,15 @@ type Handler struct {
 	previewRelays   *preview.Relays
 	previewHosts    *previewHosts
 	restartInFlight map[string]struct{}
-	ghBinaryPath    string
-	codeBinaryPath  string
-	sshConfigPath   string
-	restartMu       sync.Mutex
-	preferredCWDMu  sync.Mutex
+	// localTools is the panemux host's workspace tool boundary: Git metadata,
+	// pull-request lookup, and editor launching. Composition injects the
+	// adapter; the handler only sees the port.
+	localTools     ports.LocalWorkspaceTools
+	ghBinaryPath   string
+	codeBinaryPath string
+	sshConfigPath  string
+	restartMu      sync.Mutex
+	preferredCWDMu sync.Mutex
 	// cfgMu guards the parts of cfg the routes change — the workspaces and
 	// layout, and ssh_connections — and every write of config.yaml, which
 	// serializes all of cfg. A route that changes cfg or saves it holds it
@@ -156,6 +160,11 @@ func (h *Handler) ReadBoardConfig(visit func(*config.Config)) {
 // SetAvailabilityPublisher connects the availability half of /ws/events.
 func (h *Handler) SetAvailabilityPublisher(publish func(string, func() []app.Availability)) {
 	h.availabilityEvents = publish
+}
+
+// SetLocalTools injects the panemux host's workspace tool adapter.
+func (h *Handler) SetLocalTools(tools ports.LocalWorkspaceTools) {
+	h.localTools = tools
 }
 
 // PublishAvailability hands the host's recomputation to the stream, which
