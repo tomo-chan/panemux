@@ -12,7 +12,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -71,6 +73,13 @@ type sshConnectionsEnv struct {
 
 func newSSHConnectionsEnv(t *testing.T, sshConfig string) *sshConnectionsEnv {
 	t.Helper()
+	return newSSHConnectionsEnvWithYAML(t, sshConfig, sshConnectionsTestYAML, nil)
+}
+
+func newSSHConnectionsEnvWithYAML(
+	t *testing.T, sshConfig, configYAML string, beforeLoad func(*testing.T),
+) *sshConnectionsEnv {
+	t.Helper()
 	home := t.TempDir()
 	homedir.SetForTest(t, home)
 	sshPath := filepath.Join(home, ".ssh", "config")
@@ -78,7 +87,10 @@ func newSSHConnectionsEnv(t *testing.T, sshConfig string) *sshConnectionsEnv {
 	require.NoError(t, os.WriteFile(sshPath, []byte(sshConfig), 0o600))
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	require.NoError(t, os.WriteFile(path, []byte(sshConnectionsTestYAML), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(configYAML), 0o600))
+	if beforeLoad != nil {
+		beforeLoad(t)
+	}
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
 
@@ -111,6 +123,30 @@ func decodeSSHConnectionEntry(t *testing.T, rec *httptest.ResponseRecorder) sshC
 	var entry sshConnectionEntry
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &entry), rec.Body.String())
 	return entry
+}
+
+func sshConnectionsTestYAMLWithSecretFiles(keyFile, knownHostsFile string) string {
+	const keyLine = "    key_file: /remote/home/demo/.ssh/id_ed25519\n"
+	configYAML := sshConnectionsTestYAML
+	if keyFile == "" {
+		configYAML = strings.Replace(configYAML, keyLine, "", 1)
+	} else {
+		configYAML = strings.Replace(configYAML, keyLine, "    key_file: "+keyFile+"\n", 1)
+	}
+	return strings.Replace(configYAML,
+		"    known_hosts_file: /remote/home/demo/.ssh/known_hosts",
+		"    known_hosts_file: "+knownHostsFile, 1)
+}
+
+func findTaskHostResponse(t *testing.T, resp tasksResponse, name string) taskHostResponse {
+	t.Helper()
+	for _, host := range resp.Hosts {
+		if host.Name == name {
+			return host
+		}
+	}
+	require.Failf(t, "host not found", "%q in %+v", name, resp.Hosts)
+	return taskHostResponse{}
 }
 
 func TestGetConfigSSHConnections_ListsEveryEntryWithoutItsPassword(t *testing.T) {
@@ -413,6 +449,153 @@ func TestPutConfigSSHConnection_DropsTheDashboardConnection(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, 1, conn.closed)
+}
+
+type homeRecoveryTildeReplacementCase struct {
+	name              string
+	storedKey         string
+	requestKey        string
+	storedKnownHost   string
+	requestKnownHost  string
+	unexpandedFailure string
+}
+
+var homeRecoveryTildeReplacementTests = []homeRecoveryTildeReplacementCase{
+	{
+		name:              "key file",
+		storedKey:         "~/.ssh/id_ed25519",
+		requestKey:        "/remote/home/demo/.ssh/id_ed25519",
+		storedKnownHost:   "/remote/home/demo/.ssh/known_hosts",
+		requestKnownHost:  "/remote/home/demo/.ssh/known_hosts",
+		unexpandedFailure: "key file ~/.ssh/id_ed25519 is not an absolute path",
+	},
+	{
+		name:              "known hosts file",
+		storedKnownHost:   "~/.ssh/known_hosts",
+		requestKnownHost:  "/remote/home/demo/.ssh/known_hosts",
+		unexpandedFailure: "known_hosts file ~/.ssh/known_hosts is not an absolute path",
+	},
+}
+
+func useCountingProductionTaskDialer(h *Handler, hostName string) *atomic.Int32 {
+	dials := &atomic.Int32{}
+	h.SetTaskService(composedTaskService(taskServiceOptions(h), func(name string) (hostexec.Conn, error) {
+		if name == hostName {
+			dials.Add(1)
+		}
+		return h.dialTaskHost(name)
+	}, func(context.Context, string) ([]byte, error) { return taskCollection("l", ""), nil }, nil))
+	return dials
+}
+
+func TestPutConfigSSHConnection_UnexpandedTildeFromFailedHomeLookupIsAReplacement(t *testing.T) {
+	for _, tt := range homeRecoveryTildeReplacementTests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newSSHConnectionsEnvWithYAML(t, fromSSHConfigBlock,
+				sshConnectionsTestYAMLWithSecretFiles(tt.storedKey, tt.storedKnownHost),
+				func(t *testing.T) { homedir.SetFailingForTest(t, errors.New("no home directory")) })
+			stored := e.cfg.SSHConnections["secret"]
+			require.Equal(t, tt.storedKey, stored.KeyFile)
+			require.Equal(t, tt.storedKnownHost, stored.KnownHostsFile)
+			dials := useCountingProductionTaskDialer(e.h, "secret")
+			e.h.taskGitLookup = noTaskGit
+
+			broken := findTaskHostResponse(t, getTasks(t, e.h), "secret")
+			require.Contains(t, broken.Error, tt.unexpandedFailure)
+			require.Equal(t, int32(1), dials.Load())
+			getTasks(t, e.h)
+			require.Equal(t, int32(1), dials.Load(), "the dial failure is remembered")
+			homedir.SetForTest(t, "/remote/home/demo")
+			body, err := json.Marshal(map[string]any{
+				"host":             "secret.invalid",
+				"user":             "demo",
+				"port":             2222,
+				"key_file":         tt.requestKey,
+				"known_hosts_file": tt.requestKnownHost,
+			})
+			require.NoError(t, err)
+
+			rec := e.do(t, http.MethodPut, sshConnectionsPath+"/secret", string(body))
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			repaired := findTaskHostResponse(t, getTasks(t, e.h), "secret")
+			assert.Equal(t, int32(2), dials.Load(), "the edit must discard the remembered failure")
+			assert.NotContains(t, repaired.Error, tt.unexpandedFailure)
+		})
+	}
+}
+
+type tildeSSHConnectionReplacementCase struct {
+	name              string
+	existingKey       string
+	requestKey        string
+	existingKnownHost string
+	requestKnownHost  string
+	wantClosed        int
+}
+
+var tildeSSHConnectionReplacementTests = []tildeSSHConnectionReplacementCase{
+	{
+		name:              "key file tilde request matches expanded existing",
+		existingKey:       "/remote/home/demo/.ssh/id_ed25519",
+		requestKey:        "~/.ssh/id_ed25519",
+		existingKnownHost: "/remote/home/demo/.ssh/known_hosts",
+		requestKnownHost:  "/remote/home/demo/.ssh/known_hosts",
+	},
+	{
+		name:              "known hosts tilde request matches expanded existing",
+		existingKey:       "/remote/home/demo/.ssh/id_ed25519",
+		requestKey:        "/remote/home/demo/.ssh/id_ed25519",
+		existingKnownHost: "/remote/home/demo/.ssh/known_hosts",
+		requestKnownHost:  "~/.ssh/known_hosts",
+	},
+	{
+		name:              "a different key file is a replacement",
+		existingKey:       "/remote/home/demo/.ssh/id_ed25519",
+		requestKey:        "/remote/home/demo/.ssh/other_ed25519",
+		existingKnownHost: "/remote/home/demo/.ssh/known_hosts",
+		requestKnownHost:  "/remote/home/demo/.ssh/known_hosts",
+		wantClosed:        1,
+	},
+	{
+		name:              "a different known hosts file is a replacement",
+		existingKey:       "/remote/home/demo/.ssh/id_ed25519",
+		requestKey:        "/remote/home/demo/.ssh/id_ed25519",
+		existingKnownHost: "/remote/home/demo/.ssh/known_hosts",
+		requestKnownHost:  "/remote/home/demo/.ssh/other_known_hosts",
+		wantClosed:        1,
+	},
+}
+
+func TestPutConfigSSHConnection_TildeSpellingIsNotAReplacement(t *testing.T) {
+	for _, tt := range tildeSSHConnectionReplacementTests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newSSHConnectionsEnv(t, fromSSHConfigBlock)
+			existing := e.cfg.SSHConnections["secret"]
+			existing.KeyFile = tt.existingKey
+			existing.KnownHostsFile = tt.existingKnownHost
+			e.cfg.SSHConnections["secret"] = existing
+			conn := &closeCountingConn{stubTaskConn: stubTaskConn{output: taskCollection("s", "")}}
+			useTaskService(e.h, taskCollection("l", ""), map[string]hostexec.Conn{"secret": conn})
+			e.h.taskGitLookup = noTaskGit
+			getTasks(t, e.h)
+			require.Equal(t, 0, conn.closed)
+			homedir.SetForTest(t, "/remote/home/demo")
+			body, err := json.Marshal(map[string]any{
+				"host":             "secret.invalid",
+				"user":             "demo",
+				"port":             2222,
+				"key_file":         tt.requestKey,
+				"known_hosts_file": tt.requestKnownHost,
+			})
+			require.NoError(t, err)
+
+			rec := e.do(t, http.MethodPut, sshConnectionsPath+"/secret", string(body))
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			assert.Equal(t, tt.wantClosed, conn.closed)
+		})
+	}
 }
 
 func TestDeleteConfigSSHConnection_RemovesAndPersists(t *testing.T) {

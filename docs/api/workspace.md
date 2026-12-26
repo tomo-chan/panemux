@@ -329,8 +329,11 @@ fields; `panes` lists the IDs of `ssh`/`ssh_tmux` panes across all workspaces re
   except empty/absent `password` keeps the saved password, non-empty replaces it, and
   `clear_password: true` clears it). `name`, if sent, must match `{name}` (no rename). `200` with
   entry; `404` unknown name; `400`/`422` as for `POST`, plus `422` if `password` and
-  `clear_password` are both set. Drops the host's pooled dashboard connection and discards any
-  in-flight dial.
+  `clear_password` are both set. An effective change drops the host's pooled dashboard connection
+  and discards any in-flight dial; `key_file` and `known_hosts_file` compare as the exact strings
+  produced by load/save-time leading `~/` expansion, so only respelling `~/…` as that exact
+  expanded string does not. Other path spellings, defaults, and inherited SSH config values are not
+  normalized for this comparison.
 - `DELETE /api/config/ssh-connections/{name}` — `204`; `404` unknown name; `409` if a pane or
   another dashboard host would stop resolving without it (including via `~/.ssh/config`
   `ProxyJump`), naming them.

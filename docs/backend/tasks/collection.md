@@ -40,8 +40,11 @@ A task is one coding-agent session:
   [SSH connections](../workspace/sessions.md#defining-connections-in-ssh_connections)).
 - Entries are editable via [`/api/config/ssh-connections`](../../api/workspace.md#apiconfigssh-connections).
   After create/edit/delete, the key's pooled connection and pending dial are discarded under the
-  config lock before Board observation invalidation so recreated keys never reuse stale targets;
-  unchanged entries and failed saves keep their connections.
+  config lock before Board observation invalidation so recreated keys never reuse stale targets.
+  `key_file` and `known_hosts_file` compare as the exact strings produced by load/save-time leading
+  `~/` expansion, so only a save that respells `~/…` as that exact expanded string is unchanged;
+  other path spellings, defaults, and inherited SSH config values are not normalized. Unchanged
+  entries and failed saves keep their connections.
 - Each SSH host shares **one** command connection between the task and agent boards (using the same
   dialer as panes: `ProxyJump`, `ProxyCommand`, `known_hosts`), never shared with panes; each
   operation runs on its own exec channel so cancellation is isolated.
