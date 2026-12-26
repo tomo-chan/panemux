@@ -9,17 +9,23 @@ import (
 // FindVSCode returns the path to the VSCode CLI binary, preferring a trusted
 // composition override.
 func (Tools) FindVSCode(override string) (string, error) {
+	return findVSCodeForPlatform(override, runtime.GOOS, exec.LookPath)
+}
+
+func findVSCodeForPlatform(
+	override, goos string,
+	lookPath func(string) (string, error),
+) (string, error) {
 	if override != "" {
 		return override, nil
 	}
-	if p, err := exec.LookPath("code"); err == nil {
+	if p, err := lookPath("code"); err == nil {
 		return p, nil
 	}
 	// macOS fallback: bundled binary inside the .app
-	if runtime.GOOS == "darwin" { //coverage:exempt darwin-only fallback; the coverage profile is built on Linux
+	if goos == "darwin" {
 		const appBin = "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
-		//coverage:exempt darwin-only fallback; the coverage profile is built on Linux
-		if p, err := exec.LookPath(appBin); err == nil {
+		if p, err := lookPath(appBin); err == nil {
 			return p, nil
 		}
 	}

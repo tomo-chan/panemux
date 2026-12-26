@@ -1,6 +1,7 @@
 package localtools
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -193,6 +194,41 @@ func TestFindGHResolutionOrder(t *testing.T) {
 		assert.Contains(t, err.Error(), "finding gh binary")
 		assert.Empty(t, path)
 	})
+}
+
+func TestFindVSCodeForPlatformUsesTheDarwinAppFallback(t *testing.T) {
+	calls := []string{}
+	lookPath := func(name string) (string, error) {
+		calls = append(calls, name)
+		if name == vscodeAppBundleBin {
+			return name, nil
+		}
+		return "", errors.New("not found")
+	}
+
+	path, err := findVSCodeForPlatform("", "darwin", lookPath)
+
+	require.NoError(t, err)
+	assert.Equal(t, vscodeAppBundleBin, path)
+	assert.Equal(t, []string{"code", vscodeAppBundleBin}, calls)
+}
+
+func TestFindVSCodeForPlatformDoesNotUseTheDarwinAppFallbackOnLinux(t *testing.T) {
+	calls := []string{}
+	lookPath := func(name string) (string, error) {
+		calls = append(calls, name)
+		if name == vscodeAppBundleBin {
+			return name, nil
+		}
+		return "", errors.New("not found")
+	}
+
+	path, err := findVSCodeForPlatform("", "linux", lookPath)
+
+	require.Error(t, err)
+	assert.Equal(t, "code binary not found", err.Error())
+	assert.Empty(t, path)
+	assert.Equal(t, []string{"code"}, calls)
 }
 
 func TestFindVSCode_ResolutionOrder(t *testing.T) {
