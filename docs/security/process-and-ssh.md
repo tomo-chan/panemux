@@ -1,7 +1,7 @@
 ---
 type: Security Requirement
 title: "Local process, tmux, and SSH execution"
-description: "Shell path allowlists, tmux targets, SSH paths and credentials, ProxyCommand, host execution lanes, and operator browser launch."
+description: "Shell path allowlists, tmux targets, SSH paths and credentials, ProxyCommand, host execution lanes, workspace editor launch, and operator browser launch."
 ---
 
 # Local process, tmux, and SSH execution
@@ -65,6 +65,17 @@ Only `NewTmuxLocalAttach` and `NewTmuxSSHAttach` reach tmux for task attaches
 - At most 4 active host terminals per connection (`maxHostTerminalsPerConnection`); excess returns
   `429` before dialing SSH. Host terminals use `host-terminal:<session id>` in the shared registry
   and are skipped by `POST /api/tasks/attach`.
+
+## VS Code workspace launch
+
+`POST /api/sessions/{id}/open-vscode` never invokes a shell. `internal/adapters/localtools` owns
+`code` discovery and launch: the executable is the fixed `code` program name, the fixed macOS
+VS Code application CLI path, or a trusted internal composition/test override; request input never
+selects it. Local and tmux working directories pass `ports.SanitizeGitExecDir` and an accessibility
+check before becoming the single positional argument. SSH and tmux-over-SSH sessions validate the
+configured connection name against `validHostName` and pass `--remote`, `ssh-remote+<connection>`,
+and the working directory as discrete argv items. The process starts detached, so request handling
+does not inherit editor stdout/stderr or wait for editor lifetime.
 
 ## SSH execution
 

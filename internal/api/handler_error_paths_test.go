@@ -86,28 +86,28 @@ const readdirOp = "readdir"
 // exec.LookPath for a BARE name in the test's scope fails.
 //
 // It does not neutralize a lookup of an absolute path: exec.LookPath checks a
-// name containing a slash directly and never consults PATH. findVSCode's darwin
-// fallback is exactly that shape, which is what requireNoVSCodeAppBundle below
-// exists for.
+// name containing a slash directly and never consults PATH. The local workspace
+// adapter's darwin fallback is exactly that shape, which is what
+// requireNoVSCodeAppBundle below exists for.
 func emptyPATH(t *testing.T) {
 	t.Helper()
 
 	t.Setenv("PATH", t.TempDir())
 }
 
-// vscodeAppBundleBin mirrors the darwin fallback path findVSCode probes. It is
+// vscodeAppBundleBin mirrors the darwin fallback path the adapter probes. It is
 // duplicated here rather than exported, because what the tests below need is
-// not the value the handler uses but the answer to "can this machine make
-// findVSCode fail at all".
+// not the value the handler uses but the answer to "can this machine make VS
+// Code discovery fail at all".
 const vscodeAppBundleBin = "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
 
-// requireNoVSCodeAppBundle skips a test that needs findVSCode to report "not
+// requireNoVSCodeAppBundle skips a test that needs discovery to report "not
 // found" when this machine has VSCode installed where the darwin fallback looks.
 //
-// emptyPATH cannot hide that copy (see above), so on such a machine findVSCode
-// succeeds. For TestFindVSCode_ResolutionOrder that would be a false failure;
-// for the handler test it would be worse — the request runs on to cmd.Start()
-// and launches the operator's real editor. CI is linux, where the branch is not
+// emptyPATH cannot hide that copy (see above), so on such a machine discovery
+// succeeds. For the adapter resolution test that would be a false failure;
+// for the handler test it would be worse — the request runs on to the launch
+// and opens the operator's real editor. CI is linux, where the branch is not
 // reachable at all, so this only ever fires on a developer's Mac.
 func requireNoVSCodeAppBundle(t *testing.T) {
 	t.Helper()
@@ -116,7 +116,7 @@ func requireNoVSCodeAppBundle(t *testing.T) {
 		return
 	}
 	if _, err := exec.LookPath(vscodeAppBundleBin); err == nil {
-		t.Skip("VSCode is installed at " + vscodeAppBundleBin + ", so findVSCode cannot be made to fail here")
+		t.Skip("VSCode is installed at " + vscodeAppBundleBin + ", so discovery cannot be made to fail here")
 	}
 }
 
@@ -817,8 +817,8 @@ func mustAbs(t *testing.T, path string) string {
 
 // The cwd this session would have reported is a real repository, so a handler
 // that ignored the error would answer IsGit true. Without that, the test passes
-// with the error check deleted: an empty cwd fails sanitizeGitExecDir a few
-// frames later and reaches the same IsGit false by a different route.
+// with the error check deleted: an empty cwd fails ports.SanitizeGitExecDir
+// a few frames later and reaches the same IsGit false by a different route.
 func TestGetGitInfo_CWDLookupFails_IsGitFalse(t *testing.T) {
 	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	h.ghBinaryPath = writeFakeGHBinary(t, ghNoPRScript)
