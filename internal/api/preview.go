@@ -178,9 +178,9 @@ type previewHost struct {
 
 func newPreviewHosts() *previewHosts {
 	return &previewHosts{
-		//coverage:exempt a connection needs a reachable SSH server; internal/session tests DialPreviewConn against one
+		//coverage:exempt a connection needs a reachable SSH server; internal/preview tests DialPreviewConn against one
 		dial: func(cfg session.SSHConfig) (preview.RemoteConn, error) {
-			return session.DialPreviewConn(cfg)
+			return preview.DialPreviewConn(cfg)
 		},
 	}
 }

@@ -1,4 +1,4 @@
-package session
+package preview
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+
+	termsession "panemux/internal/session"
 )
 
 // PreviewConn is the SSH connection the split preview keeps to an ssh or
@@ -27,9 +29,9 @@ type PreviewConn struct {
 // DialPreviewConn connects with the same dialer panes use, so ProxyJump,
 // ProxyCommand, authentication and known_hosts verification behave
 // identically, and starts SFTP on the connection.
-func DialPreviewConn(cfg SSHConfig) (*PreviewConn, error) {
+func DialPreviewConn(cfg termsession.SSHConfig) (*PreviewConn, error) {
 	activity := newReadActivity()
-	client, jumpClient, err := dialSSHClientUntil(cfg, nowFn().Add(dialRetryBudget), activity.wrap)
+	client, jumpClient, err := termsession.DialSSHClient(cfg, activity.wrap)
 	if err != nil {
 		return nil, err
 	}
@@ -63,8 +65,9 @@ func (c *PreviewConn) Dial(ctx context.Context, addr string) (net.Conn, error) {
 	return conn, nil
 }
 
-// Ping reports whether the host still answers: see CommandConn.Ping.
-func (c *PreviewConn) Ping(ctx context.Context) error { return pingSSH(ctx, c.client) }
+// Ping reports whether the host still answers, using the same keepalive
+// semantics as a pane connection.
+func (c *PreviewConn) Ping(ctx context.Context) error { return termsession.PingSSH(ctx, c.client) }
 
 // LastRead is when anything last arrived on the connection's transport.
 func (c *PreviewConn) LastRead() time.Time { return c.activity.last() }
@@ -97,7 +100,7 @@ type readActivity struct {
 
 func newReadActivity() *readActivity {
 	a := &readActivity{}
-	a.at.Store(nowFn().UnixNano())
+	a.at.Store(time.Now().UnixNano())
 	return a
 }
 
@@ -114,7 +117,7 @@ type activityConn struct {
 func (c activityConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	if n > 0 {
-		c.activity.at.Store(nowFn().UnixNano())
+		c.activity.at.Store(time.Now().UnixNano())
 	}
 	return n, err
 }

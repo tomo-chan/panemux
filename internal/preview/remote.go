@@ -24,7 +24,7 @@ var ErrRemote = errors.New("the SSH host could not be reached")
 // own tab outlives the pane and its session (issue #387). Files are read
 // over SFTP and loopback URLs reached over direct-tcpip channels, so no
 // shell on the host parses anything a preview names.
-// *session.PreviewConn is the production implementation.
+// *PreviewConn is the production implementation.
 type RemoteConn interface {
 	// Dial opens a TCP connection from the host to addr.
 	Dial(ctx context.Context, addr string) (net.Conn, error)
