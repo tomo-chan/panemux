@@ -497,6 +497,26 @@ func TestCachedFileCWD_UsesCachedValueWhenFingerprintUnchanged(t *testing.T) {
 	assert.Equal(t, 1, readCount)
 }
 
+func TestCachedFileCWDReportsAFingerprintFailure(t *testing.T) {
+	originalStatFile := statFileFn
+	t.Cleanup(func() {
+		statFileFn = originalStatFile
+		resetFileReadCache()
+	})
+
+	want := errors.New("stat failed")
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	statFileFn = func(name string) (os.FileInfo, error) {
+		assert.Equal(t, path, name)
+		return nil, want
+	}
+
+	_, err := readCachedTestCWD(path, func([]byte) (string, error) {
+		return "", errors.New("must not be read")
+	})
+	require.ErrorIs(t, err, want)
+}
+
 func TestCachedFileCWD_ReReadsWhenFingerprintChanges(t *testing.T) {
 	originalReadFile := readFileFn
 	originalStatFile := statFileFn
