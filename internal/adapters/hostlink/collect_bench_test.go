@@ -19,10 +19,10 @@ import (
 )
 
 type collectBenchCase struct {
+	osShape   string
 	processes int
 	rollouts  int
 	agents    int
-	osShape   string
 }
 
 type collectBenchFixture struct {

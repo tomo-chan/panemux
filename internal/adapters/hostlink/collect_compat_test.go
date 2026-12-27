@@ -74,7 +74,8 @@ func TestCollectBenchToolOSShapeIsConfigurable(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := filepath.Clean(filepath.Join(wd, "..", "..", ".."))
-	cmd := exec.Command(buildCollectBenchTool(t, root))
+	tool := buildCollectBenchTool(t, root)
+	cmd := exec.Command(tool) //nolint:gosec // test-built fixture binary
 	cmd.Args[0] = "uname"
 	cmd.Env = append(os.Environ(), "PANEMUX_COLLECT_BENCH_UNAME=Linux")
 	out, err := cmd.CombinedOutput()
@@ -90,12 +91,12 @@ func TestCollectScriptDoesNotParseVisualMultiFileHeadersAsPaths(t *testing.T) {
 	plans := mustComposeCollect(agent.Registrations())
 	fixture := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 2})
 	for _, name := range []string{"tail", "head"} {
-		real, err := exec.LookPath(name)
+		toolPath, err := exec.LookPath(name)
 		if err != nil {
 			t.Skipf("%s is unavailable", name)
 		}
 		wrapper := `#!/bin/sh
-` + shellQuoteBench(real) + ` "$@" | while IFS= read -r line; do
+` + shellQuoteBench(toolPath) + ` "$@" | while IFS= read -r line; do
 	case $line in
 	'==> '*)
 		inner=${line#==> }
@@ -106,7 +107,9 @@ func TestCollectScriptDoesNotParseVisualMultiFileHeadersAsPaths(t *testing.T) {
 	esac
 done
 `
-		if err := os.WriteFile(filepath.Join(fixture.fakeBin, name), []byte(wrapper), 0o700); err != nil {
+		wrapperPath := filepath.Join(fixture.fakeBin, name)
+		//nolint:gosec // G306: executable test fixture
+		if err := os.WriteFile(wrapperPath, []byte(wrapper), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -116,7 +119,9 @@ done
 		t.Fatal(err)
 	}
 	rows := strings.Join(collectSectionLines(string(out), "codex/open"), "\n")
-	for _, want := range []string{"task_started", `"type":"response_item"`, `"cwd":"/workspace/user/project"`, `"originator":"codex-tui"`} {
+	for _, want := range []string{
+		"task_started", `"type":"response_item"`, `"cwd":"/workspace/user/project"`, `"originator":"codex-tui"`,
+	} {
 		if !strings.Contains(rows, want) {
 			t.Fatalf("codex/open rows do not contain %s after quoted multi-file headers:\n%s", want, rows)
 		}
