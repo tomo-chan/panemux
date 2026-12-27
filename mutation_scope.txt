@@ -38,8 +38,12 @@ internal/ports/git.go
 internal/sshconfig
 internal/hostexec
 
-# Task launch and resume, and the Codex permission hook (docs/security/tasks.md).
+# Task launch, collection, resume, and the Codex permission hook
+# (docs/security/tasks.md). Host collection composes fixed shell probes and parses
+# untrusted host output; the Codex collector carries its driver-specific probe.
 internal/app
+internal/adapters/hostlink
+internal/adapters/drivers/codex/collect.go
 internal/adapters/drivers/agy/launch.go
 internal/adapters/drivers/claude/launch.go
 internal/adapters/drivers/codex/launch.go
