@@ -380,3 +380,38 @@ func TestResolveActiveWorkdirsLogsWhenNoAgentIsFound(t *testing.T) {
 		"test pane no interactive agent process found beneath root_pid=100",
 	)
 }
+
+func TestDescendantCWDFallbackSkipsUnreadableAndEmptyCWDs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cwd  string
+		err  error
+	}{
+		{name: "unreadable", cwd: "/workspace/user/unreadable", err: errors.New("cwd unreadable")},
+		{name: "empty", cwd: "", err: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolver := testAgentResolver(staticWorkdirResolver{})
+			obs := testAgentObservation("/workspace/user/project")
+			obs.Processes = append(obs.Processes, ports.PaneProcess{PID: 130, PPID: 120, Command: "sh"})
+			obs.CWDOf = func(pid int) (string, error) {
+				switch pid {
+				case 120:
+					return "/workspace/user/project", nil
+				case 130:
+					return tc.cwd, tc.err
+				default:
+					return "", errors.New("unknown pid")
+				}
+			}
+
+			got, err := resolver.ResolveActiveWorkdirs(obs)
+			if err != nil {
+				t.Fatalf("ResolveActiveWorkdirs: %v", err)
+			}
+			if len(got) != 1 || got[0] != "/workspace/user/project" {
+				t.Fatalf("ResolveActiveWorkdirs = %#v, want the agent cwd after skipping the unusable descendant", got)
+			}
+		})
+	}
+}
