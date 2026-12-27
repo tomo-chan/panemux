@@ -87,6 +87,7 @@ func TestNewLocalClearsInheritedTmuxBrowserOptIn(t *testing.T) {
 			t.Setenv("PANEMUX_SHIM_TMUX", "1")
 			t.Setenv("TMUX", "private-socket,123,0")
 			t.Setenv("TMUX_PANE", "%7")
+			logged := captureLog(t)
 			sess, err := NewLocal("local-pane", "/bin/sh", "", "local")
 			if err != nil {
 				t.Fatal(err)
@@ -94,6 +95,9 @@ func TestNewLocalClearsInheritedTmuxBrowserOptIn(t *testing.T) {
 			defer sess.Close()
 			if marker, _ := envValue(sess.cmd.Env, "PANEMUX_SHIM_TMUX"); marker != "" {
 				t.Fatalf("local pane inherited tmux opt-in: %q", marker)
+			}
+			if tc.failInstall && !strings.Contains(logged.String(), "pane environment customization unavailable") {
+				t.Fatalf("failed installation was not reported: %q", logged.String())
 			}
 			if tc.enabled && !tc.failInstall {
 				browser, _ := envValue(sess.cmd.Env, "BROWSER")
