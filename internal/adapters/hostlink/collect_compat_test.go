@@ -18,10 +18,12 @@ func TestCollectScriptExternalCommandsDoNotScaleWithProcessesOrRollouts(t *testi
 	base := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 5})
 	manyProcesses := newCollectBenchFixture(t, collectBenchCase{processes: 200, rollouts: 5})
 	manyRollouts := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 20})
+	manyAgents := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 5, agents: 8})
 
 	baseCounts := base.countExternalCommands(t, plans.live.script)
 	processCounts := manyProcesses.countExternalCommands(t, plans.live.script)
 	rolloutCounts := manyRollouts.countExternalCommands(t, plans.live.script)
+	agentCounts := manyAgents.countExternalCommands(t, plans.live.script)
 
 	assertSameCommandCounts := func(label string, got map[string]int) {
 		t.Helper()
@@ -38,6 +40,7 @@ func TestCollectScriptExternalCommandsDoNotScaleWithProcessesOrRollouts(t *testi
 	}
 	assertSameCommandCounts("200 processes", processCounts)
 	assertSameCommandCounts("20 rollouts", rolloutCounts)
+	assertSameCommandCounts("8 agents", agentCounts)
 }
 
 func TestCollectScriptOutputShapeIsStable(t *testing.T) {
