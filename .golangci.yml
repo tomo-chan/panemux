@@ -125,6 +125,25 @@ linters:
               desc: transport entries use injected ports for host-local filesystem and process capabilities
             - pkg: os/exec$
               desc: transport entries call ports for process execution; adapters own os/exec
+        # Terminal sessions are the lower layer: local processes and PTYs,
+        # tmux, and SSH transports. Agent observation and preview/URL behavior
+        # may use this layer's small public API, so the dependency never runs
+        # back into their packages. The registry catalog is agent knowledge and
+        # stays out with the adapters; internal/ports remains allowed because it
+        # is the neutral boundary shared with those higher layers.
+        session:
+          files:
+            - "**/internal/session/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/creack/pty
+            - golang.org/x/crypto/ssh
+            - golang.org/x/crypto/ssh/knownhosts
+            - panemux/internal/config
+            - panemux/internal/homedir
+            - panemux/internal/ports
+            - panemux/internal/sshconfig
         # The resident host agent's protocol, client, socket lifecycle, and
         # tool management are runtime machinery, not composition. Outside the
         # one composition file below they must not depend on use cases,

@@ -47,7 +47,9 @@ write_base_tree() {
 		"$tree/internal/app" \
 		"$tree/internal/adapters/hostlink" \
 		"$tree/internal/adapters/store" \
+		"$tree/internal/adapters/drivers/claude" \
 		"$tree/internal/hostagent" \
+		"$tree/internal/preview" \
 		"$tree/internal/session" \
 		"$tree/internal/api" \
 		"$tree/internal/api/sub" \
@@ -117,6 +119,18 @@ EOF
 
 	cat > "$tree/internal/adapters/store/store.go" <<'EOF'
 package store
+EOF
+
+	cat > "$tree/internal/adapters/drivers/claude/claude.go" <<'EOF'
+package claude
+
+type Driver struct{}
+EOF
+
+	cat > "$tree/internal/preview/preview.go" <<'EOF'
+package preview
+
+type Remote struct{}
 EOF
 
 	cat > "$tree/internal/hostagent/hostagent.go" <<'EOF'
@@ -229,6 +243,14 @@ EOF
 add_adapter_violation() {
 	cat > "$1/internal/adapters/hostlink/violation.go" <<EOF
 package hostlink
+
+import _ "$2"
+EOF
+}
+
+add_session_violation() {
+	cat > "$1/internal/session/violation.go" <<EOF
+package session
 
 import _ "$2"
 EOF
@@ -394,6 +416,7 @@ check_case() {
 	api) add_api_violation "$tree" "$bad_import" ;;
 	hostagent) add_hostagent_violation "$tree" "$bad_import" ;;
 	adapter) add_adapter_violation "$tree" "$bad_import" ;;
+	session) add_session_violation "$tree" "$bad_import" ;;
 	adapter-alias) add_adapter_alias_violation "$tree" ;;
 	adapter-dot) add_adapter_dot_violation "$tree" ;;
 	adapter-fixture-tagged) add_adapter_fixture_tagged_violation "$tree" ;;
@@ -589,6 +612,9 @@ check_case adapter-imports-server adapter panemux/internal/server
 check_case adapter-imports-server-subpackage adapter panemux/internal/server/sub
 check_case adapter-imports-api-with-fixture-tag adapter-fixture-tagged panemux/internal/api
 check_case adapter-imports-api-without-fixture-tag adapter-fixture-untagged panemux/internal/api
+check_case session-imports-agent session panemux/internal/agent
+check_case session-imports-driver session panemux/internal/adapters/drivers/claude
+check_case session-imports-preview session panemux/internal/preview
 check_shared_cache_build_selection
 check_persistent_goenv_build_selection
 check_api_process_execution_full_lint
