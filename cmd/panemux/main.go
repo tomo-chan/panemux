@@ -71,6 +71,7 @@ func main() {
 
 	// Must be set before any session is created: pane construction and
 	// observation read the composed ports installed here.
+	//coverage:exempt process entry point; configurePaneComposition is tested without running main
 	configurePaneComposition(cfg)
 
 	manager := session.NewManager()
@@ -105,13 +106,19 @@ func main() {
 // agent-observation implementations into the terminal layer before any pane is created.
 func configurePaneComposition(cfg *config.Config) {
 	session.SetEnvironmentCustomizer(urlopen.NewBrowserShim(cfg.BrowserShimEnabled()))
-	session.SetActiveWorkdirResolver(paneagents.NewResolver(
-		func(command string) (string, bool) {
-			definition, ok := agent.MatchInteractiveSession(command)
-			return string(definition.ID), ok
-		},
+	session.SetActiveWorkdirResolver(paneAgentResolver())
+}
+
+func paneAgentResolver() paneagents.Resolver {
+	return paneagents.NewResolver(
+		matchInteractivePaneAgent,
 		agent.DriverRegistrations(),
-	))
+	)
+}
+
+func matchInteractivePaneAgent(command string) (string, bool) {
+	definition, ok := agent.MatchInteractiveSession(command)
+	return string(definition.ID), ok
 }
 
 // buildServerServices composes the process services before serving requests.

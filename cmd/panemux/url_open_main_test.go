@@ -12,6 +12,18 @@ import (
 	"panemux/internal/session"
 )
 
+func TestMatchInteractivePaneAgentUsesTheInteractiveRegistryRule(t *testing.T) {
+	id, ok := matchInteractivePaneAgent("claude")
+	require.True(t, ok)
+	require.Equal(t, "claude", id)
+
+	_, ok = matchInteractivePaneAgent("claude -p summarize")
+	require.False(t, ok, "a headless invocation must not be treated as the pane's interactive agent")
+
+	_, ok = matchInteractivePaneAgent("sh")
+	require.False(t, ok)
+}
+
 // The browser shim is process-wide composition the session factory reads, so
 // startup has to push the operator's url_open setting into it.
 func TestApplyBrowserShimSetting(t *testing.T) {
