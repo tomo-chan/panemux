@@ -1,8 +1,11 @@
 package paneagents
 
 import (
+	"bytes"
 	"errors"
 	"iter"
+	"log"
+	"strings"
 	"testing"
 
 	"panemux/internal/agent"
@@ -36,6 +39,63 @@ func (stubWorkdirHost) Processes() ([]ports.WorkdirProcess, error)              
 func (stubWorkdirHost) ReadFile(ports.WorkdirPath) ([]byte, error)                { return nil, nil }
 func (stubWorkdirHost) FileExists(ports.WorkdirPath) (bool, error)                { return false, nil }
 func (stubWorkdirHost) SQLiteScalar(ports.WorkdirPath, string) (string, error)    { return "", nil }
+
+func captureResolverLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	previous := log.Writer()
+	previousFlags := log.Flags()
+	log.SetOutput(&buf)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(previous)
+		log.SetFlags(previousFlags)
+	})
+	return &buf
+}
+
+func testAgentResolver(resolver ports.WorkdirResolver) Resolver {
+	return NewResolver(
+		func(command string) (string, bool) {
+			if command == "test-agent" {
+				return "test", true
+			}
+			return "", false
+		},
+		[]ports.AgentRegistration{{
+			ID:              "test",
+			Workdir:         true,
+			WorkdirResolver: resolver,
+		}},
+	)
+}
+
+func testAgentObservation(cwd string) ports.ActiveWorkdirObservation {
+	return ports.ActiveWorkdirObservation{
+		RootPID:  100,
+		BaseCWD:  "/workspace/user/project",
+		LogScope: "test pane",
+		Host:     stubWorkdirHost{},
+		Processes: []ports.PaneProcess{
+			{PID: 120, PPID: 100, Command: "test-agent"},
+		},
+		CWDOf: func(pid int) (string, error) {
+			if pid != 120 {
+				return "", errors.New("unknown pid")
+			}
+			return cwd, nil
+		},
+	}
+}
+
+func assertLogContains(t *testing.T, logged *bytes.Buffer, fragments ...string) {
+	t.Helper()
+	for _, fragment := range fragments {
+		if !strings.Contains(logged.String(), fragment) {
+			t.Fatalf("log %q does not contain %q", logged.String(), fragment)
+		}
+	}
+}
 
 func TestResolveActiveWorkdirsFallsBackToTheNewestChangedDescendantCWD(t *testing.T) {
 	obs := ports.ActiveWorkdirObservation{
@@ -193,19 +253,7 @@ func (failingWorkdirResolver) Workdirs(ports.WorkdirHost, ports.WorkdirSession) 
 
 func TestResolveActiveWorkdirsFallsBackWhenSessionLookupFails(t *testing.T) {
 	lookupErr := errors.New("session lookup failed")
-	resolver := NewResolver(
-		func(command string) (string, bool) {
-			if command == "test-agent" {
-				return "test", true
-			}
-			return "", false
-		},
-		[]ports.AgentRegistration{{
-			ID:              "test",
-			Workdir:         true,
-			WorkdirResolver: failingWorkdirResolver{err: lookupErr},
-		}},
-	)
+	resolver := testAgentResolver(failingWorkdirResolver{err: lookupErr})
 	obs := ports.ActiveWorkdirObservation{
 		RootPID:  100,
 		BaseCWD:  "/workspace/user/project",
@@ -222,6 +270,7 @@ func TestResolveActiveWorkdirsFallsBackWhenSessionLookupFails(t *testing.T) {
 		},
 	}
 
+	logged := captureResolverLog(t)
 	got, err := resolver.ResolveActiveWorkdirs(obs)
 	if err != nil {
 		t.Fatalf("ResolveActiveWorkdirs: %v", err)
@@ -229,4 +278,105 @@ func TestResolveActiveWorkdirsFallsBackWhenSessionLookupFails(t *testing.T) {
 	if len(got) != 1 || got[0] != "/workspace/user/project-worktree" {
 		t.Fatalf("ResolveActiveWorkdirs = %#v, want the descendant fallback cwd", got)
 	}
+	assertLogContains(t, logged,
+		"test pane resolving active workdirs",
+		"test pane selected interactive agent pid=120 command=\"test-agent\"",
+		"test pane interactive agent session workdir lookup failed: session lookup failed",
+		"test pane descendant cwd scan selected",
+	)
+}
+
+type staticWorkdirResolver struct {
+	found bool
+	cwds  []string
+}
+
+func (r staticWorkdirResolver) Locate(ports.WorkdirHost, int) (ports.WorkdirSession, bool, error) {
+	return ports.WorkdirSession{SessionID: "session-1"}, r.found, nil
+}
+
+func (r staticWorkdirResolver) Workdirs(ports.WorkdirHost, ports.WorkdirSession) ([]string, error) {
+	return r.cwds, nil
+}
+
+func TestResolveActiveWorkdirsLogsSessionDataResolution(t *testing.T) {
+	resolver := testAgentResolver(staticWorkdirResolver{
+		found: true,
+		cwds:  []string{"/workspace/user/project-worktree"},
+	})
+	obs := testAgentObservation("/workspace/user/project")
+	logged := captureResolverLog(t)
+
+	got, err := resolver.ResolveActiveWorkdirs(obs)
+	if err != nil {
+		t.Fatalf("ResolveActiveWorkdirs: %v", err)
+	}
+	if len(got) != 1 || got[0] != "/workspace/user/project-worktree" {
+		t.Fatalf("ResolveActiveWorkdirs = %#v, want the session workdir", got)
+	}
+	assertLogContains(t, logged,
+		"test pane resolving active workdirs",
+		"test pane selected interactive agent pid=120 command=\"test-agent\"",
+		"test pane resolved active workdirs from interactive agent session data",
+	)
+}
+
+func TestResolveActiveWorkdirsLogsDescendantFallbackWithoutSessionData(t *testing.T) {
+	resolver := testAgentResolver(staticWorkdirResolver{})
+	obs := testAgentObservation("/workspace/user/project-worktree")
+	logged := captureResolverLog(t)
+
+	got, err := resolver.ResolveActiveWorkdirs(obs)
+	if err != nil {
+		t.Fatalf("ResolveActiveWorkdirs: %v", err)
+	}
+	if len(got) != 1 || got[0] != "/workspace/user/project-worktree" {
+		t.Fatalf("ResolveActiveWorkdirs = %#v, want the descendant fallback cwd", got)
+	}
+	assertLogContains(t, logged,
+		"test pane no interactive agent session workdir found; falling back to descendant cwd scan",
+		"test pane descendant cwd scan selected",
+	)
+}
+
+func TestResolveActiveWorkdirsLogsWhenDescendantScanKeepsTheBaseCWD(t *testing.T) {
+	resolver := testAgentResolver(staticWorkdirResolver{})
+	obs := testAgentObservation("")
+	obs.CWDOf = func(int) (string, error) { return "", errors.New("cwd unavailable") }
+	logged := captureResolverLog(t)
+
+	got, err := resolver.ResolveActiveWorkdirs(obs)
+	if err != nil {
+		t.Fatalf("ResolveActiveWorkdirs: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("ResolveActiveWorkdirs = %#v, want no override", got)
+	}
+	assertLogContains(t, logged,
+		"test pane descendant cwd scan found no override; keeping base_cwd",
+	)
+}
+
+func TestResolveActiveWorkdirsLogsWhenNoAgentIsFound(t *testing.T) {
+	logged := captureResolverLog(t)
+	got, err := testAgentResolver(staticWorkdirResolver{}).ResolveActiveWorkdirs(ports.ActiveWorkdirObservation{
+		RootPID:  100,
+		BaseCWD:  "/workspace/user/project",
+		LogScope: "test pane",
+		Host:     stubWorkdirHost{},
+		Processes: []ports.PaneProcess{
+			{PID: 100, PPID: 1, Command: "/bin/zsh"},
+		},
+		CWDOf: func(int) (string, error) { return "", errors.New("must not be read") },
+	})
+	if err != nil {
+		t.Fatalf("ResolveActiveWorkdirs: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("ResolveActiveWorkdirs = %#v, want no workdirs", got)
+	}
+	assertLogContains(t, logged,
+		"test pane resolving active workdirs",
+		"test pane no interactive agent process found beneath root_pid=100",
+	)
 }
