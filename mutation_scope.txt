@@ -21,15 +21,17 @@ internal/session/ssh.go
 internal/session/open_home_files.go
 internal/session/workdir_host_local.go
 internal/session/workdir_host_remote.go
-internal/session/browseropen.go
 internal/session/loopback.go
 
 # Local workspace process execution and the shared Git working-directory
-# validation behind it (docs/security/process-and-ssh.md). API transport files
+# validation behind it, plus the agent-workdir observation dispatch that
+# chooses which interpreted paths reach those tools (docs/security/process-and-ssh.md).
+# API transport files
 # stay out of this scope: they select the response or local/remote argv shape,
 # while process mechanics and input grammars live in these entries or in the
 # already-scoped sshconfig package.
 internal/adapters/localtools
+internal/adapters/paneagents
 internal/ports/git.go
 
 # SSH config parsing and host execution (docs/security/process-and-ssh.md).
@@ -45,9 +47,10 @@ internal/adapters/drivers/devin/launch.go
 internal/adapters/drivers/fixture/launch.go
 internal/codexhook
 
-# Split preview: local and SSH file serving, relays, Mermaid isolation
-# (docs/security/preview-and-urls.md).
+# Split preview: local and SSH file serving, relays, Mermaid isolation, and
+# the browser-open shim (docs/security/preview-and-urls.md).
 internal/preview
+internal/preview/urlopen
 
 # Agent Board trust, relay and remote writes, and the pinned agmsg install
 # (docs/security/agent-board.md).

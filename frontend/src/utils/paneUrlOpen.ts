@@ -4,7 +4,7 @@ import { OpenUrlResponseSchema, type OpenUrlResponse } from '../schemas'
 // BROWSER_OPEN_OSC_IDENT is the private OSC identifier the browser shim
 // installed in a pane writes when a program on that pane's host tries to open
 // a browser. Keep it in sync with BrowserOpenOSCIdent in
-// internal/session/browseropen.go.
+// internal/preview/urlopen/browseropen.go.
 export const BROWSER_OPEN_OSC_IDENT = 7373
 
 const BROWSER_OPEN_OSC_PREFIX = 'panemux-open;'

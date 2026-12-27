@@ -76,8 +76,8 @@ func (h remoteWorkdirHost) HomeSubdirFileDirs(lookup ports.HomeSubdirFileLookup)
 }
 
 // remoteHomeFileProbeTTL bounds how long a file-probe answer is reused before
-// the host is asked again. A newly started session can have state metadata
-// before its transcript exists, so a negative answer must not be permanent.
+// the host is asked again. State metadata can precede the file it points to,
+// so a negative answer must not be permanent.
 const remoteHomeFileProbeTTL = 30 * time.Second
 
 var remoteHomeSubdirFileDirs struct {
@@ -231,7 +231,7 @@ func (h remoteWorkdirHost) CachedFileCWD(read ports.WorkdirLogRead) (string, err
 	if err != nil {
 		return "", err
 	}
-	return remoteCachedAgentLogCWD(
+	return remoteCachedFileCWD(
 		h.run,
 		"ssh:"+h.logScope+":"+read.Namespace+":"+read.Path.String(),
 		h.logScope,

@@ -166,7 +166,7 @@ func (localWorkdirHost) CachedFileCWD(read ports.WorkdirLogRead) (string, error)
 		return "", fmt.Errorf("stat %s %q: %w", read.Label, localPath, err)
 	}
 
-	return cachedAgentLogCWD("local:"+read.Namespace+":"+localPath, fingerprint, func() (string, error) {
+	return cachedFileCWD("local:"+read.Namespace+":"+localPath, fingerprint, func() (string, error) {
 		data, err := readFileFn(localPath)
 		if err != nil {
 			if read.MissingIsEmpty && errors.Is(err, os.ErrNotExist) {

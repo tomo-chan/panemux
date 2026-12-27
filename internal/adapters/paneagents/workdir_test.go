@@ -1,4 +1,4 @@
-package session
+package paneagents
 
 import (
 	"errors"
@@ -49,14 +49,14 @@ func TestNewestInteractiveAgentFollowsTheTaskRule(t *testing.T) {
 		"devin list":             false,
 	}
 	for command, want := range cases {
-		processes := []processInfo{
+		processes := []ports.PaneProcess{
 			{PID: 100, PPID: 1, Command: "/bin/zsh"},
 			{PID: 120, PPID: 100, Command: command},
 		}
-		pid, ok := newestInteractiveAgentDescendantPID(processes, 100)
+		proc, _, ok := registryResolver().newestInteractiveAgentDescendant(processes, 100)
 		assert.Equal(t, want, ok, command)
 		if want {
-			assert.Equal(t, 120, pid, command)
+			assert.Equal(t, 120, proc.PID, command)
 		}
 	}
 }
@@ -415,15 +415,15 @@ func TestResolveSessionWorkdirs(t *testing.T) {
 		projectDirs: []string{"/p"},
 		logCWDs:     map[string]string{"/p/s-1.jsonl": "/repo/wt"},
 	}
-	got, err := resolveSessionWorkdirs(h, agent.Claude, 42)
+	got, err := registryResolver().resolveSessionWorkdirs(h, string(agent.Claude), 42)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/repo/wt"}, got)
 
-	got, err = resolveSessionWorkdirs(h, agent.Gemini, 42)
+	got, err = registryResolver().resolveSessionWorkdirs(h, string(agent.Gemini), 42)
 	require.NoError(t, err)
 	assert.Empty(t, got)
 
-	got, err = resolveSessionWorkdirs(&fakeWorkdirHost{}, agent.Claude, 42)
+	got, err = registryResolver().resolveSessionWorkdirs(&fakeWorkdirHost{}, string(agent.Claude), 42)
 	require.NoError(t, err)
 	assert.Empty(t, got)
 }

@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -224,79 +223,6 @@ func TestParsePSOutput_InvalidPID(t *testing.T) {
 	_, err := parsePSOutput([]byte("PID PPID COMMAND\nabc 1 codex\n"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "parse pid")
-}
-
-func TestNewestInteractiveAgentDescendantPID(t *testing.T) {
-	processes := []processInfo{
-		{PID: 100, PPID: 1, Command: "/bin/zsh"},
-		{PID: 110, PPID: 100, Command: "git status"},
-		{PID: 120, PPID: 100, Command: "codex exec"},
-		{PID: 130, PPID: 120, Command: "node helper"},
-		{PID: 140, PPID: 100, Command: "claude"},
-	}
-
-	pid, ok := newestInteractiveAgentDescendantPID(processes, 100)
-	require.True(t, ok)
-	assert.Equal(t, 140, pid)
-}
-
-func TestNewestInteractiveAgentDescendantPID_NoAgent(t *testing.T) {
-	processes := []processInfo{
-		{PID: 100, PPID: 1, Command: "/bin/zsh"},
-		{PID: 110, PPID: 100, Command: "git status"},
-	}
-
-	pid, ok := newestInteractiveAgentDescendantPID(processes, 100)
-	assert.False(t, ok)
-	assert.Zero(t, pid)
-}
-
-func TestNewestInteractiveAgentDescendantPID_IgnoresNonInteractiveAgents(t *testing.T) {
-	processes := []processInfo{
-		{PID: 100, PPID: 1, Command: "/bin/zsh"},
-		{PID: 120, PPID: 100, Command: "codex exec"},
-		{PID: 130, PPID: 100, Command: "claude -p"},
-		{PID: 140, PPID: 100, Command: "/usr/local/bin/codex"},
-	}
-
-	pid, ok := newestInteractiveAgentDescendantPID(processes, 100)
-	require.True(t, ok)
-	assert.Equal(t, 140, pid)
-}
-
-func TestNewestInteractiveAgentDescendantPID_PrefersNewerChildOverInteractiveRoot(t *testing.T) {
-	processes := []processInfo{
-		{PID: 100, PPID: 1, Command: "codex resume --last"},
-		{PID: 140, PPID: 100, Command: "claude"},
-		{PID: 150, PPID: 100, Command: "codex exec"},
-		{PID: 160, PPID: 100, Command: "codex"},
-	}
-
-	pid, ok := newestInteractiveAgentDescendantPID(processes, 100)
-	require.True(t, ok)
-	assert.Equal(t, 160, pid)
-}
-
-func TestDescendantPIDs(t *testing.T) {
-	processes := []processInfo{
-		{PID: 110, PPID: 100, Command: "/bin/zsh"},
-		{PID: 120, PPID: 110, Command: "codex"},
-		{PID: 130, PPID: 120, Command: "node helper"},
-	}
-
-	ids := descendantPIDs(processes, 110)
-	sort.Ints(ids)
-	assert.Equal(t, []int{110, 120, 130}, ids)
-}
-
-func TestIsInteractiveAgentCommand(t *testing.T) {
-	assert.True(t, isInteractiveAgentCommand("codex"))
-	assert.True(t, isInteractiveAgentCommand("/usr/local/bin/codex --model gpt-5"))
-	assert.True(t, isInteractiveAgentCommand("claude"))
-	assert.False(t, isInteractiveAgentCommand("codex exec"))
-	assert.False(t, isInteractiveAgentCommand("claude -p"))
-	assert.False(t, isInteractiveAgentCommand("claude --print"))
-	assert.False(t, isInteractiveAgentCommand("python worker.py"))
 }
 
 func mustJSONLine(t *testing.T, value any) string {
@@ -544,7 +470,7 @@ func TestCachedFileCWD_UsesCachedValueWhenFingerprintUnchanged(t *testing.T) {
 	t.Cleanup(func() {
 		readFileFn = originalReadFile
 		statFileFn = originalStatFile
-		resetAgentLogCache()
+		resetFileReadCache()
 	})
 
 	path := filepath.Join(t.TempDir(), "session.jsonl")
@@ -571,13 +497,33 @@ func TestCachedFileCWD_UsesCachedValueWhenFingerprintUnchanged(t *testing.T) {
 	assert.Equal(t, 1, readCount)
 }
 
+func TestCachedFileCWDReportsAFingerprintFailure(t *testing.T) {
+	originalStatFile := statFileFn
+	t.Cleanup(func() {
+		statFileFn = originalStatFile
+		resetFileReadCache()
+	})
+
+	want := errors.New("stat failed")
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	statFileFn = func(name string) (os.FileInfo, error) {
+		assert.Equal(t, path, name)
+		return nil, want
+	}
+
+	_, err := readCachedTestCWD(path, func([]byte) (string, error) {
+		return "", errors.New("must not be read")
+	})
+	require.ErrorIs(t, err, want)
+}
+
 func TestCachedFileCWD_ReReadsWhenFingerprintChanges(t *testing.T) {
 	originalReadFile := readFileFn
 	originalStatFile := statFileFn
 	t.Cleanup(func() {
 		readFileFn = originalReadFile
 		statFileFn = originalStatFile
-		resetAgentLogCache()
+		resetFileReadCache()
 	})
 
 	path := filepath.Join(t.TempDir(), "session.jsonl")
@@ -1256,6 +1202,30 @@ func TestTmuxLocalSessionGetActiveWorkdir_UsesPanePIDAndBaseCWD(t *testing.T) {
 	cwds, err := sess.GetActiveWorkdirs()
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/tmp/worktree"}, cwds)
+}
+
+func TestTmuxLocalSessionGetActiveWorkdir_NoAgentSkipsBaseCWDLookup(t *testing.T) {
+	prevTmuxOutput := tmuxLocalOutputFn
+	prevListProcesses := listProcessesFn
+	t.Cleanup(func() {
+		tmuxLocalOutputFn = prevTmuxOutput
+		listProcessesFn = prevListProcesses
+	})
+
+	tmuxLocalOutputFn = func(args ...string) ([]byte, error) {
+		if len(args) == 5 && args[4] == "#{pane_pid}" {
+			return []byte("220\n"), nil
+		}
+		return nil, errors.New("pane cwd must not be read without an agent")
+	}
+	listProcessesFn = func() ([]processInfo, error) {
+		return []processInfo{{PID: 220, PPID: 1, Command: "zsh"}}, nil
+	}
+
+	sess := &TmuxLocalSession{tmuxSession: "demo"}
+	cwds, err := sess.GetActiveWorkdirs()
+	require.NoError(t, err)
+	assert.Empty(t, cwds)
 }
 
 func TestTmuxLocalSessionGetActiveWorkdir_PrefersCodexExecCommandWorkdir(t *testing.T) {

@@ -1149,3 +1149,50 @@ and unknown-field fallback, and editor launch keeps the same discovery order and
   execution machinery, while `cli.go` alone may import the application, session, hostlink, and
   ports needed for composition. Runtime files therefore cannot acquire use-case or adapter
   dependencies incidentally.
+
+## Pane agent observation and preview/URL behavior leave terminal sessions (2026-12-27)
+
+The driver-port split removed vendor file formats from `internal/session`, but the terminal layer
+still chose interactive-agent processes, dispatched their registrations, owned the generic
+process-tree fallback, installed the browser-open shim, and implemented the split preview's SSH
+connection. Those are adjacent-layer decisions, not terminal mechanics. They now sit beside their
+owners while `internal/session` keeps process/PTY/tmux/SSH lifecycle and neutral host evidence.
+
+- **Pane agent interpretation is an adapter, not a driver**: `internal/adapters/paneagents`
+  implements `ports.ActiveWorkdirResolver`. A driver owns one vendor's session evidence, but no
+  driver owns the cross-vendor questions "which process in this pane is the agent" and "what
+  generic descendant-CWD fallback applies when session evidence yields nothing". Entry composition
+  injects the registry matcher and the ordered registrations, so the adapter itself imports only
+  the standard library and `internal/ports`.
+- **The terminal layer publishes a neutral observation**: `ports.ActiveWorkdirObservation` carries
+  process rows, root PID, host access, process-CWD lookup and the pane base directory. tmux-local
+  lookup keeps the base directory lazy through `BaseCWDOf`, preserving the previous ordering in
+  which an inactive pane does not pay for that terminal operation. Session code no longer imports
+  the agent registry, knows a vendor name, or interprets a transcript.
+- **Caching stays with transport; meaning stays with drivers**: the former agent-log cache is now
+  the session host's generic file-read fingerprint cache. Claude transcript discovery and parsing
+  remain in Claude's driver, while the SSH/local host implementations keep quoting, validation,
+  fingerprinting and negative-probe caching. This preserves cache behavior without calling a
+  transport cache agent knowledge.
+- **Browser-open policy belongs with preview/URL behavior**: the fixed shim and its environment
+  snippets live in `internal/preview/urlopen`. Sessions consume only `ports.PaneEnvironment`,
+  so terminal startup can install opaque environment changes without knowing what a browser or URL
+  is. The shim script, OSC identifier, fallback behavior, tmux passthrough setup and failure
+  tolerance are unchanged.
+- **Preview owns its SSH connection**: `internal/preview` owns `PreviewConn`, its SFTP lifecycle,
+  loopback dialing, keepalive and last-read tracking. It deliberately uses the terminal layer's
+  exported SSH configuration/dialing seam (`session.SSHConfig` and `session.DialSSHClient`) rather
+  than duplicating authentication, ProxyJump, known-hosts or bounded-dial behavior; it does not use
+  unexported session state.
+- **The dependency direction is executable**: depguard forbids terminal-session production files
+  from importing the registry catalog, agent adapters, drivers, or preview/URL packages. In the
+  other direction, pane-agent observation may depend only on the standard library and ports, while
+  preview/URL code may use the terminal layer's public seam plus its own utility dependencies and
+  may not import the registry, drivers, adapters, or transport entries. The fixture suite proves
+  that violating imports fail in both fixture-tag build selections.
+- **Behavior is pinned rather than redesigned**: process selection, session-evidence precedence,
+  fallback ordering, lazy tmux base-CWD lookup, cache keys and lifetimes, remote command bytes,
+  shim installation bytes and environment variables, preview connection lifecycle, and security
+  validation remain the same. Existing tests moved with the code where they tested the moved unit;
+  session-level integration tests remain in place because they pin the host-visible behavior.
+  `internal/adapters/paneagents` is in both the coverage and mutation scopes.

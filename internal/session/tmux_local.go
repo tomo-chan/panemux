@@ -13,6 +13,8 @@ import (
 	"syscall"
 
 	"github.com/creack/pty"
+
+	"panemux/internal/ports"
 )
 
 const tmuxBinary = "tmux"
@@ -196,8 +198,8 @@ func (s *TmuxLocalSession) GetCWD() (string, error) {
 
 // GetActiveWorkdirs returns every distinct working directory currently in
 // play for the newest active interactive-agent descendant process under the
-// active tmux pane, including worktrees only visited by a delegated Claude
-// Task subagent. Returns an empty slice if no such process exists.
+// active tmux pane, including worktrees only visited by a delegated
+// subagent. Returns an empty slice if no such process exists.
 func (s *TmuxLocalSession) GetActiveWorkdirs() ([]string, error) {
 	return tmuxLocalActiveWorkdirs(s.tmuxSession)
 }
@@ -231,17 +233,15 @@ func tmuxLocalActiveWorkdirs(tmuxSession string) ([]string, error) {
 		return nil, err
 	}
 
-	agentPID, ok := newestInteractiveAgentDescendantPID(processes, pid)
-	if !ok {
-		return nil, nil
-	}
-
-	baseCWD, err := tmuxLocalCWD(target)
-	if err != nil {
-		return nil, err
-	}
-
-	return resolveInteractiveAgentWorkdirs(processes, agentPID, baseCWD)
+	return resolveObservedActiveWorkdirs(ports.ActiveWorkdirObservation{
+		RootPID: pid,
+		BaseCWDOf: func() (string, error) {
+			return tmuxLocalCWD(target)
+		},
+		Host:      localWorkdirHost{},
+		CWDOf:     getPIDCWDFn,
+		Processes: processes,
+	})
 }
 
 func tmuxLocalCWD(tmuxSession string) (string, error) {

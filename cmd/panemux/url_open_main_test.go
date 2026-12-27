@@ -8,14 +8,27 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/config"
+	"panemux/internal/preview/urlopen"
 	"panemux/internal/session"
 )
 
-// The browser shim is process-wide state the session factory reads, so
+func TestMatchInteractivePaneAgentUsesTheInteractiveRegistryRule(t *testing.T) {
+	id, ok := matchInteractivePaneAgent("claude")
+	require.True(t, ok)
+	require.Equal(t, "claude", id)
+
+	_, ok = matchInteractivePaneAgent("claude -p summarize")
+	require.False(t, ok, "a headless invocation must not be treated as the pane's interactive agent")
+
+	_, ok = matchInteractivePaneAgent("sh")
+	require.False(t, ok)
+}
+
+// The browser shim is process-wide composition the session factory reads, so
 // startup has to push the operator's url_open setting into it.
 func TestApplyBrowserShimSetting(t *testing.T) {
-	prev := session.BrowserShimEnabled()
-	t.Cleanup(func() { session.SetBrowserShimEnabled(prev) })
+	previous := session.CurrentEnvironmentCustomizer()
+	t.Cleanup(func() { session.SetEnvironmentCustomizer(previous) })
 
 	tests := []struct {
 		name string
@@ -32,10 +45,12 @@ func TestApplyBrowserShimSetting(t *testing.T) {
 			cfg, err := config.Load(path)
 			require.NoError(t, err)
 
-			session.SetBrowserShimEnabled(!tt.want) // ensure the call is what changes it
-			session.SetBrowserShimEnabled(cfg.BrowserShimEnabled())
+			session.SetEnvironmentCustomizer(urlopen.NewBrowserShim(!tt.want)) // ensure the call is what changes it
+			configurePaneComposition(cfg)
 
-			require.Equal(t, tt.want, session.BrowserShimEnabled())
+			customizer, ok := session.CurrentEnvironmentCustomizer().(*urlopen.BrowserShim)
+			require.True(t, ok, "composer installed %T", session.CurrentEnvironmentCustomizer())
+			require.Equal(t, tt.want, customizer.Enabled())
 		})
 	}
 }

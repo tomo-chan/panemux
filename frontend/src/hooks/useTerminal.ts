@@ -56,8 +56,8 @@ interface UseTerminalOptions {
   // open directly in a new tab and no port forward is prepared for them.
   onLinkActivate?: (url: string) => void
   // Called when a program inside the pane asks panemux to open a URL (see the
-  // browser shim in internal/session/browseropen.go), or when the operator
-  // activates an OSC 8 hyperlink, whose target the terminal output chose.
+  // browser shim in internal/preview/urlopen/browseropen.go), or when the
+  // operator activates an OSC 8 hyperlink, whose target the terminal output chose.
   onBrowserOpenRequest?: (url: string, source?: UrlOpenSource) => void
   // Called when the operator activates an HTML or Markdown path in this
   // terminal (issue #385). Without it, paths are not links.

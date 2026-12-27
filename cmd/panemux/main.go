@@ -15,10 +15,13 @@ import (
 	"time"
 
 	"panemux/frontend"
+	"panemux/internal/adapters/paneagents"
+	"panemux/internal/agent"
 	"panemux/internal/api"
 	"panemux/internal/board"
 	"panemux/internal/config"
 	"panemux/internal/hosttools"
+	"panemux/internal/preview/urlopen"
 	"panemux/internal/server"
 	"panemux/internal/session"
 )
@@ -66,9 +69,10 @@ func main() {
 		log.Fatalf("No auth token: set server.auth_token or make ~/.config/panemux/token writable")
 	}
 
-	// Must be set before any session is created: the factory reads it when
-	// it builds a pane's environment (see internal/session/browseropen.go).
-	session.SetBrowserShimEnabled(cfg.BrowserShimEnabled())
+	// Must be set before any session is created: pane construction and
+	// observation read the composed ports installed here.
+	//coverage:exempt process entry point; configurePaneComposition is tested without running main
+	configurePaneComposition(cfg)
 
 	manager := session.NewManager()
 	if err := startSessionsFromConfig(cfg, manager, session.CreateFromConfig); err != nil {
@@ -96,6 +100,25 @@ func main() {
 	}
 
 	runServer(srv, manager, boardRelay, boardBootstrap)
+}
+
+// configurePaneComposition composes the adjacent preview/URL and
+// agent-observation implementations into the terminal layer before any pane is created.
+func configurePaneComposition(cfg *config.Config) {
+	session.SetEnvironmentCustomizer(urlopen.NewBrowserShim(cfg.BrowserShimEnabled()))
+	session.SetActiveWorkdirResolver(paneAgentResolver())
+}
+
+func paneAgentResolver() paneagents.Resolver {
+	return paneagents.NewResolver(
+		matchInteractivePaneAgent,
+		agent.DriverRegistrations(),
+	)
+}
+
+func matchInteractivePaneAgent(command string) (string, bool) {
+	definition, ok := agent.MatchInteractiveSession(command)
+	return string(definition.ID), ok
 }
 
 // buildServerServices composes the process services before serving requests.

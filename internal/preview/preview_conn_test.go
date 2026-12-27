@@ -1,16 +1,21 @@
-package session
+package preview
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+
+	termsession "panemux/internal/session"
 )
 
 func startPreviewTestSSHServer(
@@ -93,39 +98,58 @@ func TestPreviewConnDoneClosesWhenTheConnectionEnds(t *testing.T) {
 }
 
 func TestDialPreviewConnReportsAnUnreachableHost(t *testing.T) {
-	_, err := DialPreviewConn(SSHConfig{Host: "127.0.0.1", Port: 1, User: "u", Password: "p"})
+	_, err := DialPreviewConn(termsession.SSHConfig{Host: "127.0.0.1", Port: 1, User: "u", Password: "p"})
 	require.Error(t, err)
 }
 
-// The preview reaches a pane's host with the connection the pane itself
-// was dialed with (issue #387): an ssh_connections entry edited afterwards
-// does not move it. Only where the shell starts is left out — it is the
-// pane's, not the host's.
-func TestSSHSessionsKeepTheConnectionTheyWereDialedWith(t *testing.T) {
-	withBrowserShimEnabled(t, false)
-	jump := &SSHConfig{Host: "jump.example.invalid", User: "demo"}
-	cfg := SSHConfig{
-		Host: "devbox.example.invalid", Port: 2222, User: "demo", KeyFile: "/workspace/user/.ssh/id",
-		KnownHostsFile: "/workspace/user/.ssh/known_hosts", ConnectionName: "devbox", JumpHost: jump,
-		Cwd: "/remote/home/demo/project", Shell: "/bin/zsh",
-	}
-	want := cfg
-	want.Cwd, want.Shell = "", ""
+func TestDialPreviewConnConnectsAndStartsSFTP(t *testing.T) {
+	_, transport := startTestSSHTransport(t, nil, "", &forwardRecorder{})
+	transport.mu.Lock()
+	transport.sftp = true
+	transport.mu.Unlock()
 
-	client, _ := startSessionTestSSHServer(t, nil)
-	sess, err := newSSHSessionFromClient("pane-ssh", "SSH", cfg, client, nil)
+	host, portText, err := net.SplitHostPort(transport.addr)
 	require.NoError(t, err)
-	defer sess.Close()
-	assert.Equal(t, want, sess.PreviewSSHConfig())
-
-	client, _ = startSessionTestSSHServer(t, nil)
-	tmux, err := newTmuxSSHSessionFromClient("pane-tmux", "tmux", "work", cfg, client, nil)
+	port, err := strconv.Atoi(portText)
 	require.NoError(t, err)
-	defer tmux.Close()
-	assert.Equal(t, want, tmux.PreviewSSHConfig())
+	knownHosts := filepath.Join(t.TempDir(), "known_hosts")
+	line := knownhosts.Line([]string{fmt.Sprintf("[%s]:%s", host, portText)}, transport.hostKey) + "\n"
+	require.NoError(t, os.WriteFile(knownHosts, []byte(line), 0o600))
 
-	var _ PreviewTarget = sess
-	var _ PreviewTarget = tmux
+	conn, err := DialPreviewConn(termsession.SSHConfig{
+		Host: host, Port: port, User: "tester", Password: "unused", KnownHostsFile: knownHosts,
+	})
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = conn.SFTP().Getwd()
+	require.NoError(t, err)
+}
+
+func TestPreviewConnSFTPFailureClosesTheJumpConnection(t *testing.T) {
+	client, transport := startTestSSHTransport(t, nil, "", &forwardRecorder{})
+	jump := transport.dialClient(t)
+	transport.mu.Lock()
+	transport.sftp = false
+	transport.mu.Unlock()
+
+	_, err := newPreviewConn(client, jump, newReadActivity())
+	require.ErrorContains(t, err, "start sftp")
+	_, err = jump.NewSession()
+	require.Error(t, err, "the jump connection must be closed after the failed SFTP start")
+}
+
+func TestPreviewConnCloseClosesTheJumpConnection(t *testing.T) {
+	client, transport := startTestSSHTransport(t, nil, "", &forwardRecorder{})
+	jump := transport.dialClient(t)
+	transport.mu.Lock()
+	transport.sftp = true
+	transport.mu.Unlock()
+	conn, err := newPreviewConn(client, jump, newReadActivity())
+	require.NoError(t, err)
+
+	require.NoError(t, conn.Close())
+	_, err = jump.NewSession()
+	require.Error(t, err, "the jump connection must be closed with the preview connection")
 }
 
 func TestPreviewConnPingAnswersWhileTheHostDoes(t *testing.T) {

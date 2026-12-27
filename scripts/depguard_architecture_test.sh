@@ -44,10 +44,14 @@ write_base_tree() {
 		"$tree/internal/domain/events" \
 		"$tree/internal/ports" \
 		"$tree/internal/hostexec" \
+		"$tree/internal/agent" \
 		"$tree/internal/app" \
 		"$tree/internal/adapters/hostlink" \
+		"$tree/internal/adapters/paneagents" \
 		"$tree/internal/adapters/store" \
+		"$tree/internal/adapters/drivers/claude" \
 		"$tree/internal/hostagent" \
+		"$tree/internal/preview" \
 		"$tree/internal/session" \
 		"$tree/internal/api" \
 		"$tree/internal/api/sub" \
@@ -89,6 +93,12 @@ package hostexec
 type Executor struct{}
 EOF
 
+	cat > "$tree/internal/agent/agent.go" <<'EOF'
+package agent
+
+type Definition struct{}
+EOF
+
 	cat > "$tree/internal/app/app.go" <<'EOF'
 package app
 
@@ -119,6 +129,26 @@ EOF
 package store
 EOF
 
+	cat > "$tree/internal/adapters/drivers/claude/claude.go" <<'EOF'
+package claude
+
+type Driver struct{}
+EOF
+
+	cat > "$tree/internal/adapters/paneagents/paneagents.go" <<'EOF'
+package paneagents
+
+import _ "panemux/internal/ports"
+EOF
+
+	cat > "$tree/internal/preview/preview.go" <<'EOF'
+package preview
+
+import _ "panemux/internal/session"
+
+type Remote struct{}
+EOF
+
 	cat > "$tree/internal/hostagent/hostagent.go" <<'EOF'
 package hostagent
 EOF
@@ -135,6 +165,8 @@ EOF
 
 	cat > "$tree/internal/session/session.go" <<'EOF'
 package session
+
+type Export struct{}
 EOF
 
 	cat > "$tree/internal/api/api.go" <<'EOF'
@@ -231,6 +263,60 @@ add_adapter_violation() {
 package hostlink
 
 import _ "$2"
+EOF
+}
+
+add_session_violation() {
+	cat > "$1/internal/session/violation.go" <<EOF
+package session
+
+import _ "$2"
+EOF
+}
+
+add_paneagents_violation() {
+	cat > "$1/internal/adapters/paneagents/violation.go" <<EOF
+package paneagents
+
+import _ "$2"
+EOF
+}
+
+add_preview_violation() {
+	cat > "$1/internal/preview/violation.go" <<EOF
+package preview
+
+import _ "$2"
+EOF
+}
+
+add_paneagents_alias_violation() {
+	cat > "$1/internal/adapters/paneagents/violation.go" <<'EOF'
+package paneagents
+
+import termsession "panemux/internal/session"
+
+var _ = termsession.Export{}
+EOF
+}
+
+add_paneagents_dot_violation() {
+	cat > "$1/internal/adapters/paneagents/violation.go" <<'EOF'
+package paneagents
+
+import . "panemux/internal/session"
+
+var _ = Export{}
+EOF
+}
+
+add_preview_alias_violation() {
+	cat > "$1/internal/preview/violation.go" <<'EOF'
+package preview
+
+import registry "panemux/internal/agent"
+
+var _ = registry.Definition{}
 EOF
 }
 
@@ -394,6 +480,12 @@ check_case() {
 	api) add_api_violation "$tree" "$bad_import" ;;
 	hostagent) add_hostagent_violation "$tree" "$bad_import" ;;
 	adapter) add_adapter_violation "$tree" "$bad_import" ;;
+	paneagents) add_paneagents_violation "$tree" "$bad_import" ;;
+	paneagents-alias) add_paneagents_alias_violation "$tree" ;;
+	paneagents-dot) add_paneagents_dot_violation "$tree" ;;
+	preview) add_preview_violation "$tree" "$bad_import" ;;
+	preview-alias) add_preview_alias_violation "$tree" ;;
+	session) add_session_violation "$tree" "$bad_import" ;;
 	adapter-alias) add_adapter_alias_violation "$tree" ;;
 	adapter-dot) add_adapter_dot_violation "$tree" ;;
 	adapter-fixture-tagged) add_adapter_fixture_tagged_violation "$tree" ;;
@@ -589,6 +681,17 @@ check_case adapter-imports-server adapter panemux/internal/server
 check_case adapter-imports-server-subpackage adapter panemux/internal/server/sub
 check_case adapter-imports-api-with-fixture-tag adapter-fixture-tagged panemux/internal/api
 check_case adapter-imports-api-without-fixture-tag adapter-fixture-untagged panemux/internal/api
+check_case session-imports-agent session panemux/internal/agent
+check_case session-imports-driver session panemux/internal/adapters/drivers/claude
+check_case session-imports-paneagents session panemux/internal/adapters/paneagents
+check_case session-imports-preview session panemux/internal/preview
+check_case paneagents-imports-session paneagents panemux/internal/session
+check_case paneagents-imports-session-with-alias paneagents-alias panemux/internal/session
+check_case paneagents-imports-session-with-dot paneagents-dot panemux/internal/session
+check_case paneagents-imports-preview paneagents panemux/internal/preview
+check_case preview-imports-agent preview panemux/internal/agent
+check_case preview-imports-agent-with-alias preview-alias panemux/internal/agent
+check_case preview-imports-driver preview panemux/internal/adapters/drivers/claude
 check_shared_cache_build_selection
 check_persistent_goenv_build_selection
 check_api_process_execution_full_lint

@@ -16,6 +16,7 @@ import (
 // A test that substitutes the seam itself still wins: SetForTest restores
 // this value, not the real one, when it ends.
 func TestMain(m *testing.M) {
+	SetActiveWorkdirResolver(testPaneAgentResolver())
 	os.Exit(runWithThrowawayCache(m))
 }
 

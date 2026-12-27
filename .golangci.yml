@@ -90,6 +90,33 @@ linters:
               desc: transport entries consume adapters; depend on internal/ports instead
             - pkg: panemux/internal/server/
               desc: transport entries consume adapters; depend on internal/ports instead
+        # Pane agent observation interprets the neutral process and host
+        # snapshot behind ports. It must not depend on terminal-session
+        # machinery; composition passes it the matcher and registrations.
+        paneagents:
+          files:
+            - "**/internal/adapters/paneagents/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - panemux/internal/ports
+        # Preview and URL opening are the adjacent behavior layer. They may use
+        # the terminal layer's small public SSH dialing/configuration seam, but
+        # no agent registry, adapter, or transport entry. Their remaining
+        # internal imports are host-directory and neutral-port utilities.
+        preview:
+          files:
+            - "**/internal/preview/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/pkg/sftp
+            - github.com/yuin/goldmark
+            - golang.org/x/crypto/ssh
+            - panemux/internal/cachedir
+            - panemux/internal/homedir
+            - panemux/internal/ports
+            - panemux/internal/session
         # The API is a transport entry. It may use the task application, the
         # domain and ports, plus the not-yet-separated HTTP-adjacent packages
         # it already owns composition for; adapters, the registry catalog, the
@@ -125,6 +152,25 @@ linters:
               desc: transport entries use injected ports for host-local filesystem and process capabilities
             - pkg: os/exec$
               desc: transport entries call ports for process execution; adapters own os/exec
+        # Terminal sessions are the lower layer: local processes and PTYs,
+        # tmux, and SSH transports. Agent observation and preview/URL behavior
+        # may use this layer's small public API, so the dependency never runs
+        # back into their packages. The registry catalog is agent knowledge and
+        # stays out with the adapters; internal/ports remains allowed because it
+        # is the neutral boundary shared with those higher layers.
+        session:
+          files:
+            - "**/internal/session/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/creack/pty
+            - golang.org/x/crypto/ssh
+            - golang.org/x/crypto/ssh/knownhosts
+            - panemux/internal/config
+            - panemux/internal/homedir
+            - panemux/internal/ports
+            - panemux/internal/sshconfig
         # The resident host agent's protocol, client, socket lifecycle, and
         # tool management are runtime machinery, not composition. Outside the
         # one composition file below they must not depend on use cases,

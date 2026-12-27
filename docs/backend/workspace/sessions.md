@@ -159,10 +159,12 @@ Frontend persistence rules live in
   a sibling Git worktree of the same repository, panemux prefers that worktree over the pane base
   directory. Non-interactive runs excluded by those Task rules never override metadata (for
   example `claude -p`, `codex exec`, `devin -p`, `agy -p`, or Devin's non-interactive subcommands).
-- Resolution runs per session through the registered driver's `ports.WorkdirResolver` (`Locate`
-  then `Workdirs`, including subagents where the agent records them), over `internal/session`'s
-  vendor-neutral host-reading implementation. Panemux falls back to the newest differing descendant
-  process CWD only when the session resolver yields nothing.
+- Resolution runs per session through `internal/adapters/paneagents`: the composed interactive-agent
+  matcher chooses the pane's agent process, the matching registration's `ports.WorkdirResolver`
+  runs `Locate` then `Workdirs` (including subagents where the agent records them), and
+  `internal/session` supplies only the vendor-neutral host-reading implementation and neutral
+  process snapshot. The pane-agent adapter falls back to the newest differing descendant process
+  CWD only when the session resolver yields nothing.
 - **Codex log order**: newest `exec_command` `response_item.payload.arguments.workdir`, then
   `turn_context.cwd`, then `session_meta.cwd` (compare all three before changing order in future
   Codex releases).

@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"panemux/internal/agent"
 	"panemux/internal/homedir"
 	"panemux/internal/ports"
 )
@@ -176,7 +175,15 @@ func TestClaudeSessionCWDs_ReadsATranscriptFromAnUnexpectedProjectDir(t *testing
 			`"message":{"content":[{"type":"text","text":"ok"}]}}`+"\n",
 	), 0600))
 
-	cwds, err := resolveSessionWorkdirs(localWorkdirHost{}, agent.Claude, 220)
+	cwds, err := testPaneAgentResolver().ResolveActiveWorkdirs(ports.ActiveWorkdirObservation{
+		RootPID:   220,
+		BaseCWD:   "/workspace/user/my.project",
+		Host:      localWorkdirHost{},
+		Processes: []ports.PaneProcess{{PID: 220, PPID: 1, Command: "claude"}},
+		CWDOf: func(int) (string, error) {
+			return "", nil
+		},
+	})
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/workspace/user/my.project/worktree"}, cwds)

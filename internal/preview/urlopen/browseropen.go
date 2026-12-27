@@ -1,13 +1,15 @@
-package session
+// Package urlopen owns the browser-open shim policy and shell snippets
+// installed into panes by the composed terminal environment port.
+package urlopen
 
 import (
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 
 	"panemux/internal/cachedir"
+	"panemux/internal/ports"
 )
 
 // BrowserOpenOSCIdent is the private OSC identifier the browser shim uses to
@@ -71,24 +73,58 @@ esac
 exec "$target" "$@"
 `
 
-// browserShimEnabled gates the shim. It is process-wide because the session
-// factory builds sessions from pane config alone; cmd/panemux/main.go sets it
-// once from url_open.browser_shim. Default on.
-var browserShimEnabled atomic.Bool
-
-func init() {
-	browserShimEnabled.Store(true)
+// BrowserShim is the preview/URL component's pane-environment implementation.
+// It is immutable; replacing it replaces the behavior of sessions created
+// afterwards.
+type BrowserShim struct {
+	enabled bool
 }
 
-// SetBrowserShimEnabled turns browser-open interception on or off for every
-// session created afterwards.
-func SetBrowserShimEnabled(enabled bool) {
-	browserShimEnabled.Store(enabled)
+// NewBrowserShim returns the browser-open interception behavior selected by
+// url_open.browser_shim.
+func NewBrowserShim(enabled bool) *BrowserShim {
+	return &BrowserShim{enabled: enabled}
 }
 
-// BrowserShimEnabled reports whether new sessions install the browser shim.
-func BrowserShimEnabled() bool {
-	return browserShimEnabled.Load()
+// Enabled reports whether interception is active.
+func (s *BrowserShim) Enabled() bool { return s.enabled }
+
+// LocalEnvironment installs the shim for a local pane when enabled. Even when
+// disabled or degraded it clears the remote-tmux opt-in marker a local PTY
+// must never inherit.
+func (s *BrowserShim) LocalEnvironment() ([]string, error) {
+	env := []string{"PANEMUX_SHIM_TMUX="}
+	if !s.enabled {
+		return env, nil
+	}
+	shimEnv, err := browserShimEnvForLocalSession()
+	return append(env, shimEnv...), err
+}
+
+// SSHSetup is the fixed setup fragment for an ordinary SSH pane.
+func (s *BrowserShim) SSHSetup() string {
+	if !s.enabled {
+		return ""
+	}
+	return remoteBrowserShimSetup()
+}
+
+// TmuxEnvironment is the fixed remote-tmux customization. It applies only to
+// a session tmux creates; attaching to an existing session leaves its
+// environment and shell alone.
+func (s *BrowserShim) TmuxEnvironment() ports.TmuxEnvironment {
+	if !s.enabled {
+		return ports.TmuxEnvironment{}
+	}
+	return ports.TmuxEnvironment{
+		Install:    remoteBrowserShimInstall(),
+		Executable: `"$PANEMUX_SHIM_DIR/panemux-open"`,
+		Variables: []string{
+			`"BROWSER=$PANEMUX_SHIM_DIR/panemux-open"`,
+			`PANEMUX_SHIM_TMUX=1`,
+		},
+		ShellSetup: remoteTmuxBrowserShell,
+	}
 }
 
 // installLocalBrowserShim writes the shim and its aliases into the user cache
@@ -121,6 +157,7 @@ func writeShimFile(path string) error {
 	if err := os.WriteFile(path, []byte(browserShimScript), 0o600); err != nil {
 		return fmt.Errorf("writing browser shim: %w", err)
 	}
+	//coverage:exempt a post-write chmod failure needs a filesystem fault injection seam
 	if err := os.Chmod(path, 0o700); err != nil {
 		return fmt.Errorf("making browser shim executable: %w", err)
 	}
@@ -194,6 +231,7 @@ func printfOctalFormat(s string) string {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
+		//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — octal-escaping a boundary character prints the same byte
 		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9',
 			c == ' ', c == '_', c == '.', c == '/', c == ':', c == ',', c == '-':
 			b.WriteByte(c)
@@ -204,18 +242,13 @@ func printfOctalFormat(s string) string {
 	return b.String()
 }
 
-// remoteLoginShellExec is the tail of a remote command that starts the user's
-// login shell. `sess.Start` runs its command through `$SHELL -c`, which is
-// neither interactive nor a login shell, so the profile files an interactive
-// SSH login would source are skipped unless the replacement shell is started
-// with -l. Only shells whose -l flag is unambiguous get it; anything else
-// keeps the plain exec this codebase already uses for panes with a cwd.
-//
-// It is one line: the command it ends is handed to /bin/sh as a single
-// quoted argument (see sshShellCommand), and csh-family login shells reject a
-// newline inside quotes.
-const remoteLoginShellExec = `case "${SHELL##*/}" in ` +
-	`bash|zsh|fish) exec "$SHELL" -l ;; ` +
-	`"") exec /bin/sh ;; ` +
-	`*) exec "$SHELL" ;; ` +
-	`esac`
+// tmux takes a new pane's PATH from its attaching client, overriding even
+// new-session -e PATH. Set it inside the pane before its configured command
+// runs instead. The command is operator-owned tmux configuration, handed as
+// one argument to the same default shell tmux would otherwise have invoked.
+const remoteTmuxBrowserShell = `PANEMUX_SHIM_FALLBACK_PATH="$PATH"; export PANEMUX_SHIM_FALLBACK_PATH; ` +
+	`PATH="${BROWSER%/*}:$PATH"; export PATH; ` +
+	`PANEMUX_SHIM_COMMAND=$(tmux display-message -p -t "$TMUX_PANE" '#{default-command}'); ` +
+	`if [ -n "$PANEMUX_SHIM_COMMAND" ]; then ` +
+	`exec "$SHELL" -c "$PANEMUX_SHIM_COMMAND"; fi; ` +
+	`case "${SHELL##*/}" in bash|zsh|fish|sh|dash|ksh|csh|tcsh) exec "$SHELL" -l;; *) exec "$SHELL";; esac`

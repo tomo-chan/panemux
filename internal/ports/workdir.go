@@ -198,3 +198,38 @@ type WorkdirResolver interface {
 	Locate(host WorkdirHost, pid int) (WorkdirSession, bool, error)
 	Workdirs(host WorkdirHost, session WorkdirSession) ([]string, error)
 }
+
+// PaneProcess is one process-table row observed on the host a pane runs on.
+// Command is untrusted evidence; only the agent-observation implementation
+// interprets it.
+type PaneProcess struct {
+	Command string
+	PID     int
+	PPID    int
+}
+
+// ActiveWorkdirObservation is the terminal layer's neutral snapshot of the
+// process tree and host access available for one pane. The terminal layer owns
+// how the snapshot was gathered locally or over SSH; it does not interpret
+// process commands, agent identities, or file formats.
+type ActiveWorkdirObservation struct {
+	BaseCWD string
+	// BaseCWDOf reads the pane base directory lazily when gathering it needs
+	// another terminal operation. It preserves the previous lookup ordering for
+	// panes that do not run an interactive agent.
+	BaseCWDOf func() (string, error)
+	Host      WorkdirHost
+	LogScope  string
+	// CWDOf reads one observed process's current working directory. It is a
+	// terminal capability, not agent knowledge.
+	CWDOf     func(pid int) (string, error)
+	Processes []PaneProcess
+	RootPID   int
+}
+
+// ActiveWorkdirResolver is the agent-observation port behind a pane's active
+// working-directory lookup. Its implementation owns interactive-agent
+// matching, registry dispatch, and session-data interpretation.
+type ActiveWorkdirResolver interface {
+	ResolveActiveWorkdirs(observation ActiveWorkdirObservation) ([]string, error)
+}

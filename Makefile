@@ -66,11 +66,11 @@ test-go:
 # rather than dropping out of it, and so does a package none of it matches.
 # This suite covers internal packages only; it needs no embedded frontend assets.
 FIXTURE_AGENT_TAG := panemux_fixture_agent
-FIXTURE_AGENT_PKGS := ./internal/agmsg ./internal/agent ./internal/session ./internal/app ./internal/api ./internal/server ./internal/adapters/drivers/fixture
+FIXTURE_AGENT_PKGS := ./internal/agmsg ./internal/agent ./internal/adapters/paneagents ./internal/app ./internal/api ./internal/server ./internal/adapters/drivers/fixture
 FIXTURE_AGENT_RUN := ^Test(FixtureAgent|[A-Za-z]+_MatchTheRegistry$$|SummaryAdapters_Contract$$|CollectPrefilter_CoversEveryTaskRule$$|RegisteredDefinitionsAreValid$$|WorkdirAdaptersMatchDeclarations$$|APIContractFixtures_FixtureAgent$$)
 FIXTURE_AGENT_REQUIRED := \
 	./internal/agmsg:TestBoardAdapters_MatchTheRegistry \
-	./internal/session:TestWorkdirAdaptersMatchDeclarations \
+	./internal/adapters/paneagents:TestWorkdirAdaptersMatchDeclarations \
 	./internal/agent:TestRegisteredDefinitionsAreValid \
 	./internal/app:TestCollectAdapters_MatchTheRegistry \
 	./internal/app:TestLaunchAdapters_MatchTheRegistry \

@@ -81,14 +81,18 @@ func assertTmuxShimEnvironment(t *testing.T, text, home string) {
 	t.Helper()
 	shimDir := filepath.Join(home, ".cache/panemux/bin")
 	for _, operand := range []string{
-		"BROWSER=" + filepath.Join(shimDir, browserShimPrimaryName), "PANEMUX_SHIM_TMUX=1",
+		"BROWSER=" + filepath.Join(shimDir, "panemux-open"), "PANEMUX_SHIM_TMUX=1",
 	} {
 		if !strings.Contains(text, "arg=-e\narg="+operand+"\n") {
 			t.Fatalf("missing new-session environment %q: %s", operand, text)
 		}
 	}
-	if readFileString(t, filepath.Join(shimDir, browserShimPrimaryName)) != browserShimScript {
-		t.Fatal("shim not installed")
+	info, err := os.Stat(filepath.Join(shimDir, "panemux-open"))
+	if err != nil {
+		t.Fatalf("shim not installed: %v", err)
+	}
+	if info.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("shim mode = %v, want owner-executable", info.Mode().Perm())
 	}
 	if !strings.Contains(text, "PANEMUX_SHIM_FALLBACK_PATH=") {
 		t.Fatal("missing pane-local PATH bootstrap")
@@ -300,50 +304,5 @@ func readTmuxNotification(t *testing.T, terminal *os.File, needle []byte) {
 	case <-time.After(10 * time.Second):
 		_ = terminal.Close()
 		t.Fatalf("tmux never emitted %q: %v", needle, <-result)
-	}
-}
-
-func TestBrowserShimTmuxPassthrough(t *testing.T) {
-	for _, tc := range []struct {
-		name, marker, tmux, pane string
-		wrapped                  bool
-	}{
-		{"opted in tmux pane", "1", "private-socket,123,0", "%7", true},
-		{"ordinary ssh", "", "", "", false},
-		{"inherited tmux without opt in", "", "private-socket,123,0", "%7", false},
-		{"marker without tmux", "1", "", "", false},
-		{"missing pane cannot change another pane", "1", "private-socket,123,0", "", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			shim := installShimForTest(t, dir, browserShimPrimaryName)
-			tty, calls := filepath.Join(dir, "tty"), filepath.Join(dir, "calls")
-			stub := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + shellQuotePath(calls) + "\n"
-			//nolint:gosec // G306: executable stand-in for tmux
-			if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(stub), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			const url = "https://example.com/auth?redirect_uri=http%3A%2F%2Flocalhost%3A8085"
-			run := exec.Command(shim, url) //nolint:gosec // G204: test fixture executable
-			run.Env = []string{
-				"PATH=" + dir + ":/usr/bin:/bin", "PANEMUX_SHIM_TTY=" + tty,
-				"PANEMUX_SHIM_TMUX=" + tc.marker, "TMUX=" + tc.tmux, "TMUX_PANE=" + tc.pane,
-			}
-			if out, err := run.CombinedOutput(); err != nil || len(out) > 0 {
-				t.Fatalf("shim failed: %v: %s", err, out)
-			}
-			osc := "\x1b]7373;panemux-open;https://example.com/auth?redirect_uri=http%3A%2F%2Flocalhost%3A8085\a"
-			wantCalls := ""
-			if tc.wrapped {
-				osc = "\x1bPtmux;\x1b" + osc + "\x1b\\"
-				wantCalls = "set-option\n-p\n-t\n%7\nallow-passthrough\non\n"
-			}
-			if got := readFileString(t, tty); got != osc {
-				t.Fatalf("notification bytes = %q, want %q", got, osc)
-			}
-			if got := readFileString(t, calls); got != wantCalls {
-				t.Fatalf("tmux option scope = %q, want %q", got, wantCalls)
-			}
-		})
 	}
 }
