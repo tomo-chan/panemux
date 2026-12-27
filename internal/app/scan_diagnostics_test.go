@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	domainagent "panemux/internal/domain/agent"
 )
 
 func scanDiagnosticCollectionOutput(withheld bool) []byte {
@@ -70,5 +72,21 @@ func TestScanMetadataWithheldLogsOnlyWhenTheStateChanges(t *testing.T) {
 	recovered := matching("codex: scan metadata available again")
 	if len(recovered) != 1 {
 		t.Fatalf("scan metadata recovery logs = %#v, want one", recovered)
+	}
+}
+
+func TestScanMetadataDiagnosticStateIsForgottenOnlyForRemovedRemoteHosts(t *testing.T) {
+	svc := newTestService(testOptions{})
+	t.Cleanup(svc.Close)
+	svc.scanMetadataLogged["alpha"] = map[domainagent.ID]bool{"codex": true}
+	svc.scanMetadataLogged[""] = map[domainagent.ID]bool{"codex": true}
+
+	svc.forgetHostsExcept(nil)
+
+	if _, ok := svc.scanMetadataLogged["alpha"]; ok {
+		t.Fatal("removed remote host scan diagnostic state was retained")
+	}
+	if _, ok := svc.scanMetadataLogged[""]; !ok {
+		t.Fatal("panemux host scan diagnostic state was forgotten")
 	}
 }
