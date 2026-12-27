@@ -568,15 +568,15 @@ type Collected struct {
 	// of whose codex/open rows could not be read.
 	malformedRows map[string]bool
 	unreadable    map[int]bool
+	// Open is every rollout a codex process holds open, and Rollouts the
+	// rollouts under ~/.codex/sessions.
+	Open      []OpenRollout
+	Rollouts  []Rollout
+	malformed []ports.FormatObservation
 	// scanMetadataWithheldCount is how many rollout scan inputs were involved
 	// when inconsistent scan framing made the script withhold their metadata.
 	scanMetadataWithheldCount int
-	// Open is every rollout a codex process holds open, and Rollouts the
-	// rollouts under ~/.codex/sessions.
-	Open                 []OpenRollout
-	Rollouts             []Rollout
-	malformed            []ports.FormatObservation
-	scanMetadataWithheld bool
+	scanMetadataWithheld      bool
 }
 
 func (c *Collected) AddRow(section, line string) {

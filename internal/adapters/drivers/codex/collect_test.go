@@ -122,9 +122,9 @@ func TestCodexScanDiagnosticRows(t *testing.T) {
 		"X\tscan-metadata-withheld\t0",
 		"X\tscan-metadata-withheld\t-1",
 	} {
-		count, ok := parseCodexScanDiagnosticRow(row)
+		parsed, ok := parseCodexScanDiagnosticRow(row)
 		assert.False(t, ok, row)
-		assert.Zero(t, count, row)
+		assert.Zero(t, parsed, row)
 	}
 
 	c := collectRows(map[string][]string{codexSectionOpen: {"X\tscan-metadata-withheld\t3"}})

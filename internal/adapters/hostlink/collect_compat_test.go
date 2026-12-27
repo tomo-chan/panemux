@@ -233,8 +233,9 @@ func TestCollectScriptReportsWithheldScanMetadata(t *testing.T) {
 				}
 				text = text[:lineEnd+1] + "==> /dev/null <==\n" + text[lineEnd+1:]
 			}
-			if err := os.WriteFile(forged, []byte(text), 0o600); err != nil {
-				t.Fatal(err)
+			//nolint:gosec // synthetic rollout fixture this test wrote
+			if writeErr := os.WriteFile(forged, []byte(text), 0o600); writeErr != nil {
+				t.Fatal(writeErr)
 			}
 
 			out, _, err := fixture.runOutput(plans.live.script, false)
