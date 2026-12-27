@@ -286,7 +286,7 @@ const cwdSectionScriptAfterCIS = `' '
 '
 )
 if [ -n "$agents" ]; then
-	if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc/$$/fd ] && ! command -v lsof >/dev/null 2>&1; then
+	if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc/$$/fd ]; then
 		for pid in $agents; do
 			c=$(readlink "/proc/$pid/cwd" 2>/dev/null)
 			if c=$(exe_value_safe "$c"); then printf '%s %s\n' "$pid" "$c"; fi
@@ -347,10 +347,16 @@ const envSectionScript = `if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
 					pid = $1
 					line = $0
 					sub(/^[ ]*[0-9]+[ ]+/, "", line)
-					if (fullpart) full[pid] = line; else args[pid] = line
+					if (fullpart) {
+						full[pid] = line
+					} else {
+						order[++n] = pid
+						args[pid] = line
+					}
 				}
 				END {
-					for (pid in full) {
+					for (i = 1; i <= n; i++) {
+						pid = order[i]
 						a = args[pid]
 						f = full[pid]
 						if (a == "" || index(f, a) != 1) continue

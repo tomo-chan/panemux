@@ -50,6 +50,9 @@ func TestCollectScriptOutputShapeIsStable(t *testing.T) {
 	if !strings.Contains(string(out), "::end\n") {
 		t.Fatal("collect output did not complete")
 	}
+	if !strings.Contains(string(out), fixture.home+"/.codex/sessions") {
+		t.Fatal("open rollout path with a quote and non-ASCII bytes is missing")
+	}
 	if _, err := execLookPathSQLite(); err == nil && !strings.Contains(string(out), "inProgress 1790510390") {
 		t.Fatal("batched sqlite status is missing from collect output")
 	}
@@ -77,6 +80,34 @@ func TestCollectScriptReadsSingleOpenRollout(t *testing.T) {
 	}
 	if detailed != 1 {
 		t.Fatalf("detailed codex/open rows = %d, want 1: %#v", detailed, rows)
+	}
+}
+
+func TestCollectScriptSkipsOnlyTheMissingRollout(t *testing.T) {
+	plans := mustComposeCollect(agent.Registrations())
+	fixture := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 2})
+	missing := filepath.Join(fixture.home, ".codex", "sessions", "missing-rollout.jsonl")
+	data := filepath.Join(filepath.Dir(fixture.fakeBin), "process-data", "lsof-open")
+	rows := "p1001\nn" + fixture.rolloutPaths[0] + "\np1002\nn" + missing + "\n"
+	if err := os.WriteFile(data, []byte(rows), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := fixture.runOutput(plans.live.script, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var detailed []string
+	for _, row := range collectSectionLines(string(out), "codex/open") {
+		if len(strings.Split(row, "\t")) >= 9 {
+			detailed = append(detailed, row)
+		}
+	}
+	if len(detailed) != 1 || !strings.Contains(detailed[0], fixture.rolloutPaths[0]) {
+		t.Fatalf("detailed rows = %#v, want only the existing rollout", detailed)
+	}
+	if strings.Contains(detailed[0], missing) {
+		t.Fatalf("missing rollout was emitted: %#v", detailed[0])
 	}
 }
 
@@ -128,6 +159,36 @@ func TestCollectScriptMacOSEnvBatchingKeepsEdgeSemantics(t *testing.T) {
 	env := collectSectionLines(string(out), "env")
 	if len(env) != 1 || env[0] != "1001 pane-1" {
 		t.Fatalf("env rows = %#v, want only %q", env, "1001 pane-1")
+	}
+}
+
+func TestCollectScriptMacOSEnvBatchingKeepsProcessOrder(t *testing.T) {
+	plans := mustComposeCollect(agent.Registrations())
+	fixture := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 5})
+	data := filepath.Join(filepath.Dir(fixture.fakeBin), "process-data")
+	write := func(name string, lines []string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(data, name), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("ps-per-command", []string{
+		"1001 /workspace/user/bin/codex --one",
+		"1002 /workspace/user/bin/codex --two",
+	})
+	write("ps-per-full", []string{
+		"1001 /workspace/user/bin/codex --one PANEMUX_PANE_ID=pane-1",
+		"1002 /workspace/user/bin/codex --two PANEMUX_PANE_ID=pane-2",
+	})
+
+	out, _, err := fixture.runOutput(plans.live.script, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := collectSectionLines(string(out), "env")
+	want := []string{"1001 pane-1", "1002 pane-2"}
+	if strings.Join(env, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("env rows = %#v, want %#v", env, want)
 	}
 }
 

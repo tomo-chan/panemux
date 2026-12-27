@@ -84,9 +84,9 @@ Codex joins one process-table scan with one executable scan, then reads all open
 one multi-file `stat`, `tail`, `head` and a single SQLite `IN` query over validated session IDs.
 Linux uses procps `ps -o exe` where available, rereading any spelling containing `?` through the
 raw per-PID probe because procps also uses `?` for control or invalid bytes; hosts without that
-column keep the exact fallback. Linux cwd uses batched `lsof` when installed, with the raw `/proc`
-fallback otherwise. Exact Linux argv and environment bytes remain per candidate agent because the
-portable shell tools used by the fixed script cannot batch NUL-framed files losslessly.
+column keep the exact fallback. Linux cwd, exact argv, and environment bytes remain per candidate
+agent because batch `lsof` escapes non-ASCII cwd bytes rather than carrying the raw path, and the
+portable shell tools used by the fixed script cannot batch raw or NUL-framed files losslessly.
 
 ## Every route authenticated, one-time login URLs (2026-12-09)
 

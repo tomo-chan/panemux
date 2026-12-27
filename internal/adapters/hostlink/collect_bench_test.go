@@ -24,13 +24,14 @@ type collectBenchCase struct {
 }
 
 type collectBenchFixture struct {
-	shell      string
-	home       string
-	fakeBin    string
-	wrapBin    string
-	countLog   string
-	basePath   string
-	rolloutIDs []string
+	shell        string
+	home         string
+	fakeBin      string
+	wrapBin      string
+	countLog     string
+	basePath     string
+	rolloutIDs   []string
+	rolloutPaths []string
 }
 
 // BenchmarkCollectionHostScript measures the fixed live collection script
@@ -84,7 +85,7 @@ func newCollectBenchFixture(b testing.TB, tc collectBenchCase) *collectBenchFixt
 	root := filepath.Clean(filepath.Join(wd, "..", "..", ".."))
 	caseName := "p" + strconv.Itoa(tc.processes) + "-r" + strconv.Itoa(tc.rollouts)
 	base := filepath.Join(root, ".cache", "collect-bench", caseName)
-	home := filepath.Join(base, "home dir")
+	home := filepath.Join(base, "home '日 dir")
 	fakeBin := filepath.Join(base, "fake-bin")
 	wrapBin := filepath.Join(base, "wrap-bin")
 	for _, dir := range []string{home, fakeBin, wrapBin} {
@@ -102,6 +103,7 @@ func newCollectBenchFixture(b testing.TB, tc collectBenchCase) *collectBenchFixt
 		codexPids = []int{1001, 1002}
 	}
 	rolloutPaths := fixture.writeRollouts(b, tc.rollouts)
+	fixture.rolloutPaths = rolloutPaths
 	fixture.writeFakeProcessTools(b, tc.processes, codexPids, rolloutPaths)
 	copyCollectBenchTool(b, buildCollectBenchTool(b, root), fakeBin)
 	fixture.writeCountWrappers(b)

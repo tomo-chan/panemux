@@ -38,8 +38,7 @@ every `ssh_connections` host without letting request, config, or host text becom
   ` (deleted)` suffix removed. A procps spelling containing `?` is reread through the raw fallback because procps uses that replacement for control or invalid bytes as well as a literal question mark. On macOS `ps -o comm=` supplies argv[0] instead of executable provenance. Either value is
   process-controlled data: it is never trusted to choose a file to read or a program to run. A value
   containing a control character is dropped rather than printed into the line protocol. Process cwd
-  rows follow the same rule for Linux's raw `readlink` fallback; batched `lsof` cwd rows use the
-  escaped-control rejection described here. macOS `lsof -F` prints non-printable
+  rows follow the same rule for Linux's raw `readlink` probe. macOS `lsof -F` prints non-printable
   filename bytes in printable C-style, caret, or hexadecimal escapes rather than as raw bytes; the
   collector rejects rows whose escaped name represents a control character, with ambiguous caret
   notation failing closed. Linux also

@@ -192,10 +192,11 @@ one process-table scan with one executable scan instead of asking `ps` once per 
 rollout set is then read with one multi-file `stat`, one `tail`, one `head`, and one SQLite query
 rather than one set of commands per rollout. On Linux the common executable section uses one
 procps `ps -o pid=,exe=` scan when available, falling back to the exact per-PID `readlink` probe on
-a `ps` without that column; cwd uses one batched `lsof` when installed and otherwise keeps the raw
-per-PID `/proc` probe. macOS environment collection batches its two `ps` readings across candidate
-PIDs. Linux exact argv and `/proc` environment probes remain per candidate agent because their
-NUL-framed bytes cannot be batched losslessly by the portable shell utilities the fixed script uses.
+a `ps` without that column. Linux cwd keeps the raw per-candidate `/proc` probe: batch `lsof`
+escapes non-ASCII bytes instead of carrying the raw path, so using it there would change the value.
+macOS environment collection batches its two `ps` readings across candidate PIDs. Linux exact argv,
+cwd, and `/proc` environment probes remain per candidate agent because their raw or NUL-framed bytes
+cannot be batched losslessly by the portable shell utilities the fixed script uses.
 These are implementation batching details only: row shapes, filtering, degradation, and Go parsing
 are unchanged.
 
