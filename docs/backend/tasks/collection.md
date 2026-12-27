@@ -195,7 +195,13 @@ Every scan argument is followed by `/dev/null`; its exact multi-file header term
 frame, while the rollout's own display header is never parsed as path text. GNU coreutils'
 shell-quoted display spelling therefore cannot detach a file's metadata, and an unreadable rollout
 degrades to an empty frame for that rollout instead of suppressing the frames on either side. If the
-sentinel count itself is inconsistent, scan metadata is withheld fail-closed. On Linux, open-fd targets
+sentinel count itself is inconsistent, scan metadata is withheld fail-closed. A rollout content line
+exactly equal to `==> /dev/null <==` can cause that inconsistency because rollout bytes and frame
+boundaries share the multi-file tools' plaintext channel; this malformed-content collision is an
+accepted compatibility boundary rather than a trusted state signal. When either scan is withheld, the
+section adds one fixed tab-separated diagnostic row whose fields are `X`, `scan-metadata-withheld`,
+and `<count>`. The count is the number of scan inputs only. Go detects that row and logs the onset and recovery with the host and count, never a
+rollout path or content; tasks, API, UI, and the existing degradation remain unchanged. On Linux, open-fd targets
 use one multi-file `readlink -z` whose NUL-framed bytes are checked through one `od`/`awk` pipeline
 and reconstructed as bytes without a newline-delimited channel when that form is available; hosts
 without it keep the exact per-fd probe. On Linux the common

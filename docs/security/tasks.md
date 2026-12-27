@@ -56,6 +56,10 @@ every `ssh_connections` host without letting request, config, or host text becom
   multi-file header terminates that file's frame; file identity is that frame ordinal, not the visual
   header spelling that coreutils may shell-quote. A read failure is confined to its own empty frame,
   while an inconsistent sentinel count withholds scan metadata rather than guessing across a boundary.
+  A rollout content line exactly equal to `==> /dev/null <==` can forge that boundary in the same
+  plaintext channel; this malformed-content collision is accepted because it only suppresses scan
+  evidence, never reassigns one file's bytes or metadata to another. The fixed diagnostic row emitted
+  for that case carries only the scan-input count, and the Go log carries only the host and count.
   The only interpolated
   SQLite values in the one read-only query against
   `~/.codex/thread_history_1.sqlite` are the stripped session IDs restricted to lowercase hex and

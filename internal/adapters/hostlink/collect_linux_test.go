@@ -52,6 +52,9 @@ func TestLinuxCollectScriptKeepsMetadataBehindGNUHeaders(t *testing.T) {
 }
 
 func TestLinuxCollectScriptDegradesOnlyTheUnreadableMiddleRollout(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read the mode-000 rollout fixture, so it cannot reproduce an unreadable rollout")
+	}
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash is unavailable for the fd-holding fixture")
 	}

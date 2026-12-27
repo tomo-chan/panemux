@@ -99,6 +99,14 @@ environment bytes remain per candidate agent. Batch `lsof` escapes non-ASCII cwd
 carrying the raw path, and the portable shell tools used by the fixed script cannot concatenate raw or
 NUL-framed file contents while preserving their filename boundaries.
 
+The user decided to accept the remaining plaintext-framing collision rather than redesign the reader:
+a rollout content line exactly equal to `==> /dev/null <==` is indistinguishable from the sentinel and
+withholds scan metadata for every rollout on that host. Codex itself writes JSON lines, so this input
+means a corrupt rollout or one changed by another writer with filesystem access; fail-closed behavior
+reduces evidence rather than emitting a wrong state. To keep the loss visible, the script emits a fixed
+count-only diagnostic row and Go logs only the onset and recovery, with the host and scan-input count
+but no rollout path or content.
+
 The constant-launch conclusion for Linux rollout fd resolution covers hosts whose `readlink` supports
 multiple `-z` operands (GNU coreutils). BusyBox and other minimal Linux userlands do not provide that interface. Their exact
 per-fd fallback still produces correct rows, but fd resolution there launches one `readlink` per open
