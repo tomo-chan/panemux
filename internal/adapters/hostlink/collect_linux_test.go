@@ -3,6 +3,7 @@
 package hostlink
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -43,12 +44,20 @@ func TestLinuxCollectScriptDoesNotScaleFDReadlinksWithRollouts(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash is unavailable for the fd-holding fixture")
 	}
+	if !supportsBatchedReadlinkZero() {
+		t.Skip("multi-file readlink -z is unavailable")
+	}
 	base := runLinuxCollectCase(t, 5)
 	many := runLinuxCollectCase(t, 20)
-	if many.fdReadlinkLaunches != base.fdReadlinkLaunches {
-		t.Fatalf("fd readlink launches scale with rollouts: 5 rollouts=%d, 20 rollouts=%d",
+	if base.fdReadlinkLaunches != 1 || many.fdReadlinkLaunches != 1 {
+		t.Fatalf("fd readlink launches = %d for 5 rollouts and %d for 20, want one batched launch each",
 			base.fdReadlinkLaunches, many.fdReadlinkLaunches)
 	}
+}
+
+func supportsBatchedReadlinkZero() bool {
+	out, err := exec.Command("readlink", "-z", "/proc/self/exe", "/proc/self/exe").Output() //nolint:gosec // fixed probe of the test's own symlink
+	return err == nil && bytes.Count(out, []byte{0}) == 2
 }
 
 func runLinuxCollectCase(t *testing.T, rollouts int) linuxCollectCase {

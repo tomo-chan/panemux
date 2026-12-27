@@ -53,7 +53,8 @@ func BenchmarkCollectionHostScript(b *testing.B) {
 		{processes: 900, rollouts: 5, agents: 18},
 	}
 	for _, tc := range cases {
-		name := "processes=" + strconv.Itoa(tc.processes) + "/rollouts=" + strconv.Itoa(tc.rollouts)
+		name := "os=" + strings.ToLower(collectBenchOSShape(tc)) +
+			"/processes=" + strconv.Itoa(tc.processes) + "/rollouts=" + strconv.Itoa(tc.rollouts)
 		if tc.agents != 0 {
 			name += "/agents=" + strconv.Itoa(tc.agents)
 		}
