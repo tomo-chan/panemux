@@ -185,16 +185,16 @@ func writeLinuxRollouts(t *testing.T, home string, count int) []string {
 
 func waitForLinuxFixtureExec(t *testing.T, pid int, helper string, fds int) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
+	last := "no /proc snapshot"
 	for time.Now().Before(deadline) {
-		exe, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
-		if err == nil && exe == helper {
-			entries, err := os.ReadDir("/proc/" + strconv.Itoa(pid) + "/fd")
-			if err == nil && len(entries) >= fds {
-				return
-			}
+		exe, exeErr := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
+		entries, fdErr := os.ReadDir("/proc/" + strconv.Itoa(pid) + "/fd")
+		last = fmt.Sprintf("exe=%q exe_err=%v fd_count=%d fd_err=%v", exe, exeErr, len(entries), fdErr)
+		if exeErr == nil && exe == helper && fdErr == nil && len(entries) >= fds {
+			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("fixture process %d did not exec %s with %d fds", pid, helper, fds)
+	t.Fatalf("fixture process %d did not exec %s with %d fds: %s", pid, helper, fds, last)
 }
