@@ -85,7 +85,7 @@ func (Driver) StateNote(input ports.StateNoteInput) string {
 // final MiB — every task_* or turn_* event but turn_diff, so one this build
 // does not know is handed over rather than passed by. Only a session ID made of hex digits and dashes — the shape of
 // the UUID in the file name — is put into the query.
-const codexOpenBeforeProgram = `db="$HOME/.codex/thread_history_1.sqlite"
+const codexOpenScriptTemplate = `db="$HOME/.codex/thread_history_1.sqlite"
 tab=$(printf '\t')
 process_rows=$(ps -U "$uid" -o pid=,etime=,command= 2>/dev/null)
 if [ "$use_proc_exe" = yes ]; then
@@ -148,9 +148,7 @@ codex_procs=$(
 			sub(/ \(deleted\)$/, "", x)
 			base = x
 			sub(/.*\//, "", base)
-			if (base == "`
-
-const codexOpenMiddle = `") printf "%s\t%s\n", cpid[i], etime[i]
+			if (base == "__PANEMUX_CODEX_PROGRAM__") printf "%s\t%s\n", cpid[i], etime[i]
 		}
 	}'
 )
@@ -241,9 +239,7 @@ $row"
 					}
 					path != "" {
 						if ($0 ~ /"payload":[{]"type":"(task|turn)_[a-z_]*"/ &&
-							$0 !~ /"payload":[{]"type":"`
-
-const codexOpenAfterDiff = `"/) ev = substr($0, 1, 512)
+							$0 !~ /"payload":[{]"type":"__PANEMUX_CODEX_EVENT_DIFF__"/) ev = substr($0, 1, 512)
 						if ($0 ~ /"type":"response_item"/) ri = substr($0, 1, 512)
 					}
 					END { flushrow() }
@@ -336,13 +332,10 @@ const codexOpenAfterDiff = `"/) ev = substr($0, 1, 512)
 fi
 `
 
-var codexOpenScript = strings.Join([]string{
-	codexOpenBeforeProgram,
-	codexProgram,
-	codexOpenMiddle,
-	codexEventDiff,
-	codexOpenAfterDiff,
-}, "")
+var codexOpenScript = strings.NewReplacer(
+	"__PANEMUX_CODEX_PROGRAM__", codexProgram,
+	"__PANEMUX_CODEX_EVENT_DIFF__", codexEventDiff,
+).Replace(codexOpenScriptTemplate)
 
 // codexPermissionScript prints "<session ID> <turn ID> <unix seconds>" for
 // each approval request codex_permission_hook.sh, a PermissionRequest hook
