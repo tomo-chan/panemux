@@ -361,7 +361,7 @@ $row"
 					while IFS="$tab" read -r marker ord scan_seq p; do
 						[ "$marker" = F ] || continue
 						scan_count=$((scan_count + 1))
-						set -- "$@" "$p"
+						set -- "$@" "$p" /dev/null
 					done <<-EOF
 					$scan_input_rows
 					EOF
@@ -375,58 +375,66 @@ $row"
 						awk 'index($0, "\t") > 0 { print "S\t" $0 }')
 				fi
 				if [ "$scan_count" -gt 0 ]; then
-					scan_rows=$(POSIXLY_CORRECT=1 tail -c 1048576 "$@" /dev/null 2>/dev/null | awk -v count="$scan_count" '
-						BEGIN { limit = count + 1 }
+					scan_rows=$(POSIXLY_CORRECT=1 tail -c 1048576 "$@" 2>/dev/null | awk -v count="$scan_count" '
+						BEGIN { ord = 1 }
 						function flushrow() {
-							if (ord >= 1 && ord < limit) {
+							if (ord >= 1 && ord <= count) {
 								events[ord] = ev
 								responses[ord] = ri
 							}
 						}
 						/^==> / && substr($0, length($0) - 3) == " <==" {
-							flushrow()
-							ord++
-							ev = ""
-							ri = ""
+							if ($0 == "==> /dev/null <==") {
+								flushrow()
+								ord++
+								ev = ""
+								ri = ""
+								infile = 0
+							} else {
+								infile = 1
+							}
 							next
 						}
-						ord >= 1 && ord < limit {
+						infile && ord >= 1 && ord <= count {
 							if ($0 ~ /"payload":[{]"type":"(task|turn)_[a-z_]*"/ &&
 								$0 !~ /"payload":[{]"type":"__PANEMUX_CODEX_EVENT_DIFF__"/) ev = substr($0, 1, 512)
 							if ($0 ~ /"type":"response_item"/) ri = substr($0, 1, 512)
 						}
 						END {
-							flushrow()
-							if (ord == limit) {
-								for (i = 1; i < limit; i++) printf "T\t%d\t%s\t%s\n", i, events[i], responses[i]
+							if (ord == count + 1) {
+								for (i = 1; i <= count; i++) printf "T\t%d\t%s\t%s\n", i, events[i], responses[i]
 							}
 						}
 					')
-					head_rows=$(POSIXLY_CORRECT=1 head -n 1 "$@" /dev/null 2>/dev/null | awk -v count="$scan_count" '
-						BEGIN { limit = count + 1 }
+					head_rows=$(POSIXLY_CORRECT=1 head -n 1 "$@" 2>/dev/null | awk -v count="$scan_count" '
+						BEGIN { ord = 1 }
 						function flushrow() {
-							if (ord >= 1 && ord < limit) {
+							if (ord >= 1 && ord <= count) {
 								cwds[ord] = cwd
 								origins[ord] = origin
 							}
 						}
 						/^==> / && substr($0, length($0) - 3) == " <==" {
-							flushrow()
-							ord++
-							cwd = ""
-							origin = ""
-							have = 0
+							if ($0 == "==> /dev/null <==") {
+								flushrow()
+								ord++
+								cwd = ""
+								origin = ""
+								have = 0
+								infile = 0
+							} else {
+								infile = 1
+							}
 							next
 						}
-						ord >= 1 && ord < limit && !have {
+						infile && ord >= 1 && ord <= count && !have {
 							have = 1
 							if (match($0, /"cwd":"[^"]*"/)) cwd = substr($0, RSTART, RLENGTH)
 							if (match($0, /"originator":"[^"]*"/)) origin = substr($0, RSTART, RLENGTH)
 						}
 						END {
-							flushrow()
-							if (ord == limit) {
-								for (i = 1; i < limit; i++) printf "H\t%d\t%s\t%s\n", i, cwds[i], origins[i]
+							if (ord == count + 1) {
+								for (i = 1; i <= count; i++) printf "H\t%d\t%s\t%s\n", i, cwds[i], origins[i]
 							}
 						}
 					')

@@ -101,7 +101,10 @@ func TestCollectScriptDoesNotParseVisualMultiFileHeadersAsPaths(t *testing.T) {
 	'==> '*)
 		inner=${line#==> }
 		inner=${inner% <==}
-		printf "==> '%s' <==\n" "$inner"
+		case $inner in
+		/dev/null) printf '%s\n' "$line" ;;
+		*) printf "==> '%s' <==\n" "$inner" ;;
+		esac
 		;;
 	*) printf '%s\n' "$line" ;;
 	esac
