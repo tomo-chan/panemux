@@ -45,28 +45,33 @@ the same row protocol, and no previous observation passed to `Reduce`.
 The measurement harness is synthetic rather than a read of a real home directory. It substitutes a
 small compiled `ps`/`lsof`/`uname`/`tmux` stand-in, varies the process-table and open-rollout
 counts, and reports child-inclusive CPU plus wrapped external-command counts through
-`BenchmarkCollectionHostScript` in `make bench`. The stand-ins make absolute CPU values comparative
-rather than calibrated to the real host, but the launch counts are exact and the before/after shape
-is meaningful. Five-run measurements before the rewrite, and the final rewrite measurements, were:
+`BenchmarkCollectionHostScript` in `make bench`. The fake `uname` defaults to `Darwin` and can be
+overridden for focused compatibility tests, but changing it cannot emulate Linux `/proc`; the
+benchmark cases below are therefore macOS-shaped. Linux branches are verified separately by
+Linux-only integration tests that use real `/proc` and GNU coreutils. The stand-ins make absolute
+CPU values comparative rather than calibrated to the real host, but the launch counts are exact and
+the before/after shape is meaningful. Five-run baseline measurements and representative post-fix
+rewrite measurements were:
 
 | Synthetic case | Before CPU/op | After CPU/op | Before external launches | After external launches |
 |---|---:|---:|---:|---:|
-| 10 processes, 5 rollouts | 137 ms | 79 ms | 95 | 45 |
-| 10 processes, 20 rollouts | 345 ms | 84 ms | 245 | 45 |
-| 100 processes, 5 rollouts | 317 ms | 114 ms | 185 | 45 |
-| 900 processes, 5 rollouts, 18 agents | 2288 ms | 435 ms | 1017 | 45 |
+| 10 processes, 5 rollouts | 137 ms | 80 ms | 95 | 46 |
+| 10 processes, 20 rollouts | 345 ms | 82 ms | 245 | 46 |
+| 100 processes, 5 rollouts | 317 ms | 110 ms | 185 | 46 |
+| 900 processes, 5 rollouts, 18 agents | 2288 ms | 439 ms | 1017 | 46 |
 
 Before the rewrite `ps` launches rose one-for-one with filler processes (18, 108 and 908 in the 10-,
 100- and 900-process cases), while `sqlite3`, `stat`, `tail`, `head` and `grep` launches rose with
-open rollouts. After batching those counts are constant: seven `ps`, one `stat` probe plus one
-batched rollout `stat`, one `sqlite3`, one `tail`, one `head`, and no `grep` in the five-rollout
-case. The remaining CPU slope comes from reading and filtering larger process tables, not from
-launching more commands.
+open rollouts. After batching those counts are constant: 22 `awk`, seven `ps`, one `stat` probe
+plus one batched rollout `stat`, one `sqlite3`, one `tail`, one `head`, and no `grep` in the
+five-rollout case. Ordinal framing of the batched rollout scan accounts for one constant `awk`;
+it does not add process- or rollout-proportional launches. The remaining CPU slope comes from
+reading and filtering larger process tables, not from launching more commands.
 
 The evidence-based target was therefore **at most 600 ms CPU/op in the 900-process/5-rollout
 synthetic case** and, by applying the same proportional reduction to the issue's real 710 ms host,
-**under 200 ms CPU per live collection there**. The rewrite meets the synthetic target at 435 ms
-(81.0% below the 2288 ms baseline); the same ratio projects to about 136 ms on the issue host. The
+**under 200 ms CPU per live collection there**. The rewrite meets the synthetic target at 439 ms
+(80.8% below the 2288 ms baseline); the same ratio projects to about 136 ms on the issue host. The
 projection is not claimed as a real-host measurement because this change's measurements are required
 to use synthetic process tables and rollouts.
 
@@ -82,11 +87,15 @@ per-PID shell loop is expensive even before its output is filtered.
 The batching keeps output bytes and degradation semantics fixed rather than redesigning collection:
 Codex joins one process-table scan with one executable scan, then reads all open rollout paths with
 one multi-file `stat`, `tail`, `head` and a single SQLite `IN` query over validated session IDs.
-Linux uses procps `ps -o exe` where available, rereading any spelling containing `?` through the
-raw per-PID probe because procps also uses `?` for control or invalid bytes; hosts without that
-column keep the exact fallback. Linux cwd, exact argv, and environment bytes remain per candidate
-agent because batch `lsof` escapes non-ASCII cwd bytes rather than carrying the raw path, and the
-portable shell tools used by the fixed script cannot batch raw or NUL-framed files losslessly.
+Only `stat`-confirmed paths enter the scan, and the multi-file headers are ordinal separators rather
+than path text because GNU coreutils shell-quotes them. Linux resolves open-fd targets with one
+multi-file `readlink -z` plus `od`/`awk` decoding where supported, keeping the exact per-fd probe
+as the capability fallback. Linux uses procps `ps -o exe` where available, rereading any spelling
+containing `?` through the raw per-PID probe because procps also uses `?` for control or invalid
+bytes; hosts without that column keep the exact fallback. Linux cwd, exact argv, and environment
+bytes remain per candidate agent: batch `lsof` escapes non-ASCII cwd bytes rather than carrying
+the raw path, and the portable shell tools used by the fixed script cannot concatenate raw or
+NUL-framed file contents while preserving their filename boundaries.
 
 ## Every route authenticated, one-time login URLs (2026-12-09)
 

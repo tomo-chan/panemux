@@ -47,8 +47,13 @@ every `ssh_connections` host without letting request, config, or host text becom
   rejects malformed or truncated rows. Codex open-file probes apply the same process-path
   rule before a rollout path is read or printed: a Linux `/proc/<pid>/fd` target containing a
   control character is dropped, and the shared macOS `lsof` filter drops escaped-control names.
-  They retain only `rollout-*.jsonl`, read with batched multi-file `stat`/`tail`/`head` probes and
-  `awk` (never executed). The only interpolated SQLite values in the one read-only query against
+  Where multi-file `readlink -z` exists, Linux fd targets cross no newline-delimited channel: the
+  NUL-framed target bytes are hex-encoded by `od` and decoded in one `awk`, so a newline-bearing
+  target is rejected as data rather than becoming extra rows; other Linux hosts keep the raw per-fd
+  fallback. They retain only `rollout-*.jsonl`, read with batched multi-file `stat`/`tail`/`head`
+  probes and `awk` (never executed). File identity in the `tail`/`head` streams is their argument
+  ordinal, not the visual header spelling that coreutils may shell-quote. The only interpolated
+  SQLite values in the one read-only query against
   `~/.codex/thread_history_1.sqlite` are the stripped session IDs restricted to lowercase hex and
   `-` (`stdin` `/dev/null`, double-quoted query; Go additionally requires a UUID).
 - Antigravity CLI collection applies the same process-path and open-fd control-character rules,

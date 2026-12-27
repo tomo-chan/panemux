@@ -190,13 +190,19 @@ thread history and stopped sessions outside `$HOME/.codex` are not found).
 The fixed script keeps those logical reads but batches their probes. Codex's process filter joins
 one process-table scan with one executable scan instead of asking `ps` once per process. The open
 rollout set is then read with one multi-file `stat`, one `tail`, one `head`, and one SQLite query
-rather than one set of commands per rollout. On Linux the common executable section uses one
-procps `ps -o pid=,exe=` scan when available, falling back to the exact per-PID `readlink` probe on
-a `ps` without that column. Linux cwd keeps the raw per-candidate `/proc` probe: batch `lsof`
-escapes non-ASCII bytes instead of carrying the raw path, so using it there would change the value.
-macOS environment collection batches its two `ps` readings across candidate PIDs. Linux exact argv,
-cwd, and `/proc` environment probes remain per candidate agent because their raw or NUL-framed bytes
-cannot be batched losslessly by the portable shell utilities the fixed script uses.
+rather than one set of commands per rollout. Only paths confirmed by the batched `stat` are scanned;
+the multi-file `tail` and `head` headers are used as ordinal separators, never as path text, so GNU
+coreutils' shell-quoted display spelling cannot detach a file's metadata. On Linux, open-fd targets
+use one multi-file `readlink -z` whose NUL-framed bytes are decoded through one `od`/`awk` pipeline
+when that form is available; hosts without it keep the exact per-fd probe. On Linux the common
+executable section uses one procps `ps -o pid=,exe=` scan when available, falling back to the exact
+per-PID `readlink` probe on a `ps` without that column. Linux cwd keeps the raw per-candidate `/proc`
+probe: batch `lsof` escapes non-ASCII bytes instead of carrying the raw path, so using it there
+would change the value.
+macOS environment collection batches its two `ps` readings across candidate PIDs. Linux exact argv
+and `/proc` environment probes remain per candidate agent because the portable shell utilities the
+fixed script uses cannot concatenate their raw or NUL-framed contents while preserving filename
+boundaries; cwd likewise remains exact rather than using lossy batch `lsof` output.
 These are implementation batching details only: row shapes, filtering, degradation, and Go parsing
 are unchanged.
 
