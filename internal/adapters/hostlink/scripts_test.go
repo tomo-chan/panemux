@@ -28,14 +28,14 @@ func TestComposedScriptsMatchThePinnedHashes(t *testing.T) {
 		}
 	}
 	want := map[string]string{
-		"collect":   "63dff3f1ed825f72ebcc96a8d99a601af0e270b7534bc1cf8e235f168bb4b0c2",
-		"attention": "8e92f9b64b5e09e47335ac94ca65bca850f66895181cd3b5f3d59fda27c55e23",
+		"collect":   "8e2156daebfb9e0121a35006bb9aba89b57ba1e0dda24c58e940cb2ccba4904e",
+		"attention": "030e0e5d637321afab2df78165179bbfaaf2738515a24eac75bafb0b0ff5ce07",
 		"probe":     "e9ff1971591d8e687eb439d71f1a5c756aac186804f04aaa474c555ccdf8ae8f",
 	}
 	if fixture {
 		want = map[string]string{
-			"collect":   "809478b9394365dbb041220954e8746a801e8f51a698947d625d8674f7149cdd",
-			"attention": "0ee318d480cc2a664f69a11f69c51925e98179805cae00afe1b511f6dac9b44a",
+			"collect":   "16fd97633783ed2f1f807b1850d3f7dce21c6bb441adf58c7af20f9905217ef5",
+			"attention": "57487a850cb46e2d98734cae6dfbf3c5852c8b40995fa3e136404b9e6158e880",
 			"probe":     "eda48f918fb162e64f9be7c514e115bb5a5ddaed3d28daf38b738924e59ddfc4",
 		}
 	}
