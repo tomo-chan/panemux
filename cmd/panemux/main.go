@@ -19,6 +19,7 @@ import (
 	"panemux/internal/board"
 	"panemux/internal/config"
 	"panemux/internal/hosttools"
+	"panemux/internal/preview/urlopen"
 	"panemux/internal/server"
 	"panemux/internal/session"
 )
@@ -66,9 +67,9 @@ func main() {
 		log.Fatalf("No auth token: set server.auth_token or make ~/.config/panemux/token writable")
 	}
 
-	// Must be set before any session is created: the factory reads it when
-	// it builds a pane's environment (see internal/session/browseropen.go).
-	session.SetBrowserShimEnabled(cfg.BrowserShimEnabled())
+	// Must be set before any session is created: the factory reads the
+	// configured environment port when it builds a pane's environment.
+	configurePaneEnvironment(cfg)
 
 	manager := session.NewManager()
 	if err := startSessionsFromConfig(cfg, manager, session.CreateFromConfig); err != nil {
@@ -96,6 +97,12 @@ func main() {
 	}
 
 	runServer(srv, manager, boardRelay, boardBootstrap)
+}
+
+// configurePaneEnvironment composes the preview/URL pane-environment
+// implementation into the terminal layer before any pane is created.
+func configurePaneEnvironment(cfg *config.Config) {
+	session.SetEnvironmentCustomizer(urlopen.NewBrowserShim(cfg.BrowserShimEnabled()))
 }
 
 // buildServerServices composes the process services before serving requests.

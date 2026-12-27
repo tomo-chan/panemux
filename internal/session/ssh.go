@@ -567,25 +567,25 @@ func startSSHShell(sess *ssh.Session, paneID string, cfg SSHConfig) error {
 // sess.Shell() and sess.Start() are mutually exclusive in the SSH protocol.
 //
 // Setup snippets are prepended: the export of the pane's ID (see paneid.go),
-// and with the browser-open shim enabled, a fixed, non-tainted snippet that
-// installs it (see browseropen.go). A pane that would otherwise have used
-// sess.Shell() then has to run a command instead, so it execs the login
-// shell explicitly to keep the profile files an SSH login would source.
+// followed by the opaque fixed fragment supplied by the configured pane
+// environment port. A pane that would otherwise have used sess.Shell() then
+// has to run a command instead, so it execs the login shell explicitly to
+// keep the profile files an SSH login would source.
 //
 // sshd runs the command with the user's login shell, which need not be POSIX
 // (fish, tcsh). A command with setup is therefore POSIX script handed whole to
 // /bin/sh as one single-quoted argument, `exec /bin/sh -c '<script>'`, which
 // every such shell parses the same way. The script is one line and has no
-// `!`: remote paths and pane IDs are validated to exclude both, and the shim
-// is written with printfOctalFormat.
+// `!`: remote paths and pane IDs are validated to exclude both, and the port
+// contract requires implementation-owned fixed fragments.
 func sshShellCommand(paneID string, cfg SSHConfig) (string, error) {
 	tail, err := sshShellExecTail(cfg)
 	if err != nil {
 		return "", err
 	}
 	setup := remotePaneIDSetup(paneID)
-	if browserShimEnabled.Load() {
-		setup += remoteBrowserShimSetup()
+	if customizer := currentEnvironmentCustomizer(); customizer != nil {
+		setup += customizer.SSHSetup()
 	}
 	if setup == "" {
 		return tail, nil

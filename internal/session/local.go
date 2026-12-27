@@ -60,17 +60,15 @@ func NewLocal(id, shell, cwd, title string) (*LocalSession, error) {
 	}
 
 	cmd := exec.Command(sanitizedShell)
-	// A fresh local PTY is outside the parent's tmux transport, even if
-	// panemux itself inherited the opt-in from a remote tmux session.
-	cmd.Env = paneIDEnv(append(os.Environ(), "TERM=xterm-256color", "PANEMUX_SHIM_TMUX="), id)
-	if browserShimEnabled.Load() {
-		// Best effort: a pane must still start when the shim cannot be
-		// installed, just without browser-open interception.
-		shimEnv, shimErr := browserShimEnvForLocalSession()
-		if shimErr != nil {
-			log.Printf("browser-open shim unavailable for session %s: %v", id, shimErr)
-		} else {
-			cmd.Env = append(cmd.Env, shimEnv...)
+	cmd.Env = paneIDEnv(append(os.Environ(), "TERM=xterm-256color"), id)
+	if customizer := currentEnvironmentCustomizer(); customizer != nil {
+		// Best effort: a pane must still start when the customization cannot
+		// be prepared. The port can return partial entries that keep the pane
+		// safe while reporting the degradation.
+		extraEnv, envErr := customizer.LocalEnvironment()
+		cmd.Env = append(cmd.Env, extraEnv...)
+		if envErr != nil {
+			log.Printf("pane environment customization unavailable for session %s: %v", id, envErr)
 		}
 	}
 	if cwd != "" {

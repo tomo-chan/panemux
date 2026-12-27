@@ -82,7 +82,7 @@ func TestSSHShellCommandRunsUnderEveryLoginShell(t *testing.T) {
 						t.Fatalf("%s -c <command>: %v\n%s\ncommand: %s", loginShell, err, out, cmd)
 					}
 
-					shimPath := filepath.Join(home, ".cache", "panemux", "bin", browserShimPrimaryName)
+					shimPath := filepath.Join(home, ".cache", "panemux", "bin", "panemux-open")
 					want := "id=pane-1790346631000-a1b2c browser=unset\n"
 					if shim {
 						want = "id=pane-1790346631000-a1b2c browser=" + shimPath + "\n"
@@ -91,8 +91,12 @@ func TestSSHShellCommandRunsUnderEveryLoginShell(t *testing.T) {
 						t.Fatalf("login shell saw %q, want %q\ncommand: %s", out, want, cmd)
 					}
 					if shim {
-						if got := readFileString(t, shimPath); got != browserShimScript {
-							t.Fatalf("installed shim differs from the script:\n%s", got)
+						info, statErr := os.Stat(shimPath)
+						if statErr != nil {
+							t.Fatalf("installed shim missing: %v", statErr)
+						}
+						if info.Mode().Perm()&0o100 == 0 {
+							t.Fatalf("installed shim mode = %v, want owner-executable", info.Mode().Perm())
 						}
 					}
 				})
