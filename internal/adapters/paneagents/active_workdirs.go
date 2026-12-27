@@ -202,6 +202,7 @@ func descendantPIDs(processes []ports.PaneProcess, rootPID int) []int {
 func descendantCWDFallback(observation ports.ActiveWorkdirObservation, agentPID int, baseCWD string) string {
 	candidatePIDs := descendantPIDs(observation.Processes, agentPID)
 	sort.Slice(candidatePIDs, func(i, j int) bool {
+		//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — equal PIDs are the same integer in this slice
 		return candidatePIDs[i] > candidatePIDs[j]
 	})
 

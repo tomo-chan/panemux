@@ -231,6 +231,7 @@ func printfOctalFormat(s string) string {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
+		//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — octal-escaping a boundary character prints the same byte
 		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9',
 			c == ' ', c == '_', c == '.', c == '/', c == ':', c == ',', c == '-':
 			b.WriteByte(c)
