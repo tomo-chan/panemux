@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"panemux/frontend"
+	"panemux/internal/adapters/paneagents"
+	"panemux/internal/agent"
 	"panemux/internal/api"
 	"panemux/internal/board"
 	"panemux/internal/config"
@@ -67,9 +69,9 @@ func main() {
 		log.Fatalf("No auth token: set server.auth_token or make ~/.config/panemux/token writable")
 	}
 
-	// Must be set before any session is created: the factory reads the
-	// configured environment port when it builds a pane's environment.
-	configurePaneEnvironment(cfg)
+	// Must be set before any session is created: pane construction and
+	// observation read the composed ports installed here.
+	configurePaneComposition(cfg)
 
 	manager := session.NewManager()
 	if err := startSessionsFromConfig(cfg, manager, session.CreateFromConfig); err != nil {
@@ -99,10 +101,17 @@ func main() {
 	runServer(srv, manager, boardRelay, boardBootstrap)
 }
 
-// configurePaneEnvironment composes the preview/URL pane-environment
-// implementation into the terminal layer before any pane is created.
-func configurePaneEnvironment(cfg *config.Config) {
+// configurePaneComposition composes the adjacent preview/URL and
+// agent-observation implementations into the terminal layer before any pane is created.
+func configurePaneComposition(cfg *config.Config) {
 	session.SetEnvironmentCustomizer(urlopen.NewBrowserShim(cfg.BrowserShimEnabled()))
+	session.SetActiveWorkdirResolver(paneagents.NewResolver(
+		func(command string) (string, bool) {
+			definition, ok := agent.MatchInteractiveSession(command)
+			return string(definition.ID), ok
+		},
+		agent.DriverRegistrations(),
+	))
 }
 
 // buildServerServices composes the process services before serving requests.

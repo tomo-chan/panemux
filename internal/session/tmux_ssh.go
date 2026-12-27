@@ -204,18 +204,20 @@ func tmuxSSHCommand(tmuxSession string, cfg SSHConfig) (string, error) {
 	// the pane-scoped allow-passthrough option the preview/URL implementation
 	// uses. Older tmux and failed installs keep their ordinary attach/create
 	// behavior.
-	setup := `if tmux -V 2>/dev/null | awk '{ split($2,v,"."); ` +
+	var setup strings.Builder
+	setup.WriteString(`if tmux -V 2>/dev/null | awk '{ split($2,v,"."); ` +
 		`supported=(v[1]+0>3 || (v[1]+0==3 && v[2]+0>=3)) } END { exit (supported==0) }'; then ` +
 		env.Install +
-		`if [ -x ` + env.Executable + ` ]; then exec ` + cmd
+		`if [ -x ` + env.Executable + ` ]; then exec ` + cmd)
 	for _, variable := range env.Variables {
-		setup += ` -e ` + variable
+		setup.WriteString(` -e `)
+		setup.WriteString(variable)
 	}
-	setup += ` ` + shellQuotePath("exec /bin/sh -c "+shellQuotePath(env.ShellSetup)) +
-		`; fi; fi; exec ` + cmd
+	setup.WriteString(` ` + shellQuotePath("exec /bin/sh -c "+shellQuotePath(env.ShellSetup)) +
+		`; fi; fi; exec ` + cmd)
 	// sshd's login shell can be fish or tcsh; the setup is POSIX, one line,
 	// quoted into /bin/sh just like the ordinary SSH pane's setup.
-	return "exec /bin/sh -c " + shellQuotePath(setup), nil
+	return "exec /bin/sh -c " + shellQuotePath(setup.String()), nil
 }
 
 func (s *TmuxSSHSession) ID() string    { return s.id }
@@ -280,15 +282,40 @@ func (s *TmuxSSHSession) GetCWD() (string, error) {
 // GetActiveWorkdirs returns every distinct working directory currently in
 // play for the newest active interactive agent process under the
 // active remote tmux pane, including worktrees only visited by a delegated
-// Claude Task subagent.
+// subagent.
 func (s *TmuxSSHSession) GetActiveWorkdirs() ([]string, error) {
-	return tmuxSSHActiveWorkdirsFromSessionFactory(
-		func() (sshSessionRunner, error) {
-			return newBoundedSSHRunner(s.client), nil
-		},
-		fmt.Sprintf("session=%s type=%s tmux_session=%s", s.id, s.Type(), s.tmuxSession),
-		s.tmuxSession,
+	logScope := fmt.Sprintf("session=%s type=%s tmux_session=%s", s.id, s.Type(), s.tmuxSession)
+	newRunner := func() (sshSessionRunner, error) {
+		return newBoundedSSHRunner(s.client), nil
+	}
+	paneRunner, err := newRunner()
+	if err != nil {
+		return nil, fmt.Errorf("new ssh session for active tmux pane info: %w", err)
+	}
+	defer paneRunner.Close()
+
+	out, err := paneRunner.Output(
+		fmt.Sprintf(
+			"tmux display-message -p -t '%s' '#{pane_pid}\t#{pane_current_path}'",
+			s.tmuxSession,
+		),
 	)
+	if err != nil {
+		log.Printf("%s tmux pane info lookup failed: %v", logScope, err)
+		return nil, fmt.Errorf("tmux pane info over ssh: %w", err)
+	}
+	panePID, baseCWD, err := parseRemoteTmuxPaneInfo(out)
+	if err != nil {
+		log.Printf("%s %v", logScope, err)
+		return nil, err
+	}
+	log.Printf("%s active tmux pane pid=%d base_cwd=%q", logScope, panePID, baseCWD)
+
+	observation, err := remoteActiveWorkdirObservation(newRunner, logScope, baseCWD, panePID)
+	if err != nil {
+		return nil, err
+	}
+	return resolveObservedActiveWorkdirs(observation)
 }
 
 // InspectGitContext resolves Git metadata on the remote host for the provided
@@ -309,62 +336,6 @@ func parseRemoteTmuxPaneInfo(out []byte) (int, string, error) {
 	}
 
 	return panePID, strings.TrimSpace(fields[1]), nil
-}
-
-func tmuxSSHActiveWorkdirs(runner sshSessionRunner, logScope, tmuxSession string) ([]string, error) {
-	out, err := runner.Output(
-		fmt.Sprintf(
-			"tmux display-message -p -t '%s' '#{pane_pid}\t#{pane_current_path}'",
-			tmuxSession,
-		),
-	)
-	if err != nil {
-		log.Printf("%s tmux pane info lookup failed: %v", logScope, err)
-		return nil, fmt.Errorf("tmux pane info over ssh: %w", err)
-	}
-	panePID, baseCWD, err := parseRemoteTmuxPaneInfo(out)
-	if err != nil {
-		log.Printf("%s %v", logScope, err)
-		return nil, err
-	}
-	log.Printf("%s active tmux pane pid=%d base_cwd=%q", logScope, panePID, baseCWD)
-
-	return activeRemoteWorkdirs(runner, logScope, baseCWD, panePID)
-}
-
-func tmuxSSHActiveWorkdirsFromSessionFactory(
-	newRunner func() (sshSessionRunner, error),
-	logScope, tmuxSession string,
-) ([]string, error) {
-	paneRunner, err := newRunner()
-	if err != nil {
-		return nil, fmt.Errorf("new ssh session for active tmux pane info: %w", err)
-	}
-	defer paneRunner.Close()
-
-	out, err := paneRunner.Output(
-		fmt.Sprintf(
-			"tmux display-message -p -t '%s' '#{pane_pid}\t#{pane_current_path}'",
-			tmuxSession,
-		),
-	)
-	if err != nil {
-		log.Printf("%s tmux pane info lookup failed: %v", logScope, err)
-		return nil, fmt.Errorf("tmux pane info over ssh: %w", err)
-	}
-	panePID, baseCWD, err := parseRemoteTmuxPaneInfo(out)
-	if err != nil {
-		log.Printf("%s %v", logScope, err)
-		return nil, err
-	}
-	log.Printf("%s active tmux pane pid=%d base_cwd=%q", logScope, panePID, baseCWD)
-
-	return activeRemoteWorkdirsWithOutput(
-		outputFromSessionFactory(newRunner),
-		logScope,
-		baseCWD,
-		panePID,
-	)
 }
 
 func (s *TmuxSSHSession) Close() error {

@@ -24,8 +24,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	"panemux/internal/agent"
 	"panemux/internal/homedir"
+	"panemux/internal/ports"
 )
 
 // validRemotePath is the CodeQL-recommended regex guard for shell arguments.
@@ -1041,7 +1041,7 @@ func (s *SSHSession) GetCWD() (string, error) {
 
 // GetActiveWorkdirs returns every distinct working directory currently in
 // play for the newest active interactive agent process on the SSH
-// connection, including worktrees only visited by a delegated Claude Task
+// connection, including worktrees only visited by a delegated
 // subagent. Returns an empty slice when none is active.
 func (s *SSHSession) GetActiveWorkdirs() ([]string, error) {
 	baseCWD, err := s.GetCWD()
@@ -1049,13 +1049,25 @@ func (s *SSHSession) GetActiveWorkdirs() ([]string, error) {
 		return nil, err
 	}
 
-	return activeRemoteWorkdirsFromSessionFactory(
-		func() (sshSessionRunner, error) {
-			return newBoundedSSHRunner(s.client), nil
-		},
-		fmt.Sprintf("session=%s type=%s", s.id, s.Type()),
-		baseCWD,
-	)
+	logScope := fmt.Sprintf("session=%s type=%s", s.id, s.Type())
+	newRunner := func() (sshSessionRunner, error) {
+		return newBoundedSSHRunner(s.client), nil
+	}
+	rootRunner, err := newRunner()
+	if err != nil {
+		return nil, fmt.Errorf("new ssh session for remote shell pid: %w", err)
+	}
+	defer rootRunner.Close()
+	rootPID, err := remoteShellPID(rootRunner)
+	if err != nil {
+		return nil, err
+	}
+
+	observation, err := remoteActiveWorkdirObservation(newRunner, logScope, baseCWD, rootPID)
+	if err != nil {
+		return nil, err
+	}
+	return resolveObservedActiveWorkdirs(observation)
 }
 
 // InspectGitContext resolves Git metadata on the remote host for the provided
@@ -1079,115 +1091,32 @@ func remoteShellPID(runner sshSessionRunner) (int, error) {
 	return pid, nil
 }
 
-func activeRemoteWorkdirsFromSessionFactory(
+func remoteActiveWorkdirObservation(
 	newRunner func() (sshSessionRunner, error),
 	logScope, baseCWD string,
-) ([]string, error) {
-	rootRunner, err := newRunner()
-	if err != nil {
-		return nil, fmt.Errorf("new ssh session for remote shell pid: %w", err)
-	}
-	defer rootRunner.Close()
-
-	rootPID, err := remoteShellPID(rootRunner)
-	if err != nil {
-		return nil, err
-	}
-
-	return activeRemoteWorkdirsWithOutput(
-		outputFromSessionFactory(newRunner),
-		logScope,
-		baseCWD,
-		rootPID,
-	)
-}
-
-func activeRemoteWorkdirs(runner sshSessionRunner, logScope, baseCWD string, rootPID int) ([]string, error) {
-	return activeRemoteWorkdirsWithOutput(runner.Output, logScope, baseCWD, rootPID)
-}
-
-func activeRemoteWorkdirsWithOutput(
-	run remoteOutputFunc,
-	logScope, baseCWD string,
 	rootPID int,
-) ([]string, error) {
-	log.Printf("%s resolving active workdirs from base_cwd=%q root_pid=%d", logScope, baseCWD, rootPID)
-
+) (ports.ActiveWorkdirObservation, error) {
+	run := outputFromSessionFactory(newRunner)
 	out, err := run(sshListProcessesCmd)
 	if err != nil {
 		log.Printf("%s list remote processes failed: %v", logScope, err)
-		return nil, fmt.Errorf("list remote processes: %w", err)
+		return ports.ActiveWorkdirObservation{}, fmt.Errorf("list remote processes: %w", err)
 	}
 
 	processes, err := parsePSOutput(append([]byte("PID PPID COMMAND\n"), out...))
 	if err != nil {
 		log.Printf("%s parse remote processes failed: %v", logScope, err)
-		return nil, err
+		return ports.ActiveWorkdirObservation{}, err
 	}
 
-	agentPID, ok := newestInteractiveAgentDescendantPID(processes, rootPID)
-	if !ok {
-		log.Printf("%s no interactive agent process found beneath root_pid=%d", logScope, rootPID)
-		return nil, nil
-	}
-	if proc, found := processByPID(processes, agentPID); found {
-		log.Printf("%s selected interactive agent pid=%d command=%q", logScope, agentPID, proc.Command)
-	}
-
-	sessionCWDs, sessionErr := remoteInteractiveAgentSessionCWDs(run, logScope, processes, agentPID)
-	if sessionErr == nil && len(sessionCWDs) > 0 {
-		log.Printf("%s resolved active workdirs from interactive agent session data: %q", logScope, sessionCWDs)
-		return sessionCWDs, nil
-	} else if sessionErr != nil {
-		log.Printf("%s interactive agent session workdir lookup failed: %v", logScope, sessionErr)
-	} else {
-		log.Printf("%s no interactive agent session workdir found; falling back to descendant cwd scan", logScope)
-	}
-
-	cwd, err := resolveRemoteInteractiveAgentWorkdir(logScope, run, processes, agentPID, baseCWD)
-	if err != nil {
-		log.Printf("%s descendant cwd resolution failed: %v", logScope, err)
-		return nil, err
-	}
-	if cwd == "" {
-		log.Printf("%s descendant cwd scan found no override; keeping base_cwd=%q", logScope, baseCWD)
-		return nil, nil
-	}
-	log.Printf("%s descendant cwd scan selected %q", logScope, cwd)
-	return []string{cwd}, nil
-}
-
-func resolveRemoteInteractiveAgentWorkdir(
-	logScope string,
-	run remoteOutputFunc,
-	processes []processInfo,
-	agentPID int,
-	baseCWD string,
-) (string, error) {
-	candidatePIDs := descendantPIDs(processes, agentPID)
-	sort.Slice(candidatePIDs, func(i, j int) bool {
-		return candidatePIDs[i] > candidatePIDs[j]
-	})
-
-	var agentCWD string
-	for _, pid := range candidatePIDs {
-		cwd, err := remotePIDCWD(run, pid)
-		if err != nil || cwd == "" {
-			continue
-		}
-		if pid == agentPID {
-			agentCWD = cwd
-		}
-		if cwd != baseCWD {
-			log.Printf("%s descendant cwd candidate pid=%d cwd=%q", logScope, pid, cwd)
-			return cwd, nil
-		}
-	}
-
-	if agentCWD != "" {
-		return agentCWD, nil
-	}
-	return "", nil
+	return ports.ActiveWorkdirObservation{
+		RootPID:   rootPID,
+		BaseCWD:   baseCWD,
+		Host:      remoteWorkdirHost{run: run, logScope: logScope},
+		LogScope:  logScope,
+		CWDOf:     func(pid int) (string, error) { return remotePIDCWD(run, pid) },
+		Processes: processes,
+	}, nil
 }
 
 type remoteOutputFunc func(string) ([]byte, error)
@@ -1213,23 +1142,6 @@ func remotePIDCWD(run remoteOutputFunc, pid int) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func remoteInteractiveAgentSessionCWDs(
-	run remoteOutputFunc,
-	logScope string,
-	processes []processInfo,
-	agentPID int,
-) ([]string, error) {
-	proc, ok := processByPID(processes, agentPID)
-	if !ok {
-		return nil, nil
-	}
-	d, ok := agent.MatchInteractiveSession(proc.Command)
-	if !ok {
-		return nil, nil
-	}
-	return resolveSessionWorkdirs(remoteWorkdirHost{run: run, logScope: logScope}, d.ID, agentPID)
-}
-
 // remoteWorkdirHost reads an SSH host's files through fixed shell commands.
 // It owns transport, quoting, and read caches; resolver semantics stay behind
 // the ports.WorkdirHost surface it implements.
@@ -1249,23 +1161,23 @@ func remoteFileFingerprintCmd(shellPath string) string {
 		"else bytes=$(wc -c < " + shellPath + " 2>/dev/null) || exit 1; printf '%s -\\n' \"$bytes\"; fi"
 }
 
-func remoteFileFingerprint(run remoteOutputFunc, shellPath string) (agentLogFingerprint, error) {
+func remoteFileFingerprint(run remoteOutputFunc, shellPath string) (fileFingerprint, error) {
 	out, err := run(remoteFileFingerprintCmd(shellPath))
 	if err != nil {
 		return "", err
 	}
-	return agentLogFingerprint(strings.TrimSpace(string(out))), nil
+	return fileFingerprint(strings.TrimSpace(string(out))), nil
 }
 
-func remoteCachedAgentLogCWD(
+func remoteCachedFileCWD(
 	run remoteOutputFunc,
 	cacheKey, logScope, displayPath, shellPath, label string,
 	parse func([]byte) (string, error),
 ) (string, error) {
 	fingerprint, err := remoteFileFingerprint(run, shellPath)
 	if err == nil {
-		return cachedAgentLogCWD(cacheKey, fingerprint, func() (string, error) {
-			return readAndParseRemoteAgentLog(
+		return cachedFileCWD(cacheKey, fingerprint, func() (string, error) {
+			return readAndParseRemoteLog(
 				run,
 				logScope,
 				displayPath,
@@ -1278,7 +1190,7 @@ func remoteCachedAgentLogCWD(
 
 	log.Printf("%s fingerprint lookup failed for %s path=%q: %v", logScope, label, displayPath, err)
 
-	return readAndParseRemoteAgentLog(
+	return readAndParseRemoteLog(
 		run,
 		logScope,
 		displayPath,
@@ -1288,7 +1200,7 @@ func remoteCachedAgentLogCWD(
 	)
 }
 
-func readAndParseRemoteAgentLog(
+func readAndParseRemoteLog(
 	run remoteOutputFunc,
 	logScope, displayPath, shellPath, label string,
 	parse func([]byte) (string, error),

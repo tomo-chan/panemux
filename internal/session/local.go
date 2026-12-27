@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,7 +17,7 @@ import (
 
 	"github.com/creack/pty"
 
-	"panemux/internal/agent"
+	"panemux/internal/ports"
 )
 
 var listProcessesFn = listProcesses
@@ -163,7 +162,7 @@ func (s *LocalSession) GetCWD() (string, error) {
 
 // GetActiveWorkdirs returns every distinct working directory currently in
 // play for the newest active interactive-agent descendant process, including
-// worktrees only visited by a delegated Claude Task subagent. Returns an
+// worktrees only visited by a delegated subagent. Returns an
 // empty slice if no such process exists.
 func (s *LocalSession) GetActiveWorkdirs() ([]string, error) {
 	if s.pid == 0 {
@@ -180,12 +179,13 @@ func (s *LocalSession) GetActiveWorkdirs() ([]string, error) {
 		return nil, err
 	}
 
-	pid, ok := newestInteractiveAgentDescendantPID(processes, s.pid)
-	if !ok {
-		return nil, nil
-	}
-
-	return resolveInteractiveAgentWorkdirs(processes, pid, baseCWD)
+	return resolveObservedActiveWorkdirs(ports.ActiveWorkdirObservation{
+		RootPID:   s.pid,
+		BaseCWD:   baseCWD,
+		Host:      localWorkdirHost{},
+		CWDOf:     getPIDCWDFn,
+		Processes: processes,
+	})
 }
 
 func getPIDCWD(pid int) (string, error) {
@@ -229,11 +229,7 @@ func getPIDCWD(pid int) (string, error) {
 	}
 }
 
-type processInfo struct {
-	Command string
-	PID     int
-	PPID    int
-}
+type processInfo = ports.PaneProcess
 
 var validProcessIDArg = regexp.MustCompile(`^[1-9][0-9]*$`)
 var validLocalUsername = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
@@ -278,139 +274,8 @@ func parsePSOutput(out []byte) ([]processInfo, error) {
 	return processes, nil
 }
 
-func newestInteractiveAgentDescendantPID(processes []processInfo, rootPID int) (int, bool) {
-	return newestMatchingDescendantPID(processes, rootPID, isInteractiveAgentCommand)
-}
-
-func newestMatchingDescendantPID(processes []processInfo, rootPID int, match func(string) bool) (int, bool) {
-	children := childProcessMap(processes)
-	stack := append([]processInfo(nil), children[rootPID]...)
-	matched := 0
-	ok := false
-
-	if proc, found := processByPID(processes, rootPID); found && match(proc.Command) {
-		matched = rootPID
-		ok = true
-	}
-
-	for len(stack) > 0 {
-		proc := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		stack = append(stack, children[proc.PID]...)
-
-		if match(proc.Command) {
-			// Workdir detection is
-			// equivalent outright rather than merely unreachable: the guard's
-			// only writes are `matched = proc.PID` and `ok = true`, so on an
-			// equal PID `>=` assigns the value already there. There is no
-			// second return value for it to change. Issue #190.
-			//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — on an equal PID the guard reassigns the same value
-			if !ok || proc.PID > matched {
-				matched = proc.PID
-				ok = true
-			}
-		}
-	}
-
-	return matched, ok
-}
-
-func childProcessMap(processes []processInfo) map[int][]processInfo {
-	children := make(map[int][]processInfo)
-	for _, proc := range processes {
-		children[proc.PPID] = append(children[proc.PPID], proc)
-	}
-	return children
-}
-
-func descendantPIDs(processes []processInfo, rootPID int) []int {
-	children := childProcessMap(processes)
-	stack := append([]processInfo(nil), children[rootPID]...)
-	ids := []int{rootPID}
-
-	for len(stack) > 0 {
-		proc := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		stack = append(stack, children[proc.PID]...)
-		ids = append(ids, proc.PID)
-	}
-
-	return ids
-}
-
-// resolveInteractiveAgentWorkdirs returns every distinct workdir signaled by
-// the interactive agent's own session data (e.g. a Claude session's parent
-// transcript plus any Task subagent transcripts), falling back to the single
-// descendant-process cwd scan when no session-derived candidates are found.
-func resolveInteractiveAgentWorkdirs(processes []processInfo, agentPID int, baseCWD string) ([]string, error) {
-	if cwds, err := interactiveAgentSessionCWDs(processes, agentPID); err == nil && len(cwds) > 0 {
-		return cwds, nil
-	}
-
-	cwd, err := descendantCWDFallback(processes, agentPID, baseCWD)
-	if err != nil || cwd == "" {
-		return nil, err
-	}
-	return []string{cwd}, nil
-}
-
-func descendantCWDFallback(processes []processInfo, agentPID int, baseCWD string) (string, error) {
-	candidatePIDs := descendantPIDs(processes, agentPID)
-	sort.Slice(candidatePIDs, func(i, j int) bool {
-		return candidatePIDs[i] > candidatePIDs[j]
-	})
-
-	var agentCWD string
-	for _, pid := range candidatePIDs {
-		cwd, err := getPIDCWDFn(pid)
-		if err != nil || cwd == "" {
-			continue
-		}
-
-		if pid == agentPID {
-			agentCWD = cwd
-		}
-		if cwd != baseCWD {
-			return cwd, nil
-		}
-	}
-
-	if agentCWD != "" {
-		return agentCWD, nil
-	}
-	return "", nil
-}
-
-func interactiveAgentSessionCWDs(processes []processInfo, agentPID int) ([]string, error) {
-	proc, ok := processByPID(processes, agentPID)
-	if !ok {
-		return nil, nil
-	}
-	d, ok := agent.MatchInteractiveSession(proc.Command)
-	if !ok {
-		return nil, nil
-	}
-	return resolveSessionWorkdirs(localWorkdirHost{}, d.ID, agentPID)
-}
-
 // localWorkdirHost reads the panemux host's own files.
 type localWorkdirHost struct{}
-
-func processByPID(processes []processInfo, pid int) (processInfo, bool) {
-	for _, proc := range processes {
-		if proc.PID == pid {
-			return proc, true
-		}
-	}
-	return processInfo{}, false
-}
-
-// isInteractiveAgentCommand reports whether command is the session of an
-// agent that declares workdir, by the Task rule the task board uses.
-func isInteractiveAgentCommand(command string) bool {
-	_, ok := agent.MatchInteractiveSession(command)
-	return ok
-}
 
 func openFilePathsForPID(pid int) ([]string, error) {
 	switch runtime.GOOS {

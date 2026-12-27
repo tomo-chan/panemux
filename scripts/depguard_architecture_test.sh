@@ -46,6 +46,7 @@ write_base_tree() {
 		"$tree/internal/hostexec" \
 		"$tree/internal/app" \
 		"$tree/internal/adapters/hostlink" \
+		"$tree/internal/adapters/paneagents" \
 		"$tree/internal/adapters/store" \
 		"$tree/internal/adapters/drivers/claude" \
 		"$tree/internal/hostagent" \
@@ -125,6 +126,10 @@ EOF
 package claude
 
 type Driver struct{}
+EOF
+
+	cat > "$tree/internal/adapters/paneagents/paneagents.go" <<'EOF'
+package paneagents
 EOF
 
 	cat > "$tree/internal/preview/preview.go" <<'EOF'
@@ -614,6 +619,7 @@ check_case adapter-imports-api-with-fixture-tag adapter-fixture-tagged panemux/i
 check_case adapter-imports-api-without-fixture-tag adapter-fixture-untagged panemux/internal/api
 check_case session-imports-agent session panemux/internal/agent
 check_case session-imports-driver session panemux/internal/adapters/drivers/claude
+check_case session-imports-paneagents session panemux/internal/adapters/paneagents
 check_case session-imports-preview session panemux/internal/preview
 check_shared_cache_build_selection
 check_persistent_goenv_build_selection

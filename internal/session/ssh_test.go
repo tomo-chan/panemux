@@ -513,8 +513,8 @@ func TestActiveRemoteWorkdir_PrefersRemoteCodexExecCommandWorkdir(t *testing.T) 
 }
 
 func TestActiveRemoteWorkdir_SkipsRemoteCodexLogReadWhenFingerprintUnchanged(t *testing.T) {
-	resetAgentLogCache()
-	t.Cleanup(resetAgentLogCache)
+	resetFileReadCache()
+	t.Cleanup(resetFileReadCache)
 
 	sessionPath := "/home/user/.codex/sessions/2026/05/17/session.jsonl"
 	shellPath := shellQuotePath(sessionPath)
@@ -543,8 +543,8 @@ func TestActiveRemoteWorkdir_SkipsRemoteCodexLogReadWhenFingerprintUnchanged(t *
 }
 
 func TestActiveRemoteWorkdir_ReReadsRemoteClaudeTranscriptWhenFingerprintChanges(t *testing.T) {
-	resetAgentLogCache()
-	t.Cleanup(resetAgentLogCache)
+	resetFileReadCache()
+	t.Cleanup(resetFileReadCache)
 
 	projectShellPath := "~/.claude/projects/'-repo-main/session-123.jsonl'"
 	projectCmd := "cat " + projectShellPath

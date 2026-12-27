@@ -33,7 +33,7 @@ func DialPreviewConn(cfg termsession.SSHConfig) (*PreviewConn, error) {
 	activity := newReadActivity()
 	client, jumpClient, err := termsession.DialSSHClient(cfg, activity.wrap)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // preserve the session dial error
 	}
 	return newPreviewConn(client, jumpClient, activity)
 }
@@ -67,7 +67,9 @@ func (c *PreviewConn) Dial(ctx context.Context, addr string) (net.Conn, error) {
 
 // Ping reports whether the host still answers, using the same keepalive
 // semantics as a pane connection.
-func (c *PreviewConn) Ping(ctx context.Context) error { return termsession.PingSSH(ctx, c.client) }
+func (c *PreviewConn) Ping(ctx context.Context) error {
+	return termsession.PingSSH(ctx, c.client) //nolint:wrapcheck // preserve the session ping error
+}
 
 // LastRead is when anything last arrived on the connection's transport.
 func (c *PreviewConn) LastRead() time.Time { return c.activity.last() }
@@ -87,7 +89,7 @@ func (c *PreviewConn) Close() error {
 	if c.jumpClient != nil {
 		_ = c.jumpClient.Close()
 	}
-	return err
+	return err //nolint:wrapcheck // preserve the SSH close error
 }
 
 // readActivity records when a transport last read anything. The preview
@@ -119,5 +121,5 @@ func (c activityConn) Read(p []byte) (int, error) {
 	if n > 0 {
 		c.activity.at.Store(time.Now().UnixNano())
 	}
-	return n, err
+	return n, err //nolint:wrapcheck // preserve the channel read error
 }

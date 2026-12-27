@@ -34,7 +34,7 @@ func TestApplyBrowserShimSetting(t *testing.T) {
 			require.NoError(t, err)
 
 			session.SetEnvironmentCustomizer(urlopen.NewBrowserShim(!tt.want)) // ensure the call is what changes it
-			configurePaneEnvironment(cfg)
+			configurePaneComposition(cfg)
 
 			customizer, ok := session.CurrentEnvironmentCustomizer().(*urlopen.BrowserShim)
 			require.True(t, ok, "composer installed %T", session.CurrentEnvironmentCustomizer())

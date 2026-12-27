@@ -1,3 +1,5 @@
+// Package urlopen owns the browser-open shim policy and shell snippets
+// installed into panes by the composed terminal environment port.
 package urlopen
 
 import (

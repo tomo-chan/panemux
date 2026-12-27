@@ -28,10 +28,10 @@ type TmuxEnvironment struct {
 	// Executable is the shell word whose executability decides whether the
 	// customization is active.
 	Executable string
-	// Variables are complete shell words appended as tmux new-session -e
-	// operands, in order.
-	Variables []string
 	// ShellSetup runs inside the newly created pane before its default
 	// command or shell is exec'd.
 	ShellSetup string
+	// Variables are complete shell words appended as tmux new-session -e
+	// operands, in order.
+	Variables []string
 }

@@ -2,11 +2,11 @@ package session
 
 import "testing"
 
-type testEnvironmentCustomizer struct {
+type testEnvironmentCustomizer struct { //nolint:govet // fieldalignment: test-only fields are grouped by use
 	local []string
-	err   error
-	ssh   string
 	tmux  TmuxEnvironment
+	ssh   string
+	err   error
 }
 
 func (c testEnvironmentCustomizer) LocalEnvironment() ([]string, error) { return c.local, c.err }

@@ -20,8 +20,8 @@ func tmuxEnvironmentActive(e ports.TmuxEnvironment) bool {
 }
 
 var environmentCustomizerState struct {
-	sync.RWMutex
 	customizer ports.PaneEnvironment
+	sync.RWMutex
 }
 
 // SetEnvironmentCustomizer configures the process-wide environment behavior
