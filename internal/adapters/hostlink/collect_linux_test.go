@@ -26,6 +26,7 @@ func init() {
 
 type linuxCollectCase struct {
 	out                string
+	paths              []string
 	fdReadlinkLaunches int
 }
 
@@ -48,6 +49,18 @@ func TestLinuxCollectScriptKeepsMetadataBehindGNUHeaders(t *testing.T) {
 			t.Fatalf("Linux codex/open rows do not contain %s:\n%s", want, rows)
 		}
 	}
+}
+
+func TestLinuxCollectScriptDegradesOnlyTheUnreadableMiddleRollout(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is unavailable for the fd-holding fixture")
+	}
+	base := runLinuxCollectCaseWithMutation(t, 3, func(paths []string) {
+		if err := os.Chmod(paths[1], 0o000); err != nil {
+			t.Fatal(err)
+		}
+	})
+	assertOnlyMiddleRolloutMetadataDegraded(t, base.out, base.paths)
 }
 
 func TestLinuxCollectScriptDoesNotScaleFDReadlinksWithRollouts(t *testing.T) {
@@ -80,15 +93,25 @@ type linuxCollectFixtureDirs struct {
 
 func runLinuxCollectCase(t *testing.T, rollouts int) linuxCollectCase {
 	t.Helper()
+	return runLinuxCollectCaseWithMutation(t, rollouts, nil)
+}
+
+func runLinuxCollectCaseWithMutation(
+	t *testing.T, rollouts int, mutate func([]string),
+) linuxCollectCase {
+	t.Helper()
 	fixture := newLinuxCollectFixtureDirs(t, rollouts)
 	paths := writeLinuxRollouts(t, fixture.home, rollouts)
 	helper := writeLinuxHolder(t, fixture.binDir)
 	stopHolder := startLinuxHolder(t, fixture.caseDir, helper, paths)
 	defer stopHolder()
+	if mutate != nil {
+		mutate(paths)
+	}
 	countLog := filepath.Join(fixture.caseDir, "commands.log")
 	writeLinuxReadlinkCounter(t, fixture.countDir, countLog)
 	out := runLinuxCollectScript(t, fixture.home, fixture.countDir, countLog)
-	return linuxCollectCase{out: out, fdReadlinkLaunches: countFDReadlinkLaunches(t, countLog)}
+	return linuxCollectCase{out: out, paths: paths, fdReadlinkLaunches: countFDReadlinkLaunches(t, countLog)}
 }
 
 func newLinuxCollectFixtureDirs(t *testing.T, rollouts int) linuxCollectFixtureDirs {

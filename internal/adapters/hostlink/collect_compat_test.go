@@ -128,6 +128,82 @@ done
 	}
 }
 
+func TestCollectScriptDegradesOnlyTheUnreadableMiddleRollout(t *testing.T) {
+	plans := mustComposeCollect(agent.Registrations())
+	fixture := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 3})
+	middle := fixture.rolloutPaths[1]
+	if err := os.Chmod(middle, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(middle, 0o600); err != nil {
+			t.Errorf("restore unreadable fixture permissions: %v", err)
+		}
+	})
+
+	out, _, err := fixture.runOutput(plans.live.script, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertOnlyMiddleRolloutMetadataDegraded(t, string(out), fixture.rolloutPaths)
+}
+
+func assertOnlyMiddleRolloutMetadataDegraded(t *testing.T, out string, paths []string) {
+	t.Helper()
+	if len(paths) != 3 {
+		t.Fatalf("rollout paths = %d, want 3", len(paths))
+	}
+	rows := collectSectionLines(out, "codex/open")
+	rowFor := func(path string) string {
+		t.Helper()
+		var matches []string
+		for _, row := range rows {
+			if strings.HasSuffix(row, "\t"+path) {
+				matches = append(matches, row)
+			}
+		}
+		if len(matches) != 1 {
+			t.Fatalf("codex/open rows for %s = %d, want 1: %#v", path, len(matches), rows)
+		}
+		return matches[0]
+	}
+	metadata := []string{
+		"task_started",
+		`"type":"response_item"`,
+		`"cwd":"/workspace/user/project"`,
+		`"originator":"codex-tui"`,
+	}
+	for i, path := range []string{paths[0], paths[2]} {
+		row := rowFor(path)
+		for _, want := range metadata {
+			if !strings.Contains(row, want) {
+				t.Errorf("readable rollout %d row does not contain %s: %s", i, want, row)
+			}
+		}
+		turn := `"turn_id":"t` + strconv.Itoa(i*2) + `"`
+		if !strings.Contains(row, turn) {
+			t.Errorf("readable rollout %d row does not contain %s: %s", i, turn, row)
+		}
+	}
+	middle := rowFor(paths[1])
+	for _, unwanted := range append(metadata, `"turn_id"`) {
+		if strings.Contains(middle, unwanted) {
+			t.Errorf("unreadable middle rollout unexpectedly contains %s: %s", unwanted, middle)
+		}
+	}
+	for _, token := range metadata {
+		count := 0
+		for _, row := range rows {
+			if strings.Contains(row, token) {
+				count++
+			}
+		}
+		if count != 2 {
+			t.Errorf("codex/open rows contain %s %d times, want 2: %#v", token, count, rows)
+		}
+	}
+}
+
 func TestCollectScriptOutputShapeIsStable(t *testing.T) {
 	plans := mustComposeCollect(agent.Registrations())
 	fixture := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 5})
