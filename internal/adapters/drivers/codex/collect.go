@@ -226,7 +226,7 @@ $row"
 					status_rows=$(sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null |
 						awk 'index($0, "\t") > 0 { print "S\t" $0 }')
 				fi
-				scan_rows=$(tail -c 1048576 "$@" /dev/null 2>/dev/null | awk '
+				scan_rows=$(POSIXLY_CORRECT=1 tail -c 1048576 "$@" /dev/null 2>/dev/null | awk '
 					function flushrow() {
 						if (path != "") printf "T\t%s\t%s\t%s\n", path, ev, ri
 					}
@@ -244,7 +244,7 @@ $row"
 					}
 					END { flushrow() }
 				')
-				head_rows=$(head -n 1 "$@" /dev/null 2>/dev/null | awk '
+				head_rows=$(POSIXLY_CORRECT=1 head -n 1 "$@" /dev/null 2>/dev/null | awk '
 					function flushrow() {
 						if (path != "") printf "H\t%s\t%s\t%s\n", path, cwd, origin
 					}
