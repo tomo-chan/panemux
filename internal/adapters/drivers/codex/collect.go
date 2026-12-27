@@ -87,68 +87,236 @@ func (Driver) StateNote(input ports.StateNoteInput) string {
 // the UUID in the file name — is put into the query.
 const codexOpenScript = `db="$HOME/.codex/thread_history_1.sqlite"
 tab=$(printf '\t')
+process_rows=$(ps -U "$uid" -o pid=,etime=,command= 2>/dev/null)
+if [ "$use_proc_exe" = yes ]; then
+	exe_rows=$(ps -U "$uid" -o pid=,exe= 2>/dev/null)
+else
+	exe_rows=$(ps -U "$uid" -o pid=,comm= 2>/dev/null)
+fi
+if [ -n "$exe_rows" ]; then
+	exe_probe_rows=$(printf '%s\n' "$exe_rows" | awk '{
+		pid = $1
+		line = $0
+		sub(/^[ ]*[0-9]+[ ]+/, "", line)
+		print "E\t" pid "\t" line
+	}')
+else
+	exe_probe_rows=$(printf '%s\n' "$process_rows" |
+	while read -r pid et cmd; do
+		x=$(exe "$pid" 2>/dev/null)
+		printf 'E\t%s\t%s\n' "$pid" "$x"
+	done)
+fi
 codex_procs=$(
-ps -U "$uid" -o pid=,etime=,command= 2>/dev/null |
-while read -r pid et cmd; do
-	x=$(exe "$pid" 2>/dev/null)
-	if [ -z "$x" ]; then x=${cmd%% *}; fi
-	printf '%s\t%s\t%s\n' "$pid" "$et" "$x"
-done |
-awk -F '\t' '{ n = $3; sub(/.*\//, "", n); if (n == "` + codexProgram + `") print $1, $2 }'
+	{
+		printf '%s\n' "$process_rows" | awk '{
+			pid = $1
+			et = $2
+			line = $0
+			sub(/^[ ]*[0-9]+[ ]+[^ ]+[ ]+/, "", line)
+			print "C\t" pid "\t" et "\t" line
+		}'
+		printf '%s\n' "$exe_probe_rows"
+	} | awk -F '\t' '
+	$1 == "C" {
+		n++
+		cpid[n] = $2
+		etime[n] = $3
+		cmd[n] = $4
+		next
+	}
+	$1 == "E" { exe[$2] = $3; next }
+	END {
+		for (i = 1; i <= n; i++) {
+			x = exe[cpid[i]]
+			if (x == "-" || x == "" || x ~ /[[:cntrl:]]/) {
+				x = cmd[i]
+				sub(/[ \t].*$/, "", x)
+			}
+			sub(/ \(deleted\)$/, "", x)
+			base = x
+			sub(/.*\//, "", base)
+			if (base == "` + codexProgram + `") printf "%s\t%s\n", cpid[i], etime[i]
+		}
+	}'
 )
 if [ -n "$codex_procs" ]; then
-	printf '%s\n' "$codex_procs" | awk '{ printf "%s\t%s\n", $1, $2 }'
-	if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc/$$/fd ]; then
-		printf '%s\n' "$codex_procs" | while read -r pid et; do
-			for fd in "/proc/$pid/fd"/*; do
-				p=$(readlink "$fd" 2>/dev/null) || continue
-				p=$(exe_value_safe "$p") || continue
-				case ${p##*/} in rollout-*.jsonl) printf '%s\t%s\t%s\n' "$pid" "$et" "$p" ;; esac
+	printf '%s\n' "$codex_procs"
+	rollout_rows=$(
+		if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc/$$/fd ]; then
+			printf '%s\n' "$codex_procs" | while read -r pid et; do
+				for fd in "/proc/$pid/fd"/*; do
+					p=$(readlink "$fd" 2>/dev/null) || continue
+					p=$(exe_value_safe "$p") || continue
+					base=${p##*/}
+					if [ "${base#rollout-}" != "$base" ] && [ "${base%.jsonl}" != "$base" ]; then
+						printf '%s\t%s\t%s\n' "$pid" "$et" "$p"
+					fi
+				done
 			done
-		done
-	else
-		codex_pids=$(printf '%s\n' "$codex_procs" |
-			awk '$1 ~ /^[0-9]+$/ { if (s != "") s = s ","; s = s $1 } END { print s }')
-		if [ -n "$codex_pids" ]; then
+		else
+			codex_pids=$(printf '%s\n' "$codex_procs" |
+				awk '$1 ~ /^[0-9]+$/ { if (s != "") s = s ","; s = s $1 } END { print s }')
+			if [ -n "$codex_pids" ]; then
+				{
+					printf '%s\n' "$codex_procs" | awk '{ printf "E\t%s\t%s\n", $1, $2 }'
+					lsof -n -P -p "$codex_pids" -Fpn 2>/dev/null | lsof_names_without_controls
+				} | awk '
+					/^E\t/ {
+						n = split($0, a, "\t")
+						if (n >= 3) et[a[2]] = a[3]
+						next
+					}
+					/^p[0-9]+$/ { pid = substr($0, 2); next }
+					/^n/ && pid != "" && (pid in et) {
+						p = substr($0, 2)
+						base = p
+						sub(/.*\//, "", base)
+						if (base ~ /^rollout-.*\.jsonl$/) printf "%s\t%s\t%s\n", pid, et[pid], p
+					}'
+			fi
+		fi
+	)
+	if [ -n "$rollout_rows" ]; then
+		printf '%s\n' "$rollout_rows" | {
+			seq=0
+			input_rows=
+			ids=
+			while IFS="$tab" read -r pid et p; do
+				seq=$((seq + 1))
+				id=${p##*/}
+				id=${id%.jsonl}
+				id=${id#rollout-????-??-??T??-??-??-}
+				case $id in *[!0-9a-f-]*|'') id= ;; esac
+				row="R${tab}${seq}${tab}${pid}${tab}${et}${tab}${id}${tab}${p}"
+				if [ -z "$input_rows" ]; then
+					input_rows=$row
+				else
+					input_rows="$input_rows
+$row"
+				fi
+				if [ -n "$id" ]; then
+					if [ -z "$ids" ]; then ids="'$id'"; else ids="$ids,'$id'"; fi
+				fi
+				set -- "$@" "$p"
+			done
+			stat_rows=
+			status_rows=
+			scan_rows=
+			head_rows=
+			if [ "$seq" -gt 0 ]; then
+				stat_rows=$(mtime_batch "$@" 2>/dev/null | awk -F '\t' 'NF >= 2 { print "M\t" $2 "\t" $1 }')
+				if [ -n "$ids" ] && [ -f "$db" ]; then
+					q="select x.thread_id || char(9) || x.status || ' ' || coalesce(x.started_at, '')"
+					q="$q from thread_turns x where x.thread_id in ($ids)"
+					q="$q and x.rowid = (select y.rowid from thread_turns y where y.thread_id = x.thread_id"
+					q="$q order by y.rollout_ordinal desc limit 1)"
+					status_rows=$(sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null |
+						awk 'index($0, "\t") > 0 { print "S\t" $0 }')
+				fi
+				scan_rows=$(tail -c 1048576 "$@" /dev/null 2>/dev/null | awk '
+					function flushrow() {
+						if (path != "") printf "T\t%s\t%s\t%s\n", path, ev, ri
+					}
+					/^==> / && substr($0, length($0) - 3) == " <==" {
+						flushrow()
+						path = substr($0, 5, length($0) - 8)
+						ev = ""
+						ri = ""
+						next
+					}
+					path != "" {
+						if ($0 ~ /"payload":[{]"type":"(task|turn)_[a-z_]*"/ &&
+							$0 !~ /"payload":[{]"type":"` + codexEventDiff + `"/) ev = substr($0, 1, 512)
+						if ($0 ~ /"type":"response_item"/) ri = substr($0, 1, 512)
+					}
+					END { flushrow() }
+				')
+				head_rows=$(head -n 1 "$@" /dev/null 2>/dev/null | awk '
+					function flushrow() {
+						if (path != "") printf "H\t%s\t%s\t%s\n", path, cwd, origin
+					}
+					/^==> / && substr($0, length($0) - 3) == " <==" {
+						flushrow()
+						path = substr($0, 5, length($0) - 8)
+						cwd = ""
+						origin = ""
+						have = 0
+						next
+					}
+					path != "" && !have {
+						have = 1
+						if (match($0, /"cwd":"[^"]*"/)) cwd = substr($0, RSTART, RLENGTH)
+						if (match($0, /"originator":"[^"]*"/)) origin = substr($0, RSTART, RLENGTH)
+					}
+					END { flushrow() }
+				')
+			fi
 			{
-				printf '%s\n' "$codex_procs" | awk '{ printf "E\t%s\t%s\n", $1, $2 }'
-				lsof -n -P -p "$codex_pids" -Fpn 2>/dev/null | lsof_names_without_controls
+				[ -n "$input_rows" ] && printf '%s\n' "$input_rows"
+				[ -n "$stat_rows" ] && printf '%s\n' "$stat_rows"
+				[ -n "$status_rows" ] && printf '%s\n' "$status_rows"
+				[ -n "$scan_rows" ] && printf '%s\n' "$scan_rows"
+				[ -n "$head_rows" ] && printf '%s\n' "$head_rows"
 			} | awk '
-				/^E\t/ {
-					n = split($0, a, "\t")
-					if (n >= 3) et[a[2]] = a[3]
+				function joinfields(start, n, a,   i, out) {
+					out = a[start]
+					for (i = start + 1; i <= n; i++) out = out "\t" a[i]
+					return out
+				}
+				/^R\t/ {
+					n = split(substr($0, 3), a, "\t")
+					if (n >= 5) {
+						seq = a[1]
+						order[++nr] = seq
+						pid[seq] = a[2]
+						etime[seq] = a[3]
+						id[seq] = a[4]
+						path[seq] = joinfields(5, n, a)
+					}
 					next
 				}
-				/^p[0-9]+$/ { pid = substr($0, 2); next }
-				/^n/ && pid != "" && (pid in et) {
-					p = substr($0, 2)
-					base = p
-					sub(/.*\//, "", base)
-					if (base ~ /^rollout-.*\.jsonl$/) printf "%s\t%s\t%s\n", pid, et[pid], p
+				/^M\t/ {
+					rest = substr($0, 3)
+					pos = index(rest, "\t")
+					if (pos > 0) mtime[substr(rest, 1, pos - 1)] = substr(rest, pos + 1)
+					next
+				}
+				/^S\t/ {
+					rest = substr($0, 3)
+					pos = index(rest, "\t")
+					if (pos > 0) status[substr(rest, 1, pos - 1)] = substr(rest, pos + 1)
+					next
+				}
+				/^T\t/ {
+					n = split(substr($0, 3), a, "\t")
+					if (n >= 3) {
+						event[a[1]] = a[2]
+						response[a[1]] = joinfields(3, n, a)
+					}
+					next
+				}
+				/^H\t/ {
+					n = split(substr($0, 3), a, "\t")
+					if (n >= 3) {
+						cwd[a[1]] = a[2]
+						origin[a[1]] = joinfields(3, n, a)
+					}
+					next
+				}
+				END {
+					for (i = 1; i <= nr; i++) {
+						seq = order[i]
+						p = path[seq]
+						if ((p in mtime) && p != "") {
+							printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", \
+								pid[seq], etime[seq], mtime[p], status[id[seq]], \
+								event[p] "\t" response[p], cwd[p], origin[p], p
+						}
+					}
 				}'
-		fi
-	fi | while IFS="$tab" read -r pid et p; do
-		t=$(mtime "$p" 2>/dev/null) || continue
-		id=${p##*/}
-		id=${id%.jsonl}
-		id=${id#rollout-????-??-??T??-??-??-}
-		case $id in *[!0-9a-f-]*|'') id= ;; esac
-		st=
-		if [ -n "$id" ] && [ -f "$db" ]; then
-			q="select status || ' ' || coalesce(started_at, '') from thread_turns"
-			q="$q where thread_id = '$id' order by rollout_ordinal desc limit 1"
-			st=$(sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1)
-		fi
-		marks=$(tail -c 1048576 "$p" 2>/dev/null | awk '
-			/"payload":[{]"type":"(task|turn)_[a-z_]*"/ &&
-			!/"payload":[{]"type":"` + codexEventDiff + `"/ { ev = substr($0, 1, 512) }
-			/"type":"response_item"/ { ri = substr($0, 1, 512) }
-			END { printf "%s\t%s", ev, ri }')
-		l=$(head -n 1 "$p" 2>/dev/null)
-		c=$(printf '%s\n' "$l" | grep -o '"cwd":"[^"]*"' | head -n 1)
-		o=$(printf '%s\n' "$l" | grep -o '"originator":"[^"]*"' | head -n 1)
-		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$pid" "$et" "$t" "$st" "$marks" "$c" "$o" "$p"
-	done
+		}
+	fi
 fi
 `
 

@@ -32,14 +32,14 @@ var taskRuleSampleCommands = []string{
 // program — passes every process codex's Task rule takes, and nothing else:
 // a process it drops is never matched to its open rollout.
 func TestCodexOpenFilter_PassesEveryProcessTheTaskRuleTakes(t *testing.T) {
-	m := regexp.MustCompile(`(?m)^awk -F '\\t' '([^']*)'`).FindStringSubmatch(codexOpenScript)
+	m := regexp.MustCompile(`awk -F '\\t' '([^']*)'`).FindStringSubmatch(codexOpenScript)
 	require.NotNil(t, m, "codex/open's executable filter awk program")
 	var rows []string
 	want := map[string]bool{}
 	for i, command := range taskRuleSampleCommands {
 		pid := strconv.Itoa(1000 + i)
 		executable := strings.Fields(command)[0]
-		rows = append(rows, pid+"\t05:00\t"+executable)
+		rows = append(rows, "C\t"+pid+"\t05:00\t"+command, "E\t"+pid+"\t"+executable)
 		want[pid] = IsCodexProgram(command, "")
 	}
 	for i, tc := range []struct{ command, executable string }{
@@ -55,7 +55,7 @@ func TestCodexOpenFilter_PassesEveryProcessTheTaskRuleTakes(t *testing.T) {
 		},
 	} {
 		pid := strconv.Itoa(2000 + i)
-		rows = append(rows, pid+"\t05:00\t"+tc.executable)
+		rows = append(rows, "C\t"+pid+"\t05:00\t"+tc.command, "E\t"+pid+"\t"+tc.executable)
 		want[pid] = IsCodexProgram(tc.command, tc.executable)
 	}
 	cmd := exec.Command("awk", "-F", "\t", m[1]) //nolint:gosec // the program is codexOpenScript's own constant
@@ -65,7 +65,7 @@ func TestCodexOpenFilter_PassesEveryProcessTheTaskRuleTakes(t *testing.T) {
 
 	got := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		pid, etime, ok := strings.Cut(line, " ")
+		pid, etime, ok := strings.Cut(line, "\t")
 		require.True(t, ok, "%q", line)
 		assert.Equal(t, "05:00", etime, "%q", line)
 		got[pid] = true

@@ -1,6 +1,7 @@
 package hostlink
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -22,6 +23,7 @@ type collectBenchCase struct {
 }
 
 type collectBenchFixture struct {
+	shell      string
 	home       string
 	fakeBin    string
 	wrapBin    string
@@ -81,7 +83,7 @@ func newCollectBenchFixture(b testing.TB, tc collectBenchCase) *collectBenchFixt
 	root := filepath.Clean(filepath.Join(wd, "..", "..", ".."))
 	caseName := "p" + strconv.Itoa(tc.processes) + "-r" + strconv.Itoa(tc.rollouts)
 	base := filepath.Join(root, ".cache", "collect-bench", caseName)
-	home := filepath.Join(base, "home")
+	home := filepath.Join(base, "home dir")
 	fakeBin := filepath.Join(base, "fake-bin")
 	wrapBin := filepath.Join(base, "wrap-bin")
 	for _, dir := range []string{home, fakeBin, wrapBin} {
@@ -90,7 +92,7 @@ func newCollectBenchFixture(b testing.TB, tc collectBenchCase) *collectBenchFixt
 		}
 	}
 	fixture := &collectBenchFixture{
-		home: home, fakeBin: fakeBin, wrapBin: wrapBin,
+		shell: "sh", home: home, fakeBin: fakeBin, wrapBin: wrapBin,
 		countLog: filepath.Join(base, "commands.log"),
 		basePath: os.Getenv("PATH"),
 	}
@@ -348,13 +350,15 @@ func (f *collectBenchFixture) env(count bool) []string {
 }
 
 func (f *collectBenchFixture) runOutput(script string, count bool) ([]byte, time.Duration, error) {
-	cmd := exec.CommandContext(context.Background(), "sh", "-s", "--")
+	cmd := exec.CommandContext(context.Background(), f.shell, "-s", "--")
 	cmd.Stdin = strings.NewReader(script)
 	cmd.Env = f.env(count)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, 0, fmt.Errorf("run collect benchmark script: %w", err)
+		return nil, 0, fmt.Errorf("run collect benchmark script: %w: %s", err, stderr.String())
 	}
 	usage, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage)
 	if !ok {

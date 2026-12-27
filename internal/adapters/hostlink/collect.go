@@ -96,8 +96,10 @@ echo "::now $(date +%s)"
 uid=$(id -u)
 if stat -c %Y / >/dev/null 2>&1; then
 	mtime() { stat -c '%Y %s' "$1"; }
+	mtime_batch() { stat -c '%Y %s	%n' "$@"; }
 else
 	mtime() { stat -f '%m %z' "$1"; }
+	mtime_batch() { stat -f '%m %z	%N' "$@"; }
 fi
 if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc ]; then
 	use_proc_exe=yes
@@ -181,12 +183,22 @@ if [ -n "$process_rows" ]; then printf '%s\n' "$process_rows"; fi
 `
 
 const exeSectionScript = `if [ "$use_proc_exe" = yes ]; then
-	process_exes=$(ps -U "$uid" -o pid= 2>/dev/null |
-		awk '$1 ~ /^[0-9]+$/ { print $1 }' |
-		while read -r pid; do
-			x=$(exe "$pid") || continue
-			[ -n "$x" ] && printf '%s %s\n' "$pid" "$x"
-		done)
+	process_exes=$(ps -U "$uid" -o pid=,exe= 2>/dev/null | awk '{
+		pid = $1
+		line = $0
+		sub(/^[ ]*[0-9]+[ ]+/, "", line)
+		if (line == "" || line == "-" || line ~ /[[:cntrl:]]/) next
+		sub(/ \(deleted\)$/, "", line)
+		print pid " " line
+	}')
+	if [ -z "$process_exes" ]; then
+		process_exes=$(ps -U "$uid" -o pid= 2>/dev/null |
+			awk '$1 ~ /^[0-9]+$/ { print $1 }' |
+			while read -r pid; do
+				x=$(exe "$pid") || continue
+				[ -n "$x" ] && printf '%s %s\n' "$pid" "$x"
+			done)
+	fi
 else
 	process_exes=$(ps -U "$uid" -o pid=,comm= 2>/dev/null |
 		while read -r pid x; do
@@ -255,7 +267,7 @@ const cwdSectionScriptAfterCIS = `' '
 '
 )
 if [ -n "$agents" ]; then
-	if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc/$$/fd ]; then
+	if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc/$$/fd ] && ! command -v lsof >/dev/null 2>&1; then
 		for pid in $agents; do
 			c=$(readlink "/proc/$pid/cwd" 2>/dev/null)
 			if c=$(exe_value_safe "$c"); then printf '%s %s\n' "$pid" "$c"; fi
@@ -297,29 +309,69 @@ fi
 `
 
 const envSectionScript = `if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+	agent_pids=
 	for pid in $agents; do
-		args=$(ps -p "$pid" -o command= 2>/dev/null)
-		[ -n "$args" ] || continue
-		full=$(ps -E -p "$pid" -o command= 2>/dev/null)
-		case $full in
-		"$args"*) rest=${full#"$args"} ;;
-		*) continue ;;
-		esac
-		case $rest in
-		" "*) ;;
-		*) continue ;;
-		esac
-		case $rest in
-		*" PANEMUX_PANE_ID="*" PANEMUX_PANE_ID="*) continue ;;
-		*" PANEMUX_PANE_ID="*) v=${rest#*" PANEMUX_PANE_ID="} ;;
-		*) continue ;;
-		esac
-		v=${v%% *}
-		case $v in
-		'' | *[!A-Za-z0-9_.-]*) continue ;;
-		esac
-		echo "$pid $v"
+		case $pid in ''|*[!0-9]*) continue ;; esac
+		if [ -z "$agent_pids" ]; then agent_pids=$pid; else agent_pids="$agent_pids,$pid"; fi
 	done
+	if [ -n "$agent_pids" ]; then
+		args_rows=$(ps -p "$agent_pids" -o pid=,command= 2>/dev/null)
+		full_rows=$(ps -E -p "$agent_pids" -o pid=,command= 2>/dev/null)
+		if [ -n "$args_rows" ] && [ -n "$full_rows" ]; then
+			{
+				printf '%s\n' "$args_rows"
+				printf '%s\n' Z
+				printf '%s\n' "$full_rows"
+			} | awk '
+				$0 == "Z" { fullpart = 1; next }
+				{
+					pid = $1
+					line = $0
+					sub(/^[ ]*[0-9]+[ ]+/, "", line)
+					if (fullpart) full[pid] = line; else args[pid] = line
+				}
+				END {
+					for (pid in full) {
+						a = args[pid]
+						f = full[pid]
+						if (a == "" || index(f, a) != 1) continue
+						rest = substr(f, length(a) + 1)
+						if (substr(rest, 1, 1) != " ") continue
+						probe = rest
+						count = gsub(/ PANEMUX_PANE_ID=/, " ", probe)
+						if (count != 1) continue
+						pos = index(rest, " PANEMUX_PANE_ID=")
+						v = substr(rest, pos + length(" PANEMUX_PANE_ID="))
+						sub(/ .*$/, "", v)
+						if (v ~ /^[A-Za-z0-9_.-]+$/) print pid " " v
+					}
+				}'
+		else
+			for pid in $agents; do
+				args=$(ps -p "$pid" -o command= 2>/dev/null)
+				[ -n "$args" ] || continue
+				full=$(ps -E -p "$pid" -o command= 2>/dev/null)
+				case $full in
+				"$args"*) rest=${full#"$args"} ;;
+				*) continue ;;
+				esac
+				case $rest in
+				" "*) ;;
+				*) continue ;;
+				esac
+				case $rest in
+				*" PANEMUX_PANE_ID="*" PANEMUX_PANE_ID="*) continue ;;
+				*" PANEMUX_PANE_ID="*) v=${rest#*" PANEMUX_PANE_ID="} ;;
+				*) continue ;;
+				esac
+				v=${v%% *}
+				case $v in
+				'' | *[!A-Za-z0-9_.-]*) continue ;;
+				esac
+				echo "$pid $v"
+			done
+		fi
+	fi
 else
 	for pid in $agents; do
 		v=$(tr '\n\000' '\001\n' <"/proc/$pid/environ" 2>/dev/null | grep -m 1 '^PANEMUX_PANE_ID=')
