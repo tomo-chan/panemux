@@ -43,6 +43,86 @@ func TestCollectScriptExternalCommandsDoNotScaleWithProcessesOrRollouts(t *testi
 	assertSameCommandCounts("8 agents", agentCounts)
 }
 
+func TestCollectBenchAgentFixtureDoesNotOverwriteBaseline(t *testing.T) {
+	base := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 5})
+	manyAgents := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 5, agents: 8})
+	countCodexRows := func(f *collectBenchFixture) int {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(f.fakeBin), "process-data", "ps-etime"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+			if strings.Contains(line, "/codex") {
+				count++
+			}
+		}
+		return count
+	}
+	if got := countCodexRows(base); got != 2 {
+		t.Fatalf("baseline fixture codex rows = %d, want 2", got)
+	}
+	if got := countCodexRows(manyAgents); got != 8 {
+		t.Fatalf("many-agents fixture codex rows = %d, want 8", got)
+	}
+}
+
+func TestCollectBenchToolOSShapeIsConfigurable(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Clean(filepath.Join(wd, "..", "..", ".."))
+	cmd := exec.Command(buildCollectBenchTool(t, root))
+	cmd.Args[0] = "uname"
+	cmd.Env = append(os.Environ(), "PANEMUX_COLLECT_BENCH_UNAME=Linux")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run fake uname: %v: %s", err, out)
+	}
+	if string(out) != "Linux\n" {
+		t.Fatalf("fake uname with PANEMUX_COLLECT_BENCH_UNAME=Linux = %q, want Linux", out)
+	}
+}
+
+func TestCollectScriptDoesNotParseVisualMultiFileHeadersAsPaths(t *testing.T) {
+	plans := mustComposeCollect(agent.Registrations())
+	fixture := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 2})
+	for _, name := range []string{"tail", "head"} {
+		real, err := exec.LookPath(name)
+		if err != nil {
+			t.Skipf("%s is unavailable", name)
+		}
+		wrapper := `#!/bin/sh
+` + shellQuoteBench(real) + ` "$@" | while IFS= read -r line; do
+	case $line in
+	'==> '*)
+		inner=${line#==> }
+		inner=${inner% <==}
+		printf "==> '%s' <==\n" "$inner"
+		;;
+	*) printf '%s\n' "$line" ;;
+	esac
+done
+`
+		if err := os.WriteFile(filepath.Join(fixture.fakeBin, name), []byte(wrapper), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out, _, err := fixture.runOutput(plans.live.script, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := strings.Join(collectSectionLines(string(out), "codex/open"), "\n")
+	for _, want := range []string{"task_started", `"type":"response_item"`, `"cwd":"/workspace/user/project"`, `"originator":"codex-tui"`} {
+		if !strings.Contains(rows, want) {
+			t.Fatalf("codex/open rows do not contain %s after quoted multi-file headers:\n%s", want, rows)
+		}
+	}
+}
+
 func TestCollectScriptOutputShapeIsStable(t *testing.T) {
 	plans := mustComposeCollect(agent.Registrations())
 	fixture := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 5})

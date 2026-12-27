@@ -1,0 +1,189 @@
+//go:build linux
+
+package hostlink
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"panemux/internal/agent"
+)
+
+type linuxCollectCase struct {
+	out                string
+	fdReadlinkLaunches int
+}
+
+func TestLinuxCollectScriptKeepsMetadataBehindGNUHeaders(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is unavailable for the fd-holding fixture")
+	}
+	base := runLinuxCollectCase(t, 5)
+
+	rows := strings.Join(collectSectionLines(base.out, "codex/open"), "\n")
+	for _, want := range []string{
+		"task_started",
+		`"type":"response_item"`,
+		`"cwd":"/workspace/user/project"`,
+		`"originator":"codex-tui"`,
+	} {
+		if !strings.Contains(rows, want) {
+			t.Fatalf("Linux codex/open rows do not contain %s:\n%s", want, rows)
+		}
+	}
+}
+
+func TestLinuxCollectScriptDoesNotScaleFDReadlinksWithRollouts(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is unavailable for the fd-holding fixture")
+	}
+	base := runLinuxCollectCase(t, 5)
+	many := runLinuxCollectCase(t, 20)
+	if many.fdReadlinkLaunches != base.fdReadlinkLaunches {
+		t.Fatalf("fd readlink launches scale with rollouts: 5 rollouts=%d, 20 rollouts=%d",
+			base.fdReadlinkLaunches, many.fdReadlinkLaunches)
+	}
+}
+
+func runLinuxCollectCase(t *testing.T, rollouts int) linuxCollectCase {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Clean(filepath.Join(wd, "..", "..", ".."))
+	caseDir := filepath.Join(root, ".cache", "collect-linux-test",
+		"r"+strconv.Itoa(rollouts)+"-"+strconv.Itoa(os.Getpid())+"-"+strconv.FormatInt(time.Now().UnixNano(), 36))
+	home := filepath.Join(caseDir, "home '日 dir")
+	binDir := filepath.Join(caseDir, "bin")
+	countDir := filepath.Join(caseDir, "count-bin")
+	for _, dir := range []string{home, binDir, countDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths := writeLinuxRollouts(t, home, rollouts)
+	helper := filepath.Join(binDir, "codex")
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("sleep is unavailable")
+	}
+	sleepBytes, err := os.ReadFile(sleep) //nolint:gosec // the test copies the fixed system sleep binary as its fixture
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(helper, sleepBytes, 0o700); err != nil { //nolint:gosec // executable fixture
+		t.Fatal(err)
+	}
+
+	var launcher strings.Builder
+	for i, path := range paths {
+		fmt.Fprintf(&launcher, "exec %d<%s\n", i+3, shellQuoteBench(path))
+	}
+	fmt.Fprintf(&launcher, "exec %s 60\n", shellQuoteBench(helper))
+	launcherPath := filepath.Join(caseDir, "launch.sh")
+	if err := os.WriteFile(launcherPath, []byte(launcher.String()), 0o700); err != nil { //nolint:gosec // executable fixture
+		t.Fatal(err)
+	}
+	hold := exec.Command("bash", launcherPath) //nolint:gosec // the test wrote the fixed launcher
+	if err := hold.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = hold.Process.Kill()
+		_ = hold.Wait()
+	}()
+	waitForLinuxFixtureExec(t, hold.Process.Pid, helper, len(paths)+3)
+
+	countLog := filepath.Join(caseDir, "commands.log")
+	realReadlink, err := exec.LookPath("readlink")
+	if err != nil {
+		t.Skip("readlink is unavailable")
+	}
+	wrapper := `#!/bin/sh
+printf 'readlink' >> "$PANEMUX_LINUX_COUNT_LOG"
+for arg do printf '\t%s' "$arg" >> "$PANEMUX_LINUX_COUNT_LOG"; done
+printf '\n' >> "$PANEMUX_LINUX_COUNT_LOG"
+exec ` + shellQuoteBench(realReadlink) + ` "$@"
+`
+	if err := os.WriteFile(filepath.Join(countDir, "readlink"), []byte(wrapper), 0o700); err != nil { //nolint:gosec // executable fixture
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(countLog, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	plans := mustComposeCollect(agent.Registrations())
+	cmd := exec.Command("sh", "-s", "--") //nolint:gosec // the collection contract fixes the shell to sh
+	cmd.Stdin = strings.NewReader(plans.live.script)
+	cmd.Env = append(os.Environ(),
+		"HOME="+home,
+		"PATH="+countDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"PANEMUX_LINUX_COUNT_LOG="+countLog,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run Linux collect script: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "::end\n") {
+		t.Fatalf("Linux collect output did not complete:\n%s", out)
+	}
+	log, err := os.ReadFile(countLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fdLaunches := 0
+	for _, line := range strings.Split(strings.TrimSpace(string(log)), "\n") {
+		if strings.Contains(line, "/fd/") {
+			fdLaunches++
+		}
+	}
+	return linuxCollectCase{out: string(out), fdReadlinkLaunches: fdLaunches}
+}
+
+func writeLinuxRollouts(t *testing.T, home string, count int) []string {
+	t.Helper()
+	dir := filepath.Join(home, ".codex", "sessions", "2026", "09", "27")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	paths := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		id := fmt.Sprintf("01a0e2b9-d054-7cc2-9278-%012d", i)
+		name := fmt.Sprintf("rollout-2026-09-27T11-%02d-00-%s.jsonl", i, id)
+		path := filepath.Join(dir, name)
+		meta := `{"timestamp":"2026-09-27T11:57:20.745Z","type":"session_meta","payload":{"id":"` + id +
+			`","cwd":"/workspace/user/project","originator":"codex-tui","cli_version":"0.157.0"}}`
+		event := `{"timestamp":"2026-09-27T11:59:50.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t` +
+			strconv.Itoa(i) + `"}}`
+		response := `{"timestamp":"2026-09-27T11:59:52.794Z","type":"response_item","payload":` +
+			`{"type":"function_call","name":"request_user_input","arguments":"{}"}}`
+		if err := os.WriteFile(path, []byte(strings.Join([]string{meta, event, response}, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, path)
+	}
+	return paths
+}
+
+func waitForLinuxFixtureExec(t *testing.T, pid int, helper string, fds int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		exe, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
+		if err == nil && exe == helper {
+			entries, err := os.ReadDir("/proc/" + strconv.Itoa(pid) + "/fd")
+			if err == nil && len(entries) >= fds {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("fixture process %d did not exec %s with %d fds", pid, helper, fds)
+}
