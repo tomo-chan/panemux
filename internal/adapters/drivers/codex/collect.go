@@ -214,10 +214,52 @@ $row"
 			done
 			stat_rows=
 			status_rows=
+			scan_input_rows=
 			scan_rows=
 			head_rows=
 			if [ "$seq" -gt 0 ]; then
 				stat_rows=$(mtime_batch "$@" 2>/dev/null | awk -F '\t' 'NF >= 2 { print "M\t" $2 "\t" $1 }')
+				if [ -n "$stat_rows" ]; then
+					scan_input_rows=$({
+						[ -n "$input_rows" ] && printf '%s\n' "$input_rows"
+						printf '%s\n' "$stat_rows"
+					} | awk -F '\t' '
+						function joinfields(start, n, a,   i, out) {
+							out = a[start]
+							for (i = start + 1; i <= n; i++) out = out "\t" a[i]
+							return out
+						}
+						/^R\t/ {
+							n = split(substr($0, 3), a, "\t")
+							if (n >= 5) {
+								order[++nr] = a[1]
+								path[a[1]] = joinfields(5, n, a)
+							}
+							next
+						}
+						/^M\t/ { exists[$2] = 1; next }
+						END {
+							for (i = 1; i <= nr; i++) {
+								seq = order[i]
+								if (path[seq] in exists) {
+									ord++
+									printf "F\t%d\t%s\t%s\n", ord, seq, path[seq]
+								}
+							}
+						}
+					')
+				fi
+				set --
+				scan_count=0
+				if [ -n "$scan_input_rows" ]; then
+					while IFS="$tab" read -r marker ord scan_seq p; do
+						[ "$marker" = F ] || continue
+						scan_count=$((scan_count + 1))
+						set -- "$@" "$p"
+					done <<-EOF
+					$scan_input_rows
+					EOF
+				fi
 				if [ -n "$ids" ] && [ -f "$db" ]; then
 					q="select x.thread_id || char(9) || x.status || ' ' || coalesce(x.started_at, '')"
 					q="$q from thread_turns x where x.thread_id in ($ids)"
@@ -226,48 +268,69 @@ $row"
 					status_rows=$(sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null |
 						awk 'index($0, "\t") > 0 { print "S\t" $0 }')
 				fi
-				scan_rows=$(POSIXLY_CORRECT=1 tail -c 1048576 "$@" /dev/null 2>/dev/null | awk '
-					function flushrow() {
-						if (path != "") printf "T\t%s\t%s\t%s\n", path, ev, ri
-					}
-					/^==> / && substr($0, length($0) - 3) == " <==" {
-						flushrow()
-						path = substr($0, 5, length($0) - 8)
-						ev = ""
-						ri = ""
-						next
-					}
-					path != "" {
-						if ($0 ~ /"payload":[{]"type":"(task|turn)_[a-z_]*"/ &&
-							$0 !~ /"payload":[{]"type":"__PANEMUX_CODEX_EVENT_DIFF__"/) ev = substr($0, 1, 512)
-						if ($0 ~ /"type":"response_item"/) ri = substr($0, 1, 512)
-					}
-					END { flushrow() }
-				')
-				head_rows=$(POSIXLY_CORRECT=1 head -n 1 "$@" /dev/null 2>/dev/null | awk '
-					function flushrow() {
-						if (path != "") printf "H\t%s\t%s\t%s\n", path, cwd, origin
-					}
-					/^==> / && substr($0, length($0) - 3) == " <==" {
-						flushrow()
-						path = substr($0, 5, length($0) - 8)
-						cwd = ""
-						origin = ""
-						have = 0
-						next
-					}
-					path != "" && !have {
-						have = 1
-						if (match($0, /"cwd":"[^"]*"/)) cwd = substr($0, RSTART, RLENGTH)
-						if (match($0, /"originator":"[^"]*"/)) origin = substr($0, RSTART, RLENGTH)
-					}
-					END { flushrow() }
-				')
+				if [ "$scan_count" -gt 0 ]; then
+					scan_rows=$(POSIXLY_CORRECT=1 tail -c 1048576 "$@" /dev/null 2>/dev/null | awk -v count="$scan_count" '
+						BEGIN { limit = count + 1 }
+						function flushrow() {
+							if (ord >= 1 && ord < limit) {
+								events[ord] = ev
+								responses[ord] = ri
+							}
+						}
+						/^==> / && substr($0, length($0) - 3) == " <==" {
+							flushrow()
+							ord++
+							ev = ""
+							ri = ""
+							next
+						}
+						ord >= 1 && ord < limit {
+							if ($0 ~ /"payload":[{]"type":"(task|turn)_[a-z_]*"/ &&
+								$0 !~ /"payload":[{]"type":"__PANEMUX_CODEX_EVENT_DIFF__"/) ev = substr($0, 1, 512)
+							if ($0 ~ /"type":"response_item"/) ri = substr($0, 1, 512)
+						}
+						END {
+							flushrow()
+							if (ord == limit) {
+								for (i = 1; i < limit; i++) printf "T\t%d\t%s\t%s\n", i, events[i], responses[i]
+							}
+						}
+					')
+					head_rows=$(POSIXLY_CORRECT=1 head -n 1 "$@" /dev/null 2>/dev/null | awk -v count="$scan_count" '
+						BEGIN { limit = count + 1 }
+						function flushrow() {
+							if (ord >= 1 && ord < limit) {
+								cwds[ord] = cwd
+								origins[ord] = origin
+							}
+						}
+						/^==> / && substr($0, length($0) - 3) == " <==" {
+							flushrow()
+							ord++
+							cwd = ""
+							origin = ""
+							have = 0
+							next
+						}
+						ord >= 1 && ord < limit && !have {
+							have = 1
+							if (match($0, /"cwd":"[^"]*"/)) cwd = substr($0, RSTART, RLENGTH)
+							if (match($0, /"originator":"[^"]*"/)) origin = substr($0, RSTART, RLENGTH)
+						}
+						END {
+							flushrow()
+							if (ord == limit) {
+								for (i = 1; i < limit; i++) printf "H\t%d\t%s\t%s\n", i, cwds[i], origins[i]
+							}
+						}
+					')
+				fi
 			fi
 			{
 				[ -n "$input_rows" ] && printf '%s\n' "$input_rows"
 				[ -n "$stat_rows" ] && printf '%s\n' "$stat_rows"
 				[ -n "$status_rows" ] && printf '%s\n' "$status_rows"
+				[ -n "$scan_input_rows" ] && printf '%s\n' "$scan_input_rows"
 				[ -n "$scan_rows" ] && printf '%s\n' "$scan_rows"
 				[ -n "$head_rows" ] && printf '%s\n' "$head_rows"
 			} | awk '
@@ -300,6 +363,11 @@ $row"
 					if (pos > 0) status[substr(rest, 1, pos - 1)] = substr(rest, pos + 1)
 					next
 				}
+				/^F\t/ {
+					n = split(substr($0, 3), a, "\t")
+					if (n >= 2) scanord[a[2]] = a[1]
+					next
+				}
 				/^T\t/ {
 					n = split(substr($0, 3), a, "\t")
 					if (n >= 3) {
@@ -321,9 +389,10 @@ $row"
 						seq = order[i]
 						p = path[seq]
 						if ((p in mtime) && p != "") {
+							scan = scanord[seq]
 							printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", \
 								pid[seq], etime[seq], mtime[p], status[id[seq]], \
-								event[p] "\t" response[p], cwd[p], origin[p], p
+								event[scan] "\t" response[scan], cwd[scan], origin[scan], p
 						}
 					}
 				}'
