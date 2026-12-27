@@ -83,7 +83,8 @@ func runLinuxCollectCase(t *testing.T, rollouts int) linuxCollectCase {
 	fixture := newLinuxCollectFixtureDirs(t, rollouts)
 	paths := writeLinuxRollouts(t, fixture.home, rollouts)
 	helper := writeLinuxHolder(t, fixture.binDir)
-	startLinuxHolder(t, fixture.caseDir, helper, paths)
+	stopHolder := startLinuxHolder(t, fixture.caseDir, helper, paths)
+	defer stopHolder()
 	countLog := filepath.Join(fixture.caseDir, "commands.log")
 	writeLinuxReadlinkCounter(t, fixture.countDir, countLog)
 	out := runLinuxCollectScript(t, fixture.home, fixture.countDir, countLog)
@@ -130,7 +131,7 @@ func writeLinuxHolder(t *testing.T, binDir string) string {
 	return helper
 }
 
-func startLinuxHolder(t *testing.T, caseDir, helper string, paths []string) {
+func startLinuxHolder(t *testing.T, caseDir, helper string, paths []string) func() {
 	t.Helper()
 	var launcher strings.Builder
 	for i, path := range paths {
@@ -155,11 +156,11 @@ func startLinuxHolder(t *testing.T, caseDir, helper string, paths []string) {
 	if err := hold.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
+	waitForLinuxFixtureExec(t, hold.Process.Pid, helper, len(paths)+3, holderLogPath)
+	return func() {
 		_ = hold.Process.Kill()
 		_ = hold.Wait()
-	})
-	waitForLinuxFixtureExec(t, hold.Process.Pid, helper, len(paths)+3, holderLogPath)
+	}
 }
 
 func writeLinuxReadlinkCounter(t *testing.T, countDir, countLog string) {
