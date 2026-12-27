@@ -133,7 +133,7 @@ done
 
 func TestCollectScriptDegradesOnlyTheUnreadableMiddleRollout(t *testing.T) {
 	plans := mustComposeCollect(agent.Registrations())
-	fixture := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 3})
+	fixture := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 3, agents: 1})
 	middle := fixture.rolloutPaths[1]
 	if err := os.Chmod(middle, 0o000); err != nil {
 		t.Fatal(err)
