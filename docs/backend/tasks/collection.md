@@ -193,8 +193,9 @@ rollout set is then read with one multi-file `stat`, one `tail`, one `head`, and
 rather than one set of commands per rollout. Only paths confirmed by the batched `stat` are scanned;
 the multi-file `tail` and `head` headers are used as ordinal separators, never as path text, so GNU
 coreutils' shell-quoted display spelling cannot detach a file's metadata. On Linux, open-fd targets
-use one multi-file `readlink -z` whose NUL-framed bytes are decoded through one `od`/`awk` pipeline
-when that form is available; hosts without it keep the exact per-fd probe. On Linux the common
+use one multi-file `readlink -z` whose NUL-framed bytes are checked through one `od`/`awk` pipeline
+and reconstructed as bytes without a newline-delimited channel when that form is available; hosts
+without it keep the exact per-fd probe. On Linux the common
 executable section uses one procps `ps -o pid=,exe=` scan when available, falling back to the exact
 per-PID `readlink` probe on a `ps` without that column. Linux cwd keeps the raw per-candidate `/proc`
 probe: batch `lsof` escapes non-ASCII bytes instead of carrying the raw path, so using it there

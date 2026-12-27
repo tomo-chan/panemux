@@ -48,8 +48,9 @@ every `ssh_connections` host without letting request, config, or host text becom
   rule before a rollout path is read or printed: a Linux `/proc/<pid>/fd` target containing a
   control character is dropped, and the shared macOS `lsof` filter drops escaped-control names.
   Where multi-file `readlink -z` exists, Linux fd targets cross no newline-delimited channel: the
-  NUL-framed target bytes are hex-encoded by `od` and decoded in one `awk`, so a newline-bearing
-  target is rejected as data rather than becoming extra rows; other Linux hosts keep the raw per-fd
+  NUL-framed target bytes are hex-encoded by `od`, checked in one `awk`, and reconstructed through
+  fixed octal escapes, so a newline-bearing target is rejected as data rather than becoming extra
+  rows; other Linux hosts keep the raw per-fd
   fallback. They retain only `rollout-*.jsonl`, read with batched multi-file `stat`/`tail`/`head`
   probes and `awk` (never executed). File identity in the `tail`/`head` streams is their argument
   ordinal, not the visual header spelling that coreutils may shell-quote. The only interpolated

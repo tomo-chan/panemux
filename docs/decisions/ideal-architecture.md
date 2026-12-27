@@ -89,13 +89,13 @@ Codex joins one process-table scan with one executable scan, then reads all open
 one multi-file `stat`, `tail`, `head` and a single SQLite `IN` query over validated session IDs.
 Only `stat`-confirmed paths enter the scan, and the multi-file headers are ordinal separators rather
 than path text because GNU coreutils shell-quotes them. Linux resolves open-fd targets with one
-multi-file `readlink -z` plus `od`/`awk` decoding where supported, keeping the exact per-fd probe
-as the capability fallback. Linux uses procps `ps -o exe` where available, rereading any spelling
-containing `?` through the raw per-PID probe because procps also uses `?` for control or invalid
-bytes; hosts without that column keep the exact fallback. Linux cwd, exact argv, and environment
-bytes remain per candidate agent: batch `lsof` escapes non-ASCII cwd bytes rather than carrying
-the raw path, and the portable shell tools used by the fixed script cannot concatenate raw or
-NUL-framed file contents while preserving their filename boundaries.
+multi-file `readlink -z` plus `od`/`awk` checking and byte-exact reconstruction where supported,
+keeping the exact per-fd probe as the capability fallback. Linux uses procps `ps -o exe` where
+available, rereading any spelling containing `?` through the raw per-PID probe because procps also
+uses `?` for control or invalid bytes; hosts without that column keep the exact fallback. Linux cwd,
+exact argv, and environment bytes remain per candidate agent. Batch `lsof` escapes non-ASCII cwd
+bytes rather than carrying the raw path, and the portable shell tools used by the fixed script cannot
+concatenate raw or NUL-framed file contents while preserving their filename boundaries.
 
 ## Every route authenticated, one-time login URLs (2026-12-09)
 
