@@ -126,6 +126,10 @@ func (f *collectBenchFixture) writeRollouts(b testing.TB, count int) []string {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			b.Fatal(err)
 		}
+		fixedTime := time.Unix(1790510392, 0)
+		if err := os.Chtimes(path, fixedTime, fixedTime); err != nil {
+			b.Fatal(err)
+		}
 		paths = append(paths, path)
 		inserts.WriteString("insert into thread_turns values ('" + id + "', 't" + strconv.Itoa(i) + "', 1, 'inProgress', 1790510390);")
 	}
@@ -343,23 +347,31 @@ func (f *collectBenchFixture) env(count bool) []string {
 	return env
 }
 
-func (f *collectBenchFixture) run(script string, count bool) (time.Duration, error) {
+func (f *collectBenchFixture) runOutput(script string, count bool) ([]byte, time.Duration, error) {
 	cmd := exec.CommandContext(context.Background(), "sh", "-s", "--")
 	cmd.Stdin = strings.NewReader(script)
 	cmd.Env = f.env(count)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	out, err := cmd.Output()
 	if err != nil {
-		return 0, fmt.Errorf("run collect benchmark script: %w", err)
+		return nil, 0, fmt.Errorf("run collect benchmark script: %w", err)
+	}
+	usage, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage)
+	if !ok {
+		return nil, 0, fmt.Errorf("process rusage is unavailable")
+	}
+	return out, time.Duration(usage.Utime.Nano() + usage.Stime.Nano()), nil
+}
+
+func (f *collectBenchFixture) run(script string, count bool) (time.Duration, error) {
+	out, cpu, err := f.runOutput(script, count)
+	if err != nil {
+		return 0, err
 	}
 	if !strings.Contains(string(out), "::end\n") {
 		return 0, fmt.Errorf("collect benchmark output did not complete")
 	}
-	usage, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage)
-	if !ok {
-		return 0, fmt.Errorf("process rusage is unavailable")
-	}
-	return time.Duration(usage.Utime.Nano() + usage.Stime.Nano()), nil
+	return cpu, nil
 }
 
 func (f *collectBenchFixture) countExternalCommands(b testing.TB, script string) map[string]int {
