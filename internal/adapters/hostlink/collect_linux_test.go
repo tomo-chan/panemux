@@ -16,6 +16,14 @@ import (
 	"panemux/internal/agent"
 )
 
+func init() {
+	if os.Getenv("PANEMUX_LINUX_HOLDER") == "1" {
+		for {
+			time.Sleep(time.Hour)
+		}
+	}
+}
+
 type linuxCollectCase struct {
 	out                string
 	fdReadlinkLaunches int
@@ -81,15 +89,15 @@ func runLinuxCollectCase(t *testing.T, rollouts int) linuxCollectCase {
 	}
 	paths := writeLinuxRollouts(t, home, rollouts)
 	helper := filepath.Join(binDir, "codex")
-	sleep, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Skip("sleep is unavailable")
-	}
-	sleepBytes, err := os.ReadFile(sleep) //nolint:gosec // the test copies the fixed system sleep binary as its fixture
+	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(helper, sleepBytes, 0o700); err != nil { //nolint:gosec // executable fixture
+	toolBytes, err := os.ReadFile(self) //nolint:gosec // the test copies its own Linux binary as the holder
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(helper, toolBytes, 0o700); err != nil { //nolint:gosec // executable fixture
 		t.Fatal(err)
 	}
 
@@ -102,7 +110,16 @@ func runLinuxCollectCase(t *testing.T, rollouts int) linuxCollectCase {
 	if err := os.WriteFile(launcherPath, []byte(launcher.String()), 0o700); err != nil { //nolint:gosec // executable fixture
 		t.Fatal(err)
 	}
+	holderLogPath := filepath.Join(caseDir, "holder.log")
+	holderLog, err := os.Create(holderLogPath) //nolint:gosec // test-owned diagnostics
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holderLog.Close()
 	hold := exec.Command("bash", launcherPath) //nolint:gosec // the test wrote the fixed launcher
+	hold.Env = append(os.Environ(), "PANEMUX_LINUX_HOLDER=1")
+	hold.Stdout = holderLog
+	hold.Stderr = holderLog
 	if err := hold.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +127,7 @@ func runLinuxCollectCase(t *testing.T, rollouts int) linuxCollectCase {
 		_ = hold.Process.Kill()
 		_ = hold.Wait()
 	}()
-	waitForLinuxFixtureExec(t, hold.Process.Pid, helper, len(paths)+3)
+	waitForLinuxFixtureExec(t, hold.Process.Pid, helper, len(paths)+3, holderLogPath)
 
 	countLog := filepath.Join(caseDir, "commands.log")
 	realReadlink, err := exec.LookPath("readlink")
@@ -183,7 +200,7 @@ func writeLinuxRollouts(t *testing.T, home string, count int) []string {
 	return paths
 }
 
-func waitForLinuxFixtureExec(t *testing.T, pid int, helper string, fds int) {
+func waitForLinuxFixtureExec(t *testing.T, pid int, helper string, fds int, holderLogPath string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	last := "no /proc snapshot"
@@ -196,5 +213,7 @@ func waitForLinuxFixtureExec(t *testing.T, pid int, helper string, fds int) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("fixture process %d did not exec %s with %d fds: %s", pid, helper, fds, last)
+	holderOutput, _ := os.ReadFile(holderLogPath) //nolint:gosec // test-owned diagnostics
+	t.Fatalf("fixture process %d did not exec %s with %d fds: %s; holder output: %s",
+		pid, helper, fds, last, holderOutput)
 }
