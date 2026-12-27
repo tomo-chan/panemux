@@ -103,7 +103,7 @@ invocation of that agent yields no agent even if a later rule could match.
 | Rule | Consumer | Matching semantics |
 |---|---|---|
 | Board | Agent Board pane detection (`BoardAgents` in the shared host observation) | Program basename against patterns (trailing `*` matches any suffix). A registration with a driver-owned `Interactive` predicate uses that judgment after the program match; otherwise a legacy exclude token anywhere in argv rejects the process |
-| Task | Task collection and pane workdirs (`ActiveWorkdirGetter` via `MatchInteractiveSession` for `workdir` agents) | Claude Code: exact lower-case path component `claude` or `claude-code` in the host-reported executable value (or `argv[0]` fallback), or in the first script argument a `node`/`bun`/`deno` executable runs, excluding `-p`/`--print`. Codex: exact lower-case executable basename `codex` whose first positional argument is not a non-interactive subcommand. Devin CLI: case-insensitive basename `devin` with no print/help/version flag (including clustered or attached short forms) or non-interactive subcommand (`list`, `cloud`, `ssh`, `acp`, `daemon`, `connect`, `worker`, and the rest verified in `devin 3000.17.20`) before `--`; Devin recognizes such a subcommand even after a path or where a separate option value would be, while everything after `--` is prompt text. Antigravity CLI: case-sensitive basename `agy` or `agy-*` with no print flag (`-p`, `--print`, `--prompt`, including their `=` forms) before `--`. Value-taking options (`--add-dir`, `--agent`, `--conversation`, `-r`, `--resume`, `--effort`, `--hub-port`, `-i`, `--prompt-interactive`, `--input-format`, `--json-schema`, `--log-file`, `--mode`, `--model`, `--output-format`, `--print-timeout`, `--project`, `--settings`) skip the next argument, and the first positional argument then found must not be a non-interactive subcommand (`acp`, `agent`, `agents`, `changelog`, `conversations`, `help`, `install`, `login`, `logout`, `mcp`, `mic-serve`, `models`, `plugin`, `plugins`, `remote-control`, `server`, `update`, `usage`). Once that first positional argument is accepted, later positional arguments belong to it rather than the root command. `--` ends option parsing rather than starting prompt text: when no positional argument preceded it, the first positional argument after it is still judged and a flag-shaped one fails closed. Unknown arguments still count as interactive |
+| Task | Task collection and pane workdirs (`ActiveWorkdirGetter` through the interactive-session matcher composed into `paneagents` for `workdir` agents) | Claude Code: exact lower-case path component `claude` or `claude-code` in the host-reported executable value (or `argv[0]` fallback), or in the first script argument a `node`/`bun`/`deno` executable runs, excluding `-p`/`--print`. Codex: exact lower-case executable basename `codex` whose first positional argument is not a non-interactive subcommand. Devin CLI: case-insensitive basename `devin` with no print/help/version flag (including clustered or attached short forms) or non-interactive subcommand (`list`, `cloud`, `ssh`, `acp`, `daemon`, `connect`, `worker`, and the rest verified in `devin 3000.17.20`) before `--`; Devin recognizes such a subcommand even after a path or where a separate option value would be, while everything after `--` is prompt text. Antigravity CLI: case-sensitive basename `agy` or `agy-*` with no print flag (`-p`, `--print`, `--prompt`, including their `=` forms) before `--`. Value-taking options (`--add-dir`, `--agent`, `--conversation`, `-r`, `--resume`, `--effort`, `--hub-port`, `-i`, `--prompt-interactive`, `--input-format`, `--json-schema`, `--log-file`, `--mode`, `--model`, `--output-format`, `--print-timeout`, `--project`, `--settings`) skip the next argument, and the first positional argument then found must not be a non-interactive subcommand (`acp`, `agent`, `agents`, `changelog`, `conversations`, `help`, `install`, `login`, `logout`, `mcp`, `mic-serve`, `models`, `plugin`, `plugins`, `remote-control`, `server`, `update`, `usage`). Once that first positional argument is accepted, later positional arguments belong to it rather than the root command. `--` ends option parsing rather than starting prompt text: when no positional argument preceded it, the first positional argument after it is still judged and a flag-shaped one fails closed. Unknown arguments still count as interactive |
 
 For agy, the value-taking option table matches the root help verified in agy 1.6.2, and one-dash spellings of those long options canonicalize to the same entries.
 Because unknown arguments are accepted, if an option missing from that table takes a separate value before the subcommand, a non-interactive invocation can be counted as interactive.
@@ -145,8 +145,9 @@ package under `internal/adapters/drivers/` behind the `internal/ports` capabilit
 its process-detection predicates live beside them. The task application receives
 the ports through `agent.DriverRegistrations()`—registry order, fixtures included—and translates
 them into its method contracts; it neither imports nor enumerates the vendor packages. Pane workdir resolution
-receives the optional `ports.WorkdirResolver` through the same registrations; `internal/session`
-implements only the vendor-neutral host-reading port and dispatch.
+receives the optional `ports.WorkdirResolver` through the same registrations;
+`internal/adapters/paneagents` matches the pane process and dispatches it, while `internal/session`
+implements only the vendor-neutral host-reading port and neutral observation snapshot.
 
 - **Collection (`collectAdapters` in `internal/app/task_collect_adapters.go`)**: implements
   `ports.CollectionDriver`, declares `<agent ID>/<name>` collection script sections, converts rows
@@ -163,9 +164,10 @@ implements only the vendor-neutral host-reading port and dispatch.
   `Locate` (find the session a PID belongs to) and `Workdirs` (list every session and subagent
   working directory in priority order). `internal/session` supplies the vendor-neutral
   `ports.WorkdirHost` implementation for local and SSH files, process tables, open files,
-  home-anchored open-file evidence, cached log reads and SQLite scalars, then dispatches through
-  the registration. Panes match agents via
-  `agent.MatchInteractiveSession`; tasks carry the same plain session values (#420). Vendor formats
+  home-anchored open-file evidence, cached log reads and SQLite scalars, together with the neutral
+  process snapshot; `internal/adapters/paneagents` matches the process through the composed
+  interactive-session matcher and dispatches through the registration. Tasks carry the same plain
+  session values (#420). Vendor formats
   stay in the driver: Claude reads its state file and transcripts, Codex reads its rollout, and
   Devin CLI finds the session lock recording the interactive process's PID or its `devin acp`
   descendant's before reading the recorded working directory from `sessions.db` with
@@ -222,7 +224,7 @@ branch on agent name:
 | `launch` | `ports.LaunchDriver`, composed by `internal/app` | the registration's `Launch` port | `TestLaunchAdapters_MatchTheRegistry` | `hosts[].availability` (`launch`); New task dialog; `POST /api/tasks` |
 | `resume` | `ports.ResumeDriver`, composed by `internal/app` | the registration's `Resume` port | `TestLaunchAdapters_MatchTheRegistry` | `tasks[].actions.resume`; Resume button; `POST /api/tasks/resume` |
 | `summary` | `summarySource` & `summaryRunner` (`internal/app/task_summary_adapters.go`); drivers implement `ports.SummarySource` & `ports.SummaryRunner` | the registration's `SummarySource` and `SummaryRunner` ports, received by `summaryAdapters` | `TestSummaryAdapters_MatchTheRegistry`, `TestSummaryAdapters_Contract` | `tasks[].actions.summary`, `tasks[].summary`; Work & Summarize |
-| `workdir` | `ports.WorkdirResolver` (`internal/ports`) | the registration's `WorkdirResolver` port, dispatched by `internal/session` | `TestWorkdirAdaptersMatchDeclarations` | Pane header working directory and log follow agent session |
+| `workdir` | `ports.WorkdirResolver` (`internal/ports`) | the registration's `WorkdirResolver` port, dispatched by `internal/adapters/paneagents` | `TestWorkdirAdaptersMatchDeclarations` | Pane header working directory and log follow agent session |
 | `board` | `MessageClient` / `Participation` (`internal/board`), implemented by `internal/agmsg` | `AgmsgType` in the registration's `Board` rule | `TestBoardAdapters_MatchTheRegistry` | Detected for Agent Board display (detection never joins) |
 | `usage` | — (declared by no agent yet, [#345](https://github.com/tomo-chan/panemux/issues/345)) | — | — | — |
 

@@ -101,7 +101,7 @@ panemux host are framed, after operator approval for terminal-emitted requests.
 
 ## Previewing files of an SSH host
 
-- **Connection**: `session.DialPreviewConn` dials a dedicated per-`SSHConfig` connection using the
+- **Connection**: `preview.DialPreviewConn` dials a dedicated per-`SSHConfig` connection using the
   pane's original `session.PreviewTarget` (never re-reading edited `ssh_connections`, never sharing
   the pane's session). **No shell command runs over it**—files use SFTP only (no `scp`/`cat`
   fallback), `~/…` expands via SFTP `Getwd()` rather than a shell probe, and relays use
@@ -142,7 +142,7 @@ panemux host are framed, after operator approval for terminal-emitted requests.
 
 ### Browser-open interception
 
-The shim (`internal/session/browseropen.go`) is a fixed string literal (`browserShimScript`,
+The shim (`internal/preview/urlopen/browseropen.go`) is a fixed string literal (`browserShimScript`,
 best-effort, disabled by `url_open.browser_shim: false`). Locally it is written with `os.WriteFile`
 under `os.UserCacheDir()` (via `internal/cachedir`, mode `0700`; no shell parses it). Remotely it is
 written via `shellQuotePath` into `"$HOME/.cache/panemux/bin"` (mode `0700`), resolved by the remote
