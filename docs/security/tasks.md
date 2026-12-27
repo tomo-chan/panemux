@@ -52,8 +52,11 @@ every `ssh_connections` host without letting request, config, or host text becom
   fixed octal escapes, so a newline-bearing target is rejected as data rather than becoming extra
   rows; other Linux hosts keep the raw per-fd
   fallback. They retain only `rollout-*.jsonl`, read with batched multi-file `stat`/`tail`/`head`
-  probes and `awk` (never executed). File identity in the `tail`/`head` streams is their argument
-  ordinal, not the visual header spelling that coreutils may shell-quote. The only interpolated
+  probes and `awk` (never executed). Each scanned file is followed by `/dev/null`, whose exact
+  multi-file header terminates that file's frame; file identity is that frame ordinal, not the visual
+  header spelling that coreutils may shell-quote. A read failure is confined to its own empty frame,
+  while an inconsistent sentinel count withholds scan metadata rather than guessing across a boundary.
+  The only interpolated
   SQLite values in the one read-only query against
   `~/.codex/thread_history_1.sqlite` are the stripped session IDs restricted to lowercase hex and
   `-` (`stdin` `/dev/null`, double-quoted query; Go additionally requires a UUID).

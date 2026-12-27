@@ -190,9 +190,12 @@ thread history and stopped sessions outside `$HOME/.codex` are not found).
 The fixed script keeps those logical reads but batches their probes. Codex's process filter joins
 one process-table scan with one executable scan instead of asking `ps` once per process. The open
 rollout set is then read with one multi-file `stat`, one `tail`, one `head`, and one SQLite query
-rather than one set of commands per rollout. Only paths confirmed by the batched `stat` are scanned;
-the multi-file `tail` and `head` headers are used as ordinal separators, never as path text, so GNU
-coreutils' shell-quoted display spelling cannot detach a file's metadata. On Linux, open-fd targets
+rather than one set of commands per rollout. Only paths confirmed by the batched `stat` are scanned.
+Every scan argument is followed by `/dev/null`; its exact multi-file header terminates that file's
+frame, while the rollout's own display header is never parsed as path text. GNU coreutils'
+shell-quoted display spelling therefore cannot detach a file's metadata, and an unreadable rollout
+degrades to an empty frame for that rollout instead of suppressing the frames on either side. If the
+sentinel count itself is inconsistent, scan metadata is withheld fail-closed. On Linux, open-fd targets
 use one multi-file `readlink -z` whose NUL-framed bytes are checked through one `od`/`awk` pipeline
 and reconstructed as bytes without a newline-delimited channel when that form is available; hosts
 without it keep the exact per-fd probe. On Linux the common

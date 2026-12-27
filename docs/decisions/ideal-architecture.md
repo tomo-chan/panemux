@@ -87,15 +87,24 @@ per-PID shell loop is expensive even before its output is filtered.
 The batching keeps output bytes and degradation semantics fixed rather than redesigning collection:
 Codex joins one process-table scan with one executable scan, then reads all open rollout paths with
 one multi-file `stat`, `tail`, `head` and a single SQLite `IN` query over validated session IDs.
-Only `stat`-confirmed paths enter the scan, and the multi-file headers are ordinal separators rather
-than path text because GNU coreutils shell-quotes them. Linux resolves open-fd targets with one
-multi-file `readlink -z` plus `od`/`awk` checking and byte-exact reconstruction where supported,
-keeping the exact per-fd probe as the capability fallback. Linux uses procps `ps -o exe` where
-available, rereading any spelling containing `?` through the raw per-PID probe because procps also
-uses `?` for control or invalid bytes; hosts without that column keep the exact fallback. Linux cwd,
-exact argv, and environment bytes remain per candidate agent. Batch `lsof` escapes non-ASCII cwd
-bytes rather than carrying the raw path, and the portable shell tools used by the fixed script cannot
-concatenate raw or NUL-framed file contents while preserving their filename boundaries.
+Only `stat`-confirmed paths enter the scan. Every scanned file is followed by `/dev/null`, whose
+exact multi-file header terminates that file's frame; the rollout header itself is not path text
+because GNU coreutils shell-quotes it. An unreadable file therefore degrades only its own frame, while
+an inconsistent sentinel count fails closed. Linux resolves open-fd targets with one multi-file
+`readlink -z` plus `od`/`awk` checking and byte-exact reconstruction where supported, keeping the exact
+per-fd probe as the capability fallback. Linux uses procps `ps -o exe` where available, rereading any
+spelling containing `?` through the raw per-PID probe because procps also uses `?` for control or
+invalid bytes; hosts without that column keep the exact fallback. Linux cwd, exact argv, and
+environment bytes remain per candidate agent. Batch `lsof` escapes non-ASCII cwd bytes rather than
+carrying the raw path, and the portable shell tools used by the fixed script cannot concatenate raw or
+NUL-framed file contents while preserving their filename boundaries.
+
+The constant-launch conclusion for Linux rollout fd resolution covers hosts whose `readlink` supports
+multiple `-z` operands (GNU coreutils). BusyBox and other minimal Linux userlands do not provide that interface. Their exact
+per-fd fallback still produces correct rows, but fd resolution there launches one `readlink` per open
+fd/rollout, so the launch count remains rollout-proportional on those hosts. No host documentation claims
+BusyBox support for the constant-launch target; this fallback is an explicit compatibility boundary rather
+than hidden constant-cost evidence.
 
 ## Every route authenticated, one-time login URLs (2026-12-09)
 
