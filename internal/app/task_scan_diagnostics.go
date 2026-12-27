@@ -13,11 +13,7 @@ func scanMetadataWithheldByAgent(
 ) map[domainagent.ID]int {
 	out := map[domainagent.ID]int{}
 	for _, r := range collectAdapters(registrations) {
-		collected, ok := raw.Agents[r.id]
-		if !ok {
-			continue
-		}
-		diagnostic, ok := collected.(ports.ScanMetadataDiagnostics)
+		diagnostic, ok := raw.Agents[r.id].(ports.ScanMetadataDiagnostics)
 		if !ok {
 			continue
 		}
