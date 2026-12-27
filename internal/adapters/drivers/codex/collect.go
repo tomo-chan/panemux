@@ -156,8 +156,79 @@ if [ -n "$codex_procs" ]; then
 	printf '%s\n' "$codex_procs"
 	rollout_rows=$(
 		if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc/$$/fd ]; then
-			printf '%s\n' "$codex_procs" | while read -r pid et; do
+			fd_rows=
+			fd_count=0
+			set --
+			while read -r pid et; do
 				for fd in "/proc/$pid/fd"/*; do
+					[ -L "$fd" ] || continue
+					fd_count=$((fd_count + 1))
+					row="D${tab}${fd_count}${tab}${pid}${tab}${et}${tab}${fd}"
+					if [ -z "$fd_rows" ]; then
+						fd_rows=$row
+					else
+						fd_rows="$fd_rows
+$row"
+					fi
+					set -- "$@" "$fd"
+				done
+			done <<-EOF
+			$codex_procs
+			EOF
+			batch_readlink=no
+			if [ "$(readlink -z "/proc/$$/exe" 2>/dev/null | od -An -v -tx1 2>/dev/null)" ]; then
+				batch_readlink=yes
+			fi
+			if [ "$batch_readlink" = yes ] && [ "$fd_count" -gt 0 ]; then
+				fd_targets_hex=$(readlink -z "$@" 2>/dev/null | od -An -v -tx1 2>/dev/null)
+				{
+					printf '%s\n' "$fd_rows"
+					printf '%s\n' Z
+					printf '%s\n' "$fd_targets_hex"
+				} | awk -v want="$fd_count" '
+					BEGIN { hexchars = "0123456789abcdef" }
+					function hexbyte(h,   c) {
+						c = tolower(h)
+						return (index(hexchars, substr(c, 1, 1)) - 1) * 16 + index(hexchars, substr(c, 2, 1)) - 1
+					}
+					/^D\t/ {
+						n++
+						split($0, a, "\t")
+						pid[n] = a[3]
+						etime[n] = a[4]
+						next
+					}
+					$0 == "Z" { hex = 1; next }
+					hex {
+						for (field = 1; field <= NF; field++) {
+							byte = hexbyte($field)
+							if (byte == 0) {
+								target[++nt] = cur
+								bad[nt] = ctrl
+								cur = ""
+								ctrl = 0
+							} else {
+								if (byte < 32 || byte == 127) ctrl = 1
+								else cur = cur sprintf("%c", byte)
+							}
+						}
+					}
+					END {
+						if (nt == want) {
+							for (i = 1; i <= nt; i++) {
+								if (bad[i]) continue
+								p = target[i]
+								base = p
+								sub(/.*\//, "", base)
+								if (base ~ /^rollout-/ && base ~ /\.jsonl$/) printf "%s\t%s\t%s\n", pid[i], etime[i], p
+							}
+						}
+					}
+				'
+			else
+				printf '%s\n' "$fd_rows" |
+				while IFS="$tab" read -r marker n pid et fd; do
+					[ "$marker" = D ] || continue
 					p=$(readlink "$fd" 2>/dev/null) || continue
 					p=$(exe_value_safe "$p") || continue
 					base=${p##*/}
@@ -165,7 +236,7 @@ if [ -n "$codex_procs" ]; then
 						printf '%s\t%s\t%s\n' "$pid" "$et" "$p"
 					fi
 				done
-			done
+			fi
 		else
 			codex_pids=$(printf '%s\n' "$codex_procs" |
 				awk '$1 ~ /^[0-9]+$/ { if (s != "") s = s ","; s = s $1 } END { print s }')
