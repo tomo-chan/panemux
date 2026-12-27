@@ -59,6 +59,11 @@ func TestLinuxCollectScriptDegradesOnlyTheUnreadableMiddleRollout(t *testing.T) 
 		if err := os.Chmod(paths[1], 0o000); err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() {
+			if err := os.Chmod(paths[1], 0o600); err != nil {
+				t.Errorf("restore unreadable fixture permissions: %v", err)
+			}
+		})
 	})
 	assertOnlyMiddleRolloutMetadataDegraded(t, base.out, base.paths)
 }
