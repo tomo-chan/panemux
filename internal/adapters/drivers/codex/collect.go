@@ -94,12 +94,24 @@ else
 	exe_rows=$(ps -U "$uid" -o pid=,comm= 2>/dev/null)
 fi
 if [ -n "$exe_rows" ]; then
-	exe_probe_rows=$(printf '%s\n' "$exe_rows" | awk '{
+	exe_probe_rows=$(printf '%s\n' "$exe_rows" | awk -v exact="$use_proc_exe" '{
 		pid = $1
 		line = $0
 		sub(/^[ ]*[0-9]+[ ]+/, "", line)
-		print "E\t" pid "\t" line
+		if (exact == "yes" && line ~ /\?/) print "Q\t" pid; else print "E\t" pid "\t" line
 	}')
+	if [ "$use_proc_exe" = yes ]; then
+		questioned_exes=$(printf '%s\n' "$exe_probe_rows" | awk -F '\t' '$1 == "Q" { print $2 }')
+		if [ -n "$questioned_exes" ]; then
+			exact_exes=$(printf '%s\n' "$questioned_exes" |
+			while read -r pid; do
+				x=$(exe "$pid" 2>/dev/null)
+				printf 'E\t%s\t%s\n' "$pid" "$x"
+			done)
+			exe_probe_rows="$exe_probe_rows
+$exact_exes"
+		fi
+	fi
 else
 	exe_probe_rows=$(printf '%s\n' "$process_rows" |
 	while read -r pid et cmd; do

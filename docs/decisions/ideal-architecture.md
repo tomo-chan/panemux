@@ -27,9 +27,66 @@ Each stage is one pull request that can ship on its own and removes something wh
 | 7 | Vendor parsing moves behind one driver boundary, dependency direction is checked by lint, and oversized files are split | Vendor names outside the drivers |
 
 Related issues: requiring the token everywhere (scope B) is stage 1, because it closes an open hole
-and later stages add routes. The collector's CPU cost (#595) is resolved by stage 6 for the local
-host and for hosts running `panemux-agent`; hosts observed only through exec keep the script.
+and later stages add routes. The collector's CPU cost (#595) is reduced by batching the exec
+collector's probes ([below](#collector-probe-batching-595-2026-12-27)); stage 6 remains the
+change that can remove the 5-second script for the local host and hosts running `panemux-agent`.
+Hosts observed only through exec keep the script either way.
 The intermittent keepalive test (#599) is unrelated and stays outside this plan.
+
+
+## Collector probe batching (#595) (2026-12-27)
+
+Issue #595 measured one live collection at 710 ms CPU on a macOS host with about 900 user
+processes, 18 `codex` processes and five open rollouts. The stage-6 destination is still change
+notification and in-process process tables, but this intermediate change deliberately keeps the
+current polling architecture: one fixed script per collection, `sh -s`, the same 5-second cadence,
+the same row protocol, and no previous observation passed to `Reduce`.
+
+The measurement harness is synthetic rather than a read of a real home directory. It substitutes a
+small compiled `ps`/`lsof`/`uname`/`tmux` stand-in, varies the process-table and open-rollout
+counts, and reports child-inclusive CPU plus wrapped external-command counts through
+`BenchmarkCollectionHostScript` in `make bench`. The stand-ins make absolute CPU values comparative
+rather than calibrated to the real host, but the launch counts are exact and the before/after shape
+is meaningful. Five-run measurements before the rewrite, and the final rewrite measurements, were:
+
+| Synthetic case | Before CPU/op | After CPU/op | Before external launches | After external launches |
+|---|---:|---:|---:|---:|
+| 10 processes, 5 rollouts | 137 ms | 91 ms | 95 | 45 |
+| 10 processes, 20 rollouts | 345 ms | 86 ms | 245 | 45 |
+| 100 processes, 5 rollouts | 317 ms | 120 ms | 185 | 45 |
+| 900 processes, 5 rollouts | 1981 ms | 463 ms | 985 | 45 |
+
+Before the rewrite `ps` launches rose one-for-one with filler processes (18, 108 and 908 in the 10-,
+100- and 900-process cases), while `sqlite3`, `stat`, `tail`, `head` and `grep` launches rose with
+open rollouts. After batching those counts are constant: seven `ps`, one `stat` probe plus one
+batched rollout `stat`, one `sqlite3`, one `tail`, one `head`, and no `grep` in the five-rollout
+case. The remaining CPU slope comes from reading and filtering larger process tables, not from
+launching more commands.
+
+The evidence-based target was therefore **at most 600 ms CPU/op in the 900-process/5-rollout
+synthetic case** and, by applying the same proportional reduction to the issue's real 710 ms host,
+**under 200 ms CPU per live collection there**. The rewrite meets the synthetic target at 463 ms
+(76.6% below the 1981 ms baseline); the same ratio projects to about 166 ms on the issue host. The
+projection is not claimed as a real-host measurement because this change's measurements are required
+to use synthetic process tables and rollouts.
+
+The issue's unmatched 400 ms section sum versus 710 ms whole-script CPU was primarily a measurement
+boundary problem, not evidence of another hidden probe. The published section list omitted common
+sections, notably `exe`; removing only baseline `exe` in the 900-process synthetic run cost about
+373 ms, the same order as the 310 ms gap. The rest is shell structure the per-section table could
+not expose: the baseline process scan paid shell command-substitution and pipeline costs in addition
+to the named utility. A local probe of 1000 iterations measured `$(:)` at 0.388 ms/iteration,
+`$(/usr/bin/true)` at 1.080 ms/iteration and `$(ps -p $$ -o comm=)` at 1.482 ms/iteration, so a
+per-PID shell loop is expensive even before its output is filtered.
+
+The batching keeps output bytes and degradation semantics fixed rather than redesigning collection:
+Codex joins one process-table scan with one executable scan, then reads all open rollout paths with
+one multi-file `stat`, `tail`, `head` and a single SQLite `IN` query over validated session IDs.
+Linux uses procps `ps -o exe` where available, rereading any spelling containing `?` through the
+raw per-PID probe because procps also uses `?` for control or invalid bytes; hosts without that
+column keep the exact fallback. Linux cwd uses batched `lsof` when installed, with the raw `/proc`
+fallback otherwise. Exact Linux argv and environment bytes remain per candidate agent because the
+portable shell tools used by the fixed script cannot batch NUL-framed files losslessly.
 
 ## Every route authenticated, one-time login URLs (2026-12-09)
 

@@ -61,6 +61,25 @@ func TestCollectScriptOutputShapeIsStable(t *testing.T) {
 	}
 }
 
+func TestCollectScriptReadsSingleOpenRollout(t *testing.T) {
+	plans := mustComposeCollect(agent.Registrations())
+	fixture := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 1})
+	out, _, err := fixture.runOutput(plans.live.script, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := collectSectionLines(string(out), "codex/open")
+	detailed := 0
+	for _, row := range rows {
+		if len(strings.Split(row, "\t")) >= 9 {
+			detailed++
+		}
+	}
+	if detailed != 1 {
+		t.Fatalf("detailed codex/open rows = %d, want 1: %#v", detailed, rows)
+	}
+}
+
 func TestCollectScriptOutputShapeIsStableInDash(t *testing.T) {
 	if _, err := exec.LookPath("dash"); err != nil {
 		t.Skip("dash is unavailable")

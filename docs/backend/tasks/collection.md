@@ -162,11 +162,11 @@ identity, state, availability, and actions:
 | `~/.claude/sessions/*.json` | Live Claude sessions: `pid`, `sessionId`, `cwd`, `status`, `waitingFor`, `statusUpdatedAt`, `updatedAt`, `startedAt`, `version` |
 | `~/.claude/projects/*/*.jsonl` changed in last `7 d` (newest `100`) | Stopped Claude sessions, first `"cwd"`, log mtime & size |
 | `ps -U <own uid> -o pid=,ppid=,command=` | Live process liveness, agent detection, parent chains |
-| Executable value of each such process (`readlink /proc/<pid>/exe` on Linux, `ps -o comm=` argv[0] on macOS) | Agent detection independent of whitespace in the command column |
+| Executable value of each such process (batched `ps -o exe` on procps Linux with the raw `readlink /proc/<pid>/exe` probe as fallback, `ps -o comm=` argv[0] on macOS) | Agent detection independent of whitespace in the command column |
 | Exact argv of candidate agent PIDs as hex-encoded `/proc/<pid>/cmdline` bytes (Linux only) | Argument parsing without guessing whitespace boundaries in the rendered command |
 | `tmux list-panes -a` with pane PID, session name, window-active and pane-active fields | Tmux session mapping and selected-pane Board detection |
 | Working directory of candidate agent PIDs | Fallback CWD when no state file or session row supplies one |
-| `PANEMUX_PANE_ID` in candidate process env (`/proc/<pid>/environ` Linux, `ps -E` macOS) | Pane lookup for agents outside tmux ([below](lifecycle.md#the-pane-of-an-agent-outside-tmux)) |
+| `PANEMUX_PANE_ID` in candidate process env (`/proc/<pid>/environ` Linux, batched `ps -E` compared with batched `ps -o command=` on macOS) | Pane lookup for agents outside tmux ([below](lifecycle.md#the-pane-of-an-agent-outside-tmux)) |
 | `ps -U <own uid> -o pid=,etime=,command=` + open files (`/proc/<pid>/fd` or `lsof`) | Codex process age and open rollouts; Antigravity CLI open conversation files |
 | Each open Codex rollout (mtime, size, first-line `cwd`, last non-`turn_diff` `task_*`/`turn_*` event, last `response_item` with `timestamp` in final `1 MiB`) + newest `thread_turns` row in `~/.codex/thread_history_1.sqlite` via `sqlite3 -readonly` | Live Codex session state |
 | `~/.codex/sessions/*/*/*/rollout-*.jsonl` changed in last `7 d` with `originator == "codex-tui"` (newest `100`), first-line `cwd` & `cli_version` | Stopped Codex sessions and version |
@@ -187,11 +187,23 @@ without database metadata—rather than failing. Codex files are read under
 `$HOME/.codex`, ignoring custom `CODEX_HOME` (open rollouts still identify live sessions, but
 thread history and stopped sessions outside `$HOME/.codex` are not found).
 
+The fixed script keeps those logical reads but batches their probes. Codex's process filter joins
+one process-table scan with one executable scan instead of asking `ps` once per process. The open
+rollout set is then read with one multi-file `stat`, one `tail`, one `head`, and one SQLite query
+rather than one set of commands per rollout. On Linux the common executable section uses one
+procps `ps -o pid=,exe=` scan when available, falling back to the exact per-PID `readlink` probe on
+a `ps` without that column; cwd uses one batched `lsof` when installed and otherwise keeps the raw
+per-PID `/proc` probe. macOS environment collection batches its two `ps` readings across candidate
+PIDs. Linux exact argv and `/proc` environment probes remain per candidate agent because their
+NUL-framed bytes cannot be batched losslessly by the portable shell utilities the fixed script uses.
+These are implementation batching details only: row shapes, filtering, degradation, and Go parsing
+are unchanged.
+
 The `exe` value has OS-specific meaning: Linux reports the resolved executable path with the
 kernel's ` (deleted)` suffix removed, while macOS reports argv[0]. Both are process-controlled
 detection hints, never trusted proof of provenance; values containing control characters are
 omitted. The same rule applies to process cwd rows. Linux reads the raw `readlink` value and drops
-it when it contains a control character. macOS `lsof -F` does not print a raw newline in a file
+it when it contains a control character. A procps batch spelling containing `?` is not trusted to be exact, because procps also uses that replacement for control or invalid bytes; those PIDs are reread through the raw fallback before use. macOS `lsof -F` does not print a raw newline in a file
 name: it uses printable C-style, caret, or hexadecimal escapes (a newline is the two characters
 `\n`), with literal backslashes doubled. The collector recognizes escape forms representing control
 characters and omits such a cwd row; caret notation is indistinguishable from the same printable

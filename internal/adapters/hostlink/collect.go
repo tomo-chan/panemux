@@ -183,15 +183,34 @@ if [ -n "$process_rows" ]; then printf '%s\n' "$process_rows"; fi
 `
 
 const exeSectionScript = `if [ "$use_proc_exe" = yes ]; then
-	process_exes=$(ps -U "$uid" -o pid=,exe= 2>/dev/null | awk '{
+	exe_scan=$(ps -U "$uid" -o pid=,exe= 2>/dev/null | awk '{
 		pid = $1
 		line = $0
 		sub(/^[ ]*[0-9]+[ ]+/, "", line)
 		if (line == "" || line == "-" || line ~ /[[:cntrl:]]/) next
 		sub(/ \(deleted\)$/, "", line)
-		print pid " " line
+		if (line ~ /\?/) print "Q\t" pid; else print "E\t" pid "\t" line
 	}')
-	if [ -z "$process_exes" ]; then
+	if [ -n "$exe_scan" ]; then
+		process_exes=$(printf '%s\n' "$exe_scan" | awk -F '\t' '$1 == "E" { print $2 " " $3 }')
+		questioned_exes=$(printf '%s\n' "$exe_scan" | awk -F '\t' '$1 == "Q" { print $2 }')
+		if [ -n "$questioned_exes" ]; then
+			exact_exes=$(printf '%s\n' "$questioned_exes" |
+			while read -r pid; do
+				x=$(exe "$pid") || continue
+				[ -n "$x" ] && printf '%s %s\n' "$pid" "$x"
+			done)
+			if [ -n "$exact_exes" ]; then
+				if [ -n "$process_exes" ]; then
+					process_exes="$process_exes
+$exact_exes"
+				else
+					process_exes=$exact_exes
+				fi
+			fi
+		fi
+	fi
+	if [ -z "$exe_scan" ]; then
 		process_exes=$(ps -U "$uid" -o pid= 2>/dev/null |
 			awk '$1 ~ /^[0-9]+$/ { print $1 }' |
 			while read -r pid; do

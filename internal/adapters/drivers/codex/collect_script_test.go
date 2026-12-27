@@ -32,8 +32,14 @@ var taskRuleSampleCommands = []string{
 // program — passes every process codex's Task rule takes, and nothing else:
 // a process it drops is never matched to its open rollout.
 func TestCodexOpenFilter_PassesEveryProcessTheTaskRuleTakes(t *testing.T) {
-	m := regexp.MustCompile(`awk -F '\\t' '([^']*)'`).FindStringSubmatch(codexOpenScript)
-	require.NotNil(t, m, "codex/open's executable filter awk program")
+	var program string
+	for _, m := range regexp.MustCompile(`awk -F '\\t' '([^']*)'`).FindAllStringSubmatch(codexOpenScript, -1) {
+		if strings.Contains(m[1], `$1 == "C"`) {
+			program = m[1]
+			break
+		}
+	}
+	require.NotEmpty(t, program, "codex/open's executable filter awk program")
 	var rows []string
 	want := map[string]bool{}
 	for i, command := range taskRuleSampleCommands {
@@ -58,7 +64,7 @@ func TestCodexOpenFilter_PassesEveryProcessTheTaskRuleTakes(t *testing.T) {
 		rows = append(rows, "C\t"+pid+"\t05:00\t"+tc.command, "E\t"+pid+"\t"+tc.executable)
 		want[pid] = IsCodexProgram(tc.command, tc.executable)
 	}
-	cmd := exec.Command("awk", "-F", "\t", m[1]) //nolint:gosec // the program is codexOpenScript's own constant
+	cmd := exec.Command("awk", "-F", "\t", program) //nolint:gosec // the program is codexOpenScript's own constant
 	cmd.Stdin = strings.NewReader(strings.Join(rows, "\n") + "\n")
 	out, err := cmd.Output()
 	require.NoError(t, err)
