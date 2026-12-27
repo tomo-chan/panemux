@@ -127,27 +127,26 @@ func (r Resolver) newestInteractiveAgentDescendant(
 	processes []ports.PaneProcess,
 	rootPID int,
 ) (ports.PaneProcess, string, bool) {
-	proc, ok := newestMatchingDescendant(processes, rootPID, r.isInteractiveAgentCommand)
-	if !ok {
-		return ports.PaneProcess{}, "", false
-	}
-	id, _ := r.matchInteractiveSession(proc.Command)
-	return proc, id, true
+	return newestMatchingDescendant(processes, rootPID, r.matchInteractiveSession)
 }
 
 func newestMatchingDescendant(
 	processes []ports.PaneProcess,
 	rootPID int,
-	match func(string) bool,
-) (ports.PaneProcess, bool) {
+	match func(string) (string, bool),
+) (ports.PaneProcess, string, bool) {
 	children := childProcessMap(processes)
 	stack := append([]ports.PaneProcess(nil), children[rootPID]...)
 	matched := ports.PaneProcess{}
+	matchedID := ""
 	ok := false
 
-	if proc, found := processByPID(processes, rootPID); found && match(proc.Command) {
-		matched = proc
-		ok = true
+	if proc, found := processByPID(processes, rootPID); found {
+		if id, matches := match(proc.Command); matches {
+			matched = proc
+			matchedID = id
+			ok = true
+		}
 	}
 
 	for len(stack) > 0 {
@@ -155,21 +154,23 @@ func newestMatchingDescendant(
 		stack = stack[:len(stack)-1]
 		stack = append(stack, children[proc.PID]...)
 
-		if match(proc.Command) {
+		if id, matches := match(proc.Command); matches {
 			// Workdir detection is
 			// equivalent outright rather than merely unreachable: the guard's
-			// only writes are `matched = proc` and `ok = true`, so on an
-			// equal PID `>=` assigns the process already there. There is no
-			// second return value for it to change. Issue #190.
-			//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — on an equal PID the guard reassigns the same value
+			// only writes are `matched = proc`, `matchedID = id` and
+			// `ok = true`, so on an equal PID `>=` assigns the process and ID
+			// already there. No other return value exists for it to change.
+			// Issue #190.
+			//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — on an equal PID the guard reassigns the same values
 			if !ok || proc.PID > matched.PID {
 				matched = proc
+				matchedID = id
 				ok = true
 			}
 		}
 	}
 
-	return matched, ok
+	return matched, matchedID, ok
 }
 
 func childProcessMap(processes []ports.PaneProcess) map[int][]ports.PaneProcess {
