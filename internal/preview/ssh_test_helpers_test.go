@@ -107,6 +107,8 @@ func assertLoopbackRoundTrip(t *testing.T, conn net.Conn, payload string) {
 
 type testSSHTransport struct {
 	handler     func(string) testSSHResponse
+	addr        string
+	hostKey     ssh.PublicKey
 	forward     *forwardRecorder
 	echoAddr    string
 	connections []net.Conn
@@ -126,7 +128,9 @@ func startTestSSHTransport(
 	t.Helper()
 	transport := &testSSHTransport{handler: handler, echoAddr: echoAddr, forward: forward}
 	serverCfg := &ssh.ServerConfig{NoClientAuth: true}
-	serverCfg.AddHostKey(testSSHSigner(t))
+	signer := testSSHSigner(t)
+	serverCfg.AddHostKey(signer)
+	transport.hostKey = signer.PublicKey()
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -141,7 +145,8 @@ func startTestSSHTransport(
 		}
 	}()
 
-	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
+	transport.addr = listener.Addr().String()
+	client, err := ssh.Dial("tcp", transport.addr, &ssh.ClientConfig{
 		User:            "tester",
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(), //nolint:gosec // ephemeral in-process test server
 		Timeout:         5 * time.Second,
@@ -274,6 +279,17 @@ func (s *testSSHTransport) serveSubsystem(channel ssh.Channel, request *ssh.Requ
 			_ = server.Serve()
 		}
 	}()
+}
+
+func (s *testSSHTransport) dialClient(t *testing.T) *ssh.Client {
+	t.Helper()
+	client, err := ssh.Dial("tcp", s.addr, &ssh.ClientConfig{
+		User:            "tester",
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(), //nolint:gosec // ephemeral in-process test server
+		Timeout:         5 * time.Second,
+	})
+	require.NoError(t, err)
+	return client
 }
 
 func (s *testSSHTransport) closeConnections() {

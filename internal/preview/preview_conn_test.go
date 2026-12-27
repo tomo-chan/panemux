@@ -2,15 +2,18 @@ package preview
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 
 	termsession "panemux/internal/session"
 )
@@ -97,6 +100,56 @@ func TestPreviewConnDoneClosesWhenTheConnectionEnds(t *testing.T) {
 func TestDialPreviewConnReportsAnUnreachableHost(t *testing.T) {
 	_, err := DialPreviewConn(termsession.SSHConfig{Host: "127.0.0.1", Port: 1, User: "u", Password: "p"})
 	require.Error(t, err)
+}
+
+func TestDialPreviewConnConnectsAndStartsSFTP(t *testing.T) {
+	_, transport := startTestSSHTransport(t, nil, "", &forwardRecorder{})
+	transport.mu.Lock()
+	transport.sftp = true
+	transport.mu.Unlock()
+
+	host, portText, err := net.SplitHostPort(transport.addr)
+	require.NoError(t, err)
+	port, err := strconv.Atoi(portText)
+	require.NoError(t, err)
+	knownHosts := filepath.Join(t.TempDir(), "known_hosts")
+	line := knownhosts.Line([]string{fmt.Sprintf("[%s]:%s", host, portText)}, transport.hostKey) + "\n"
+	require.NoError(t, os.WriteFile(knownHosts, []byte(line), 0o600))
+
+	conn, err := DialPreviewConn(termsession.SSHConfig{
+		Host: host, Port: port, User: "tester", Password: "unused", KnownHostsFile: knownHosts,
+	})
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = conn.SFTP().Getwd()
+	require.NoError(t, err)
+}
+
+func TestPreviewConnSFTPFailureClosesTheJumpConnection(t *testing.T) {
+	client, transport := startTestSSHTransport(t, nil, "", &forwardRecorder{})
+	jump := transport.dialClient(t)
+	transport.mu.Lock()
+	transport.sftp = false
+	transport.mu.Unlock()
+
+	_, err := newPreviewConn(client, jump, newReadActivity())
+	require.ErrorContains(t, err, "start sftp")
+	_, err = jump.NewSession()
+	require.Error(t, err, "the jump connection must be closed after the failed SFTP start")
+}
+
+func TestPreviewConnCloseClosesTheJumpConnection(t *testing.T) {
+	client, transport := startTestSSHTransport(t, nil, "", &forwardRecorder{})
+	jump := transport.dialClient(t)
+	transport.mu.Lock()
+	transport.sftp = true
+	transport.mu.Unlock()
+	conn, err := newPreviewConn(client, jump, newReadActivity())
+	require.NoError(t, err)
+
+	require.NoError(t, conn.Close())
+	_, err = jump.NewSession()
+	require.Error(t, err, "the jump connection must be closed with the preview connection")
 }
 
 func TestPreviewConnPingAnswersWhileTheHostDoes(t *testing.T) {
