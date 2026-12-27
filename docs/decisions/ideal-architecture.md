@@ -54,7 +54,7 @@ is meaningful. Five-run measurements before the rewrite, and the final rewrite m
 | 10 processes, 5 rollouts | 137 ms | 79 ms | 95 | 45 |
 | 10 processes, 20 rollouts | 345 ms | 84 ms | 245 | 45 |
 | 100 processes, 5 rollouts | 317 ms | 114 ms | 185 | 45 |
-| 900 processes, 5 rollouts | 1981 ms | 437 ms | 985 | 45 |
+| 900 processes, 5 rollouts, 18 agents | 2288 ms | 435 ms | 1017 | 45 |
 
 Before the rewrite `ps` launches rose one-for-one with filler processes (18, 108 and 908 in the 10-,
 100- and 900-process cases), while `sqlite3`, `stat`, `tail`, `head` and `grep` launches rose with
@@ -65,8 +65,8 @@ launching more commands.
 
 The evidence-based target was therefore **at most 600 ms CPU/op in the 900-process/5-rollout
 synthetic case** and, by applying the same proportional reduction to the issue's real 710 ms host,
-**under 200 ms CPU per live collection there**. The rewrite meets the synthetic target at 437 ms
-(77.9% below the 1981 ms baseline); the same ratio projects to about 157 ms on the issue host. The
+**under 200 ms CPU per live collection there**. The rewrite meets the synthetic target at 435 ms
+(81.0% below the 2288 ms baseline); the same ratio projects to about 136 ms on the issue host. The
 projection is not claimed as a real-host measurement because this change's measurements are required
 to use synthetic process tables and rollouts.
 

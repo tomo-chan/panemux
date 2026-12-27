@@ -21,6 +21,7 @@ import (
 type collectBenchCase struct {
 	processes int
 	rollouts  int
+	agents    int
 }
 
 type collectBenchFixture struct {
@@ -47,9 +48,13 @@ func BenchmarkCollectionHostScript(b *testing.B) {
 		{processes: 10, rollouts: 20},
 		{processes: 100, rollouts: 5},
 		{processes: 900, rollouts: 5},
+		{processes: 900, rollouts: 5, agents: 18},
 	}
 	for _, tc := range cases {
 		name := "processes=" + strconv.Itoa(tc.processes) + "/rollouts=" + strconv.Itoa(tc.rollouts)
+		if tc.agents != 0 {
+			name += "/agents=" + strconv.Itoa(tc.agents)
+		}
 		b.Run(name, func(b *testing.B) {
 			fixture := newCollectBenchFixture(b, tc)
 			counts := fixture.countExternalCommands(b, plans.live.script)
@@ -100,7 +105,13 @@ func newCollectBenchFixture(b testing.TB, tc collectBenchCase) *collectBenchFixt
 	}
 	codexPids := []int{}
 	if tc.rollouts > 0 {
-		codexPids = []int{1001, 1002}
+		agents := tc.agents
+		if agents == 0 {
+			agents = 2
+		}
+		for i := 0; i < agents; i++ {
+			codexPids = append(codexPids, 1001+i)
+		}
 	}
 	rolloutPaths := fixture.writeRollouts(b, tc.rollouts)
 	fixture.rolloutPaths = rolloutPaths
