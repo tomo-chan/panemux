@@ -112,6 +112,9 @@ type Service struct {
 	// unreadableLogged is, per host, the unreadable state files last logged,
 	// keyed by their full name; guarded by mu.
 	unreadableLogged map[string]map[string]UnreadableStateFile
+	// scanMetadataLogged is, per host and agent, whether withheld scan
+	// metadata has already been logged; guarded by mu.
+	scanMetadataLogged map[string]map[domainagent.ID]bool
 	// observer runs host collection and owns the agent probe cache.
 	observer ports.HostObserver
 	// registrations are the agent registrations this service interprets, in
@@ -202,6 +205,7 @@ func New(opts Options) *Service {
 		registrations:        append([]ports.AgentRegistration(nil), opts.Registrations...),
 		dismissedWaits:       map[string]bool{},
 		unreadableLogged:     map[string]map[string]UnreadableStateFile{},
+		scanMetadataLogged:   map[string]map[domainagent.ID]bool{},
 		observationRevisions: map[string]uint64{},
 		summaries:            map[summaryKey]*summaryEntry{},
 		summaryTasks:         map[string]map[summaryKey]summaryTask{},
@@ -413,6 +417,7 @@ func (s *Service) collectRaw(
 	collectedAt = s.opts.Now()
 	raw = rawSnapshotFromCollection(collection)
 	raw.Answered = s.answeredWaits()
+	s.logScanMetadataWithheld(name, raw)
 	if s.opts.AfterCollection != nil {
 		s.opts.AfterCollection(name)
 	}
@@ -526,6 +531,11 @@ func (s *Service) forgetHostsExcept(names []string) {
 	for name := range s.unreadableLogged {
 		if name != "" && !keep[name] {
 			delete(s.unreadableLogged, name)
+		}
+	}
+	for name := range s.scanMetadataLogged {
+		if name != "" && !keep[name] {
+			delete(s.scanMetadataLogged, name)
 		}
 	}
 	for name := range s.collectAvailability {

@@ -19,7 +19,7 @@ every `ssh_connections` host without letting request, config, or host text becom
   patterns are normalized to — or a slash-led command path fragment (`/[A-Za-z0-9@/._-]+`, matched
   only up to a whitespace or end boundary). Neither shape can carry shell quoting or regex
   controls into the script. Executable paths are data read by fixed
-  `readlink`/`ps` invocations and are never executed or spliced into a command. The protocol emits
+  `ps`/`readlink`/`lsof` invocations and are never executed or spliced into a command. The protocol emits
   a newline before its exact header line, so even startup stdout without a trailing newline cannot
   merge into the header; the parser accepts only an exact header line and ignores earlier stdout.
   Periodic attention collection runs with active
@@ -33,11 +33,12 @@ every `ssh_connections` host without letting request, config, or host text becom
   local Git execution in `internal/adapters/localtools` uses `ports.SanitizeGitExecDir` +
   `cmd.Dir`; `gh pr view` uses discrete argv with caller-fixed field lists.
 - Only the collecting user's processes are listed (`ps -U "$(id -u)"`). On Linux their executable
-  values are `readlink /proc/<pid>/exe` after the kernel's ` (deleted)` suffix is removed, while on
-  macOS `ps -o comm=` supplies argv[0] instead of executable provenance. Either value is
+  values come from one procps `ps -o pid=,exe=` scan when available, with raw
+  `readlink /proc/<pid>/exe` as the compatibility fallback; either spelling has the kernel's
+  ` (deleted)` suffix removed. A procps spelling containing `?` is reread through the raw fallback because procps uses that replacement for control or invalid bytes as well as a literal question mark. On macOS `ps -o comm=` supplies argv[0] instead of executable provenance. Either value is
   process-controlled data: it is never trusted to choose a file to read or a program to run. A value
   containing a control character is dropped rather than printed into the line protocol. Process cwd
-  rows follow the same rule for Linux's raw `readlink` value. macOS `lsof -F` prints non-printable
+  rows follow the same rule for Linux's raw `readlink` probe. macOS `lsof -F` prints non-printable
   filename bytes in printable C-style, caret, or hexadecimal escapes rather than as raw bytes; the
   collector rejects rows whose escaped name represents a control character, with ambiguous caret
   notation failing closed. Linux also
@@ -46,10 +47,23 @@ every `ssh_connections` host without letting request, config, or host text becom
   rejects malformed or truncated rows. Codex open-file probes apply the same process-path
   rule before a rollout path is read or printed: a Linux `/proc/<pid>/fd` target containing a
   control character is dropped, and the shared macOS `lsof` filter drops escaped-control names.
-  They retain only `rollout-*.jsonl`, read with `head`/`tail`/`grep`/`awk` (never executed). The sole
-  interpolated SQLite value in `sqlite3 -readonly ~/.codex/thread_history_1.sqlite` is the stripped
-  session ID restricted to lowercase hex and `-` (`stdin` `/dev/null`, double-quoted query; Go
-  additionally requires a UUID).
+  Where multi-file `readlink -z` exists, Linux fd targets cross no newline-delimited channel: the
+  NUL-framed target bytes are hex-encoded by `od`, checked in one `awk`, and reconstructed through
+  fixed octal escapes, so a newline-bearing target is rejected as data rather than becoming extra
+  rows; other Linux hosts keep the raw per-fd
+  fallback. They retain only `rollout-*.jsonl`, read with batched multi-file `stat`/`tail`/`head`
+  probes and `awk` (never executed). Each scanned file is followed by `/dev/null`, whose exact
+  multi-file header terminates that file's frame; file identity is that frame ordinal, not the visual
+  header spelling that coreutils may shell-quote. A read failure is confined to its own empty frame,
+  while an inconsistent sentinel count withholds scan metadata rather than guessing across a boundary.
+  A rollout content line exactly equal to `==> /dev/null <==` can forge that boundary in the same
+  plaintext channel; this malformed-content collision is accepted because it only suppresses scan
+  evidence, never reassigns one file's bytes or metadata to another. The fixed diagnostic row emitted
+  for that case carries only the scan-input count, and the Go log carries only the host and count.
+  The only interpolated
+  SQLite values in the one read-only query against
+  `~/.codex/thread_history_1.sqlite` are the stripped session IDs restricted to lowercase hex and
+  `-` (`stdin` `/dev/null`, double-quoted query; Go additionally requires a UUID).
 - Antigravity CLI collection applies the same process-path and open-fd control-character rules,
   resolves the home with `cd -P`/`pwd -P` before comparing because `/proc` and `lsof` report the
   physical path, also comparing the printable spelling `LC_ALL=C` lsof gives bytes ≥`0x80` and
@@ -112,7 +126,8 @@ every `ssh_connections` host without letting request, config, or host text becom
   plain text; event frames omit conversations, prompts, command lines, and PIDs.
 - Host output is untrusted: `parseCollectOutput` requires `^[a-zA-Z0-9_-]+$` for session IDs and
   rechecks `validTmuxSessionName` before offering attach. `PANEMUX_PANE_ID` is read from Linux
-  `/proc/<pid>/environ` or macOS `ps -E` (stripping argv, refusing multiple ` PANEMUX_PANE_ID=`
+  `/proc/<pid>/environ` or macOS batch `ps -E` (stripping argv reported by batch `ps -o command=`,
+  refusing multiple ` PANEMUX_PANE_ID=`
   matches, printing only `A-Za-z0-9_.-`; a single space-prefixed embedded occurrence on macOS is an
   [accepted limitation](../decisions/tasks.md#opening-an-agent-outside-tmux-through-panemux_pane_id-2026-09-262026-09-27-issues-254-263);
   Go rechecks `^[A-Za-z0-9_.-]{1,128}$` and uses it only to focus an existing pane).

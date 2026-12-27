@@ -85,72 +85,448 @@ func (Driver) StateNote(input ports.StateNoteInput) string {
 // final MiB — every task_* or turn_* event but turn_diff, so one this build
 // does not know is handed over rather than passed by. Only a session ID made of hex digits and dashes — the shape of
 // the UUID in the file name — is put into the query.
-const codexOpenScript = `db="$HOME/.codex/thread_history_1.sqlite"
+const codexOpenScriptTemplate = `db="$HOME/.codex/thread_history_1.sqlite"
 tab=$(printf '\t')
+process_rows=$(ps -U "$uid" -o pid=,etime=,command= 2>/dev/null)
+if [ "$use_proc_exe" = yes ]; then
+	exe_rows=$(ps -U "$uid" -o pid=,exe= 2>/dev/null)
+else
+	exe_rows=$(ps -U "$uid" -o pid=,comm= 2>/dev/null)
+fi
+if [ -n "$exe_rows" ]; then
+	exe_probe_rows=$(printf '%s\n' "$exe_rows" | awk -v exact="$use_proc_exe" '{
+		pid = $1
+		line = $0
+		sub(/^[ ]*[0-9]+[ ]+/, "", line)
+		if (exact == "yes" && line ~ /\?/) print "Q\t" pid; else print "E\t" pid "\t" line
+	}')
+	if [ "$use_proc_exe" = yes ]; then
+		questioned_exes=$(printf '%s\n' "$exe_probe_rows" | awk -F '\t' '$1 == "Q" { print $2 }')
+		if [ -n "$questioned_exes" ]; then
+			exact_exes=$(printf '%s\n' "$questioned_exes" |
+			while read -r pid; do
+				x=$(exe "$pid" 2>/dev/null)
+				printf 'E\t%s\t%s\n' "$pid" "$x"
+			done)
+			exe_probe_rows="$exe_probe_rows
+$exact_exes"
+		fi
+	fi
+else
+	exe_probe_rows=$(printf '%s\n' "$process_rows" |
+	while read -r pid et cmd; do
+		x=$(exe "$pid" 2>/dev/null)
+		printf 'E\t%s\t%s\n' "$pid" "$x"
+	done)
+fi
 codex_procs=$(
-ps -U "$uid" -o pid=,etime=,command= 2>/dev/null |
-while read -r pid et cmd; do
-	x=$(exe "$pid" 2>/dev/null)
-	if [ -z "$x" ]; then x=${cmd%% *}; fi
-	printf '%s\t%s\t%s\n' "$pid" "$et" "$x"
-done |
-awk -F '\t' '{ n = $3; sub(/.*\//, "", n); if (n == "` + codexProgram + `") print $1, $2 }'
+	{
+		printf '%s\n' "$process_rows" | awk '{
+			pid = $1
+			et = $2
+			line = $0
+			sub(/^[ ]*[0-9]+[ ]+[^ ]+[ ]+/, "", line)
+			print "C\t" pid "\t" et "\t" line
+		}'
+		printf '%s\n' "$exe_probe_rows"
+	} | awk -F '\t' '
+	$1 == "C" {
+		n++
+		cpid[n] = $2
+		etime[n] = $3
+		cmd[n] = $4
+		next
+	}
+	$1 == "E" { exe[$2] = $3; next }
+	END {
+		for (i = 1; i <= n; i++) {
+			x = exe[cpid[i]]
+			if (x == "-" || x == "" || x ~ /[[:cntrl:]]/) {
+				x = cmd[i]
+				sub(/[ \t].*$/, "", x)
+			}
+			sub(/ \(deleted\)$/, "", x)
+			base = x
+			sub(/.*\//, "", base)
+			if (base == "__PANEMUX_CODEX_PROGRAM__") printf "%s\t%s\n", cpid[i], etime[i]
+		}
+	}'
 )
 if [ -n "$codex_procs" ]; then
-	printf '%s\n' "$codex_procs" | awk '{ printf "%s\t%s\n", $1, $2 }'
-	if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc/$$/fd ]; then
-		printf '%s\n' "$codex_procs" | while read -r pid et; do
-			for fd in "/proc/$pid/fd"/*; do
-				p=$(readlink "$fd" 2>/dev/null) || continue
-				p=$(exe_value_safe "$p") || continue
-				case ${p##*/} in rollout-*.jsonl) printf '%s\t%s\t%s\n' "$pid" "$et" "$p" ;; esac
+	printf '%s\n' "$codex_procs"
+	rollout_rows=$(
+		if [ "$(uname -s 2>/dev/null)" != Darwin ] && [ -d /proc/$$/fd ]; then
+			fd_rows=
+			fd_count=0
+			set --
+			while read -r pid et; do
+				for fd in "/proc/$pid/fd"/*; do
+					[ -L "$fd" ] || continue
+					fd_count=$((fd_count + 1))
+					row="D${tab}${fd_count}${tab}${pid}${tab}${et}${tab}${fd}"
+					if [ -z "$fd_rows" ]; then
+						fd_rows=$row
+					else
+						fd_rows="$fd_rows
+$row"
+					fi
+					set -- "$@" "$fd"
+				done
+			done <<-EOF
+			$codex_procs
+			EOF
+			emit_fd_rows_exact() {
+				printf '%s\n' "$fd_rows" |
+				while IFS="$tab" read -r marker n pid et fd; do
+					[ "$marker" = D ] || continue
+					p=$(readlink "$fd" 2>/dev/null) || continue
+					p=$(exe_value_safe "$p") || continue
+					base=${p##*/}
+					if [ "${base#rollout-}" != "$base" ] && [ "${base%.jsonl}" != "$base" ]; then
+						printf '%s\t%s\t%s\n' "$pid" "$et" "$p"
+					fi
+				done
+			}
+			batch_readlink=no
+			probe_hex=$(readlink -z "/proc/$$/exe" "/proc/$$/exe" 2>/dev/null |
+				od -An -v -tx1 2>/dev/null)
+			probe_nuls=0
+			for probe_byte in $probe_hex; do
+				[ "$probe_byte" = 00 ] && probe_nuls=$((probe_nuls + 1))
 			done
-		done
-	else
-		codex_pids=$(printf '%s\n' "$codex_procs" |
-			awk '$1 ~ /^[0-9]+$/ { if (s != "") s = s ","; s = s $1 } END { print s }')
-		if [ -n "$codex_pids" ]; then
+			[ "$probe_nuls" -eq 2 ] && batch_readlink=yes
+			if [ "$batch_readlink" = yes ] && [ "$fd_count" -gt 0 ]; then
+				fd_targets_hex=$(readlink -z "$@" 2>/dev/null | od -An -v -tx1 2>/dev/null)
+				fd_target_rows=$({
+					printf '%s\n' "$fd_rows"
+					printf '%s\n' Z
+					printf '%s\n' "$fd_targets_hex"
+				} | awk -v want="$fd_count" '
+					BEGIN { hexchars = "0123456789abcdef" }
+					function hexbyte(h,   c) {
+						c = tolower(h)
+						return (index(hexchars, substr(c, 1, 1)) - 1) * 16 + index(hexchars, substr(c, 2, 1)) - 1
+					}
+					function encodedbyte(byte) {
+						if (byte == 37 || byte == 92 || byte >= 128) return sprintf("\\0%03o", byte)
+						return sprintf("%c", byte)
+					}
+					/^D\t/ {
+						n++
+						split($0, a, "\t")
+						pid[n] = a[3]
+						etime[n] = a[4]
+						next
+					}
+					$0 == "Z" { hex = 1; next }
+					hex {
+						for (field = 1; field <= NF; field++) {
+							byte = hexbyte($field)
+							if (byte == 0) {
+								target[++nt] = cur
+								bad[nt] = ctrl
+								cur = ""
+								ctrl = 0
+							} else {
+								if (byte < 32 || byte == 127) ctrl = 1
+								else cur = cur encodedbyte(byte)
+							}
+						}
+					}
+					END {
+						printf "B\t%s\n", nt == want ? "yes" : "no"
+						if (nt == want) {
+							for (i = 1; i <= nt; i++) {
+								if (bad[i]) continue
+								p = target[i]
+								base = p
+								sub(/.*\//, "", base)
+								if (base ~ /^rollout-/ && base ~ /\.jsonl$/) printf "X\t%s\t%s\t%s\n", pid[i], etime[i], p
+							}
+						}
+					}
+				')
+				batch_ok=no
+				resolved_rows=
+				while IFS="$tab" read -r marker first second encoded; do
+					if [ "$marker" = B ]; then
+						batch_ok=$first
+					elif [ "$marker" = X ]; then
+						p=$(printf '%b' "$encoded")
+						row="$first${tab}$second${tab}$p"
+						if [ -z "$resolved_rows" ]; then
+							resolved_rows=$row
+						else
+							resolved_rows="$resolved_rows
+$row"
+						fi
+					fi
+				done <<-EOF
+				$fd_target_rows
+				EOF
+				if [ "$batch_ok" = yes ]; then
+					[ -z "$resolved_rows" ] || printf '%s\n' "$resolved_rows"
+				else
+					emit_fd_rows_exact
+				fi
+			else
+				emit_fd_rows_exact
+			fi
+		else
+			codex_pids=$(printf '%s\n' "$codex_procs" |
+				awk '$1 ~ /^[0-9]+$/ { if (s != "") s = s ","; s = s $1 } END { print s }')
+			if [ -n "$codex_pids" ]; then
+				{
+					printf '%s\n' "$codex_procs" | awk '{ printf "E\t%s\t%s\n", $1, $2 }'
+					lsof -n -P -p "$codex_pids" -Fpn 2>/dev/null | lsof_names_without_controls
+				} | awk '
+					/^E\t/ {
+						n = split($0, a, "\t")
+						if (n >= 3) et[a[2]] = a[3]
+						next
+					}
+					/^p[0-9]+$/ { pid = substr($0, 2); next }
+					/^n/ && pid != "" && (pid in et) {
+						p = substr($0, 2)
+						base = p
+						sub(/.*\//, "", base)
+						if (base ~ /^rollout-.*\.jsonl$/) printf "%s\t%s\t%s\n", pid, et[pid], p
+					}'
+			fi
+		fi
+	)
+	if [ -n "$rollout_rows" ]; then
+		printf '%s\n' "$rollout_rows" | {
+			seq=0
+			input_rows=
+			ids=
+			while IFS="$tab" read -r pid et p; do
+				seq=$((seq + 1))
+				id=${p##*/}
+				id=${id%.jsonl}
+				id=${id#rollout-????-??-??T??-??-??-}
+				case $id in *[!0-9a-f-]*|'') id= ;; esac
+				row="R${tab}${seq}${tab}${pid}${tab}${et}${tab}${id}${tab}${p}"
+				if [ -z "$input_rows" ]; then
+					input_rows=$row
+				else
+					input_rows="$input_rows
+$row"
+				fi
+				if [ -n "$id" ]; then
+					if [ -z "$ids" ]; then ids="'$id'"; else ids="$ids,'$id'"; fi
+				fi
+				set -- "$@" "$p"
+			done
+			stat_rows=
+			status_rows=
+			scan_input_rows=
+			scan_rows=
+			head_rows=
+			if [ "$seq" -gt 0 ]; then
+				stat_rows=$(mtime_batch "$@" 2>/dev/null | awk -F '\t' 'NF >= 2 { print "M\t" $2 "\t" $1 }')
+				if [ -n "$stat_rows" ]; then
+					scan_input_rows=$({
+						[ -n "$input_rows" ] && printf '%s\n' "$input_rows"
+						printf '%s\n' "$stat_rows"
+					} | awk -F '\t' '
+						function joinfields(start, n, a,   i, out) {
+							out = a[start]
+							for (i = start + 1; i <= n; i++) out = out "\t" a[i]
+							return out
+						}
+						/^R\t/ {
+							n = split(substr($0, 3), a, "\t")
+							if (n >= 5) {
+								order[++nr] = a[1]
+								path[a[1]] = joinfields(5, n, a)
+							}
+							next
+						}
+						/^M\t/ { exists[$2] = 1; next }
+						END {
+							for (i = 1; i <= nr; i++) {
+								seq = order[i]
+								if (path[seq] in exists) {
+									ord++
+									printf "F\t%d\t%s\t%s\n", ord, seq, path[seq]
+								}
+							}
+						}
+					')
+				fi
+				set --
+				scan_count=0
+				if [ -n "$scan_input_rows" ]; then
+					while IFS="$tab" read -r marker ord scan_seq p; do
+						[ "$marker" = F ] || continue
+						scan_count=$((scan_count + 1))
+						set -- "$@" "$p" /dev/null
+					done <<-EOF
+					$scan_input_rows
+					EOF
+				fi
+				if [ -n "$ids" ] && [ -f "$db" ]; then
+					q="select x.thread_id || char(9) || x.status || ' ' || coalesce(x.started_at, '')"
+					q="$q from thread_turns x where x.thread_id in ($ids)"
+					q="$q and x.rowid = (select y.rowid from thread_turns y where y.thread_id = x.thread_id"
+					q="$q order by y.rollout_ordinal desc limit 1)"
+					status_rows=$(sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null |
+						awk 'index($0, "\t") > 0 { print "S\t" $0 }')
+				fi
+				if [ "$scan_count" -gt 0 ]; then
+					scan_rows=$(POSIXLY_CORRECT=1 tail -c 1048576 "$@" 2>/dev/null | awk -v count="$scan_count" '
+						BEGIN { ord = 1 }
+						function flushrow() {
+							if (ord >= 1 && ord <= count) {
+								events[ord] = ev
+								responses[ord] = ri
+							}
+						}
+						/^==> / && substr($0, length($0) - 3) == " <==" {
+							if ($0 == "==> /dev/null <==") {
+								flushrow()
+								ord++
+								ev = ""
+								ri = ""
+								infile = 0
+							} else {
+								infile = 1
+							}
+							next
+						}
+						infile && ord >= 1 && ord <= count {
+							if ($0 ~ /"payload":[{]"type":"(task|turn)_[a-z_]*"/ &&
+								$0 !~ /"payload":[{]"type":"__PANEMUX_CODEX_EVENT_DIFF__"/) ev = substr($0, 1, 512)
+							if ($0 ~ /"type":"response_item"/) ri = substr($0, 1, 512)
+						}
+						END {
+							if (ord == count + 1) {
+								for (i = 1; i <= count; i++) printf "T\t%d\t%s\t%s\n", i, events[i], responses[i]
+							}
+						}
+					')
+					head_rows=$(POSIXLY_CORRECT=1 head -n 1 "$@" 2>/dev/null | awk -v count="$scan_count" '
+						BEGIN { ord = 1 }
+						function flushrow() {
+							if (ord >= 1 && ord <= count) {
+								cwds[ord] = cwd
+								origins[ord] = origin
+							}
+						}
+						/^==> / && substr($0, length($0) - 3) == " <==" {
+							if ($0 == "==> /dev/null <==") {
+								flushrow()
+								ord++
+								cwd = ""
+								origin = ""
+								have = 0
+								infile = 0
+							} else {
+								infile = 1
+							}
+							next
+						}
+						infile && ord >= 1 && ord <= count && !have {
+							have = 1
+							if (match($0, /"cwd":"[^"]*"/)) cwd = substr($0, RSTART, RLENGTH)
+							if (match($0, /"originator":"[^"]*"/)) origin = substr($0, RSTART, RLENGTH)
+						}
+						END {
+							if (ord == count + 1) {
+								for (i = 1; i <= count; i++) printf "H\t%d\t%s\t%s\n", i, cwds[i], origins[i]
+							}
+						}
+					')
+				fi
+			fi
 			{
-				printf '%s\n' "$codex_procs" | awk '{ printf "E\t%s\t%s\n", $1, $2 }'
-				lsof -n -P -p "$codex_pids" -Fpn 2>/dev/null | lsof_names_without_controls
+				[ -n "$input_rows" ] && printf '%s\n' "$input_rows"
+				[ -n "$stat_rows" ] && printf '%s\n' "$stat_rows"
+				[ -n "$status_rows" ] && printf '%s\n' "$status_rows"
+				[ -n "$scan_input_rows" ] && printf '%s\n' "$scan_input_rows"
+				[ -n "$scan_rows" ] && printf '%s\n' "$scan_rows"
+				[ -n "$head_rows" ] && printf '%s\n' "$head_rows"
 			} | awk '
-				/^E\t/ {
-					n = split($0, a, "\t")
-					if (n >= 3) et[a[2]] = a[3]
+				function joinfields(start, n, a,   i, out) {
+					out = a[start]
+					for (i = start + 1; i <= n; i++) out = out "\t" a[i]
+					return out
+				}
+				/^R\t/ {
+					n = split(substr($0, 3), a, "\t")
+					if (n >= 5) {
+						seq = a[1]
+						order[++nr] = seq
+						pid[seq] = a[2]
+						etime[seq] = a[3]
+						id[seq] = a[4]
+						path[seq] = joinfields(5, n, a)
+					}
 					next
 				}
-				/^p[0-9]+$/ { pid = substr($0, 2); next }
-				/^n/ && pid != "" && (pid in et) {
-					p = substr($0, 2)
-					base = p
-					sub(/.*\//, "", base)
-					if (base ~ /^rollout-.*\.jsonl$/) printf "%s\t%s\t%s\n", pid, et[pid], p
+				/^M\t/ {
+					rest = substr($0, 3)
+					pos = index(rest, "\t")
+					if (pos > 0) mtime[substr(rest, 1, pos - 1)] = substr(rest, pos + 1)
+					next
+				}
+				/^S\t/ {
+					rest = substr($0, 3)
+					pos = index(rest, "\t")
+					if (pos > 0) status[substr(rest, 1, pos - 1)] = substr(rest, pos + 1)
+					next
+				}
+				/^F\t/ {
+					n = split(substr($0, 3), a, "\t")
+					if (n >= 2) {
+						scans++
+						scanord[a[2]] = a[1]
+					}
+					next
+				}
+				/^T\t/ {
+					n = split(substr($0, 3), a, "\t")
+					if (n >= 3) {
+						tails++
+						event[a[1]] = a[2]
+						response[a[1]] = joinfields(3, n, a)
+					}
+					next
+				}
+				/^H\t/ {
+					n = split(substr($0, 3), a, "\t")
+					if (n >= 3) {
+						heads++
+						cwd[a[1]] = a[2]
+						origin[a[1]] = joinfields(3, n, a)
+					}
+					next
+				}
+				END {
+					if (scans > 0 && (tails < scans || heads < scans)) {
+						printf "X\tscan-metadata-withheld\t%d\n", scans
+					}
+					for (i = 1; i <= nr; i++) {
+						seq = order[i]
+						p = path[seq]
+						if ((p in mtime) && p != "") {
+							scan = scanord[seq]
+							printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", \
+								pid[seq], etime[seq], mtime[p], status[id[seq]], \
+								event[scan] "\t" response[scan], cwd[scan], origin[scan], p
+						}
+					}
 				}'
-		fi
-	fi | while IFS="$tab" read -r pid et p; do
-		t=$(mtime "$p" 2>/dev/null) || continue
-		id=${p##*/}
-		id=${id%.jsonl}
-		id=${id#rollout-????-??-??T??-??-??-}
-		case $id in *[!0-9a-f-]*|'') id= ;; esac
-		st=
-		if [ -n "$id" ] && [ -f "$db" ]; then
-			q="select status || ' ' || coalesce(started_at, '') from thread_turns"
-			q="$q where thread_id = '$id' order by rollout_ordinal desc limit 1"
-			st=$(sqlite3 -readonly "$db" "$q" </dev/null 2>/dev/null | head -n 1)
-		fi
-		marks=$(tail -c 1048576 "$p" 2>/dev/null | awk '
-			/"payload":[{]"type":"(task|turn)_[a-z_]*"/ &&
-			!/"payload":[{]"type":"` + codexEventDiff + `"/ { ev = substr($0, 1, 512) }
-			/"type":"response_item"/ { ri = substr($0, 1, 512) }
-			END { printf "%s\t%s", ev, ri }')
-		l=$(head -n 1 "$p" 2>/dev/null)
-		c=$(printf '%s\n' "$l" | grep -o '"cwd":"[^"]*"' | head -n 1)
-		o=$(printf '%s\n' "$l" | grep -o '"originator":"[^"]*"' | head -n 1)
-		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$pid" "$et" "$t" "$st" "$marks" "$c" "$o" "$p"
-	done
+		}
+	fi
 fi
 `
+
+var codexOpenScript = strings.NewReplacer(
+	"__PANEMUX_CODEX_PROGRAM__", codexProgram,
+	"__PANEMUX_CODEX_EVENT_DIFF__", codexEventDiff,
+).Replace(codexOpenScriptTemplate)
 
 // codexPermissionScript prints "<session ID> <turn ID> <unix seconds>" for
 // each approval request codex_permission_hook.sh, a PermissionRequest hook
@@ -199,12 +575,19 @@ type Collected struct {
 	Open      []OpenRollout
 	Rollouts  []Rollout
 	malformed []ports.FormatObservation
+	// scanMetadataWithheldCount is how many rollout scan inputs were involved
+	// when inconsistent scan framing made the script withhold their metadata.
+	scanMetadataWithheldCount int
+	scanMetadataWithheld      bool
 }
 
 func (c *Collected) AddRow(section, line string) {
 	switch section {
 	case codexSectionOpen:
-		if pid, age, ok := parseCodexAgeRow(line); ok {
+		if count, ok := parseCodexScanDiagnosticRow(line); ok {
+			c.scanMetadataWithheld = true
+			c.scanMetadataWithheldCount = count
+		} else if pid, age, ok := parseCodexAgeRow(line); ok {
 			if c.Ages == nil {
 				c.Ages = map[int]int64{}
 			}
@@ -239,6 +622,16 @@ func (c *Collected) AddRow(section, line string) {
 	}
 }
 
+// ScanMetadataWithheld reports whether inconsistent scan framing made the
+// script withhold all rollout scan metadata, and how many scan inputs were
+// involved. It carries no rollout path or content.
+func (c *Collected) ScanMetadataWithheld() (int, bool) {
+	if !c.scanMetadataWithheld {
+		return 0, false
+	}
+	return c.scanMetadataWithheldCount, true
+}
+
 func (c *Collected) addMalformed(section, line string) {
 	key := section + "\n" + line
 	if c.malformedRows[key] {
@@ -262,12 +655,14 @@ func (c *Collected) AddFile(string, string, []byte) {}
 // file name it was found under.
 func (c *Collected) Prepared() ports.AgentCollection {
 	p := &Collected{
-		Ages:        c.Ages,
-		Open:        append([]OpenRollout(nil), c.Open...),
-		Rollouts:    append([]Rollout(nil), c.Rollouts...),
-		Permissions: c.Permissions,
-		malformed:   append([]ports.FormatObservation(nil), c.malformed...),
-		unreadable:  c.unreadable,
+		Ages:                      c.Ages,
+		Open:                      append([]OpenRollout(nil), c.Open...),
+		Rollouts:                  append([]Rollout(nil), c.Rollouts...),
+		Permissions:               c.Permissions,
+		malformed:                 append([]ports.FormatObservation(nil), c.malformed...),
+		unreadable:                c.unreadable,
+		scanMetadataWithheld:      c.scanMetadataWithheld,
+		scanMetadataWithheldCount: c.scanMetadataWithheldCount,
 	}
 	sort.SliceStable(p.Rollouts, func(i, j int) bool { return newerCodexRollout(p.Rollouts[i], p.Rollouts[j]) })
 	for i := range p.Open {
@@ -472,6 +867,20 @@ func parseEtime(s string) int64 {
 func nonNegative(s string) (int64, bool) {
 	n, err := strconv.ParseInt(s, 10, 64)
 	return n, err == nil && n >= 0 && !strings.HasPrefix(s, "+")
+}
+
+// parseCodexScanDiagnosticRow reads the fixed diagnostic row the open
+// section prints when scan framing is inconsistent.
+func parseCodexScanDiagnosticRow(line string) (int, bool) {
+	parts := strings.Split(line, "\t")
+	if len(parts) != 3 || parts[0] != "X" || parts[1] != "scan-metadata-withheld" {
+		return 0, false
+	}
+	count, err := strconv.Atoi(parts[2])
+	if err != nil || count <= 0 {
+		return 0, false
+	}
+	return count, true
 }
 
 // parseCodexAgeRow reads a codex/open row that gives only a process's age.

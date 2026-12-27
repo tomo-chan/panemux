@@ -129,8 +129,9 @@ test-screenshots-check:
 # Performance efficiency is one of the two ISO 25010 characteristics
 # docs/engineering/quality-gates.md records as measurement-only. These benchmarks
 # are the first measurement of it: terminal output throughput and replay-buffer
-# cost (internal/session), and the relay's continuous polling cost
-# (internal/board).
+# cost (internal/session), the relay's continuous polling cost
+# (internal/board), and one live host-task collection script run
+# (internal/adapters/hostlink).
 #
 # Deliberately NOT in `make check` and deliberately asserting nothing. Roadmap
 # item 7 of issue #180 is explicit that this stage is measure-only — a
@@ -147,7 +148,7 @@ test-screenshots-check:
 #   make bench BENCH_ARGS='-benchtime 3s -count 5'   # slower, steadier
 BENCH_ARGS ?=
 bench:
-	go test ./internal/session/ ./internal/board/ -run '^$$' -bench . -benchmem $(BENCH_ARGS)
+	go test ./internal/session/ ./internal/board/ ./internal/adapters/hostlink/ -run '^$$' -bench . -benchmem $(BENCH_ARGS)
 
 # ── Scenario ledger (gates G0 / G5) ───────────────────────────────────────────
 #

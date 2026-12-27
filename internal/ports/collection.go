@@ -61,6 +61,14 @@ type FormatDiagnostics interface {
 	InspectFormats(HostObservation) FormatFacts
 }
 
+// ScanMetadataDiagnostics is an optional collection capability reporting
+// that inconsistent scan framing made the agent withhold its scan metadata.
+// The count is only how many scan inputs were involved; it carries no path
+// or file content.
+type ScanMetadataDiagnostics interface {
+	ScanMetadataWithheld() (int, bool)
+}
+
 // CollectStage says which collection runs a section belongs to.
 type CollectStage int
 

@@ -108,6 +108,37 @@ func TestCollected_SkipsMalformedRows(t *testing.T) {
 	assert.Empty(t, c.Ages)
 }
 
+func TestCodexScanDiagnosticRows(t *testing.T) {
+	count, ok := parseCodexScanDiagnosticRow("X\tscan-metadata-withheld\t3")
+	assert.True(t, ok)
+	assert.Equal(t, 3, count)
+	for _, row := range []string{
+		"",
+		"X\tscan-metadata-withheld",
+		"X\tscan-metadata-withheld\t3\textra",
+		"Y\tscan-metadata-withheld\t3",
+		"X\tother\t3",
+		"X\tscan-metadata-withheld\tnope",
+		"X\tscan-metadata-withheld\t0",
+		"X\tscan-metadata-withheld\t-1",
+	} {
+		parsed, ok := parseCodexScanDiagnosticRow(row)
+		assert.False(t, ok, row)
+		assert.Zero(t, parsed, row)
+	}
+
+	c := collectRows(map[string][]string{codexSectionOpen: {"X\tscan-metadata-withheld\t3"}})
+	count, withheld := c.ScanMetadataWithheld()
+	assert.True(t, withheld)
+	assert.Equal(t, 3, count)
+	count, withheld = c.Prepared().(interface{ ScanMetadataWithheld() (int, bool) }).ScanMetadataWithheld()
+	assert.True(t, withheld, "the prepared collection keeps the diagnostic")
+	assert.Equal(t, 3, count)
+	count, withheld = (&Collected{}).ScanMetadataWithheld()
+	assert.False(t, withheld)
+	assert.Zero(t, count)
+}
+
 func TestJSONFragmentString(t *testing.T) {
 	assert.Equal(t, "codex-tui", jsonFragmentString(`"originator":"codex-tui"`, `"originator":`))
 	assert.Empty(t, jsonFragmentString(`"cwd":"codex-tui"`, `"originator":`), "another key")
