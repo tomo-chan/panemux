@@ -1175,7 +1175,7 @@ owners while `internal/session` keeps process/PTY/tmux/SSH lifecycle and neutral
   fingerprinting and negative-probe caching. This preserves cache behavior without calling a
   transport cache agent knowledge.
 - **Browser-open policy belongs with preview/URL behavior**: the fixed shim and its environment
-  snippets live in `internal/preview/urlopen`. Sessions consume only `ports.EnvironmentCustomizer`,
+  snippets live in `internal/preview/urlopen`. Sessions consume only `ports.PaneEnvironment`,
   so terminal startup can install opaque environment changes without knowing what a browser or URL
   is. The shim script, OSC identifier, fallback behavior, tmux passthrough setup and failure
   tolerance are unchanged.
