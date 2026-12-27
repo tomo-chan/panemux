@@ -128,6 +128,35 @@ func TestResolveActiveWorkdirsFallsBackToTheNewestChangedDescendantCWD(t *testin
 	}
 }
 
+func TestResolveActiveWorkdirsFallsBackToTheHighestPIDChangedDescendantCWD(t *testing.T) {
+	resolver := testAgentResolver(staticWorkdirResolver{})
+	obs := testAgentObservation("/workspace/user/project")
+	obs.Processes = append(obs.Processes,
+		ports.PaneProcess{PID: 130, PPID: 120, Command: "sh"},
+		ports.PaneProcess{PID: 131, PPID: 120, Command: "sh"},
+	)
+	obs.CWDOf = func(pid int) (string, error) {
+		switch pid {
+		case 120:
+			return "/workspace/user/project", nil
+		case 130:
+			return "/workspace/user/older-worktree", nil
+		case 131:
+			return "/workspace/user/newer-worktree", nil
+		default:
+			return "", errors.New("unknown pid")
+		}
+	}
+
+	got, err := resolver.ResolveActiveWorkdirs(obs)
+	if err != nil {
+		t.Fatalf("ResolveActiveWorkdirs: %v", err)
+	}
+	if len(got) != 1 || got[0] != "/workspace/user/newer-worktree" {
+		t.Fatalf("ResolveActiveWorkdirs = %#v, want the highest-PID changed descendant cwd", got)
+	}
+}
+
 func TestResolveActiveWorkdirsDoesNotResolveLazyBaseCWDWithoutAnAgent(t *testing.T) {
 	calls := 0
 	obs := ports.ActiveWorkdirObservation{
@@ -300,6 +329,16 @@ func (r staticWorkdirResolver) Workdirs(ports.WorkdirHost, ports.WorkdirSession)
 	return r.cwds, nil
 }
 
+type partialLocateErrorWorkdirResolver struct{ err error }
+
+func (r partialLocateErrorWorkdirResolver) Locate(ports.WorkdirHost, int) (ports.WorkdirSession, bool, error) {
+	return ports.WorkdirSession{SessionID: "session-1"}, true, r.err
+}
+
+func (partialLocateErrorWorkdirResolver) Workdirs(ports.WorkdirHost, ports.WorkdirSession) ([]string, error) {
+	return []string{"/workspace/user/session-worktree"}, nil
+}
+
 type partialErrorWorkdirResolver struct{ err error }
 
 func (r partialErrorWorkdirResolver) Locate(ports.WorkdirHost, int) (ports.WorkdirSession, bool, error) {
@@ -308,6 +347,20 @@ func (r partialErrorWorkdirResolver) Locate(ports.WorkdirHost, int) (ports.Workd
 
 func (r partialErrorWorkdirResolver) Workdirs(ports.WorkdirHost, ports.WorkdirSession) ([]string, error) {
 	return []string{"/workspace/user/session-worktree"}, r.err
+}
+
+func TestResolveActiveWorkdirsIgnoresALocatedSessionReturnedWithAnError(t *testing.T) {
+	lookupErr := errors.New("session locate failed")
+	resolver := testAgentResolver(partialLocateErrorWorkdirResolver{err: lookupErr})
+	obs := testAgentObservation("/workspace/user/project-worktree")
+
+	got, err := resolver.ResolveActiveWorkdirs(obs)
+	if err != nil {
+		t.Fatalf("ResolveActiveWorkdirs: %v", err)
+	}
+	if len(got) != 1 || got[0] != "/workspace/user/project-worktree" {
+		t.Fatalf("ResolveActiveWorkdirs = %#v, want the descendant fallback rather than a session located with an error", got)
+	}
 }
 
 func TestResolveActiveWorkdirsIgnoresSessionWorkdirsReturnedWithAnError(t *testing.T) {

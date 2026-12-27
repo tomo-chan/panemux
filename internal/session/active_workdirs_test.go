@@ -47,26 +47,6 @@ func activeRemoteWorkdirs(runner sshSessionRunner, logScope, baseCWD string, roo
 	})
 }
 
-func activeRemoteWorkdirsFromSessionFactory(
-	newRunner func() (sshSessionRunner, error),
-	logScope, baseCWD string,
-) ([]string, error) {
-	rootRunner, err := newRunner()
-	if err != nil {
-		return nil, fmt.Errorf("new ssh session for remote shell pid: %w", err)
-	}
-	defer rootRunner.Close()
-	rootPID, err := remoteShellPID(rootRunner)
-	if err != nil {
-		return nil, err
-	}
-	observation, err := remoteActiveWorkdirObservation(newRunner, logScope, baseCWD, rootPID)
-	if err != nil {
-		return nil, err
-	}
-	return testPaneAgentResolver().ResolveActiveWorkdirs(observation)
-}
-
 func tmuxSSHActiveWorkdirs(runner sshSessionRunner, logScope, tmuxSession string) ([]string, error) {
 	out, err := runner.Output(
 		fmt.Sprintf(

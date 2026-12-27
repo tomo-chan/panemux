@@ -904,11 +904,7 @@ func TestActiveRemoteWorkdirFromSessionFactory_UsesSeparateRunners(t *testing.T)
 		return &fakeSSHRunner{outputs: outputs}, nil
 	}
 
-	cwds, err := activeRemoteWorkdirsFromSessionFactory(
-		factory,
-		"test active remote",
-		"/repo/main",
-	)
+	cwds, err := resolveSSHActiveWorkdirs(factory, "test active remote", "/repo/main")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/tmp/remote-worktree"}, cwds)
 	// Separate runners are used for: shell PID, process list, open-files probe,

@@ -24,6 +24,18 @@ func TestNewestInteractiveAgentDescendantPID(t *testing.T) {
 	assert.Equal(t, 140, proc.PID)
 }
 
+func TestNewestInteractiveAgentDescendantPID_PrefersTheHigherPIDWhenTraversalSeesItFirst(t *testing.T) {
+	processes := []ports.PaneProcess{
+		{PID: 100, PPID: 1, Command: "/bin/zsh"},
+		{PID: 120, PPID: 100, Command: "codex"},
+		{PID: 140, PPID: 100, Command: "claude"},
+	}
+
+	proc, _, ok := registryResolver().newestInteractiveAgentDescendant(processes, 100)
+	require.True(t, ok)
+	assert.Equal(t, 140, proc.PID)
+}
+
 func TestNewestInteractiveAgentDescendantPID_NoAgent(t *testing.T) {
 	processes := []ports.PaneProcess{
 		{PID: 100, PPID: 1, Command: "/bin/zsh"},

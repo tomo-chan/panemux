@@ -1053,6 +1053,16 @@ func (s *SSHSession) GetActiveWorkdirs() ([]string, error) {
 	newRunner := func() (sshSessionRunner, error) {
 		return newBoundedSSHRunner(s.client), nil
 	}
+	return resolveSSHActiveWorkdirs(newRunner, logScope, baseCWD)
+}
+
+// resolveSSHActiveWorkdirs is the composition testable without an SSH
+// transport: the session factory supplies bounded runners, and the agent
+// resolver receives only the resulting terminal observation.
+func resolveSSHActiveWorkdirs(
+	newRunner func() (sshSessionRunner, error),
+	logScope, baseCWD string,
+) ([]string, error) {
 	rootRunner, err := newRunner()
 	if err != nil {
 		return nil, fmt.Errorf("new ssh session for remote shell pid: %w", err)
