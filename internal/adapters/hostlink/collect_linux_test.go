@@ -33,6 +33,8 @@ func TestLinuxCollectScriptKeepsMetadataBehindGNUHeaders(t *testing.T) {
 		`"type":"response_item"`,
 		`"cwd":"/workspace/user/project"`,
 		`"originator":"codex-tui"`,
+		"/27-é/rollout-",
+		"home '日%\\ dir",
 	} {
 		if !strings.Contains(rows, want) {
 			t.Fatalf("Linux codex/open rows do not contain %s:\n%s", want, rows)
@@ -69,7 +71,7 @@ func runLinuxCollectCase(t *testing.T, rollouts int) linuxCollectCase {
 	root := filepath.Clean(filepath.Join(wd, "..", "..", ".."))
 	caseDir := filepath.Join(root, ".cache", "collect-linux-test",
 		"r"+strconv.Itoa(rollouts)+"-"+strconv.Itoa(os.Getpid())+"-"+strconv.FormatInt(time.Now().UnixNano(), 36))
-	home := filepath.Join(caseDir, "home '日 dir")
+	home := filepath.Join(caseDir, "home '日%\\ dir")
 	binDir := filepath.Join(caseDir, "bin")
 	countDir := filepath.Join(caseDir, "count-bin")
 	for _, dir := range []string{home, binDir, countDir} {
@@ -158,7 +160,7 @@ exec ` + shellQuoteBench(realReadlink) + ` "$@"
 
 func writeLinuxRollouts(t *testing.T, home string, count int) []string {
 	t.Helper()
-	dir := filepath.Join(home, ".codex", "sessions", "2026", "09", "27")
+	dir := filepath.Join(home, ".codex", "sessions", "2026", "09", "27-é")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

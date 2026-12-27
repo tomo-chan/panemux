@@ -175,13 +175,29 @@ $row"
 			done <<-EOF
 			$codex_procs
 			EOF
+			emit_fd_rows_exact() {
+				printf '%s\n' "$fd_rows" |
+				while IFS="$tab" read -r marker n pid et fd; do
+					[ "$marker" = D ] || continue
+					p=$(readlink "$fd" 2>/dev/null) || continue
+					p=$(exe_value_safe "$p") || continue
+					base=${p##*/}
+					if [ "${base#rollout-}" != "$base" ] && [ "${base%.jsonl}" != "$base" ]; then
+						printf '%s\t%s\t%s\n' "$pid" "$et" "$p"
+					fi
+				done
+			}
 			batch_readlink=no
-			if [ "$(readlink -z "/proc/$$/exe" 2>/dev/null | od -An -v -tx1 2>/dev/null)" ]; then
-				batch_readlink=yes
-			fi
+			probe_hex=$(readlink -z "/proc/$$/exe" "/proc/$$/exe" 2>/dev/null |
+				od -An -v -tx1 2>/dev/null)
+			probe_nuls=0
+			for probe_byte in $probe_hex; do
+				[ "$probe_byte" = 00 ] && probe_nuls=$((probe_nuls + 1))
+			done
+			[ "$probe_nuls" -eq 2 ] && batch_readlink=yes
 			if [ "$batch_readlink" = yes ] && [ "$fd_count" -gt 0 ]; then
 				fd_targets_hex=$(readlink -z "$@" 2>/dev/null | od -An -v -tx1 2>/dev/null)
-				{
+				fd_target_rows=$({
 					printf '%s\n' "$fd_rows"
 					printf '%s\n' Z
 					printf '%s\n' "$fd_targets_hex"
@@ -190,6 +206,10 @@ $row"
 					function hexbyte(h,   c) {
 						c = tolower(h)
 						return (index(hexchars, substr(c, 1, 1)) - 1) * 16 + index(hexchars, substr(c, 2, 1)) - 1
+					}
+					function encodedbyte(byte) {
+						if (byte == 37 || byte == 92 || byte >= 128) return sprintf("\\%03o", byte)
+						return sprintf("%c", byte)
 					}
 					/^D\t/ {
 						n++
@@ -209,33 +229,48 @@ $row"
 								ctrl = 0
 							} else {
 								if (byte < 32 || byte == 127) ctrl = 1
-								else cur = cur sprintf("%c", byte)
+								else cur = cur encodedbyte(byte)
 							}
 						}
 					}
 					END {
+						printf "B\t%s\n", nt == want ? "yes" : "no"
 						if (nt == want) {
 							for (i = 1; i <= nt; i++) {
 								if (bad[i]) continue
 								p = target[i]
 								base = p
 								sub(/.*\//, "", base)
-								if (base ~ /^rollout-/ && base ~ /\.jsonl$/) printf "%s\t%s\t%s\n", pid[i], etime[i], p
+								if (base ~ /^rollout-/ && base ~ /\.jsonl$/) printf "X\t%s\t%s\t%s\n", pid[i], etime[i], p
 							}
 						}
 					}
-				'
-			else
-				printf '%s\n' "$fd_rows" |
-				while IFS="$tab" read -r marker n pid et fd; do
-					[ "$marker" = D ] || continue
-					p=$(readlink "$fd" 2>/dev/null) || continue
-					p=$(exe_value_safe "$p") || continue
-					base=${p##*/}
-					if [ "${base#rollout-}" != "$base" ] && [ "${base%.jsonl}" != "$base" ]; then
-						printf '%s\t%s\t%s\n' "$pid" "$et" "$p"
+				')
+				batch_ok=no
+				resolved_rows=
+				while IFS="$tab" read -r marker first second encoded; do
+					if [ "$marker" = B ]; then
+						batch_ok=$first
+					elif [ "$marker" = X ]; then
+						p=$(printf "$encoded")
+						row="$first${tab}$second${tab}$p"
+						if [ -z "$resolved_rows" ]; then
+							resolved_rows=$row
+						else
+							resolved_rows="$resolved_rows
+$row"
+						fi
 					fi
-				done
+				done <<-EOF
+				$fd_target_rows
+				EOF
+				if [ "$batch_ok" = yes ]; then
+					[ -z "$resolved_rows" ] || printf '%s\n' "$resolved_rows"
+				else
+					emit_fd_rows_exact
+				fi
+			else
+				emit_fd_rows_exact
 			fi
 		else
 			codex_pids=$(printf '%s\n' "$codex_procs" |
