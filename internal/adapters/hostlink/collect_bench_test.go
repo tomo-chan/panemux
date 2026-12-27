@@ -22,6 +22,7 @@ type collectBenchCase struct {
 	processes int
 	rollouts  int
 	agents    int
+	osShape   string
 }
 
 type collectBenchFixture struct {
@@ -31,6 +32,7 @@ type collectBenchFixture struct {
 	wrapBin      string
 	countLog     string
 	basePath     string
+	osShape      string
 	rolloutIDs   []string
 	rolloutPaths []string
 }
@@ -88,7 +90,9 @@ func newCollectBenchFixture(b testing.TB, tc collectBenchCase) *collectBenchFixt
 		b.Fatal(err)
 	}
 	root := filepath.Clean(filepath.Join(wd, "..", "..", ".."))
-	caseName := "p" + strconv.Itoa(tc.processes) + "-r" + strconv.Itoa(tc.rollouts)
+	shape := collectBenchOSShape(tc)
+	caseName := "p" + strconv.Itoa(tc.processes) + "-r" + strconv.Itoa(tc.rollouts) +
+		"-a" + strconv.Itoa(tc.agents) + "-" + strings.ToLower(shape)
 	base := filepath.Join(root, ".cache", "collect-bench", caseName)
 	home := filepath.Join(base, "home '日 dir")
 	fakeBin := filepath.Join(base, "fake-bin")
@@ -101,7 +105,7 @@ func newCollectBenchFixture(b testing.TB, tc collectBenchCase) *collectBenchFixt
 	fixture := &collectBenchFixture{
 		shell: "sh", home: home, fakeBin: fakeBin, wrapBin: wrapBin,
 		countLog: filepath.Join(base, "commands.log"),
-		basePath: os.Getenv("PATH"),
+		basePath: os.Getenv("PATH"), osShape: shape,
 	}
 	codexPids := []int{}
 	if tc.rollouts > 0 {
@@ -167,6 +171,13 @@ func (f *collectBenchFixture) writeRollouts(b testing.TB, count int) []string {
 		}
 	}
 	return paths
+}
+
+func collectBenchOSShape(tc collectBenchCase) string {
+	if tc.osShape == "" {
+		return "Darwin"
+	}
+	return tc.osShape
 }
 
 func shellQuoteBench(s string) string {
@@ -322,7 +333,8 @@ func (f *collectBenchFixture) env(count bool) []string {
 		path = f.wrapBin + string(os.PathListSeparator) + path
 	}
 	data := filepath.Join(filepath.Dir(f.fakeBin), "process-data")
-	env := append(os.Environ(), "HOME="+f.home, "PATH="+path, "PANEMUX_COLLECT_BENCH_DATA="+data)
+	env := append(os.Environ(), "HOME="+f.home, "PATH="+path, "PANEMUX_COLLECT_BENCH_DATA="+data,
+		"PANEMUX_COLLECT_BENCH_UNAME="+f.osShape)
 	if count {
 		env = append(env, "PANEMUX_COLLECT_BENCH_COUNT_LOG="+f.countLog)
 	}

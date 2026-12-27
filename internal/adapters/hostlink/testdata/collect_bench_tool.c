@@ -137,7 +137,8 @@ int main(int argc, char **argv) {
 	const char *tool = base(argv[0]);
 	log_tool(tool);
 	if (strcmp(tool, "uname") == 0) {
-		puts("Darwin");
+		const char *shape = getenv("PANEMUX_COLLECT_BENCH_UNAME");
+		puts(shape != NULL && *shape != '\0' ? shape : "Darwin");
 		return 0;
 	}
 	if (strcmp(tool, "tmux") == 0) return 0;
