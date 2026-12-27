@@ -261,6 +261,22 @@ import _ "$2"
 EOF
 }
 
+add_paneagents_violation() {
+	cat > "$1/internal/adapters/paneagents/violation.go" <<EOF
+package paneagents
+
+import _ "$2"
+EOF
+}
+
+add_preview_violation() {
+	cat > "$1/internal/preview/violation.go" <<EOF
+package preview
+
+import _ "$2"
+EOF
+}
+
 add_adapter_alias_violation() {
 	cat > "$1/internal/adapters/hostlink/violation.go" <<'EOF'
 package hostlink
@@ -421,6 +437,8 @@ check_case() {
 	api) add_api_violation "$tree" "$bad_import" ;;
 	hostagent) add_hostagent_violation "$tree" "$bad_import" ;;
 	adapter) add_adapter_violation "$tree" "$bad_import" ;;
+	paneagents) add_paneagents_violation "$tree" "$bad_import" ;;
+	preview) add_preview_violation "$tree" "$bad_import" ;;
 	session) add_session_violation "$tree" "$bad_import" ;;
 	adapter-alias) add_adapter_alias_violation "$tree" ;;
 	adapter-dot) add_adapter_dot_violation "$tree" ;;
@@ -621,6 +639,10 @@ check_case session-imports-agent session panemux/internal/agent
 check_case session-imports-driver session panemux/internal/adapters/drivers/claude
 check_case session-imports-paneagents session panemux/internal/adapters/paneagents
 check_case session-imports-preview session panemux/internal/preview
+check_case paneagents-imports-session paneagents panemux/internal/session
+check_case paneagents-imports-preview paneagents panemux/internal/preview
+check_case preview-imports-agent preview panemux/internal/agent
+check_case preview-imports-driver preview panemux/internal/adapters/drivers/claude
 check_shared_cache_build_selection
 check_persistent_goenv_build_selection
 check_api_process_execution_full_lint
