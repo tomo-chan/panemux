@@ -323,6 +323,7 @@ $row"
 			scan_input_rows=
 			scan_rows=
 			head_rows=
+			scan_diagnostic_rows=
 			if [ "$seq" -gt 0 ]; then
 				stat_rows=$(mtime_batch "$@" 2>/dev/null | awk -F '\t' 'NF >= 2 { print "M\t" $2 "\t" $1 }')
 				if [ -n "$stat_rows" ]; then
@@ -438,9 +439,13 @@ $row"
 							}
 						}
 					')
+					if [ -z "$scan_rows" ] || [ -z "$head_rows" ]; then
+						scan_diagnostic_rows="X${tab}scan-metadata-withheld${tab}${scan_count}"
+					fi
 				fi
 			fi
 			{
+				[ -n "$scan_diagnostic_rows" ] && printf '%s\n' "$scan_diagnostic_rows"
 				[ -n "$input_rows" ] && printf '%s\n' "$input_rows"
 				[ -n "$stat_rows" ] && printf '%s\n' "$stat_rows"
 				[ -n "$status_rows" ] && printf '%s\n' "$status_rows"
@@ -448,6 +453,7 @@ $row"
 				[ -n "$scan_rows" ] && printf '%s\n' "$scan_rows"
 				[ -n "$head_rows" ] && printf '%s\n' "$head_rows"
 			} | awk '
+				/^X\tscan-metadata-withheld\t/ { print; next }
 				function joinfields(start, n, a,   i, out) {
 					out = a[start]
 					for (i = start + 1; i <= n; i++) out = out "\t" a[i]
@@ -562,17 +568,24 @@ type Collected struct {
 	// of whose codex/open rows could not be read.
 	malformedRows map[string]bool
 	unreadable    map[int]bool
+	// scanMetadataWithheldCount is how many rollout scan inputs were involved
+	// when inconsistent scan framing made the script withhold their metadata.
+	scanMetadataWithheldCount int
 	// Open is every rollout a codex process holds open, and Rollouts the
 	// rollouts under ~/.codex/sessions.
-	Open      []OpenRollout
-	Rollouts  []Rollout
-	malformed []ports.FormatObservation
+	Open                 []OpenRollout
+	Rollouts             []Rollout
+	malformed            []ports.FormatObservation
+	scanMetadataWithheld bool
 }
 
 func (c *Collected) AddRow(section, line string) {
 	switch section {
 	case codexSectionOpen:
-		if pid, age, ok := parseCodexAgeRow(line); ok {
+		if count, ok := parseCodexScanDiagnosticRow(line); ok {
+			c.scanMetadataWithheld = true
+			c.scanMetadataWithheldCount = count
+		} else if pid, age, ok := parseCodexAgeRow(line); ok {
 			if c.Ages == nil {
 				c.Ages = map[int]int64{}
 			}
@@ -607,6 +620,16 @@ func (c *Collected) AddRow(section, line string) {
 	}
 }
 
+// ScanMetadataWithheld reports whether inconsistent scan framing made the
+// script withhold all rollout scan metadata, and how many scan inputs were
+// involved. It carries no rollout path or content.
+func (c *Collected) ScanMetadataWithheld() (int, bool) {
+	if !c.scanMetadataWithheld {
+		return 0, false
+	}
+	return c.scanMetadataWithheldCount, true
+}
+
 func (c *Collected) addMalformed(section, line string) {
 	key := section + "\n" + line
 	if c.malformedRows[key] {
@@ -630,12 +653,14 @@ func (c *Collected) AddFile(string, string, []byte) {}
 // file name it was found under.
 func (c *Collected) Prepared() ports.AgentCollection {
 	p := &Collected{
-		Ages:        c.Ages,
-		Open:        append([]OpenRollout(nil), c.Open...),
-		Rollouts:    append([]Rollout(nil), c.Rollouts...),
-		Permissions: c.Permissions,
-		malformed:   append([]ports.FormatObservation(nil), c.malformed...),
-		unreadable:  c.unreadable,
+		Ages:                      c.Ages,
+		Open:                      append([]OpenRollout(nil), c.Open...),
+		Rollouts:                  append([]Rollout(nil), c.Rollouts...),
+		Permissions:               c.Permissions,
+		malformed:                 append([]ports.FormatObservation(nil), c.malformed...),
+		unreadable:                c.unreadable,
+		scanMetadataWithheld:      c.scanMetadataWithheld,
+		scanMetadataWithheldCount: c.scanMetadataWithheldCount,
 	}
 	sort.SliceStable(p.Rollouts, func(i, j int) bool { return newerCodexRollout(p.Rollouts[i], p.Rollouts[j]) })
 	for i := range p.Open {
@@ -840,6 +865,20 @@ func parseEtime(s string) int64 {
 func nonNegative(s string) (int64, bool) {
 	n, err := strconv.ParseInt(s, 10, 64)
 	return n, err == nil && n >= 0 && !strings.HasPrefix(s, "+")
+}
+
+// parseCodexScanDiagnosticRow reads the fixed diagnostic row the open
+// section prints when scan framing is inconsistent.
+func parseCodexScanDiagnosticRow(line string) (int, bool) {
+	parts := strings.Split(line, "\t")
+	if len(parts) != 3 || parts[0] != "X" || parts[1] != "scan-metadata-withheld" {
+		return 0, false
+	}
+	count, err := strconv.Atoi(parts[2])
+	if err != nil || count <= 0 {
+		return 0, false
+	}
+	return count, true
 }
 
 // parseCodexAgeRow reads a codex/open row that gives only a process's age.
