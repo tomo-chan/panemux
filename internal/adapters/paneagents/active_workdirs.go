@@ -217,6 +217,9 @@ func descendantCWDFallback(observation ports.ActiveWorkdirObservation, agentPID 
 			agentCWD = cwd
 		}
 		if cwd != baseCWD {
+			if observation.LogScope != "" {
+				log.Printf("%s descendant cwd candidate pid=%d cwd=%q", observation.LogScope, pid, cwd)
+			}
 			return cwd
 		}
 	}

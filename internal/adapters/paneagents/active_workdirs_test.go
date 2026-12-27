@@ -282,6 +282,7 @@ func TestResolveActiveWorkdirsFallsBackWhenSessionLookupFails(t *testing.T) {
 		"test pane resolving active workdirs",
 		"test pane selected interactive agent pid=120 command=\"test-agent\"",
 		"test pane interactive agent session workdir lookup failed: session lookup failed",
+		"test pane descendant cwd candidate pid=120 cwd=\"/workspace/user/project-worktree\"",
 		"test pane descendant cwd scan selected",
 	)
 }
