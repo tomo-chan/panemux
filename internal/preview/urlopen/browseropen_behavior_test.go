@@ -400,3 +400,32 @@ func TestBrowserShimTmuxPassthrough(t *testing.T) {
 func shellQuotePath(path string) string {
 	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }
+
+func TestInstallLocalBrowserShimReportsADirectoryCreationFailure(t *testing.T) {
+	cacheDir := withShimCacheDir(t)
+	if err := os.WriteFile(filepath.Join(cacheDir, "panemux"), []byte("not a directory"), 0o600); err != nil {
+		t.Fatalf("seed blocking file: %v", err)
+	}
+
+	_, err := installLocalBrowserShim()
+	if err == nil || !strings.Contains(err.Error(), "creating shim directory") {
+		t.Fatalf("installLocalBrowserShim error = %v, want a directory creation failure", err)
+	}
+}
+
+func TestInstallLocalBrowserShimReportsWriteFailures(t *testing.T) {
+	for _, name := range []string{browserShimPrimaryName, browserShimAliases[0]} {
+		t.Run(name, func(t *testing.T) {
+			cacheDir := withShimCacheDir(t)
+			binDir := filepath.Join(cacheDir, "panemux", "bin")
+			if err := os.MkdirAll(filepath.Join(binDir, name), 0o700); err != nil {
+				t.Fatalf("seed blocking directory: %v", err)
+			}
+
+			_, err := installLocalBrowserShim()
+			if err == nil || !strings.Contains(err.Error(), "writing browser shim") {
+				t.Fatalf("installLocalBrowserShim error = %v, want a shim write failure", err)
+			}
+		})
+	}
+}

@@ -157,7 +157,7 @@ func writeShimFile(path string) error {
 	if err := os.WriteFile(path, []byte(browserShimScript), 0o600); err != nil {
 		return fmt.Errorf("writing browser shim: %w", err)
 	}
-	if err := os.Chmod(path, 0o700); err != nil {
+	if err := os.Chmod(path, 0o700); err != nil { //coverage:exempt a filesystem fault after a successful write cannot be raised deterministically without an injection seam
 		return fmt.Errorf("making browser shim executable: %w", err)
 	}
 	return nil
