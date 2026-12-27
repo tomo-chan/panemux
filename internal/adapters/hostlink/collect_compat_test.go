@@ -207,6 +207,73 @@ func assertOnlyMiddleRolloutMetadataDegraded(t *testing.T, out string, paths []s
 	}
 }
 
+func TestCollectScriptReportsWithheldScanMetadata(t *testing.T) {
+	plans := mustComposeCollect(agent.Registrations())
+	fixture := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 3, agents: 1})
+	forged := fixture.rolloutPaths[0]
+	body, err := os.ReadFile(forged) //nolint:gosec // synthetic rollout fixture this test wrote
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = append([]byte("==> /dev/null <==\n"), body...)
+	if err := os.WriteFile(forged, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := fixture.runOutput(plans.live.script, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := collectSectionLines(string(out), "codex/open")
+	marker := "X\tscan-metadata-withheld\t3"
+	count := 0
+	for _, row := range rows {
+		if row == marker {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("scan metadata diagnostic rows = %d, want 1: %#v", count, rows)
+	}
+	raw, err := parseCollectOutput(out, plans.live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diagnostic, ok := raw.Agents["codex"].(interface{ ScanMetadataWithheld() (int, bool) })
+	if !ok {
+		t.Fatal("codex collection does not report scan metadata diagnostics")
+	}
+	got, withheld := diagnostic.ScanMetadataWithheld()
+	if !withheld || got != 3 {
+		t.Fatalf("ScanMetadataWithheld = %d, %t, want 3, true", got, withheld)
+	}
+}
+
+func TestCollectScriptDoesNotReportScanMetadataWithheldWhenHealthy(t *testing.T) {
+	plans := mustComposeCollect(agent.Registrations())
+	fixture := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 3, agents: 1})
+	out, _, err := fixture.runOutput(plans.live.script, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range collectSectionLines(string(out), "codex/open") {
+		if strings.HasPrefix(row, "X\tscan-metadata-withheld\t") {
+			t.Fatalf("healthy scan reported withheld metadata: %#v", row)
+		}
+	}
+	raw, err := parseCollectOutput(out, plans.live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diagnostic, ok := raw.Agents["codex"].(interface{ ScanMetadataWithheld() (int, bool) })
+	if ok {
+		got, withheld := diagnostic.ScanMetadataWithheld()
+		if withheld || got != 0 {
+			t.Fatalf("ScanMetadataWithheld = %d, %t, want 0, false", got, withheld)
+		}
+	}
+}
+
 func TestCollectScriptOutputShapeIsStable(t *testing.T) {
 	plans := mustComposeCollect(agent.Registrations())
 	fixture := newCollectBenchFixture(t, collectBenchCase{processes: 10, rollouts: 5})
