@@ -18,8 +18,8 @@ func TestEnvironmentCustomizerReplacesTheProcessWideHook(t *testing.T) {
 	SetEnvironmentCustomizer(customizer)
 	t.Cleanup(func() { SetEnvironmentCustomizer(nil) })
 
-	if got := currentEnvironmentCustomizer(); got != customizer {
-		t.Fatalf("currentEnvironmentCustomizer = %#v, want the configured customizer", got)
+	if got := CurrentEnvironmentCustomizer(); got != customizer {
+		t.Fatalf("CurrentEnvironmentCustomizer = %#v, want the configured customizer", got)
 	}
 }
 
