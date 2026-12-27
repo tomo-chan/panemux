@@ -66,54 +66,86 @@ func TestLinuxCollectScriptDoesNotScaleFDReadlinksWithRollouts(t *testing.T) {
 }
 
 func supportsBatchedReadlinkZero() bool {
-	out, err := exec.Command("readlink", "-z", "/proc/self/exe", "/proc/self/exe").Output() //nolint:gosec // fixed probe of the test's own symlink
+	cmd := exec.Command("readlink", "-z", "/proc/self/exe", "/proc/self/exe") //nolint:gosec // fixed probe
+	out, err := cmd.Output()
 	return err == nil && bytes.Count(out, []byte{0}) == 2
+}
+
+type linuxCollectFixtureDirs struct {
+	caseDir  string
+	home     string
+	binDir   string
+	countDir string
 }
 
 func runLinuxCollectCase(t *testing.T, rollouts int) linuxCollectCase {
 	t.Helper()
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
+	fixture := newLinuxCollectFixtureDirs(t, rollouts)
+	paths := writeLinuxRollouts(t, fixture.home, rollouts)
+	helper := writeLinuxHolder(t, fixture.binDir)
+	startLinuxHolder(t, fixture.caseDir, helper, paths)
+	countLog := filepath.Join(fixture.caseDir, "commands.log")
+	writeLinuxReadlinkCounter(t, fixture.countDir, countLog)
+	out := runLinuxCollectScript(t, fixture.home, fixture.countDir, countLog)
+	return linuxCollectCase{out: out, fdReadlinkLaunches: countFDReadlinkLaunches(t, countLog)}
+}
+
+func newLinuxCollectFixtureDirs(t *testing.T, rollouts int) linuxCollectFixtureDirs {
+	t.Helper()
+	wd, wdErr := os.Getwd()
+	if wdErr != nil {
+		t.Fatal(wdErr)
 	}
 	root := filepath.Clean(filepath.Join(wd, "..", "..", ".."))
 	caseDir := filepath.Join(root, ".cache", "collect-linux-test",
 		"r"+strconv.Itoa(rollouts)+"-"+strconv.Itoa(os.Getpid())+"-"+strconv.FormatInt(time.Now().UnixNano(), 36))
-	home := filepath.Join(caseDir, "home '日%\\ dir")
-	binDir := filepath.Join(caseDir, "bin")
-	countDir := filepath.Join(caseDir, "count-bin")
-	for _, dir := range []string{home, binDir, countDir} {
+	fixture := linuxCollectFixtureDirs{
+		caseDir:  caseDir,
+		home:     filepath.Join(caseDir, "home '日%\\ dir"),
+		binDir:   filepath.Join(caseDir, "bin"),
+		countDir: filepath.Join(caseDir, "count-bin"),
+	}
+	for _, dir := range []string{fixture.home, fixture.binDir, fixture.countDir} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	paths := writeLinuxRollouts(t, home, rollouts)
+	return fixture
+}
+
+func writeLinuxHolder(t *testing.T, binDir string) string {
+	t.Helper()
 	helper := filepath.Join(binDir, "codex")
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
+	self, selfErr := os.Executable()
+	if selfErr != nil {
+		t.Fatal(selfErr)
 	}
-	toolBytes, err := os.ReadFile(self) //nolint:gosec // the test copies its own Linux binary as the holder
-	if err != nil {
-		t.Fatal(err)
+	toolBytes, readErr := os.ReadFile(self) //nolint:gosec // the test copies its own Linux binary as the holder
+	if readErr != nil {
+		t.Fatal(readErr)
 	}
 	if err := os.WriteFile(helper, toolBytes, 0o700); err != nil { //nolint:gosec // executable fixture
 		t.Fatal(err)
 	}
+	return helper
+}
 
+func startLinuxHolder(t *testing.T, caseDir, helper string, paths []string) {
+	t.Helper()
 	var launcher strings.Builder
 	for i, path := range paths {
 		fmt.Fprintf(&launcher, "exec %d<%s\n", i+3, shellQuoteBench(path))
 	}
-	fmt.Fprintf(&launcher, "exec %s 60\n", shellQuoteBench(helper))
+	fmt.Fprintf(&launcher, "exec %s\n", shellQuoteBench(helper))
 	launcherPath := filepath.Join(caseDir, "launch.sh")
-	if err := os.WriteFile(launcherPath, []byte(launcher.String()), 0o700); err != nil { //nolint:gosec // executable fixture
+	//nolint:gosec // G306: executable test fixture
+	if err := os.WriteFile(launcherPath, []byte(launcher.String()), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	holderLogPath := filepath.Join(caseDir, "holder.log")
-	holderLog, err := os.Create(holderLogPath) //nolint:gosec // test-owned diagnostics
-	if err != nil {
-		t.Fatal(err)
+	holderLog, logErr := os.Create(holderLogPath) //nolint:gosec // test-owned diagnostics
+	if logErr != nil {
+		t.Fatal(logErr)
 	}
 	defer holderLog.Close()
 	hold := exec.Command("bash", launcherPath) //nolint:gosec // the test wrote the fixed launcher
@@ -123,15 +155,17 @@ func runLinuxCollectCase(t *testing.T, rollouts int) linuxCollectCase {
 	if err := hold.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		_ = hold.Process.Kill()
 		_ = hold.Wait()
-	}()
+	})
 	waitForLinuxFixtureExec(t, hold.Process.Pid, helper, len(paths)+3, holderLogPath)
+}
 
-	countLog := filepath.Join(caseDir, "commands.log")
-	realReadlink, err := exec.LookPath("readlink")
-	if err != nil {
+func writeLinuxReadlinkCounter(t *testing.T, countDir, countLog string) {
+	t.Helper()
+	realReadlink, lookErr := exec.LookPath("readlink")
+	if lookErr != nil {
 		t.Skip("readlink is unavailable")
 	}
 	wrapper := `#!/bin/sh
@@ -140,13 +174,17 @@ for arg do printf '\t%s' "$arg" >> "$PANEMUX_LINUX_COUNT_LOG"; done
 printf '\n' >> "$PANEMUX_LINUX_COUNT_LOG"
 exec ` + shellQuoteBench(realReadlink) + ` "$@"
 `
-	if err := os.WriteFile(filepath.Join(countDir, "readlink"), []byte(wrapper), 0o700); err != nil { //nolint:gosec // executable fixture
+	wrapperPath := filepath.Join(countDir, "readlink")
+	if err := os.WriteFile(wrapperPath, []byte(wrapper), 0o700); err != nil { //nolint:gosec // executable fixture
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(countLog, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
 
+func runLinuxCollectScript(t *testing.T, home, countDir, countLog string) string {
+	t.Helper()
 	plans := mustComposeCollect(agent.Registrations())
 	cmd := exec.Command("sh", "-s", "--") //nolint:gosec // the collection contract fixes the shell to sh
 	cmd.Stdin = strings.NewReader(plans.live.script)
@@ -162,17 +200,22 @@ exec ` + shellQuoteBench(realReadlink) + ` "$@"
 	if !strings.Contains(string(out), "::end\n") {
 		t.Fatalf("Linux collect output did not complete:\n%s", out)
 	}
-	log, err := os.ReadFile(countLog)
+	return string(out)
+}
+
+func countFDReadlinkLaunches(t *testing.T, countLog string) int {
+	t.Helper()
+	log, err := os.ReadFile(countLog) //nolint:gosec // test-owned count log
 	if err != nil {
 		t.Fatal(err)
 	}
-	fdLaunches := 0
+	launches := 0
 	for _, line := range strings.Split(strings.TrimSpace(string(log)), "\n") {
 		if strings.Contains(line, "/fd/") {
-			fdLaunches++
+			launches++
 		}
 	}
-	return linuxCollectCase{out: string(out), fdReadlinkLaunches: fdLaunches}
+	return launches
 }
 
 func writeLinuxRollouts(t *testing.T, home string, count int) []string {
