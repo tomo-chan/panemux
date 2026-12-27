@@ -323,7 +323,6 @@ $row"
 			scan_input_rows=
 			scan_rows=
 			head_rows=
-			scan_diagnostic_rows=
 			if [ "$seq" -gt 0 ]; then
 				stat_rows=$(mtime_batch "$@" 2>/dev/null | awk -F '\t' 'NF >= 2 { print "M\t" $2 "\t" $1 }')
 				if [ -n "$stat_rows" ]; then
@@ -439,13 +438,9 @@ $row"
 							}
 						}
 					')
-					if [ -z "$scan_rows" ] || [ -z "$head_rows" ]; then
-						scan_diagnostic_rows="X${tab}scan-metadata-withheld${tab}${scan_count}"
-					fi
 				fi
 			fi
 			{
-				[ -n "$scan_diagnostic_rows" ] && printf '%s\n' "$scan_diagnostic_rows"
 				[ -n "$input_rows" ] && printf '%s\n' "$input_rows"
 				[ -n "$stat_rows" ] && printf '%s\n' "$stat_rows"
 				[ -n "$status_rows" ] && printf '%s\n' "$status_rows"
@@ -453,7 +448,6 @@ $row"
 				[ -n "$scan_rows" ] && printf '%s\n' "$scan_rows"
 				[ -n "$head_rows" ] && printf '%s\n' "$head_rows"
 			} | awk '
-				/^X\tscan-metadata-withheld\t/ { print; next }
 				function joinfields(start, n, a,   i, out) {
 					out = a[start]
 					for (i = start + 1; i <= n; i++) out = out "\t" a[i]
@@ -485,12 +479,16 @@ $row"
 				}
 				/^F\t/ {
 					n = split(substr($0, 3), a, "\t")
-					if (n >= 2) scanord[a[2]] = a[1]
+					if (n >= 2) {
+						scans++
+						scanord[a[2]] = a[1]
+					}
 					next
 				}
 				/^T\t/ {
 					n = split(substr($0, 3), a, "\t")
 					if (n >= 3) {
+						tails++
 						event[a[1]] = a[2]
 						response[a[1]] = joinfields(3, n, a)
 					}
@@ -499,12 +497,16 @@ $row"
 				/^H\t/ {
 					n = split(substr($0, 3), a, "\t")
 					if (n >= 3) {
+						heads++
 						cwd[a[1]] = a[2]
 						origin[a[1]] = joinfields(3, n, a)
 					}
 					next
 				}
 				END {
+					if (scans > 0 && (tails < scans || heads < scans)) {
+						printf "X\tscan-metadata-withheld\t%d\n", scans
+					}
 					for (i = 1; i <= nr; i++) {
 						seq = order[i]
 						p = path[seq]
