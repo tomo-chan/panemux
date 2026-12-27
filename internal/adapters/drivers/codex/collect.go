@@ -208,7 +208,7 @@ $row"
 						return (index(hexchars, substr(c, 1, 1)) - 1) * 16 + index(hexchars, substr(c, 2, 1)) - 1
 					}
 					function encodedbyte(byte) {
-						if (byte == 37 || byte == 92 || byte >= 128) return sprintf("\\%03o", byte)
+						if (byte == 37 || byte == 92 || byte >= 128) return sprintf("\\0%03o", byte)
 						return sprintf("%c", byte)
 					}
 					/^D\t/ {
@@ -252,7 +252,7 @@ $row"
 					if [ "$marker" = B ]; then
 						batch_ok=$first
 					elif [ "$marker" = X ]; then
-						p=$(printf "$encoded")
+						p=$(printf '%b' "$encoded")
 						row="$first${tab}$second${tab}$p"
 						if [ -z "$resolved_rows" ]; then
 							resolved_rows=$row
