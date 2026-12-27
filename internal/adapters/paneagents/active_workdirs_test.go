@@ -287,8 +287,8 @@ func TestResolveActiveWorkdirsFallsBackWhenSessionLookupFails(t *testing.T) {
 }
 
 type staticWorkdirResolver struct {
-	found bool
 	cwds  []string
+	found bool
 }
 
 func (r staticWorkdirResolver) Locate(ports.WorkdirHost, int) (ports.WorkdirSession, bool, error) {
@@ -382,11 +382,12 @@ func TestResolveActiveWorkdirsLogsWhenNoAgentIsFound(t *testing.T) {
 }
 
 func TestDescendantCWDFallbackSkipsUnreadableAndEmptyCWDs(t *testing.T) {
-	for _, tc := range []struct {
+	type unusableCWDCase struct { //nolint:govet // fieldalignment: test-only table fields are grouped by use
 		name string
 		cwd  string
 		err  error
-	}{
+	}
+	for _, tc := range []unusableCWDCase{
 		{name: "unreadable", cwd: "/workspace/user/unreadable", err: errors.New("cwd unreadable")},
 		{name: "empty", cwd: "", err: nil},
 	} {
