@@ -336,11 +336,13 @@ const codexOpenAfterDiff = `"/) ev = substr($0, 1, 512)
 fi
 `
 
-const codexOpenScript = codexOpenBeforeProgram + //mutation:exempt[ARITHMETIC_BASE] const join; output tests pin it
-	codexProgram + //mutation:exempt[ARITHMETIC_BASE] const join; output tests pin it
-	codexOpenMiddle + //mutation:exempt[ARITHMETIC_BASE] const join; output tests pin it
-	codexEventDiff + //mutation:exempt[ARITHMETIC_BASE] const join; output tests pin it
-	codexOpenAfterDiff
+var codexOpenScript = strings.Join([]string{
+	codexOpenBeforeProgram,
+	codexProgram,
+	codexOpenMiddle,
+	codexEventDiff,
+	codexOpenAfterDiff,
+}, "")
 
 // codexPermissionScript prints "<session ID> <turn ID> <unix seconds>" for
 // each approval request codex_permission_hook.sh, a PermissionRequest hook
