@@ -300,6 +300,34 @@ func (r staticWorkdirResolver) Workdirs(ports.WorkdirHost, ports.WorkdirSession)
 	return r.cwds, nil
 }
 
+type partialErrorWorkdirResolver struct{ err error }
+
+func (r partialErrorWorkdirResolver) Locate(ports.WorkdirHost, int) (ports.WorkdirSession, bool, error) {
+	return ports.WorkdirSession{SessionID: "session-1"}, true, nil
+}
+
+func (r partialErrorWorkdirResolver) Workdirs(ports.WorkdirHost, ports.WorkdirSession) ([]string, error) {
+	return []string{"/workspace/user/session-worktree"}, r.err
+}
+
+func TestResolveActiveWorkdirsIgnoresSessionWorkdirsReturnedWithAnError(t *testing.T) {
+	lookupErr := errors.New("session workdir read failed")
+	resolver := testAgentResolver(partialErrorWorkdirResolver{err: lookupErr})
+	obs := testAgentObservation("/workspace/user/project-worktree")
+	logged := captureResolverLog(t)
+
+	got, err := resolver.ResolveActiveWorkdirs(obs)
+	if err != nil {
+		t.Fatalf("ResolveActiveWorkdirs: %v", err)
+	}
+	if len(got) != 1 || got[0] != "/workspace/user/project-worktree" {
+		t.Fatalf("ResolveActiveWorkdirs = %#v, want the descendant fallback rather than workdirs returned with an error", got)
+	}
+	assertLogContains(t, logged,
+		"test pane interactive agent session workdir lookup failed: session workdir read failed",
+	)
+}
+
 func TestResolveActiveWorkdirsLogsSessionDataResolution(t *testing.T) {
 	resolver := testAgentResolver(staticWorkdirResolver{
 		found: true,
