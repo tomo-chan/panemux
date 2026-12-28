@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -30,43 +29,6 @@ func e2eFixtureClient(t *testing.T) (*agmsg.Client, string) {
 	pool := hostexec.New(hostexec.Options{})
 	t.Cleanup(pool.Close)
 	return agmsg.NewClient(agmsg.ClientConfig{HostID: "local", Path: root, Runner: host.Bind(pool, host.Local)}), root
-}
-
-func TestE2EAgmsgFixtureBroadcastRoundTripsThroughRelay(t *testing.T) {
-	for _, body := range []string{"Broadcast from the e2e suite.", "--force", "--body", "--body-file", "--", "--help"} {
-		t.Run(body, func(t *testing.T) {
-			client, root := e2eFixtureClient(t)
-			// Exercise the public stdin ABI independently of the wrapper: an old
-			// positional wrapper paired with an old fixture would otherwise mask drift.
-			//nolint:gosec // repository fixture in a test-owned installation
-			seed := exec.Command("sh", filepath.Join(root, "scripts", "send.sh"),
-				"panemux-e2e", "board-worker", "board-worker", "--body", "-", "--force")
-			seed.Stdin = strings.NewReader("stdin seed")
-			output, seedErr := seed.CombinedOutput()
-			require.NoError(t, seedErr, string(output))
-			seeded, seedErr := client.Since(context.Background(), "panemux-e2e", "", 100)
-			require.NoError(t, seedErr)
-			require.Len(t, seeded, 1)
-			require.Equal(t, "stdin seed", seeded[0].Body)
-			relay := board.NewRelay(board.RelayConfig{Team: "panemux-e2e",
-				Clients: map[string]board.MessageClient{"local": client}, PaneHosts: map[string]string{"board-worker": "local"},
-				Limit: 100, BackfillLimit: 1000})
-			ctx := context.Background()
-			delivered, err := relay.Broadcast(ctx, board.SystemID, []string{"board-worker"}, body)
-			require.NoError(t, err)
-			require.Equal(t, []string{"board-worker"}, delivered)
-			require.NoError(t, relay.Poll(ctx))
-			rows, err := client.Since(ctx, "panemux-e2e", "", 100)
-			require.NoError(t, err)
-			require.Len(t, rows, 2, "the fixture body must match the own-send ledger")
-			require.Equal(t, body, rows[1].Body)
-			require.Equal(t, board.SystemID, rows[1].From)
-			require.NoError(t, relay.Poll(ctx))
-			rows, err = client.Since(ctx, "panemux-e2e", "", 100)
-			require.NoError(t, err)
-			require.Len(t, rows, 2)
-		})
-	}
 }
 
 //efficacy:exempt Pins existing positional fixture seeding used by E2E and screenshots; unchanged behavior.
@@ -109,22 +71,6 @@ func TestAgmsgClientsRejectNULBeforeExecution(t *testing.T) {
 			})
 		}
 	}
-}
-
-func TestE2EAgmsgFixtureNULBroadcastReportsNoDelivery(t *testing.T) {
-	client, _ := e2eFixtureClient(t)
-	relay := board.NewRelay(board.RelayConfig{Team: "panemux-e2e",
-		Clients: map[string]board.MessageClient{"local": client}, PaneHosts: map[string]string{"board-worker": "local"},
-		Limit: 100, BackfillLimit: 1000})
-	for _, body := range []string{"\x00", "before\x00after"} {
-		delivered, err := relay.Broadcast(context.Background(), board.SystemID, []string{"board-worker"}, body)
-		require.ErrorContains(t, err, "NUL")
-		require.Empty(t, delivered)
-	}
-	require.NoError(t, relay.Poll(context.Background()))
-	rows, err := client.Since(context.Background(), "panemux-e2e", "", 100)
-	require.NoError(t, err)
-	require.Empty(t, rows, "rejection must not store a modified copy")
 }
 
 // A rejected relay send is logged and retained at its original source, rather

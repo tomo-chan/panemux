@@ -86,54 +86,6 @@ func TestRelay_PaneFreeSenderToLegacyPaneDoesNotDuplicateDelivery(t *testing.T) 
 	require.Equal(t, []sentMessage{{"panemux", "pane-b@ssh:build", "worker", "reply"}}, hosts["local"].sendCalls)
 }
 
-func TestRelay_QualifiedBroadcast(t *testing.T) {
-	ctx := context.Background()
-	for _, bad := range []string{"missing", "x@ssh:missing", "x@@local", "_system@local"} {
-		t.Run(bad, func(t *testing.T) {
-			r, hosts := identityRelay()
-			_, err := r.Broadcast(ctx, SystemID, []string{"x@local", bad}, "hi")
-			require.Error(t, err)
-			for _, h := range hosts {
-				assert.Empty(t, h.sendCalls)
-			}
-		})
-	}
-	for _, fail := range []bool{false, true} {
-		r, hosts := identityRelay()
-		if fail {
-			hosts["ssh:build"].sendErr = errors.New("unreachable")
-		}
-		targets := []string{"x@local", "x@local", "x@ssh:build", "pane-a"}
-		delivered, err := r.Broadcast(ctx, SystemID, targets, "hi")
-		if fail {
-			require.Error(t, err)
-			assert.Equal(t, targets[:2], delivered)
-		} else {
-			require.NoError(t, err)
-			assert.Equal(t, targets, delivered)
-		}
-		assert.Equal(t, sentMessage{"panemux", SystemID, "x", "hi"}, hosts["local"].sendCalls[0])
-		localRow := Row{Team: "panemux", From: SystemID, To: "x", Body: "hi"}
-		assert.True(t, r.validFrom("local", localRow), "first local copy matches the first send")
-		assert.True(t, r.validFrom("local", localRow), "second local copy matches the duplicate send")
-		assert.False(t, r.validFrom("local", localRow), "a third copy has no send behind it")
-		remoteRow := Row{Team: "panemux", From: SystemID, To: "x", Body: "hi"}
-		assert.Equal(t, !fail, r.validFrom("ssh:build", remoteRow), "a failed send must cancel its ledger entry")
-	}
-}
-
-func TestRelay_QualifiedBroadcastRecipientDoesNotRerouteOwnSend(t *testing.T) {
-	r, hosts := identityRelay()
-	ctx := context.Background()
-	_, err := r.Broadcast(ctx, SystemID, []string{"pane-b@local"}, "hi")
-	require.NoError(t, err)
-	hosts["local"].sinceRows = []Row{{ID: "1", Team: "panemux", From: SystemID, To: "pane-b", Body: "hi"}}
-	r.clients["ssh:build"] = &pausingClient{fakeMessageClient: hosts["ssh:build"], paused: true}
-	require.Error(t, r.Poll(ctx), "only the paused host poll fails; it must not pause the source batch")
-	assert.Equal(t, "1", r.cursors["local"])
-	assert.Empty(t, hosts["ssh:build"].sendCalls, "ledger-matched sends were already delivered to their explicit host")
-}
-
 func TestRelay_QualifiedDestinationPausePreservesSourceBatch(t *testing.T) {
 	source := &fakeMessageClient{hostID: "local", sinceRows: []Row{
 		{ID: "1", Team: "panemux", From: "worker", To: "worker@ssh:build", Body: "hi"},

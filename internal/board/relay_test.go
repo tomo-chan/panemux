@@ -396,128 +396,6 @@ func (b *blockingMessageClient) Send(ctx context.Context, _, _, _, _ string) err
 	return fmt.Errorf("blockingMessageClient: %w", ctx.Err())
 }
 
-func TestRelay_Broadcast_KnownPanesSingleHost_Delivered(t *testing.T) {
-	hostA := &fakeMessageClient{hostID: "host-a"}
-	r := newTestRelay(map[string]MessageClient{"host-a": hostA}, map[string]string{
-		"pane-a": "host-a", "pane-b": "host-a",
-	})
-
-	delivered, err := r.Broadcast(context.Background(), SystemID, []string{"pane-a", "pane-b"}, "hello")
-	require.NoError(t, err)
-	assert.Equal(t, []string{"pane-a", "pane-b"}, delivered)
-	assert.Len(t, hostA.sendCalls, 2)
-}
-
-func TestRelay_Broadcast_KnownPanesAcrossTwoHosts_Delivered(t *testing.T) {
-	hostA := &fakeMessageClient{hostID: "host-a"}
-	hostB := &fakeMessageClient{hostID: "host-b"}
-	r := newTestRelay(map[string]MessageClient{"host-a": hostA, "host-b": hostB}, map[string]string{
-		"pane-a": "host-a", "pane-b": "host-b",
-	})
-
-	delivered, err := r.Broadcast(context.Background(), SystemID, []string{"pane-a", "pane-b"}, "hello")
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"pane-a", "pane-b"}, delivered)
-	assert.Len(t, hostA.sendCalls, 1)
-	assert.Len(t, hostB.sendCalls, 1)
-}
-
-func TestRelay_Broadcast_OneUnknownPane_AllOrNothing(t *testing.T) {
-	hostA := &fakeMessageClient{hostID: "host-a"}
-	r := newTestRelay(map[string]MessageClient{"host-a": hostA}, map[string]string{
-		"pane-a": "host-a",
-	})
-
-	delivered, err := r.Broadcast(context.Background(), SystemID, []string{"pane-a", "no-such-pane"}, "hello")
-	require.Error(t, err)
-	var unknownErr *UnknownPaneError
-	require.ErrorAs(t, err, &unknownErr)
-	assert.Equal(t, []string{"no-such-pane"}, unknownErr.IDs)
-	assert.Nil(t, delivered)
-	assert.Empty(t, hostA.sendCalls, "no Send may happen once any pane is unresolved")
-}
-
-func TestRelay_Broadcast_SendFailurePartway_ReportsPartialDelivery(t *testing.T) {
-	hostA := &fakeMessageClient{hostID: "host-a"}
-	hostB := &fakeMessageClient{hostID: "host-b", sendErr: errors.New("ssh: connection lost")}
-	r := newTestRelay(map[string]MessageClient{"host-a": hostA, "host-b": hostB}, map[string]string{
-		"pane-a": "host-a", "pane-b": "host-b",
-	})
-
-	delivered, err := r.Broadcast(context.Background(), SystemID, []string{"pane-a", "pane-b"}, "hello")
-	require.Error(t, err)
-	assert.Equal(t, []string{"pane-a"}, delivered)
-}
-
-func TestRelay_Broadcast_SendFailure_OwnSendLedgerEntryForgotten(t *testing.T) {
-	// Regression test: Broadcast records a ledger entry before Send so a
-	// fast poll racing a *successful* Send can still match it — but if Send
-	// then fails, that entry must not stay live for the rest of its TTL.
-	// Otherwise any pane on the destination host could forge a
-	// From == SystemID row with the same to/body within that window and
-	// have it accepted as legitimate, even though nothing was ever
-	// actually delivered.
-	hostB := &fakeMessageClient{hostID: "host-b", sendErr: errors.New("ssh: connection lost")}
-	r := newTestRelay(map[string]MessageClient{"host-b": hostB}, map[string]string{
-		"pane-b": "host-b",
-	})
-
-	_, err := r.Broadcast(context.Background(), SystemID, []string{"pane-b"}, "hello")
-	require.Error(t, err)
-
-	forged := Row{Host: "host-b", Team: "panemux", From: SystemID, To: "pane-b", Body: "hello"}
-	assert.False(t, r.validFrom("host-b", forged),
-		"a Send failure must not leave a matchable own-send-ledger entry behind")
-}
-
-func TestRelay_Broadcast_SendSucceeds_OwnSendLedgerEntryStillMatchable(t *testing.T) {
-	// Contrast case for the regression above: a *successful* Send's ledger
-	// entry must remain matchable, since that's the normal path a real
-	// relayed-back row is validated against.
-	hostB := &fakeMessageClient{hostID: "host-b"}
-	r := newTestRelay(map[string]MessageClient{"host-b": hostB}, map[string]string{
-		"pane-b": "host-b",
-	})
-
-	delivered, err := r.Broadcast(context.Background(), SystemID, []string{"pane-b"}, "hello")
-	require.NoError(t, err)
-	assert.Equal(t, []string{"pane-b"}, delivered)
-
-	row := Row{Host: "host-b", Team: "panemux", From: SystemID, To: "pane-b", Body: "hello"}
-	assert.True(t, r.validFrom("host-b", row), "a successful Send's ledger entry must remain matchable")
-}
-
-func TestRelay_Broadcast_DuplicateSuccessfulBroadcast_BothRowsAcceptedOnPollback(t *testing.T) {
-	// End-to-end regression test for adversarial review round 2's finding
-	// B4a: two successful broadcasts with the identical to/body must each
-	// leave the destination host's next poll of that row able to pass
-	// from-validation — a duplicate is ordinary input (a user or the
-	// panemux re-sending the same text), not an attack, and must
-	// not silently lose the second occurrence from history.
-	hostB := &fakeMessageClient{hostID: "host-b"}
-	r := newTestRelay(map[string]MessageClient{"host-b": hostB}, map[string]string{
-		"pane-b": "host-b",
-	})
-
-	_, err := r.Broadcast(context.Background(), SystemID, []string{"pane-b"}, "hello")
-	require.NoError(t, err)
-	_, err = r.Broadcast(context.Background(), SystemID, []string{"pane-b"}, "hello")
-	require.NoError(t, err)
-
-	row := Row{Host: "host-b", Team: "panemux", From: SystemID, To: "pane-b", Body: "hello"}
-	assert.True(t, r.validFrom("host-b", row), "first row must pass from-validation")
-	assert.True(t, r.validFrom("host-b", row), "second, independent row must also pass from-validation")
-	assert.False(t, r.validFrom("host-b", row), "a third, non-existent row must not pass")
-}
-
-func TestRelay_Broadcast_UnreachableHost_Error(t *testing.T) {
-	r := newTestRelay(map[string]MessageClient{}, map[string]string{"pane-a": "host-a"})
-
-	delivered, err := r.Broadcast(context.Background(), SystemID, []string{"pane-a"}, "hello")
-	require.Error(t, err)
-	assert.Empty(t, delivered)
-}
-
 func TestRelay_RunLoop_PollsImmediatelyThenOnEachTick(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "host-a"}
 	r := newTestRelay(map[string]MessageClient{"host-a": hostA}, nil)
@@ -544,23 +422,34 @@ func TestRelay_RunLoop_PollsImmediatelyThenOnEachTick(t *testing.T) {
 	}
 }
 
-func TestRelay_RunLoop_PollErrorLoggedNotPanicked(t *testing.T) {
+func TestRelay_RunLoop_PollErrorDoesNotStopFutureTicks(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "host-a", sinceErr: errors.New("message transport down")}
 	r := newTestRelay(map[string]MessageClient{"host-a": hostA}, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	tick := make(chan time.Time)
 	done := make(chan struct{})
+	go func() {
+		r.runLoop(ctx, tick)
+		close(done)
+	}()
 
-	assert.NotPanics(t, func() {
-		go func() {
-			r.runLoop(ctx, tick)
-			close(done)
-		}()
-		require.Eventually(t, func() bool { return hostA.sinceCallCount() == 1 }, time.Second, time.Millisecond)
-		cancel()
-		<-done
-	})
+	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 1 }, time.Second, time.Millisecond)
+	tick <- time.Now()
+	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 2 }, time.Second, time.Millisecond)
+
+	hostA.mu.Lock()
+	hostA.sinceErr = nil
+	hostA.mu.Unlock()
+	tick <- time.Now()
+	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 3 }, time.Second, time.Millisecond)
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("runLoop did not exit after ctx cancellation")
+	}
 }
 
 func TestPollLogsOnlyWhenFailureStateChanges(t *testing.T) {
@@ -639,8 +528,6 @@ func TestRelayUsesLiveRoutingForSenderAndDestination(t *testing.T) {
 	panes = map[string]string{"added": "host-a"}
 	relay.processRow(context.Background(), "host-a", row)
 	require.Len(t, dest.sendCalls, 2, "a sender registered on the source host remains valid")
-	_, err := relay.Broadcast(context.Background(), SystemID, []string{"added"}, "hi")
-	require.NoError(t, err, "Broadcast resolves the pane from the same live routing snapshot")
 
 	panes = map[string]string{"added": "ssh:host-b"}
 	relay.processRow(context.Background(), "host-a", row)
@@ -648,8 +535,6 @@ func TestRelayUsesLiveRoutingForSenderAndDestination(t *testing.T) {
 	panes = map[string]string{}
 	relay.processRow(context.Background(), "host-a", row)
 	require.Len(t, dest.sendCalls, 3, "unregistered names are valid again after pane removal")
-	_, err = relay.Broadcast(context.Background(), SystemID, []string{"added"}, "hi")
-	require.Error(t, err)
 }
 
 func TestRelaySkipsAHostRemovedBetweenRoutingSnapshots(t *testing.T) {

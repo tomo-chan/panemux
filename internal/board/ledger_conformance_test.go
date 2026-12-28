@@ -1,8 +1,6 @@
 package board
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"testing"
@@ -350,57 +348,4 @@ func TestOwnSendLedgerConformsOverEveryInterleavingOfTwoKeys(t *testing.T) {
 	walk(0)
 
 	require.Positive(t, c.steps)
-}
-
-// ── Driver 3: trace conformance through the relay's real call sites ───────
-
-// TestRelayOwnSendLedgerUseConformsToModel is the trace-conformance case
-// proper: nothing here drives the ledger directly. Relay.Broadcast and
-// Relay.Poll call it themselves — Record before a Send, Forget when that Send
-// fails, Consume when a polled-back row claims From == SystemID — and the
-// transitions those calls produce are checked against the same model. It is
-// the relay's own use of the ledger that has to conform, not just the ledger
-// in isolation.
-func TestRelayOwnSendLedgerUseConformsToModel(t *testing.T) {
-	model := loadLedgerModel(t)
-	c := newLedgerConformance(t, model)
-
-	hostA := &fakeMessageClient{hostID: "host-a"}
-	hostB := &fakeMessageClient{hostID: "host-b"}
-	r := newTestRelay(map[string]MessageClient{
-		"host-a": hostA, "host-b": hostB,
-	}, map[string]string{"pane-a": "host-a", "pane-b": "host-b"})
-	c.watch(r.ledger)
-
-	ctx := context.Background()
-
-	// Two identical broadcasts: the duplicate-send case PR #167's review round
-	// found the multiset bug in, driven through the relay rather than the
-	// ledger's own API.
-	_, err := r.Broadcast(ctx, SystemID, []string{"pane-b"}, "hello")
-	require.NoError(t, err)
-	_, err = r.Broadcast(ctx, SystemID, []string{"pane-b"}, "hello")
-	require.NoError(t, err)
-
-	// A failing Send: Record then Forget, closing the forgery window.
-	hostB.sendErr = errors.New("message transport send failed")
-	_, err = r.Broadcast(ctx, SystemID, []string{"pane-b"}, "hello")
-	require.Error(t, err)
-	hostB.sendErr = nil
-
-	// Polling host-b back sees both delivered rows claiming From == SystemID,
-	// plus one forged row with the same shape that must not match.
-	hostB.sinceRows = []Row{
-		{ID: "1", Team: "panemux", From: SystemID, To: "pane-b", Body: "hello"},
-		{ID: "2", Team: "panemux", From: SystemID, To: "pane-b", Body: "hello"},
-		{ID: "3", Team: "panemux", From: SystemID, To: "pane-b", Body: "hello"},
-	}
-	require.NoError(t, r.Poll(ctx))
-
-	// Broadcasting as a real pane touches the ledger not at all; polling that
-	// row back must therefore not consume anything either.
-	_, err = r.Broadcast(ctx, "pane-a", []string{"pane-b"}, "from a pane")
-	require.NoError(t, err)
-
-	require.Positive(t, c.steps, "the relay never reached the ledger")
 }

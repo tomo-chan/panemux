@@ -41,14 +41,6 @@ func TestRelayPausedDestinationPreservesSourceCursor(t *testing.T) {
 	require.Equal(t, "1", r.Cursors()[0].Cursor)
 }
 
-func TestBroadcastWhilePausedDoesNotSend(t *testing.T) {
-	c := &pausingClient{fakeMessageClient: &fakeMessageClient{hostID: "a"}, paused: true}
-	r := newTestRelay(map[string]MessageClient{"a": c}, map[string]string{"pane": "a"})
-	_, err := r.Broadcast(context.Background(), SystemID, []string{"pane"}, "hello")
-	require.ErrorContains(t, err, "updating")
-	require.Empty(t, c.sendCalls)
-}
-
 // Invalid rows must not reserve their apparent destination or block valid siblings.
 func TestRelayRejectedRowsDoNotLeasePausedDestination(t *testing.T) {
 	for _, row := range []Row{
