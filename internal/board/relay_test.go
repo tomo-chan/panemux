@@ -672,3 +672,24 @@ func TestRelayRunLoopPollsHealthyHostAgainWhileOtherHostIsBlocked(t *testing.T) 
 	tick <- time.Now()
 	require.Eventually(t, func() bool { return healthy.sinceCallCount() == 2 }, time.Second, time.Millisecond)
 }
+
+func TestRelayPersistedEndpointMatchKeepsCursor(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev"}
+	r := NewRelay(RelayConfig{
+		Team: "panemux", Limit: 100, BackfillLimit: 1000,
+		CurrentRouting: func() Routing {
+			return Routing{
+				Clients:   map[string]MessageClient{"ssh:dev": source},
+				Endpoints: map[string]string{"ssh:dev": "endpoint-a"},
+			}
+		},
+	})
+	r.LoadCursors([]CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy", Endpoint: "endpoint-a"}})
+
+	require.NoError(t, r.Poll(context.Background()))
+	require.Equal(t,
+		[]CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy", Endpoint: "endpoint-a"}},
+		r.Cursors())
+	require.Len(t, source.sinceAfter, 1)
+	assert.Equal(t, "legacy", source.sinceAfter[0])
+}

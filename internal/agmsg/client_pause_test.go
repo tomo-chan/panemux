@@ -74,3 +74,10 @@ func TestAdmittedBoardOperationsDrainWithoutNestedAdmission(t *testing.T) {
 		t.Fatal("update did not drain")
 	}
 }
+
+func TestClientDefaultsUseTheDocumentedRetryPolicy(t *testing.T) {
+	client := NewClient(ClientConfig{HostID: "local"})
+	require.Equal(t, DefaultPath, client.path)
+	require.NotNil(t, client.now)
+	require.Equal(t, DefaultAbsentRetryAfter, client.absentRetryAfter)
+}
