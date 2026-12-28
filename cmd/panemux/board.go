@@ -23,7 +23,7 @@ const (
 
 func init() {
 	//coverage:exempt invalid registrations are rejected by the overlaid initialization test
-	if err := agmsg.ValidateBoardTypes(agent.Registrations()); err != nil {
+	if err := agent.ValidateBoardTypes(agent.Registrations()); err != nil {
 		panic("agent board registrations: " + err.Error())
 	}
 }
