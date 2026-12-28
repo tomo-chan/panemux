@@ -136,8 +136,8 @@ func dialSSHClientUntilObserved(
 	if observe != nil {
 		verified := hkCallback
 		hkCallback = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
-			if err := verified(hostname, remote, key); err != nil {
-				return err
+			if verifyErr := verified(hostname, remote, key); verifyErr != nil {
+				return verifyErr
 			}
 			observe(key)
 			return nil

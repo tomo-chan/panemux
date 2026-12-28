@@ -99,10 +99,10 @@ type boardShallowDestination struct {
 }
 
 type boardSSHConfigTracker struct {
-	path         string
-	fingerprint  string
 	hosts        map[string]sshconfig.Host
 	destinations map[string]boardShallowDestination
+	path         string
+	fingerprint  string
 	loaded       bool
 }
 
@@ -193,7 +193,8 @@ func (e boardEndpointExecutor) Run(
 	if e.waitDial {
 		return e.pool.RunEndpoint(ctx, target, e.endpoint, script, args...) //nolint:wrapcheck // preserve execution errors
 	}
-	return e.pool.RunEndpointWithoutDialWait(ctx, target, e.endpoint, script, args...) //nolint:wrapcheck // preserve execution errors
+	return e.pool.RunEndpointWithoutDialWait( //nolint:wrapcheck // preserve execution errors
+		ctx, target, e.endpoint, script, args...)
 }
 
 // Live routing is scheduled only for boards enabled at startup.

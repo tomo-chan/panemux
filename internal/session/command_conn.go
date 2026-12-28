@@ -36,13 +36,13 @@ const (
 // ssh_connections entry and reuses it across task observation, messaging, and host tools;
 // it is never shared with a pane, which keeps its own connection.
 type CommandConn struct {
+	keepaliveCtx     context.Context
 	client           *ssh.Client
 	jumpClient       *ssh.Client // non-nil when connected via ProxyJump; closed after client
 	sem              chan struct{}
-	keepaliveCtx     context.Context
 	stopKeepalive    context.CancelFunc
-	closeOnce        sync.Once
 	endpointIdentity string
+	closeOnce        sync.Once
 }
 
 // DialUnix opens only an SSH direct-streamlocal channel on the shared command

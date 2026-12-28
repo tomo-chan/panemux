@@ -212,7 +212,8 @@ func startCommandConnDialTestServer(t *testing.T, signer ssh.Signer) SSHConfig {
 
 	addr := listener.Addr().(*net.TCPAddr)
 	knownHostsPath := filepath.Join(t.TempDir(), "known_hosts")
-	knownHostsLine := knownhosts.Line([]string{fmt.Sprintf("[%s]:%d", addr.IP.String(), addr.Port)}, signer.PublicKey()) + "\n"
+	knownHostsLine := knownhosts.Line(
+		[]string{fmt.Sprintf("[%s]:%d", addr.IP.String(), addr.Port)}, signer.PublicKey()) + "\n"
 	require.NoError(t, os.WriteFile(knownHostsPath, []byte(knownHostsLine), 0o600))
 	return SSHConfig{
 		Host: addr.IP.String(), Port: addr.Port, User: "demo",
@@ -258,8 +259,10 @@ func TestDialCommandConnEndpointIdentityChangesWithHostKeyOrUser(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = otherUser.Close() })
 
-	assert.NotEqual(t, first.EndpointIdentity(), second.EndpointIdentity(), "a replacement host key is a replacement endpoint")
-	assert.NotEqual(t, first.EndpointIdentity(), otherUser.EndpointIdentity(), "a different login user owns a different agmsg store")
+	assert.NotEqual(t, first.EndpointIdentity(), second.EndpointIdentity(),
+		"a replacement host key is a replacement endpoint")
+	assert.NotEqual(t, first.EndpointIdentity(), otherUser.EndpointIdentity(),
+		"a different login user owns a different agmsg store")
 }
 
 func TestDialCommandConnReportsADialFailure(t *testing.T) {

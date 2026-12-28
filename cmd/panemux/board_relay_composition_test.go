@@ -384,7 +384,9 @@ func writeRelayFixtureLegacyCursor(t *testing.T, home string) {
 	path, err := board.DefaultCursorFilePath()
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, board.SaveCursorFile(path, []board.CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy"}}))
+	require.NoError(t, board.SaveCursorFile(path, []board.CursorEntry{{
+		Host: "ssh:dev", Team: "panemux", Cursor: "legacy",
+	}}))
 }
 
 func TestRelayLegacyCursorIsNotAdoptedBeforeEndpointIdentityExists(t *testing.T) {
@@ -436,7 +438,8 @@ func TestRelayLegacyCursorAdoptionIsDurableAcrossQuietRestart(t *testing.T) {
 	} {
 		seedRelayFixtureRow(t, endpointB.home, row.id, "worker", "orch@local", row.body)
 	}
-	restarted := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	restarted := setupBoard(fixture.cfg, fixture.pool, fixture.tools,
+		func(visit func(*config.Config)) { visit(fixture.cfg) })
 	require.NotNil(t, restarted)
 	require.Eventually(t, func() bool {
 		_ = restarted.Poll(context.Background())
