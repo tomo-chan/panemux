@@ -131,7 +131,7 @@ func TestSetupBoard_ValidPersistedState_IsLoadedIntoTheRelay(t *testing.T) {
 
 	cursorPath, err := board.DefaultCursorFilePath()
 	require.NoError(t, err)
-	cursors := []board.CursorEntry{{Host: boardHostIDLocal, Team: "panemux", Cursor: "42"}}
+	cursors := []board.CursorEntry{{Host: "local", Team: "panemux", Cursor: "42"}}
 	require.NoError(t, board.SaveCursorFile(cursorPath, cursors))
 
 	buf := captureBoardLog(t)

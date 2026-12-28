@@ -2,7 +2,6 @@ package main
 
 import (
 	"log"
-	"panemux/internal/agent"
 	"panemux/internal/agmsg"
 	"panemux/internal/board"
 	"panemux/internal/config"
@@ -18,15 +17,7 @@ const (
 	defaultBoardPollInterval  = 5 * time.Second
 	defaultBoardPollLimit     = 200
 	defaultBoardBackfillLimit = 1000
-	boardHostIDLocal          = "local"
 )
-
-func init() {
-	//coverage:exempt invalid registrations are rejected by the overlaid initialization test
-	if err := agent.ValidateBoardTypes(agent.Registrations()); err != nil {
-		panic("agent board registrations: " + err.Error())
-	}
-}
 
 // setupBoard composes the cross-host messaging relay. A client is retained
 // even when its host cannot be reached at startup; polling retries through the pool.

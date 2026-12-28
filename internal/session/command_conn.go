@@ -33,7 +33,7 @@ const (
 
 // CommandConn is an SSH connection kept open to run short, non-interactive
 // commands, one exec channel each. The shared host executor holds one per
-// ssh_connections entry and reuses it across both boards;
+// ssh_connections entry and reuses it across task observation, messaging, and host tools;
 // it is never shared with a pane, which keeps its own connection.
 type CommandConn struct {
 	client        *ssh.Client

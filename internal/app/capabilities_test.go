@@ -27,7 +27,7 @@ func TestAgents_ListsTheRegistryWithItsCapabilitiesAndNotes(t *testing.T) {
 	assert.Empty(t, byID[agent.Claude].Notes.Launch, "claude is listed under the session ID its launch names")
 	assert.Contains(t, byID[agent.Codex].Notes.Launch, "Codex chooses its session ID once it has started its session")
 	assert.Equal(t, []agent.Capability{agent.Detect, agent.Board}, byID["cursor"].Capabilities,
-		"an agent Agent Board alone detects is listed with what it declares")
+		"an agent with only Board evidence is listed with what it declares")
 	assert.Empty(t, byID["cursor"].Notes.Launch)
 }
 

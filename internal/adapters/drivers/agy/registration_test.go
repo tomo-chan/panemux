@@ -30,7 +30,6 @@ func TestRegistrationDeclaresDetectionBoardCollectionLaunchResumeAndWorkdir(t *t
 	assert.False(t, registration.Board.Interactive("agy -hub-port 4400 login", ""))
 	assert.True(t, registration.Board.Interactive("agy -model x agentview server", ""))
 	assert.Equal(t, "interactive process rules checked 2026-12", registration.Board.VerifiedWith)
-	assert.Equal(t, "antigravity", registration.Board.AgmsgType)
 
 	require.NotNil(t, registration.Task)
 	assert.True(t, registration.Task.Process("agy-beta", ""))

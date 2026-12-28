@@ -50,7 +50,7 @@ func configWithPanes(panes ...*config.PaneConfig) *config.Config {
 }
 
 // The "ssh:" prefix is what keeps an SSH connection alias named literally
-// "local" from colliding with boardHostIDLocal — nothing in the config's own
+// "local" from colliding with the local BoardID — nothing in the config's own
 // connection-name validation forbids that alias, so the separation has to be
 // structural. See boardHostForPane's own comment.
 func TestPersistBoardCursors_WritesAFileLoadCursorFileCanReadBack(t *testing.T) {

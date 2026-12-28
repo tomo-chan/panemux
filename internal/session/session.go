@@ -104,18 +104,6 @@ func previewSSHConfig(cfg SSHConfig) SSHConfig {
 	return cfg
 }
 
-// boardHostIDLocal is the BoardHostID value shared by every local/tmux-local
-// session, identifying the host panemux itself runs on.
-const boardHostIDLocal = "local"
-
-// BoardHostID is implemented by every session type. It returns the
-// identifier of the messaging host this session's pane
-// participates in: "local" for local/tmux sessions, the SSH connection
-// name for ssh/ssh_tmux sessions.
-type BoardHostID interface {
-	BoardHostID() string
-}
-
 // DirectoryEntry represents a browsable directory in a filesystem tree.
 type DirectoryEntry struct {
 	Name        string
