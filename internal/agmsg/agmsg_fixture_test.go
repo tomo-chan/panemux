@@ -64,7 +64,9 @@ func TestAgmsgFixture_TeamMessages_ParsesAllRowsInOrder(t *testing.T) {
 
 	assert.Equal(t, fixtureMessages(t)[3].ID, rows[3].ID)
 	assert.Equal(t, "lgtm, merging now", rows[3].Body)
-	assert.Equal(t, `{"kind":"board_status","state":"working","cwd":"/tmp/sample-project","branch":"feature/x","repo":"owner/repo","pr_url":"https://github.com/owner/repo/pull/123","last_tool":"Edit internal/api/handler.go","summary":"fixing failing tests"}`, rows[1].Body,
+	assert.Equal(t, `{"kind":"board_status","state":"working","cwd":"/tmp/sample-project","branch":"feature/x",`+
+		`"repo":"owner/repo","pr_url":"https://github.com/owner/repo/pull/123","last_tool":"Edit internal/api/handler.go",`+
+		`"summary":"fixing failing tests"}`, rows[1].Body,
 		"status-shaped payloads remain opaque transport bodies")
 	assert.Equal(t, `{"state":"looks like status but has no kind field"}`, rows[2].Body)
 }

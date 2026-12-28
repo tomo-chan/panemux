@@ -10,6 +10,7 @@ import (
 	"panemux/internal/agent"
 	"panemux/internal/agmsg"
 	"panemux/internal/app"
+	"panemux/internal/board"
 	"panemux/internal/config"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
@@ -196,6 +197,68 @@ func TestBoardPendingDialDoesNotDelayHealthyHost(t *testing.T) {
 		require.Less(t, time.Since(started), 250*time.Millisecond, "a pending dial must not consume the poll deadline")
 	}
 	require.Equal(t, 2, live.reads)
+}
+
+func TestBoardSendWaitsForDialBeforePollAndAfterConnectionLoss(t *testing.T) {
+	for _, state := range []string{"initial", "reconnect", "dropped"} {
+		t.Run(state, func(t *testing.T) {
+			isolatedHome(t)
+			gate, started := make(chan struct{}), make(chan struct{}, 1)
+			if state != "initial" {
+				close(gate)
+			}
+			defer func() {
+				select {
+				case <-gate:
+				default:
+					close(gate)
+				}
+			}()
+			conn := &boardCommandConn{}
+			pool := hostexec.New(hostexec.Options{Hosts: func() []string { return []string{"dev"} },
+				Dial: func(string) (hostexec.Conn, error) { started <- struct{}{}; <-gate; return conn, nil }})
+			defer pool.Close()
+			pane := paneConfig("remote-agent")
+			pane.Type, pane.Connection = "ssh", "dev"
+			cfg := boardEnabledConfig(pane)
+			cfg.SSHConnections = map[string]config.SSHConnection{"dev": {}}
+			relay := setupBoard(cfg, pool, nil)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if state != "initial" {
+				_, err := pool.Connect(ctx, "dev")
+				require.NoError(t, err)
+				<-started
+				require.NoError(t, relay.Poll(ctx))
+				if state == "reconnect" {
+					require.NoError(t, pool.Reconnect("dev"))
+				} else {
+					_, err = pool.Run(ctx, "dev", "force transport failure")
+					require.Error(t, err)
+				}
+				gate = make(chan struct{})
+			}
+			done := make(chan error, 1)
+			go func() { _, err := relay.Broadcast(ctx, board.SystemID, []string{"remote-agent"}, "hello"); done <- err }()
+			select {
+			case <-started:
+			case <-ctx.Done():
+				t.Fatal("send did not start a dial")
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("send returned before dial completion: %v", err)
+			default:
+			}
+			close(gate)
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-ctx.Done():
+				t.Fatal("send did not finish after dial completion")
+			}
+		})
+	}
 }
 
 func TestTaskServiceBorrowsSharedExecutionLifetime(t *testing.T) {

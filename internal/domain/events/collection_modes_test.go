@@ -61,6 +61,29 @@ func TestSubscriptionsUseLiveCollectionsAndRestRequestsFullWithoutOverlap(t *tes
 	assert.Equal(t, 2, full, "REST refreshes a full snapshot after live observation")
 }
 
+func TestStoppedHostsRequireFreshFullCollection(t *testing.T) {
+	src := newCollectionModeSource()
+	p := New(src, Options{Interval: 10 * time.Millisecond})
+	defer func() { p.Close(); p.Wait() }()
+	_, _, keepObserving := p.Subscribe()
+	require.Len(t, requestSnapshot(context.Background(), t, p).Tasks, 3)
+	for _, name := range []string{"", "dev", "unused"} {
+		_, full := src.counts(name)
+		require.Equal(t, 1, full)
+	}
+	keepObserving()
+	require.Eventually(t, func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return len(p.looping) == 0
+	}, time.Second, time.Millisecond)
+	require.Len(t, requestSnapshot(context.Background(), t, p).Tasks, 3)
+	for _, name := range []string{"", "dev", "unused"} {
+		_, full := src.counts(name)
+		assert.Equal(t, 2, full, "host %q must not reuse its stopped loop's result", name)
+	}
+}
+
 type fullRevisionSource struct{ *revisionSource }
 
 func (s fullRevisionSource) CollectHostSnapshot(ctx context.Context, name string) (agent.HostResult, []agent.Task) {

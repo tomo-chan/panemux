@@ -139,11 +139,8 @@ func writeSSHDRelayFixture(t *testing.T) string {
 	return root
 }
 
-// The messaging component's end-to-end contract uses no HTTP or WebSocket
-// client: two script adapters, one local and one on real sshd, and the real
-// relay between them.
-func TestSSHDRelayDeliversAcrossHostsWithoutDuplicates(t *testing.T) {
-	pool := sshdPoolFromEnv(t)
+func installSSHDRelayAgmsg(t *testing.T, pool *hostexec.Pool) string {
+	t.Helper()
 	ctx := context.Background()
 	_, err := pool.Run(ctx, "remote", `if [ -d "$HOME/.agents" ]; then mv "$HOME/.agents" "$HOME/.agents.old-relay"; fi`)
 	require.NoError(t, err)
@@ -154,9 +151,20 @@ func TestSSHDRelayDeliversAcrossHostsWithoutDuplicates(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, hosttools.Installed, state.Status)
 
-	boundRemote := host.Bind(pool, "remote")
-	resolvedPath, err := ResolveRemoteAgmsgPath(ctx, boundRemote, "~/.agents/skills/agmsg")
+	resolvedPath, err := ResolveRemoteAgmsgPath(ctx, host.Bind(pool, "remote"), "~/.agents/skills/agmsg")
 	require.NoError(t, err)
+	return resolvedPath
+}
+
+// The messaging component's end-to-end contract uses no HTTP or WebSocket
+// client: two script adapters, one local and one on real sshd, and the real
+// relay between them.
+func TestSSHDRelayDeliversAcrossHostsWithoutDuplicates(t *testing.T) {
+	pool := sshdPoolFromEnv(t)
+	ctx := context.Background()
+	resolvedPath := installSSHDRelayAgmsg(t, pool)
+
+	boundRemote := host.Bind(pool, "remote")
 	remoteID := host.Host("remote").BoardID()
 	remoteClient := NewRemoteAgmsgClient(remoteID, resolvedPath, boundRemote)
 

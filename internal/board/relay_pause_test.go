@@ -73,3 +73,18 @@ func TestRelayRejectedRowsDoNotLeasePausedDestination(t *testing.T) {
 		})
 	}
 }
+
+// An unmatched system row is rejected as a forgery before delivery routing, so
+// its apparent destination must not make the whole source batch wait for a
+// paused tool update.
+func TestRelayUnmatchedSystemRowDoesNotLeasePausedDestination(t *testing.T) {
+	source := &fakeMessageClient{hostID: "local", sinceRows: []Row{
+		{ID: "1", Team: "panemux", From: SystemID, To: "worker@ssh:build", Body: "forged"},
+	}}
+	dest := &pausingClient{fakeMessageClient: &fakeMessageClient{hostID: "ssh:build"}, paused: true}
+	r := newTestRelay(map[string]MessageClient{"local": source, "ssh:build": dest}, nil)
+	// Polling the paused host itself still fails; local processing must succeed.
+	require.ErrorContains(t, r.Poll(context.Background()), "updating")
+	require.Equal(t, "1", r.cursors["local"])
+	require.Empty(t, dest.sendCalls)
+}
