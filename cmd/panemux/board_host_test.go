@@ -199,6 +199,25 @@ func TestBoardPendingDialDoesNotDelayHealthyHost(t *testing.T) {
 	require.Equal(t, 2, live.reads)
 }
 
+func TestBoardEndpointExecutorUsesTheWaitingEndpointLane(t *testing.T) {
+	conn := &boardCommandConn{}
+	pool := hostexec.New(hostexec.Options{Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (hostexec.Conn, error) { return conn, nil }})
+	defer pool.Close()
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+
+	executor := boardEndpointExecutor{pool: pool, endpoint: conn.EndpointIdentity(), waitDial: true}
+	_, err = executor.Run(context.Background(), "dev", "script", "--limit")
+	require.NoError(t, err)
+	require.Equal(t, 1, conn.reads)
+
+	mismatched := boardEndpointExecutor{pool: pool, endpoint: "sshkey:demo@elsewhere", waitDial: true}
+	_, err = mismatched.Run(context.Background(), "dev", "script", "--limit")
+	require.ErrorIs(t, err, hostexec.ErrEndpointMismatch)
+	require.Equal(t, 1, conn.reads, "a replacement endpoint must not execute under the prior endpoint's cursor")
+}
+
 func TestTaskServiceBorrowsSharedExecutionLifetime(t *testing.T) {
 	conn := &boardCommandConn{}
 	pool := hostexec.New(hostexec.Options{Hosts: func() []string { return []string{"dev"} },

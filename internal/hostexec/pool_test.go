@@ -121,6 +121,15 @@ func TestPoolRunEndpointWithoutDialWaitDoesNotWaitForPendingDial(t *testing.T) {
 	require.ErrorIs(t, err, ErrConnecting)
 }
 
+func TestPoolRunEndpointLocalUsesTheFixedLocalLane(t *testing.T) {
+	p := New(Options{RunLocal: func(context.Context, string) ([]byte, error) { return []byte("local-ok"), nil }})
+	defer p.Close()
+
+	out, err := p.RunEndpoint(poolTestContext(t), host.Local, "local", "script")
+	require.NoError(t, err)
+	require.Equal(t, "local-ok", string(out))
+}
+
 func TestPoolEnsureConnectStartsADialWithoutWaiting(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})

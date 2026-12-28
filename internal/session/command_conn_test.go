@@ -229,6 +229,18 @@ func TestDialCommandConnEndpointIdentityUsesVerifiedHostKeyAndUser(t *testing.T)
 	assert.Equal(t, "sshkey:demo@"+ssh.FingerprintSHA256(signer.PublicKey()), conn.EndpointIdentity())
 }
 
+func TestDialCommandConnDoesNotIdentifyAnUnverifiedHostKey(t *testing.T) {
+	serverSigner := testSSHSigner(t)
+	cfg := startCommandConnDialTestServer(t, serverSigner)
+	otherSigner := testSSHSigner(t)
+	addr := fmt.Sprintf("[%s]:%d", cfg.Host, cfg.Port)
+	knownHostsLine := knownhosts.Line([]string{addr}, otherSigner.PublicKey()) + "\n"
+	require.NoError(t, os.WriteFile(cfg.KnownHostsFile, []byte(knownHostsLine), 0o600))
+
+	_, err := DialCommandConn(cfg)
+	require.Error(t, err, "a host key rejected by known_hosts must never become an endpoint identity")
+}
+
 func TestDialCommandConnEndpointIdentityChangesWithHostKeyOrUser(t *testing.T) {
 	firstSigner := testSSHSigner(t)
 	first, err := DialCommandConn(startCommandConnDialTestServer(t, firstSigner))
