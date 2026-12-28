@@ -216,7 +216,7 @@ func startCommandConnDialTestServer(t *testing.T, signer ssh.Signer) SSHConfig {
 		[]string{fmt.Sprintf("[%s]:%d", addr.IP.String(), addr.Port)}, signer.PublicKey()) + "\n"
 	require.NoError(t, os.WriteFile(knownHostsPath, []byte(knownHostsLine), 0o600))
 	return SSHConfig{
-		Host: addr.IP.String(), Port: addr.Port, User: "demo",
+		Host: addr.IP.String(), Port: addr.Port, User: "demo", Password: "test-password",
 		KnownHostsFile: knownHostsPath,
 	}
 }

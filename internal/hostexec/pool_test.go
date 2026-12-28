@@ -130,6 +130,22 @@ func TestPoolRunEndpointLocalUsesTheFixedLocalLane(t *testing.T) {
 	require.Equal(t, "local-ok", string(out))
 }
 
+func TestPoolEnsureConnectIgnoresAnUnknownHost(t *testing.T) {
+	started := make(chan struct{})
+	p := New(Options{Dial: func(string) (Conn, error) {
+		close(started)
+		return &testConn{}, nil
+	}})
+	defer p.Close()
+
+	p.EnsureConnect("dev")
+	select {
+	case <-started:
+		t.Fatal("an unknown host must not create a pooled dial")
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
 func TestPoolEnsureConnectStartsADialWithoutWaiting(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})

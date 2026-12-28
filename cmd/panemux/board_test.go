@@ -174,6 +174,24 @@ func TestBoardShallowDestinationIgnoresProxyRoutesAndCredentials(t *testing.T) {
 	}
 }
 
+func TestBoardSSHConfigFingerprintTreatsStatFailureAsUnreadable(t *testing.T) {
+	impossiblePath := strings.Repeat("x", 5000)
+	assert.Equal(t, "unreadable", boardSSHConfigFingerprint(impossiblePath))
+}
+
+func TestBoardSSHConfigTrackerDropsRemovedConnectionState(t *testing.T) {
+	tracker := newBoardSSHConfigTracker(filepath.Join(t.TempDir(), "missing-ssh-config"))
+	pool := hostexec.New(hostexec.Options{})
+	t.Cleanup(pool.Close)
+	connections := map[string]config.SSHConnection{"dev": {Host: "endpoint-a.invalid", User: "demo"}}
+
+	tracker.refresh(connections, pool)
+	require.Contains(t, tracker.destinations, "dev")
+	tracker.refresh(map[string]config.SSHConnection{}, pool)
+	assert.NotContains(t, tracker.destinations, "dev",
+		"a removed alias must not keep stale shallow destination state for a later re-addition")
+}
+
 func TestBoardRoutingParsesSSHConfigAtMostOncePerFileRevision(t *testing.T) {
 	home := isolatedHome(t)
 	const hostCount = 200
