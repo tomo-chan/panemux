@@ -241,6 +241,12 @@ func TestRelayEndpointFirstReadUsesBackfillLimit(t *testing.T) {
 		"the first successful read from each endpoint is a cold-start backfill, then steady-state polling resumes")
 }
 
+func TestCursorBookSameCursorRewriteIsNotAStateChange(t *testing.T) {
+	book := newCursorBook()
+	require.True(t, book.set("endpoint-a", "cursor-a"))
+	require.False(t, book.set("endpoint-a", "cursor-a"), "rewriting the same cursor is not a state change")
+}
+
 func TestRelayEndpointCursorEvictionResetsBackfillState(t *testing.T) {
 	source := &fakeMessageClient{hostID: "ssh:dev"}
 	endpoint := ""

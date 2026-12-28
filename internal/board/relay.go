@@ -269,15 +269,13 @@ func (r *Relay) endpointCursor(host, endpoint string) (cursor string, hasCursor 
 	return book.adopt(endpoint)
 }
 
+// advanceEndpointCursor requires endpointCursor's book creation earlier in the
+// same poll. Keeping that invariant in one place avoids a fallback path that
+// production cannot reach.
 func (r *Relay) advanceEndpointCursor(host, endpoint, cursor string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	book := r.cursors[host]
-	if book == nil {
-		book = newCursorBook()
-		r.cursors[host] = book
-	}
-	return book.set(endpoint, cursor)
+	return r.cursors[host].set(endpoint, cursor)
 }
 
 func (r *Relay) endpointBackfilled(host, endpoint string) bool {
@@ -287,14 +285,11 @@ func (r *Relay) endpointBackfilled(host, endpoint string) bool {
 	return book != nil && book.backfilled(endpoint)
 }
 
+// markEndpointBackfilled has the same endpointCursor-created-book invariant as
+// advanceEndpointCursor.
 func (r *Relay) markEndpointBackfilled(host, endpoint string) {
 	r.mu.Lock()
-	book := r.cursors[host]
-	if book == nil {
-		book = newCursorBook()
-		r.cursors[host] = book
-	}
-	book.markBackfilled(endpoint)
+	r.cursors[host].markBackfilled(endpoint)
 	r.mu.Unlock()
 }
 
