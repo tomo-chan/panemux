@@ -22,9 +22,9 @@ every `ssh_connections` host without letting request, config, or host text becom
   `ps`/`readlink`/`lsof` invocations and are never executed or spliced into a command. The protocol emits
   a newline before its exact header line, so even startup stdout without a trailing newline cannot
   merge into the header; the parser accepts only an exact header line and ignores earlier stdout.
-  Periodic attention collection runs with active
-  subscribers or Board pane demand, at most once concurrently and 5 seconds after completion per
-  host. REST full collection and explicit refresh use the same loop without overlapping scripts.
+  Periodic attention collection runs with active subscribers or REST readers, at most once
+  concurrently and 5 seconds after completion per host. REST full collection and explicit refresh use
+  the same loop without overlapping scripts.
 - Execution runs `sh -s` with the script on stdin (local `HOME` from `internal/homedir` and
   process-group kill on context cancellation). Hosts are dial data via the guarded
   [SSH connection API](../api/workspace.md#apiconfigssh-connections) (rejecting control

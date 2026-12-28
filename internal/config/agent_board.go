@@ -32,8 +32,8 @@ const (
 
 const authTokenFileMode os.FileMode = 0600
 
-// AgentBoardConfig holds the top-level agent_board settings shared by every
-// board-enabled pane.
+// AgentBoardConfig holds the instance-wide agent_board settings for the relay
+// and its agmsg host tool.
 type AgentBoardConfig struct {
 	Mode            string `yaml:"mode,omitempty" json:"mode"`
 	Team            string `yaml:"team,omitempty" json:"team"`

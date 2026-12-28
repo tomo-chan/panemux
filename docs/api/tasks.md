@@ -16,7 +16,7 @@ availability, and navigation rules live in [task collection](../backend/tasks/co
 Returns every configured host's latest full observation, then applies records, availability,
 summaries, and Git enrichment. Full collection is requested through the existing host loop only
 when no full result is cached since the latest live observation. Reads wait for that result;
-periodic event and Board observation stays lightweight and never scans stopped sessions.
+periodic event observation stays lightweight and never scans stopped sessions.
 `?refresh=1` explicitly invalidates all configured hosts and waits for new full observations,
 coalescing with each host's existing loop instead of overlapping collection scripts.
 

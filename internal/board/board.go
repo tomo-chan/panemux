@@ -1,4 +1,4 @@
-// Package board implements Agent Board's cross-pane messaging relay through
+// Package board implements Agent Board's cross-host messaging relay through
 // consumer-owned messaging ports. See docs/backend/agent-board/index.md for
 // the design this package implements.
 package board

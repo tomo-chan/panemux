@@ -129,7 +129,7 @@ func TestE2EAgmsgFixtureNULBroadcastReportsNoDelivery(t *testing.T) {
 
 // A rejected relay send is logged and retained at its original source, rather
 // than claiming successful delivery of altered bytes.
-func TestRelayNULBodyRejectionIsRecorded(t *testing.T) {
+func TestRelayNULBodyRejectionIsNotForwarded(t *testing.T) {
 	logs := captureBoardLog(t)
 	source := hostRunnerFunc(func(context.Context, string, ...string) ([]byte, error) {
 		return []byte(`{"type":"message_sent","id":"1","team":"panemux",` +

@@ -1,20 +1,20 @@
 ---
 type: Specification
 title: "agmsg Integration, Host Tools, and Compatibility Contract"
-description: "Official agmsg workflow integration, agent type mapping, host tool coordination, manual/automatic agmsg updates, and Tier 1/2 compatibility contracts."
+description: "Official agmsg workflow integration, host tool coordination, manual/automatic agmsg updates, and Tier 1/2 compatibility contracts."
 ---
 
 # agmsg Integration, Host Tools, and Compatibility Contract
 
-`internal/agmsg` implements `internal/board`'s messaging and participation ports, and
-`internal/hosttools` coordinates manual and automatic updates for both agmsg and the Codex
+`internal/agmsg` implements `internal/board`'s messaging port and the host tool used for
+manual/automatic installation. `internal/hosttools` coordinates updates for both agmsg and the Codex
 permission hook. Security rules live in
 [Agent Board security](../../security/agent-board.md#agmsg-acquisition-and-installation); pin-bump
 maintenance lives in [agmsg maintenance](../../engineering/agmsg-maintenance.md).
 
 ## Integration with agmsg
 
-Participation, identity selection, and delivery setup belong to
+Joining, identity selection, and delivery setup belong to
 [agmsg's official workflow](https://github.com/fujibee/agmsg) (SessionStart/SessionEnd hooks,
 `/agmsg join` / `actas`, `spawn.sh`); panemux does not invoke `join.sh`, choose names, or install
 a sender wrapper. Panemux calls only agmsg's public scripts and never reads its database or team
@@ -41,43 +41,14 @@ files:
   per-user toolchains (`node`, `sqlite3`, etc.), so prerequisite checks, installer runs, and remote
   relay calls append the user's login-shell `PATH` (`"${SHELL:-/bin/sh}" -lc` with a marker line,
   only when one of `bash`, `sqlite3`, `tar`, `mktemp`, or `node` is missing from the current `PATH`).
-  Status probes emit a fixed marker line before the answer so remote rc output on stdout cannot be
-  misread as the probe result. Relay caches confirmed absence until a managed installer attempt;
-  bootstrap retries presence on eligible ticks until confirmed for the pane session.
+  Presence and version probes emit a fixed marker line before the answer so remote rc output on stdout cannot be
+  misread as the probe result. The relay client caches confirmed absence until a managed installer
+  attempt changes the host tool revision.
 - **Version coverage**: `agmsg.TestedAgmsgVersion` and `agmsg.TestedAgmsgCommit` pin the tested
   pair. Startup normalizes only whitespace and a leading `v` and warns on any mismatch (including a
   newer patch) without blocking messaging. Missing `VERSION`, describe builds, dirty trees, and
   prereleases are treated as unknown, warn, and are never overwritten. `VERSION` does not prove
   source integrity.
-
-## Two panes in one directory and agent type mapping
-
-Pane identity is always the pane ID rather than the project directory so two same-type agents in one
-directory do not collapse into one subscription set (use agmsg's official workflow for same-project
-isolation). Every registration that declares `board` carries that agent's agmsg transport
-type in `ports.BoardProcessRule.AgmsgType`. `cmd/panemux` passes the registrations to
-`internal/agmsg` during package initialization, before flag handling or session startup, and
-contract tests validate that every board registration has one well-formed type and that types are
-unique.
-
-### Agent type mapping
-
-| Agent ID | agmsg type |
-|---|---|
-| `agy` | `antigravity` |
-| `claude` | `claude-code` |
-| `codex` | `codex` |
-| `cursor` | `cursor` |
-| `devin` | `devin` |
-| `gemini` | `gemini` |
-| `grok-build` | `grok-build` |
-| `opencode` | `opencode` |
-
-Apart from agy, Board process patterns follow the `detect_proc` keys in agmsg's per-type
-`type.conf` files at `agmsg.TestedAgmsgVersion`. `antigravity` is explicit-only there, so panemux's
-`agy`/`agy-*` patterns are its own registration rather than a copied `detect_proc`; explicit-only
-types without a panemux Board rule (`copilot`, `hermes`) and desktop `agmsg-app` are not
-auto-detected.
 
 ## Host tool coordination and agmsg management
 
@@ -94,9 +65,8 @@ and agmsg routes share this layer):
   (`502`), while status checks return `200` / `unknown` without invoking the tool; other tools and
   hosts remain unaffected.
 - Failed prerequisites report every failed name and reason (dependencies are never installed
-  automatically). Relay holds leases for source and destination batches before mutating history or
-  cursors (paused destination keeps the batch retryable); bootstrap admits individual availability
-  probes silently without holding a lease around terminal input.
+  automatically). Relay holds leases for source and destination batches before consuming ledger
+  entries or moving cursors (a paused destination keeps the batch retryable).
 - Success, failure, and cancellation all lift the pause; installer attempts invalidate discovery
   caches so successful Install takes effect on the next poll without restarting panemux.
 
@@ -213,4 +183,4 @@ no private store reads). CI runs Tier 2 on PRs touching `internal/agmsg/`, `scri
 `Makefile`, or the workflow against `agmsg.TestedAgmsgCommit`, and daily against latest release
 (proposing a pin bump PR on success; see
 [agmsg maintenance](../../engineering/agmsg-maintenance.md#bumping-the-pinned-agmsg-version)).
-`internal/agmsg` is included in the Go coverage gate and fixture-agent registry consistency checks.
+`internal/agmsg` is included in the Go coverage gate.

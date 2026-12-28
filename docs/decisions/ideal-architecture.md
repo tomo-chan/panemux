@@ -234,10 +234,13 @@ the surfaces were not used, and they carried about a fifth of the test code (Go 
   the host menu's agmsg Install / Update. `GET /api/session` stays and now reports only
   `agent_board_enabled`, which gates that host tool. `BoardCache`'s readers and `Relay.Broadcast`
   stay without a production caller, because the planned cross-host send and subscribe API is their
-  consumer; deleting and rewriting them would lose their tests.
+  consumer; deleting and rewriting them would lose their tests. The cache half of this decision is
+  superseded by [UI-less cross-host messaging](#ui-less-cross-host-messaging-2026-12-28).
 - **The host observation generations**, which drop a collection result older than the host's last
   accepted one or from a replaced connection, stay as `internal/api/host_observation.go`: the relay's
-  bootstrap watcher still receives each host's result through them.
+  bootstrap watcher still receives each host's result through them. This is superseded by
+  [UI-less cross-host messaging](#ui-less-cross-host-messaging-2026-12-28), which removes the watcher
+  and its consumer.
 - **The Claude summarizer** owned no tool list of its own and borrowed the Command Center's; it now
   keeps its own (`summaryDisallowedTools`).
 - **Freed shortcuts**: `Cmd/Ctrl+Shift+K` and `B` are no longer reserved, so
@@ -328,9 +331,10 @@ Codex turn and its permission hook lived in one `switch`). Now the vendor code r
 - **The wait signature moved with it**, unchanged byte for byte (a test pins one value), because
   it is made from the evidence that decided the wait.
 - **No self-report source yet**: the plan named self-reports as annotations that never change the
-  state. `internal/board` still decodes status self-reports for its relay, but since the Agent
-  Board's panel was removed none reaches a task, so the source is added with its first consumer
-  rather than as an unused case.
+  state. At the time `internal/board` still decoded status self-reports for its relay, but since the
+  Agent Board's panel was removed none reached a task, so the source was deferred to its first
+  consumer. [UI-less cross-host messaging](#ui-less-cross-host-messaging-2026-12-28) later removed
+  that unused decoding as well.
 - **`tasks.State` stays as an alias** of the domain type, with its constants, so the API, the event
   model and the characterization tests keep their names until the task core is replaced.
 - **A type-checked test, not a grep, keeps states in one place**: outside `internal/domain/agent`,
@@ -1279,3 +1283,43 @@ owners while `internal/session` keeps process/PTY/tmux/SSH lifecycle and neutral
   validation remain the same. Existing tests moved with the code where they tested the moved unit;
   session-level integration tests remain in place because they pin the host-visible behavior.
   `internal/adapters/paneagents` is in both the coverage and mutation scopes.
+
+## UI-less cross-host messaging (2026-12-28)
+
+The stage-8.5 boundary makes `internal/board` and `internal/agmsg` transport machinery only. The
+relay no longer owns a UI projection, interprets message bodies, watches pane processes, or keeps
+task observation alive. When `agent_board.enabled` is true, `cmd/panemux` composes it once and runs
+it for the server lifetime; when disabled it is not composed. Browser stream/REST consumption and
+task observation therefore remain independent of messaging delivery.
+
+- **Deleted as unused UI state**: `BoardCache`, message/status snapshots, epochs, status-row parsing,
+  participation snapshots/probing, and the bootstrap watcher. Their only production consumer was the
+  removed Agent Board UI. Removing the watcher also removed the need for host-observation generations
+  and deferred observation commits, so task observation is again consumer-driven rather than kept
+  alive for the relay.
+- **`Relay.Broadcast` stays for now** even though composition has no production caller. It is the
+  existing send primitive behind the own-send ledger whose security behavior this stage is required
+  to preserve. No subscription, delivery-status, or HTTP messaging API is added before its caller
+  arrives; that API is deliberately left to the diagnostics/send stage that will use it.
+- **Board process evidence stays out of this stage's deletion scope**: `BoardAgents`, Board process
+  rules, and the registry `board` capability are part of the component-③ observation/registry
+  inventory rather than the relay's public API. Messaging no longer consumes them, and this stage
+  does not pretend otherwise; whether that evidence should gain a consumer or be deleted is left to
+  the observation/registry stage instead of coupling it to the messaging boundary.
+- **Component ① is host connectivity**: `internal/host` (host identity and binding),
+  `internal/hostexec` (shared execution/dialing), and `internal/hosttools` (tool update leases and
+  revisions). These are runtime connectivity machinery rather than UI, configuration, session, or
+  agent-registry knowledge.
+- **Low-level helpers are narrow platform seams**: `internal/fileops` (atomic writes),
+  `internal/homedir` (home-directory indirection), and `internal/cachedir` (cache-directory
+  indirection). They carry no component policy.
+- **The messaging dependency rule is asymmetric**: `internal/agmsg` may implement
+  `internal/board`'s `MessageClient` port, while `internal/board` must not know the script adapter.
+  Both may use component ① and the low-level helpers; neither may import `internal/ports`,
+  configuration, sessions, transports, or the agent registry. The registration-carried agmsg type
+  names were deleted rather than moved: after participation removal no production caller read them,
+  and validating unused data only preserved the boundary violation in another place. Depguard
+  enforces the result.
+- **The relay stays in-process** as planned. Its boundary is narrow enough to move to another
+  process later, but SSH reachability still makes the panemux server the only host that can poll
+  every other host, so no extra resident process is introduced.

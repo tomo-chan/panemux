@@ -284,7 +284,7 @@ func (s taskEventSource) CollectHostSnapshot(ctx context.Context, name string) (
 	return s.h.tasks.CollectHostSnapshot(ctx, name)
 }
 
-// SetTaskObservation connects REST and Board to the event publisher's single
+// SetTaskObservation connects REST readers to the event publisher's single
 // host observation loop. Configure it before serving requests.
 func (h *Handler) SetTaskObservation(collect func(context.Context) app.Snapshot) {
 	h.taskSnapshot = collect
@@ -601,7 +601,7 @@ func (h *Handler) lookupTaskGitWithStatus(ctx context.Context, host, cwd string,
 	return info, true
 }
 
-// HostExecution is the shared execution owner used by both boards.
+// HostExecution is the shared execution owner used by task observation, messaging, and host tools.
 func (h *Handler) HostExecution() *hostexec.Pool { return h.execution }
 
 // TaskHostNames is the host list the composed task application collects from.

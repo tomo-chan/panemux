@@ -15,7 +15,7 @@ description: "Deployment and message trust, remote agmsg writes, pinned agmsg in
   require an explicit `server.auth_token` and an external TLS boundary (reverse proxy, SSH tunnel,
   or VPN); the instance token guards every API and WebSocket without making panemux a multi-user Internet service ([Authentication](auth.md)).
 - SSH protects each hop, but panemux sees plaintext while relaying (not end-to-end encrypted).
-- `agent_board.enabled` is instance-wide consent for detection and relay across local and
+- `agent_board.enabled` is instance-wide consent for relay across local and
   configured SSH hosts in one team (`agent_board.mode` is ignored; Agent Board never writes to PTYs
   or alters existing agmsg registrations/hooks on disablement).
 - Because `send.sh --force` allows arbitrary `from` names, relay accepts only:
@@ -25,7 +25,7 @@ description: "Deployment and message trust, remote agmsg writes, pinned agmsg in
     send, removed on failure, short TTL, single consume).
 - Every forwarded copy qualifies its sender with the read host's BoardID (`name@local` or
   `name@ssh:<key>`, including bare pane-destination routes), and every `@`-containing `from` is
-  rejected from history, state, and forwarding—preventing duplicates, wrong-host attribution, and
+  rejected before forwarding—preventing duplicates, wrong-host attribution, and
   loops even after pane removal or movement. `local` and `ssh:local` remain distinct.
 - Configuration loading, API writes, and BoardID parsing enforce the same SSH connection key
   alphabet (Unicode letters, marks, numbers, and `._-+`, exact spelling); invalid keys fail

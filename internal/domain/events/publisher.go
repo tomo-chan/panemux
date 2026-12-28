@@ -50,7 +50,7 @@ const (
 	defaultTouchDelay    = 100 * time.Millisecond
 )
 
-// Publisher shares host observations among REST, stream, and Board consumers
+// Publisher shares host observations among REST and stream consumers
 // and fans live task changes out to event subscribers.
 type Publisher struct {
 	src Source

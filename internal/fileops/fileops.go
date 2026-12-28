@@ -119,7 +119,7 @@ func Chmod(name string, mode os.FileMode) error {
 // parent directory if needed, so a reader never observes a truncated or
 // half-written file — a rename onto an existing path is atomic on the
 // platforms panemux targets, unlike a direct write. label identifies the file
-// kind in error messages (e.g. "relay cursor file", "bootstrap state file"),
+// kind in error messages (e.g. "relay cursor file", "task record file"),
 // so a log line names which file failed.
 //
 // The temp file is fsynced before the rename, and that is not tidiness:

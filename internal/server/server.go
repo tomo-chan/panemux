@@ -79,8 +79,8 @@ func New(
 	forwards := portforward.New(portforward.Options{})
 	apiHandler.SetPortForwards(forwards)
 	wsHandler := ws.NewHandler(manager)
-	// One publisher serves REST readers, event subscribers, and enabled
-	// Board; the server starts Board demand and joins workers on shutdown.
+	// One publisher serves REST readers and event subscribers. Messaging is
+	// composed separately and must not create task-observation demand.
 	taskEvents := events.New(apiHandler.TaskEventSource(), taskEventOptions)
 	apiHandler.SetTaskObservation(taskEvents.Collect)
 	// Changes outside task observation reach every tab as touch frames, so

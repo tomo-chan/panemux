@@ -118,8 +118,7 @@ TLA_TOOLS_JAR=/tmp/tla2tools.jar make model-check-write  # regenerate table
 
 Tests must protect these observable contracts rather than internal structure:
 
-- **Message and relay semantics**: Exact `board_status` discriminator; latest status wins per
-  host-qualified name; opaque host-local agmsg IDs;
+- **Message and relay semantics**: Opaque host-local agmsg IDs and bodies;
   replay on cursor loss, no retry after cursor advance, bounded-loss overflow; pane-free unqualified
   senders accepted while qualified senders, wrong-host pane senders, and unmatched `_system` senders
   are rejected; qualified forwarding strips recipient host and qualifies every sender (delayed
@@ -130,10 +129,10 @@ Tests must protect these observable contracts rather than internal structure:
 - **Execution and security**: Shell-safe remote args on reads/writes; arbitrary body round-trip;
   `--force` writes compensated by sender validation; non-loopback requires explicit token;
   every `/api` and `/ws` route token-gated except the one-time login-code exchange.
-- **Bootstrap and dependencies**: No Board path ever calls `Session.Write`; home-path expansion
-  before commands; missing install/failed presence retries without PTY writes; legacy mode validated,
-  warned once, ignored, and omitted on save; presence debounce (2 detections, stop after success,
-  reset on session/host change, silent managed pauses); retired bootstrap state left untouched.
+- **Lifecycle and dependencies**: No Board path ever calls `Session.Write`; home-path expansion
+  before commands; missing installs are cached only until a managed tool revision change; legacy mode
+  is validated, warned once, ignored, and omitted on save; an enabled relay runs for the server
+  lifetime without a browser or task-observation consumer.
 - **Frontend**: the agmsg host tool appears only while `GET /api/session` reports
   `agent_board_enabled`.
 

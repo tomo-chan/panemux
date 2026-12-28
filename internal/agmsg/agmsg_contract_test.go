@@ -282,15 +282,14 @@ func watchDelivery(t *testing.T, scripts, sessionID, project, expect string, sen
 	return outBuf.String(), errBuf.String()
 }
 
-// TestAgmsgContract_TwoAgentsInOneProjectNeedTheClaim is the mechanical
-// version of the manual verification recorded in docs/backend/agent-board/agmsg.md
-// ("Two panes in one directory and agent type mapping"). It asserts both halves:
-// the exposure that exists without a claim, and that the claim closes it.
+// TestAgmsgContract_TwoAgentsInOneProjectNeedTheClaim verifies the upstream
+// participation workflow panemux delegates to: it asserts both the exposure
+// that exists without a claim and that the claim closes it.
 //
 // If a future agmsg release makes identities.sh project-scoped differently,
 // or changes watch.sh's exclusivity handling, this test fails — which is
-// the entire point. panemux's bootstrap instruction tells an agent to run
-// actas-claim.sh precisely because of the behavior asserted here.
+// the entire point. Operators and agents using actas-claim.sh depend on the
+// behavior asserted here.
 //
 //efficacy:exempt documentation-only reference update; implementation behavior is unchanged
 func TestAgmsgContract_TwoAgentsInOneProjectNeedTheClaim(t *testing.T) {

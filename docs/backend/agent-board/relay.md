@@ -1,16 +1,19 @@
 ---
 type: Specification
-title: "Agent Board Architecture, Detection, and Cross-Host Relay"
-description: "Ownership boundaries, YAML configuration, pane agent detection, status self-reports, cross-host relay, and known limitations."
+title: "Cross-Host Messaging Relay"
+description: "UI-less ownership boundaries, lifecycle, addressing, forwarding, cursors, own-send ledger, and limitations of the agmsg relay."
 ---
 
-# Agent Board Architecture, Detection, and Cross-Host Relay
+# Cross-Host Messaging Relay
 
-Agent Board relays agmsg messages between hosts and records agents' self-reported status. It is
-additive: missing or unreachable agmsg disables relaying on that host without affecting terminal
-panes, and untested agmsg versions warn without blocking startup. It has no REST routes and no
-panel of its own; the agmsg host menu lives in
-[Agent Board UI](../../ui/agent-board.md); security rules live in
+Agent Board's remaining backend is a UI-less cross-host messaging relay. It moves agmsg messages
+between the panemux host and configured SSH hosts. It has no panel, REST read model, in-memory
+message cache, status projection, pane process watcher, or task-observation consumer. The only
+browser-facing feature in this area is the host menu's agmsg Install / Update operation, which uses
+`internal/agmsg`'s host tool rather than the relay.
+
+Missing or unreachable agmsg disables relaying on that host without affecting terminal panes, and
+untested agmsg versions warn without blocking startup. Security rules live in
 [Agent Board security](../../security/agent-board.md); historical rationale lives in
 [Agent Board decisions](../../decisions/agent-board.md).
 
@@ -19,59 +22,57 @@ panel of its own; the agmsg host menu lives in
 ```mermaid
 flowchart TB
     subgraph PanemuxHost["panemux host"]
-        Cache[("In-memory board cache")]
-        Relay["Relay"]
-        LocalAgmsg[("Local agmsg, optional")]
+        Relay["internal/board relay"]
+        Cursors[("private relay cursor file")]
+        LocalAgmsg[("local agmsg, optional")]
     end
 
     subgraph RemoteHost["SSH-reached host"]
         RemoteAgmsg[("agmsg")]
-        Agent["Agent pane"]
+        Agent["agent process"]
     end
 
-    Relay --> Cache
-    Relay -->|message port| Adapter["internal/agmsg adapter"]
+    Relay --> Cursors
+    Relay -->|MessageClient port| Adapter["internal/agmsg client"]
     Adapter --> LocalAgmsg
     Adapter -->|shared host execution port| RemoteAgmsg
     Agent --> RemoteAgmsg
 ```
 
-Panemux runs on one host, reaching itself and `ssh_connections` keys through the shared host
-execution port (even without panes on a host), enforcing the
+Panemux runs on one host and reaches itself plus every `ssh_connections` key through the shared host
+execution port, including hosts with no panes. It enforces the
 [shared connection-key rule](../workspace/sessions.md#defining-connections-in-ssh_connections) so
 every configured host can appear in a `BoardID`. Panemux never installs or runs itself remotely.
-Only `internal/agmsg` invokes agmsg scripts (`internal/board` depends on `MessageClient` and
-`Participation` ports), and panemux never reads or modifies agmsg's database or team files.
+Only `internal/agmsg` invokes agmsg scripts; `internal/board` sees the narrow `MessageClient` port.
+Panemux never reads or modifies agmsg's database or team files.
 
-- **Panemux owns**: configuration, authentication, host polling, cross-host routing, relay cursors,
-  in-memory cache, and the single agmsg script adapter.
+- **Panemux owns**: configuration, host polling, cross-host routing, sender validation, the own-send
+  ledger, relay cursor persistence, and the single agmsg script adapter.
 - **agmsg owns**: team membership, identities, durable message storage, delivery, and script
   behavior.
-- **State & persistence**: `Relay` is the sole writer to `BoardCache` (broadcasts send immediately
-  but appear in history only once polled back). Cache sequences are panemux-local and unrelated to
-  agmsg's opaque host-local row IDs. Panemux persists only local private (`0600`) operational
-  metadata—one relay cursor per host/team—never a second message store.
-- **Package layout**: `internal/board` (ports, relay, cache, cursors, participation snapshots,
-  own-send ledger), `internal/agmsg` (script adapter, paths, versions, parsing, availability,
-  registration type validation), `internal/host` & `internal/hostexec` (host identity, shared
-  execution pool), `internal/session` (terminal sessions, workdir lookup, SSH command transport), `internal/api`/`ws`/
-  `server` (authenticated surfaces).
+- **State & persistence**: the relay is transport-only. It keeps no second message store and does
+  not interpret message bodies. Panemux persists only local private (`0600`) operational metadata —
+  one opaque relay cursor per host/team in `~/.config/panemux/board-relay-cursor.json`.
+- **Package layout**: `internal/board` contains the relay, routing types, cursor file, identity
+  validation, and own-send ledger. `internal/agmsg` contains the script client, paths, versions,
+  parsing, installation/update tool, and compatibility fixtures.
+- **Dependency boundary**: production code in `internal/board` and `internal/agmsg` may depend only
+  on the host-connectivity layer (`internal/host`, `internal/hostexec`, `internal/hosttools`), the
+  low-level path/file helpers (`internal/fileops`, `internal/homedir`, `internal/cachedir`), the Go
+  standard library, and — for `internal/agmsg` only — `internal/board`. `.golangci.yml`'s depguard
+  rules enforce that boundary; the throwaway-module fixtures in
+  `scripts/depguard_architecture_test.sh` prove those rules reject violations.
 
 | Resource | Panemux host | SSH-reached host |
 |---|---:|---:|
 | panemux server and browser API | yes | never |
-| board cache, cursors | yes | never |
+| relay cursor file | yes | never |
 | agmsg | optional | installed separately by operator |
 | agent process | optional | yes |
 
-## Configuration
+## Lifecycle and configuration
 
 ```yaml
-server:
-  host: "127.0.0.1"
-  port: 8080
-  auth_token: ""   # empty: generate and persist a private token
-
 agent_board:
   enabled: false # opt in for the whole instance
   # mode: monitor # deprecated: validated, warned about once per load, and ignored
@@ -79,98 +80,34 @@ agent_board:
   agmsg_auto_update: false # update older installed copies on all hosts
 ```
 
-- Enablement and `team` are instance-wide (no pane or host overrides; Pane Settings exposes no board
-  controls). Removed pane `agent_board` blocks and `agent_board.agmsg_path` produce migration
-  errors; each host uses `~/.agents/skills/agmsg`.
+- Enablement and `team` are instance-wide. Removed pane `agent_board` blocks and
+  `agent_board.agmsg_path` produce migration errors; each host uses `~/.agents/skills/agmsg`.
 - `agent_board.mode` accepts `monitor`, `turn`, `both`, `off`, or empty for one release, warns once
-  per load, has no runtime effect, and is omitted on save (loading without it keeps the in-memory
-  default `monitor` without warning).
-- An SSH pane participates only when its `connection` exactly matches an `ssh_connections` key; a
-  `~/.ssh/config`-only pane warns at startup and is excluded (add a name-only `ssh_connections`
-  entry to include it).
-- `_system` is reserved and rejected as a pane ID or team; external processes can still pass it to
+  per load, has no runtime effect, and is omitted on save.
+- When Agent Board is disabled, composition builds no relay and no messaging clients.
+- When it is enabled, composition builds the relay at server startup even when there are no panes,
+  no browser session, and no initially reachable SSH host. `runServer` then runs it for the server
+  lifetime. Messaging does not start task observation: task/event observation starts only for its
+  own stream or REST consumers.
+- Clients are lazy. A missing or offline host is retried through the shared execution pool on later
+  polls, and confirmed agmsg absence is cached only until a managed installer changes the host tool
+  revision.
+- An SSH pane participates in legacy bare-pane recipient routing only when its `connection` exactly
+  matches an `ssh_connections` key; a `~/.ssh/config`-only pane warns at startup and is excluded.
+  Every configured pane ID is eligible while the instance-wide board is enabled; there is no process
+  detection or registration step.
+- `_system` is reserved and rejected as a pane ID or team. External processes can still pass it to
   agmsg, so relay validation relies on the own-send ledger rather than the name alone.
 
-## Pane detection and bootstrap
+## Addresses, forwarding, and sender validation
 
-With `agent_board.enabled: true`, the watcher projects the single host observer's process table
-into configured panes whose hosts resolve, using the registry's Board rules (`agy`, `claude`,
-`codex`, `cursor`, `devin`, `gemini`, `grok-build`, `opencode`; agmsg explicit-only types without a
-panemux Board rule and desktop agents are not guessed).
-
-- **No PTY writes**: the watcher never writes to a pane's PTY, never joins agents, never claims
-  identities, and never sends onboarding instructions. `board-bootstrap-state.json` is neither read, written, nor deleted.
-- **Shared detection**: each live or full host snapshot includes Board-rule matches located through the
-  same process ancestry, tmux mapping, and validated pane environment used by task collection.
-  For tmux, only descendants of the active pane in the session's active window are eligible; the
-  newest matching PID names that pane's detected agent. The watcher reacts to coalesced snapshot
-  notifications; it owns no periodic timer and never calls pane `DetectInteractiveAgent`.
-- **Availability checks**: address validation precedes detection. After two consecutive observations detect
-  the same session, host availability is checked via the shared execution port and remembered for
-  that session (discarded on session replacement, host change, or pane removal). Failed discovery or
-  presence probes retry on later polls; managed tool-update pauses are silent and retryable; SSH
-  dial failures share the task board's `60 s` cooldown and manual reconnect. Warnings emit once per
-  `(pane, session, failure kind)` until recovery (path discovery and presence probes track separate
-  streaks).
-- **Live eligibility**: follows live config (new panes detected on next poll; removal immediately
-  revokes relay addresses). Self-reports can outlive a session and do not grant routing authority.
-
-## Status self-report and message flow
-
-Status is an ordinary agmsg message addressed to unqualified `_system` whose JSON body includes the
-mandatory discriminator `"kind": "board_status"` (JSON to `_system` without that exact value stays
-an ordinary message):
-
-```json
-{
-  "kind": "board_status",
-  "state": "working",
-  "cwd": "/workspace/user/project",
-  "branch": "feature/x",
-  "repo": "owner/repo",
-  "pr_url": "https://github.com/owner/repo/pull/123",
-  "last_tool": "Edit internal/api/handler.go",
-  "summary": "Fixing the failing relay tests"
-}
-```
-
-Agents report their own `cwd`, Git, PR, and `summary` cooperatively; panemux neither infers missing
-summaries nor enforces cadence.
-
-```mermaid
-sequenceDiagram
-    participant AgentA as Agent on host A
-    participant AgmsgA as agmsg on host A
-    participant Relay as panemux relay
-    participant Cache as board cache
-    participant AgmsgB as agmsg on host B
-    participant AgentB as Agent on host B
-
-    AgentA->>AgmsgA: status to _system
-    Relay->>AgmsgA: bounded poll
-    AgmsgA-->>Relay: new rows
-    Relay->>Cache: record latest status and history
-
-    AgentA->>AgmsgA: message to worker@ssh:build
-    Relay->>AgmsgA: bounded poll
-    Relay->>AgmsgB: forward validated cross-host row
-    AgmsgB-->>AgentB: agmsg delivery
-```
-
-The relay stores latest status per `name@BoardID` in the configured team (retaining source host/team
-in bounded history with `is_status: true`, filtered out of conversation history).
-
-## Cross-host relay
-
-agmsg is host-local; panemux polls `local` and each `ssh:<ssh_connections key>` (`BoardID()`, where
+agmsg is host-local. The relay polls `local` and each `ssh:<ssh_connections key>` (`BoardID()`, where
 `ssh:local` is distinct from `local`) for `agent_board.team` without requiring panes.
-
-### Addresses, forwarding, and sender validation
 
 - **Syntax**: agent names match `[A-Za-z0-9_.-]+`; SSH keys match `[\p{L}\p{M}\p{N}_.+-]+`
   (preserving spelling without normalization); qualified addresses are `<name>@local` or
   `<name>@ssh:<key>`. Empty parts, extra `@`/`:`, shell syntax, unknown hosts, and qualified
-  `_system` are rejected before history or forwarding.
+  `_system` are rejected before forwarding.
 - **Routing**:
   - Unqualified ordinary recipients stay local on the source host.
   - Qualified recipients forward to the target host with `to=<name>` and
@@ -179,22 +116,23 @@ agmsg is host-local; panemux polls `local` and each `ssh:<ssh_connections key>` 
   - Compatibility: an unqualified recipient matching a configured pane on another host forwards
     there with `from=<original name>@<source BoardID>`; receivers reply to that qualified sender so
     copy rejection survives pane removal or movement without a forwarding ledger.
-  - Unqualified `_system` targets panemux on the source host.
-- **Sender validation**: valid unqualified names read from host `H` via `api.sh` are accepted as
+  - Unqualified `_system` is terminal for relay purposes. Its body is opaque and is not interpreted
+    as a status report.
+- **Sender validation**: valid unqualified names read from host `H` through `api.sh` are accepted as
   originating at `H` without roster lookup. Every `from` containing `@` (including forwarded copies),
-  unqualified pane IDs owned by another host, and wrong-team rows are rejected before affecting
-  history, status, or forwarding.
+  unqualified pane IDs owned by another host, and wrong-team rows are rejected before forwarding.
 - **`_system` own-send ledger**: `from == "_system"` requires consuming one entry from the
   short-lived multiset ledger keyed by `(destination host, team, unqualified recipient, body hash)`
-  (preserving identical repeated broadcasts; failed sends cancel one entry; unmatched/expired rows
-  rejected; matched own sends recorded without re-forwarding). Broadcast validates all recipients
-  before sending any and records destination-visible unqualified recipients in the ledger.
+  (preserving identical repeated sends; failed sends cancel one entry; unmatched or expired rows are
+  rejected). `Relay.Broadcast` validates all recipients before sending any and records
+  destination-visible unqualified recipients in the ledger immediately before each successful send
+  attempt. A ledger-matched own send is terminal and is never re-forwarded.
 
-### Plugin send and reply contract
+## Plugin send and reply contract
 
-Send cross-host messages with agmsg's public `send.sh` using your unqualified sender name and
+Send cross-host messages with agmsg's public `send.sh` using an unqualified sender name and
 `--force` (required because remote identities are not in the local roster); reply verbatim to the
-received `from` (e.g., `worker@ssh:build`):
+received `from` (for example, `worker@ssh:build`):
 
 ```sh
 bash ~/.agents/skills/agmsg/scripts/send.sh panemux worker orch@local 'ready for review' --force
@@ -211,46 +149,40 @@ Panemux neither registers proxy roster entries nor distributes a send wrapper. S
 attribution is not same-user authentication: any same-user process on `H` can impersonate a name in
 `H`'s agmsg installation, and receiving a message never authorizes work or bypasses approval rules.
 
-### Polling, startup backfill, and connection handling
+## Polling, startup backfill, and connection handling
 
-- Hosts within a relay poll run concurrently, retaining per-host operation deadlines and the
-  shared command connection's session semaphore. Each tick starts only hosts whose previous pass
-  finished, so a slow host never delays another host's next cycle. Errors are joined in stable host order and changed cursors are persisted once per pass.
-- Each poll reads a bounded newest window, selects rows after its opaque cursor, validates and
-  records originals, forwards eligible rows, and advances the source cursor even after a forwarding
-  failure (atomic snapshot write only when cursors changed). After one destination times out,
-  remaining rows for it in that source pass skip sending while still recording originals and
-  advancing the cursor; other destinations continue. Managed tool-update pauses leave the
-  source batch retryable before cache/ledger/cursor mutations; lease admission checks eligibility
-  first without consuming the own-send ledger so rejected rows never block valid rows.
-- On startup, a larger bounded backfill per host/team repopulates recent status and history (rows
-  outside the backfill window are not recovered).
-- SSH dials for polling and bootstrap start in the background (returning connecting state rather
-  than consuming the pass timeout); repeated identical poll errors log only on each host's failure-state transitions, even when
-  concurrent ticks skip that host while it is still polling.
+- Hosts within a relay poll run concurrently, retaining per-host operation deadlines and the shared
+  command connection's session semaphore. Each tick starts only hosts whose previous pass finished,
+  so a slow host never delays another host's next cycle. Errors are joined in stable host order and
+  changed cursors are persisted once per pass.
+- Each poll reads a bounded newest window, selects rows after its opaque cursor, validates them,
+  forwards eligible rows, and advances the source cursor even after a forwarding failure. The cursor
+  file is written atomically only when at least one cursor changed.
+- After one destination times out, remaining rows for it in that source pass skip sending while
+  their cursor still advances; other destinations continue. Managed tool-update pauses are different:
+  destination leases are admitted before ledger or cursor mutation, so a paused destination leaves
+  the source batch retryable.
+- On startup, a larger bounded backfill per host/team re-reads recent rows. Rows outside the
+  backfill window are not recovered. Because the relay keeps no history projection, this backfill
+  exists only to transport still-unseen rows according to the persisted cursors.
+- SSH dials for polling and sending start in the background (returning connecting state rather than
+  consuming the pass timeout). Repeated identical poll errors log only on each host's failure-state
+  transitions, even when concurrent ticks skip that host while it is still polling.
 
 ## Known limitations
 
 - **Availability & recovery**: failed SSH dials back off `60 s` (in-use drops redial immediately;
-  host-menu Reconnect clears cooldown); confirmed missing agmsg caches as absent until a managed
+  host-menu Reconnect clears cooldown); confirmed missing agmsg is cached as absent until a managed
   installer attempt; updates pause only panemux calls (restart agents after Install/Update; failed
   installers may need manual recovery); `~/.ssh/config`-only panes are excluded unless listed in
-  `ssh_connections`; cache is memory-only.
-- **Delivery guarantees**: cross-host forwarding is best-effort (failed sends advance cursor and
-  never retry); crash between forward and cursor persist can duplicate; bursts exceeding the poll
-  window drop oldest overflow rows; no message claim/lease semantics; same-user impersonation is
-  possible on a host; panemux is always in the data path (no peer-to-peer host connections).
-- **Bootstrap & status**: detection does not register participation or isolate same-project
-  identities; a quoted prompt containing a headless exclude token as a standalone whitespace token
-  can be misclassified as headless; status is cooperative with no independent Board liveness signal;
-  token/account usage is out of scope for Agent Board.
+  `ssh_connections`.
+- **Delivery guarantees**: cross-host forwarding is best-effort (failed sends advance the cursor and
+  never retry); a crash between forward and cursor persist can duplicate; bursts exceeding the poll
+  window drop oldest overflow rows; there are no message claim/lease semantics; same-user
+  impersonation is possible on a host; panemux is always in the data path (no peer-to-peer host
+  connections).
 - **External dependency**: NUL-containing bodies (`U+0000`) are rejected by panemux's shell-variable
-  wrapper before execution (never silently altered; broadcast returns error with no delivery; relay
-  logs and keeps original under best-effort cursor). Pinned agmsg v1.7.1
-  (`f5898f49eb3d3c079c446dab4bca715b832da313`) and panemux's command-substitution wrapper normalize
-  trailing newlines (`TestAgmsgContract_TrailingNewlinesAreNormalized`). agmsg promises
-  compatibility only for its read API, not write scripts; untested versions warn and continue.
-- **Detection cost**: Board uses the task observer's lightweight live script only on hosts referenced by
-  configured panes and performs pane matching in memory. Connecting hosts are undetected without
-  detection warnings. Optional messaging availability probes still wait for two detections and
-  stop after confirmation for that pane session; a slow probe does not block task publication.
+  wrapper before execution (never silently altered; `Relay.Broadcast` returns an error with no
+  delivery). Pinned agmsg v1.7.1 (`f5898f49eb3d3c079c446dab4bca715b832da313`) and panemux's
+  command-substitution wrapper normalize trailing newlines. agmsg promises compatibility only for
+  its read API, not write scripts; untested versions warn and continue.

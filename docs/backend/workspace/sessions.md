@@ -24,7 +24,7 @@ connection resolution, and live pane Git/PR metadata. Wire contracts live in
 4. Create the in-memory session manager.
 5. Traverse every configured workspace layout and start each pane session, including panes in
    inactive workspaces.
-6. Start the enabled Agent Board relay and bootstrap.
+6. Start the enabled Agent Board relay for the server lifetime.
 7. Schedule enabled global agmsg automatic-update checks across hosts, then start the HTTP server
    and serve the embedded frontend. With `--open`, print a one-time login URL to the terminal and open the browser on the plain
    address.

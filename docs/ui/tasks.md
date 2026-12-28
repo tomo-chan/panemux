@@ -118,7 +118,7 @@ actions never nest inside another interactive element.
 ### Agent state vocabulary
 
 The six task states are the only states panemux shows. Every surface that shows one (the task
-board, the Type in pane popup, workspace attention and the Agent Board) writes it from one table
+board, the Type in pane popup, and workspace attention) writes it from one table
 (`frontend/src/utils/agentState.ts`) as a glyph, a label and a color together, so no state is told
 apart by color alone. The task board stylesheet's state colors are checked against that table.
 
@@ -131,8 +131,7 @@ apart by color alone. The task board stylesheet's state colors are checked again
 | `unknown` | ? Unknown | `#c586c0` |
 | `stop` | ■ Stopped | `#80858d` |
 
-Done is a record, not a state, and keeps `#7fae6a`. An Agent Board self-report is free text and is
-shown as a note, never colored as a state.
+Done is a record, not a state, and keeps `#7fae6a`.
 
 Label colors come from the fixed palette (`#569cd6`, `#4ec9b0`, `#9cdcfe`, `#d7a26b`, `#b48ead`,
 `#c678dd`, `#8a9199`, `#e06c6c`), chosen by hashing the label so each label keeps a stable color.

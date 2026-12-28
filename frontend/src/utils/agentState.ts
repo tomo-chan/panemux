@@ -1,10 +1,9 @@
 import type { TaskState } from '../schemas'
 
 // The one vocabulary for an agent's state. The task board, the Type in pane
-// popup, pane and workspace attention and the Agent Board all show a state
-// through this table, as a glyph, a label and a color together, so no state
-// is told apart by color alone. Free-text self-reports are not states: they
-// are shown as notes beside the observed state. See docs/ui/tasks.md.
+// popup, and pane and workspace attention all show a state through this table,
+// as a glyph, a label and a color together, so no state is told apart by color
+// alone. See docs/ui/tasks.md.
 export const AGENT_STATE: Record<TaskState, { label: string; glyph: string; color: string }> = {
   wait: { label: 'Waiting for input', glyph: '◆', color: '#e2b86b' },
   busy: { label: 'Working', glyph: '●', color: '#4ec9b0' },

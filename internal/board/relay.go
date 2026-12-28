@@ -208,7 +208,7 @@ func (r *Relay) pollHost(ctx context.Context, host string, limit int) (bool, err
 		return false, fmt.Errorf("since: %w", err)
 	}
 
-	// Admit all involved destinations before touching cache, ledger or cursor.
+	// Admit all involved destinations before consuming ledger entries or moving the cursor.
 	// A paused destination leaves the source batch retryable on the next poll.
 	routing := r.routing()
 	leased := map[string]MessageClient{host: client}
