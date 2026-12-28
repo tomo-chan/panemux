@@ -367,7 +367,7 @@ func TestRelayOwnSendLedgerUseConformsToModel(t *testing.T) {
 
 	hostA := &fakeMessageClient{hostID: "host-a"}
 	hostB := &fakeMessageClient{hostID: "host-b"}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{
+	r := newTestRelay(map[string]MessageClient{
 		"host-a": hostA, "host-b": hostB,
 	}, map[string]string{"pane-a": "host-a", "pane-b": "host-b"})
 	c.watch(r.ledger)
@@ -403,6 +403,4 @@ func TestRelayOwnSendLedgerUseConformsToModel(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Positive(t, c.steps, "the relay never reached the ledger")
-	require.Len(t, r.cache.MessagesSince(0), 2,
-		"exactly the two genuinely-sent rows should have survived validFrom")
 }

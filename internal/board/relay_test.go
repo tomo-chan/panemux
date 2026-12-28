@@ -54,38 +54,21 @@ func (f *fakeMessageClient) sinceCallCount() int {
 	return len(f.sinceLimits)
 }
 
-func newTestRelay(cache *BoardCache, clients map[string]MessageClient, paneHosts map[string]string) *Relay {
-	return NewRelay(cache, RelayConfig{
+func newTestRelay(clients map[string]MessageClient, paneHosts map[string]string) *Relay {
+	return NewRelay(RelayConfig{
 		Team: "panemux", Clients: clients, PaneHosts: paneHosts,
 		Limit: 100, BackfillLimit: 1000,
 	})
 }
 
 func TestRelay_Poll_NoKnownHosts_NoOp(t *testing.T) {
-	r := newTestRelay(NewBoardCache(), nil, nil)
+	r := newTestRelay(nil, nil)
 	assert.NoError(t, r.Poll(context.Background()))
-}
-
-func TestRelayPollDeliversWhileAnotherHostIsBlocked(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	cache := NewBoardCache()
-	fast := &fakeMessageClient{hostID: "host-b", sinceRows: []Row{
-		{ID: "1", Team: "panemux", From: "sender", To: "receiver", Body: "ready"},
-	}}
-	r := newTestRelay(cache, map[string]MessageClient{
-		"host-a": &blockingMessageClient{hostID: "host-a"}, "host-b": fast,
-	}, nil)
-	done := make(chan error, 1)
-	go func() { done <- r.Poll(ctx) }()
-	assert.Eventually(t, func() bool { return len(cache.MessagesSince(0)) == 1 }, time.Second, time.Millisecond)
-	cancel()
-	<-done
 }
 
 func TestRelay_Poll_AlreadyCanceledContext_ReturnsErrorImmediately(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "host-a"}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"host-a": hostA}, nil)
+	r := newTestRelay(map[string]MessageClient{"host-a": hostA}, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -95,36 +78,15 @@ func TestRelay_Poll_AlreadyCanceledContext_ReturnsErrorImmediately(t *testing.T)
 	assert.Empty(t, hostA.sinceLimits, "no client call should happen once ctx is already canceled")
 }
 
-func TestRelay_Poll_FromKnownLocalPane_ToKnownPaneSameHost_Appended(t *testing.T) {
-	hostA := &fakeMessageClient{hostID: "host-a", sinceRows: []Row{
-		{ID: "1", Team: "panemux", From: "pane-a", To: "pane-b", Body: "hi"},
-	}}
-	cache := NewBoardCache()
-	paneHosts := map[string]string{"pane-a": "host-a", "pane-b": "host-a"}
-	r := newTestRelay(cache, map[string]MessageClient{"host-a": hostA}, paneHosts)
-
-	require.NoError(t, r.Poll(context.Background()))
-
-	rows := cache.MessagesSince(0)
-	require.Len(t, rows, 1)
-	assert.Equal(t, "hi", rows[0].Row.Body)
-	assert.Empty(t, hostA.sendCalls, "same-host delivery needs no relay Send")
-}
-
 func TestRelay_Poll_ToKnownPaneDifferentHost_RelaysAndAppendsOnce(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "local", sinceRows: []Row{
 		{ID: "1", Team: "panemux", From: "claude-a", To: "codex-b", Body: "please review"},
 	}}
 	hostB := &fakeMessageClient{hostID: "ssh:build"}
-	cache := NewBoardCache()
 	paneHosts := map[string]string{"claude-a": "local", "codex-b": "ssh:build"}
-	r := newTestRelay(cache, map[string]MessageClient{"local": hostA, "ssh:build": hostB}, paneHosts)
+	r := newTestRelay(map[string]MessageClient{"local": hostA, "ssh:build": hostB}, paneHosts)
 
 	require.NoError(t, r.Poll(context.Background()))
-
-	rows := cache.MessagesSince(0)
-	require.Len(t, rows, 1, "the row must be appended exactly once, from local's own poll")
-	assert.Equal(t, "please review", rows[0].Row.Body)
 
 	require.Len(t, hostB.sendCalls, 1)
 	want := sentMessage{Team: "panemux", From: "claude-a@local", To: "codex-b", Body: "please review"}
@@ -139,9 +101,8 @@ func TestRelay_Poll_RelayedRowNotDoubleCounted(t *testing.T) {
 		{ID: "1", Team: "panemux", From: "claude-a", To: "codex-b", Body: "please review"},
 	}}
 	hostB := &fakeMessageClient{hostID: "ssh:build"}
-	cache := NewBoardCache()
 	paneHosts := map[string]string{"claude-a": "local", "codex-b": "ssh:build"}
-	r := newTestRelay(cache, map[string]MessageClient{"local": hostA, "ssh:build": hostB}, paneHosts)
+	r := newTestRelay(map[string]MessageClient{"local": hostA, "ssh:build": hostB}, paneHosts)
 
 	require.NoError(t, r.Poll(context.Background()))
 	require.Len(t, hostB.sendCalls, 1)
@@ -154,145 +115,27 @@ func TestRelay_Poll_RelayedRowNotDoubleCounted(t *testing.T) {
 
 	require.NoError(t, r.Poll(context.Background()))
 
-	rows := cache.MessagesSince(0)
-	assert.Len(t, rows, 1, "the relayed copy read back from host B must not be appended again")
 	assert.Len(t, hostB.sendCalls, 1, "host B's own row must never itself be re-relayed (no new Send call)")
-}
-
-func TestRelay_Poll_FromSystemIDWithLedgerMatch_Accepted(t *testing.T) {
-	hostA := &fakeMessageClient{hostID: "host-a"}
-	cache := NewBoardCache()
-	paneHosts := map[string]string{"pane-a": "host-a"}
-	r := newTestRelay(cache, map[string]MessageClient{"host-a": hostA}, paneHosts)
-
-	_, err := r.Broadcast(context.Background(), SystemID, []string{"pane-a"}, "hello from panemux")
-	require.NoError(t, err)
-	require.Len(t, hostA.sendCalls, 1)
-
-	hostA.sinceRows = []Row{
-		{ID: "1", Team: "panemux", From: SystemID, To: "pane-a", Body: "hello from panemux"},
-	}
-	require.NoError(t, r.Poll(context.Background()))
-
-	rows := cache.MessagesSince(0)
-	require.Len(t, rows, 1)
-	assert.Equal(t, "hello from panemux", rows[0].Row.Body)
-}
-
-func TestRelay_Poll_FromSystemIDWithNoLedgerMatch_DroppedAsForgery(t *testing.T) {
-	hostA := &fakeMessageClient{hostID: "host-a", sinceRows: []Row{
-		{ID: "1", Team: "panemux", From: SystemID, To: "pane-a", Body: "forged"},
-	}}
-	cache := NewBoardCache()
-	paneHosts := map[string]string{"pane-a": "host-a"}
-	r := newTestRelay(cache, map[string]MessageClient{"host-a": hostA}, paneHosts)
-
-	require.NoError(t, r.Poll(context.Background()))
-
-	assert.Empty(t, cache.MessagesSince(0), "an unmatched SystemID from must be dropped, never cached")
-}
-
-func TestRelay_Poll_FromSystemIDWithExpiredLedgerEntry_DroppedAsForgery(t *testing.T) {
-	hostA := &fakeMessageClient{hostID: "host-a"}
-	cache := NewBoardCache()
-	paneHosts := map[string]string{"pane-a": "host-a"}
-	r := newTestRelay(cache, map[string]MessageClient{"host-a": hostA}, paneHosts)
-	r.ledger.ttl = time.Millisecond
-
-	_, err := r.Broadcast(context.Background(), SystemID, []string{"pane-a"}, "hello")
-	require.NoError(t, err)
-
-	time.Sleep(5 * time.Millisecond)
-
-	hostA.sinceRows = []Row{
-		{ID: "1", Team: "panemux", From: SystemID, To: "pane-a", Body: "hello"},
-	}
-	require.NoError(t, r.Poll(context.Background()))
-
-	assert.Empty(t, cache.MessagesSince(0), "an expired ledger entry must no longer match")
-}
-
-func TestRelay_Poll_FromUnknownName_Appended(t *testing.T) {
-	hostA := &fakeMessageClient{hostID: "host-a", sinceRows: []Row{
-		{ID: "1", Team: "panemux", From: "stranger", To: "pane-a", Body: "hi"},
-	}}
-	cache := NewBoardCache()
-	paneHosts := map[string]string{"pane-a": "host-a"}
-	r := newTestRelay(cache, map[string]MessageClient{"host-a": hostA}, paneHosts)
-
-	require.NoError(t, r.Poll(context.Background()))
-
-	assert.Len(t, cache.MessagesSince(0), 1)
-}
-
-func TestRelay_Poll_ToSystemID_StatusBody_RecordsStatusAndAppendsHistory(t *testing.T) {
-	hostA := &fakeMessageClient{hostID: "host-a", sinceRows: []Row{
-		{ID: "1", Team: "panemux", From: "pane-a", To: SystemID, Body: `{"kind":"board_status","state":"working"}`},
-	}}
-	cache := NewBoardCache()
-	paneHosts := map[string]string{"pane-a": "host-a"}
-	r := newTestRelay(cache, map[string]MessageClient{"host-a": hostA}, paneHosts)
-
-	require.NoError(t, r.Poll(context.Background()))
-
-	snap := cache.StatusSnapshot()
-	require.Contains(t, snap, "pane-a@host-a")
-	assert.Equal(t, "working", snap["pane-a@host-a"].State)
-
-	rows := cache.MessagesSince(0)
-	require.Len(t, rows, 1, "status rows are still appended to history, per the design doc")
-	assert.Empty(t, hostA.sendCalls, "status reports are never relayed cross-host")
-}
-
-func TestRelay_Poll_ToSystemID_NonStatusBody_AppendedAsOrdinaryMessage(t *testing.T) {
-	hostA := &fakeMessageClient{hostID: "host-a", sinceRows: []Row{
-		{ID: "1", Team: "panemux", From: "pane-a", To: SystemID, Body: "just chatting"},
-	}}
-	cache := NewBoardCache()
-	paneHosts := map[string]string{"pane-a": "host-a"}
-	r := newTestRelay(cache, map[string]MessageClient{"host-a": hostA}, paneHosts)
-
-	require.NoError(t, r.Poll(context.Background()))
-
-	assert.Empty(t, cache.StatusSnapshot())
-	rows := cache.MessagesSince(0)
-	require.Len(t, rows, 1)
-	assert.Equal(t, "just chatting", rows[0].Row.Body)
-}
-
-func TestRelay_Poll_ToUnknownName_Appended(t *testing.T) {
-	hostA := &fakeMessageClient{hostID: "host-a", sinceRows: []Row{
-		{ID: "1", Team: "panemux", From: "pane-a", To: "no-such-pane", Body: "hi"},
-	}}
-	cache := NewBoardCache()
-	paneHosts := map[string]string{"pane-a": "host-a"}
-	r := newTestRelay(cache, map[string]MessageClient{"host-a": hostA}, paneHosts)
-
-	require.NoError(t, r.Poll(context.Background()))
-
-	assert.Len(t, cache.MessagesSince(0), 1)
 }
 
 func TestRelay_Poll_ClientSinceError_LoggedAndDoesNotStopOtherHosts(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "host-a", sinceErr: errors.New("message transport down")}
 	hostB := &fakeMessageClient{hostID: "host-b", sinceRows: []Row{
-		{ID: "1", Team: "panemux", From: "pane-b", To: "pane-b2", Body: "ok"},
+		{ID: "1", Team: "panemux", From: "pane-b", To: "pane-c", Body: "ok"},
 	}}
-	cache := NewBoardCache()
-	paneHosts := map[string]string{"pane-b": "host-b", "pane-b2": "host-b"}
-	r := newTestRelay(cache, map[string]MessageClient{"host-a": hostA, "host-b": hostB}, paneHosts)
+	hostC := &fakeMessageClient{hostID: "host-c"}
+	paneHosts := map[string]string{"pane-b": "host-b", "pane-c": "host-c"}
+	r := newTestRelay(map[string]MessageClient{"host-a": hostA, "host-b": hostB, "host-c": hostC}, paneHosts)
 
 	err := r.Poll(context.Background())
 	require.Error(t, err)
-
-	rows := cache.MessagesSince(0)
-	require.Len(t, rows, 1, "host-b must still be processed despite host-a's failure")
-	assert.Equal(t, "ok", rows[0].Row.Body)
+	require.Len(t, hostC.sendCalls, 1, "host-b must still be processed despite host-a's failure")
+	assert.Equal(t, "ok", hostC.sendCalls[0].Body)
 }
 
 func TestRelay_Poll_ColdStartUsesBackfillLimit_SubsequentUseSteadyStateLimit(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "host-a"}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"host-a": hostA}, nil)
+	r := newTestRelay(map[string]MessageClient{"host-a": hostA}, nil)
 
 	require.NoError(t, r.Poll(context.Background()))
 	require.NoError(t, r.Poll(context.Background()))
@@ -303,31 +146,31 @@ func TestRelay_Poll_ColdStartUsesBackfillLimit_SubsequentUseSteadyStateLimit(t *
 }
 
 func TestRelay_CursorPersistence_AcrossSimulatedRestart(t *testing.T) {
-	hostA := &fakeMessageClient{hostID: "host-a", sinceRows: []Row{
+	source := &fakeMessageClient{hostID: "host-a", sinceRows: []Row{
 		{ID: "1", Team: "panemux", From: "pane-a", To: "pane-b", Body: "one"},
 	}}
-	cache := NewBoardCache()
-	paneHosts := map[string]string{"pane-a": "host-a", "pane-b": "host-a"}
-	r1 := newTestRelay(cache, map[string]MessageClient{"host-a": hostA}, paneHosts)
+	dest := &fakeMessageClient{hostID: "host-b"}
+	paneHosts := map[string]string{"pane-a": "host-a", "pane-b": "host-b"}
+	clients := map[string]MessageClient{"host-a": source, "host-b": dest}
+	r1 := newTestRelay(clients, paneHosts)
 	require.NoError(t, r1.Poll(context.Background()))
+	require.Len(t, dest.sendCalls, 1)
 
 	persisted := r1.Cursors()
 	require.Len(t, persisted, 1)
 	assert.Equal(t, "1", persisted[0].Cursor)
 
 	// New relay instance ("restart"), seeded from the persisted cursor.
-	hostA2 := &fakeMessageClient{hostID: "host-a", sinceRows: []Row{
+	source.sinceRows = []Row{
 		{ID: "1", Team: "panemux", From: "pane-a", To: "pane-b", Body: "one"},
 		{ID: "2", Team: "panemux", From: "pane-a", To: "pane-b", Body: "two"},
-	}}
-	cache2 := NewBoardCache()
-	r2 := newTestRelay(cache2, map[string]MessageClient{"host-a": hostA2}, paneHosts)
+	}
+	r2 := newTestRelay(clients, paneHosts)
 	r2.LoadCursors(persisted)
 	require.NoError(t, r2.Poll(context.Background()))
 
-	rows := cache2.MessagesSince(0)
-	require.Len(t, rows, 1, "only the genuinely new row (id 2) should be delivered after resuming from cursor 1")
-	assert.Equal(t, "two", rows[0].Row.Body)
+	require.Len(t, dest.sendCalls, 2, "only the genuinely new row (id 2) should be delivered after resuming")
+	assert.Equal(t, "two", dest.sendCalls[1].Body)
 }
 
 //efficacy:exempt test-only rename to match the documented guarantee; implementation behavior is unchanged
@@ -335,21 +178,21 @@ func TestRelay_CursorPersistence_SuccessfulForwardCanDuplicateBeforePersist(t *t
 	// Simulates a crash between relaying and persisting the cursor: the
 	// same row is seen again on the next Poll and is delivered again, not
 	// silently deduplicated — the documented accepted tradeoff.
-	hostA := &fakeMessageClient{hostID: "host-a", sinceRows: []Row{
+	source := &fakeMessageClient{hostID: "host-a", sinceRows: []Row{
 		{ID: "1", Team: "panemux", From: "pane-a", To: "pane-b", Body: "one"},
 	}}
-	cache := NewBoardCache()
-	paneHosts := map[string]string{"pane-a": "host-a", "pane-b": "host-a"}
-	r := newTestRelay(cache, map[string]MessageClient{"host-a": hostA}, paneHosts)
+	dest := &fakeMessageClient{hostID: "host-b"}
+	paneHosts := map[string]string{"pane-a": "host-a", "pane-b": "host-b"}
+	clients := map[string]MessageClient{"host-a": source, "host-b": dest}
+	r := newTestRelay(clients, paneHosts)
 
 	require.NoError(t, r.Poll(context.Background()))
 	// Cursor deliberately NOT advanced/reloaded — simulate a crash before
 	// persistence by constructing a fresh relay with no cursor loaded.
-	r2 := newTestRelay(cache, map[string]MessageClient{"host-a": hostA}, paneHosts)
+	r2 := newTestRelay(clients, paneHosts)
 	require.NoError(t, r2.Poll(context.Background()))
 
-	rows := cache.MessagesSince(0)
-	assert.Len(t, rows, 2, "a row seen again after a lost cursor is delivered again, not dropped")
+	assert.Len(t, dest.sendCalls, 2, "a row seen again after a lost cursor is delivered again, not dropped")
 }
 
 func TestRelay_Poll_PersistCursorsCalledWithSnapshot(t *testing.T) {
@@ -357,7 +200,7 @@ func TestRelay_Poll_PersistCursorsCalledWithSnapshot(t *testing.T) {
 		{ID: "5", Team: "panemux", From: "pane-a", To: "pane-b", Body: "hi"},
 	}}
 	var captured []CursorEntry
-	r := NewRelay(NewBoardCache(), RelayConfig{
+	r := NewRelay(RelayConfig{
 		Team: "panemux", Clients: map[string]MessageClient{"host-a": hostA},
 		PaneHosts: map[string]string{"pane-a": "host-a", "pane-b": "host-a"},
 		Limit:     100, BackfillLimit: 1000,
@@ -378,7 +221,7 @@ func TestRelay_Poll_NoNewRows_PersistCursorsNotCalled(t *testing.T) {
 	// board-enabled pane at all.
 	hostA := &fakeMessageClient{hostID: "host-a"} // no sinceRows
 	persistCalls := 0
-	r := NewRelay(NewBoardCache(), RelayConfig{
+	r := NewRelay(RelayConfig{
 		Team: "panemux", Clients: map[string]MessageClient{"host-a": hostA},
 		Limit: 100, BackfillLimit: 1000,
 		PersistCursors: func([]CursorEntry) { persistCalls++ },
@@ -395,7 +238,7 @@ func TestRelay_Poll_NewRowThenSteadyState_PersistCursorsCalledOnceThenNotAgain(t
 		{ID: "5", Team: "panemux", From: "pane-a", To: "pane-b", Body: "hi"},
 	}}
 	persistCalls := 0
-	r := NewRelay(NewBoardCache(), RelayConfig{
+	r := NewRelay(RelayConfig{
 		Team: "panemux", Clients: map[string]MessageClient{"host-a": hostA},
 		PaneHosts: map[string]string{"pane-a": "host-a", "pane-b": "host-a"},
 		Limit:     100, BackfillLimit: 1000,
@@ -408,17 +251,6 @@ func TestRelay_Poll_NewRowThenSteadyState_PersistCursorsCalledOnceThenNotAgain(t
 	assert.Equal(t, 1, persistCalls, "cursor write must fire exactly once, only when it actually advanced")
 }
 
-func TestRelay_HasClients_NoClients_False(t *testing.T) {
-	r := newTestRelay(NewBoardCache(), nil, nil)
-	assert.False(t, r.HasClients())
-}
-
-func TestRelay_HasClients_WithClients_True(t *testing.T) {
-	hostA := &fakeMessageClient{hostID: "host-a"}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"host-a": hostA}, nil)
-	assert.True(t, r.HasClients())
-}
-
 func TestRelay_Poll_HostOperationTimeout_DoesNotBlockOtherHosts(t *testing.T) {
 	// Regression test: a host whose Since call never returns must not wedge
 	// the whole Poll pass — every other host must still get polled within
@@ -427,7 +259,7 @@ func TestRelay_Poll_HostOperationTimeout_DoesNotBlockOtherHosts(t *testing.T) {
 	// wait out the real 10s production default.
 	blocked := &blockingMessageClient{hostID: "host-a"}
 	hostB := &fakeMessageClient{hostID: "host-b"}
-	r := NewRelay(NewBoardCache(), RelayConfig{
+	r := NewRelay(RelayConfig{
 		Team:             "panemux",
 		Clients:          map[string]MessageClient{"host-a": blocked, "host-b": hostB},
 		Limit:            100,
@@ -475,8 +307,7 @@ func TestRelay_OperationTimeout_UnsetOrNegative_FallsBackToTheDefault(t *testing
 					{ID: "1", Team: "panemux", From: "pane-a", To: "pane-b", Body: "hi"},
 				},
 			}
-			cache := NewBoardCache()
-			r := NewRelay(cache, RelayConfig{
+			r := NewRelay(RelayConfig{
 				Team:             "panemux",
 				Clients:          map[string]MessageClient{"host-a": host},
 				PaneHosts:        map[string]string{"pane-a": "host-a", "pane-b": "host-a"},
@@ -486,7 +317,6 @@ func TestRelay_OperationTimeout_UnsetOrNegative_FallsBackToTheDefault(t *testing
 			})
 
 			require.NoError(t, r.Poll(context.Background()))
-			assert.Len(t, cache.MessagesSince(0), 1)
 			// InDelta rather than Equal: the budget observed is wall-clock
 			// remaining, so any stall between WithTimeout and the client's
 			// own read shrinks it. A second of tolerance still separates
@@ -568,7 +398,7 @@ func (b *blockingMessageClient) Send(ctx context.Context, _, _, _, _ string) err
 
 func TestRelay_Broadcast_KnownPanesSingleHost_Delivered(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "host-a"}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"host-a": hostA}, map[string]string{
+	r := newTestRelay(map[string]MessageClient{"host-a": hostA}, map[string]string{
 		"pane-a": "host-a", "pane-b": "host-a",
 	})
 
@@ -581,7 +411,7 @@ func TestRelay_Broadcast_KnownPanesSingleHost_Delivered(t *testing.T) {
 func TestRelay_Broadcast_KnownPanesAcrossTwoHosts_Delivered(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "host-a"}
 	hostB := &fakeMessageClient{hostID: "host-b"}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"host-a": hostA, "host-b": hostB}, map[string]string{
+	r := newTestRelay(map[string]MessageClient{"host-a": hostA, "host-b": hostB}, map[string]string{
 		"pane-a": "host-a", "pane-b": "host-b",
 	})
 
@@ -594,7 +424,7 @@ func TestRelay_Broadcast_KnownPanesAcrossTwoHosts_Delivered(t *testing.T) {
 
 func TestRelay_Broadcast_OneUnknownPane_AllOrNothing(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "host-a"}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"host-a": hostA}, map[string]string{
+	r := newTestRelay(map[string]MessageClient{"host-a": hostA}, map[string]string{
 		"pane-a": "host-a",
 	})
 
@@ -610,7 +440,7 @@ func TestRelay_Broadcast_OneUnknownPane_AllOrNothing(t *testing.T) {
 func TestRelay_Broadcast_SendFailurePartway_ReportsPartialDelivery(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "host-a"}
 	hostB := &fakeMessageClient{hostID: "host-b", sendErr: errors.New("ssh: connection lost")}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"host-a": hostA, "host-b": hostB}, map[string]string{
+	r := newTestRelay(map[string]MessageClient{"host-a": hostA, "host-b": hostB}, map[string]string{
 		"pane-a": "host-a", "pane-b": "host-b",
 	})
 
@@ -628,7 +458,7 @@ func TestRelay_Broadcast_SendFailure_OwnSendLedgerEntryForgotten(t *testing.T) {
 	// have it accepted as legitimate, even though nothing was ever
 	// actually delivered.
 	hostB := &fakeMessageClient{hostID: "host-b", sendErr: errors.New("ssh: connection lost")}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"host-b": hostB}, map[string]string{
+	r := newTestRelay(map[string]MessageClient{"host-b": hostB}, map[string]string{
 		"pane-b": "host-b",
 	})
 
@@ -645,7 +475,7 @@ func TestRelay_Broadcast_SendSucceeds_OwnSendLedgerEntryStillMatchable(t *testin
 	// entry must remain matchable, since that's the normal path a real
 	// relayed-back row is validated against.
 	hostB := &fakeMessageClient{hostID: "host-b"}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"host-b": hostB}, map[string]string{
+	r := newTestRelay(map[string]MessageClient{"host-b": hostB}, map[string]string{
 		"pane-b": "host-b",
 	})
 
@@ -665,7 +495,7 @@ func TestRelay_Broadcast_DuplicateSuccessfulBroadcast_BothRowsAcceptedOnPollback
 	// panemux re-sending the same text), not an attack, and must
 	// not silently lose the second occurrence from history.
 	hostB := &fakeMessageClient{hostID: "host-b"}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"host-b": hostB}, map[string]string{
+	r := newTestRelay(map[string]MessageClient{"host-b": hostB}, map[string]string{
 		"pane-b": "host-b",
 	})
 
@@ -681,7 +511,7 @@ func TestRelay_Broadcast_DuplicateSuccessfulBroadcast_BothRowsAcceptedOnPollback
 }
 
 func TestRelay_Broadcast_UnreachableHost_Error(t *testing.T) {
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{}, map[string]string{"pane-a": "host-a"})
+	r := newTestRelay(map[string]MessageClient{}, map[string]string{"pane-a": "host-a"})
 
 	delivered, err := r.Broadcast(context.Background(), SystemID, []string{"pane-a"}, "hello")
 	require.Error(t, err)
@@ -690,7 +520,7 @@ func TestRelay_Broadcast_UnreachableHost_Error(t *testing.T) {
 
 func TestRelay_RunLoop_PollsImmediatelyThenOnEachTick(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "host-a"}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"host-a": hostA}, nil)
+	r := newTestRelay(map[string]MessageClient{"host-a": hostA}, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	tick := make(chan time.Time)
@@ -716,7 +546,7 @@ func TestRelay_RunLoop_PollsImmediatelyThenOnEachTick(t *testing.T) {
 
 func TestRelay_RunLoop_PollErrorLoggedNotPanicked(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "host-a", sinceErr: errors.New("message transport down")}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"host-a": hostA}, nil)
+	r := newTestRelay(map[string]MessageClient{"host-a": hostA}, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	tick := make(chan time.Time)
@@ -736,7 +566,7 @@ func TestRelay_RunLoop_PollErrorLoggedNotPanicked(t *testing.T) {
 func TestPollLogsOnlyWhenFailureStateChanges(t *testing.T) {
 	logs := captureBoardLog(t)
 	client := &fakeMessageClient{hostID: "dev", sinceErr: errors.New("offline")}
-	relay := NewRelay(NewBoardCache(), RelayConfig{Clients: map[string]MessageClient{"dev": client}})
+	relay := NewRelay(RelayConfig{Clients: map[string]MessageClient{"dev": client}})
 	_ = relay.Poll(context.Background())
 	_ = relay.Poll(context.Background())
 	require.Equal(t, 1, strings.Count(logs.String(), "poll error:"))
@@ -751,7 +581,7 @@ func TestConcurrentPollTicksLogPersistentHostFailureOnce(t *testing.T) {
 	logs := captureBoardLog(t)
 	dead := &blockingMessageClient{hostID: "ssh:host-a"}
 	healthy := &fakeMessageClient{hostID: "ssh:host-b"}
-	relay := NewRelay(NewBoardCache(), RelayConfig{
+	relay := NewRelay(RelayConfig{
 		Clients:          map[string]MessageClient{dead.HostID(): dead, healthy.HostID(): healthy},
 		OperationTimeout: 100 * time.Millisecond,
 	})
@@ -793,28 +623,31 @@ func fakeRowsAfter(rows []Row, after string) []Row {
 }
 
 func TestRelayUsesLiveRoutingForSenderAndDestination(t *testing.T) {
-	cache := NewBoardCache()
-	client := &fakeMessageClient{hostID: "host-a"}
+	source := &fakeMessageClient{hostID: "host-a"}
+	dest := &fakeMessageClient{hostID: "ssh:host-b"}
+	clients := map[string]MessageClient{"host-a": source, "ssh:host-b": dest}
 	panes := map[string]string{}
-	relay := NewRelay(cache, RelayConfig{Team: "team", Clients: map[string]MessageClient{"host-a": client},
+	relay := NewRelay(RelayConfig{Team: "team", Clients: clients,
 		CurrentRouting: func() Routing {
-			return Routing{PaneHosts: panes, Clients: map[string]MessageClient{"host-a": client}}
+			return Routing{PaneHosts: panes, Clients: clients}
 		},
 	})
-	row := Row{Host: "host-a", Team: "team", From: "added", To: SystemID, Body: "hello"}
+	row := Row{Host: "host-a", Team: "team", From: "added", To: "peer@ssh:host-b", Body: "hello"}
 	relay.processRow(context.Background(), "host-a", row)
-	require.Len(t, cache.MessagesSince(0), 1)
+	require.Len(t, dest.sendCalls, 1, "an unregistered sender is valid")
+
 	panes = map[string]string{"added": "host-a"}
 	relay.processRow(context.Background(), "host-a", row)
-	require.Len(t, cache.MessagesSince(0), 2)
+	require.Len(t, dest.sendCalls, 2, "a sender registered on the source host remains valid")
 	_, err := relay.Broadcast(context.Background(), SystemID, []string{"added"}, "hi")
-	require.NoError(t, err)
-	panes = map[string]string{"added": "host-b"}
+	require.NoError(t, err, "Broadcast resolves the pane from the same live routing snapshot")
+
+	panes = map[string]string{"added": "ssh:host-b"}
 	relay.processRow(context.Background(), "host-a", row)
-	require.Len(t, cache.MessagesSince(0), 2, "moving a pane revokes its old host")
+	require.Len(t, dest.sendCalls, 2, "moving a pane revokes its old host")
 	panes = map[string]string{}
 	relay.processRow(context.Background(), "host-a", row)
-	require.Len(t, cache.MessagesSince(0), 3, "unregistered names are valid again after pane removal")
+	require.Len(t, dest.sendCalls, 3, "unregistered names are valid again after pane removal")
 	_, err = relay.Broadcast(context.Background(), SystemID, []string{"added"}, "hi")
 	require.Error(t, err)
 }
@@ -822,7 +655,7 @@ func TestRelayUsesLiveRoutingForSenderAndDestination(t *testing.T) {
 func TestRelaySkipsAHostRemovedBetweenRoutingSnapshots(t *testing.T) {
 	client := &fakeMessageClient{hostID: "removed"}
 	first := true
-	relay := NewRelay(NewBoardCache(), RelayConfig{CurrentRouting: func() Routing {
+	relay := NewRelay(RelayConfig{CurrentRouting: func() Routing {
 		if first {
 			first = false
 			return Routing{Clients: map[string]MessageClient{"removed": client}}
@@ -843,8 +676,7 @@ func TestRelaySkipsTimedOutDestinationForRemainingRows(t *testing.T) {
 	}
 	source.sinceRows = append(source.sinceRows, Row{ID: "last", Team: "panemux", From: "sender", To: "peer@ssh:host-b"})
 	healthy := &fakeMessageClient{hostID: "ssh:host-b"}
-	cache := NewBoardCache()
-	r := NewRelay(cache, RelayConfig{Team: "panemux", OperationTimeout: 50 * time.Millisecond,
+	r := NewRelay(RelayConfig{Team: "panemux", OperationTimeout: 50 * time.Millisecond,
 		Clients: map[string]MessageClient{
 			"ssh:host-a": source, "ssh:host-b": healthy, "ssh:host-c": &blockingMessageClient{hostID: "ssh:host-c"},
 		}})
@@ -853,13 +685,12 @@ func TestRelaySkipsTimedOutDestinationForRemainingRows(t *testing.T) {
 	assert.Less(t, time.Since(started), 200*time.Millisecond,
 		"one destination must consume at most one timeout per source pass")
 	require.Len(t, healthy.sendCalls, 1)
-	assert.Len(t, cache.MessagesSince(0), 6, "failed forwarding still records originals and advances the cursor")
 	assert.Contains(t, r.Cursors(), CursorEntry{Host: "ssh:host-a", Team: "panemux", Cursor: "last"})
 }
 
 func TestRelayRunLoopPollsHealthyHostAgainWhileOtherHostIsBlocked(t *testing.T) {
 	healthy := &fakeMessageClient{hostID: "ssh:host-b"}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{
+	r := newTestRelay(map[string]MessageClient{
 		"ssh:host-a": &blockingMessageClient{hostID: "ssh:host-a"}, "ssh:host-b": healthy,
 	}, nil)
 	ctx, cancel := context.WithCancel(context.Background())

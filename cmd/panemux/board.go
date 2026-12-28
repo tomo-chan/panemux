@@ -43,8 +43,7 @@ func setupBoard(
 		readConfig = readers[0]
 	}
 	routing := newBoardRouting(readConfig, execution, tools)
-	cache := board.NewBoardCache()
-	relay := board.NewRelay(cache, board.RelayConfig{
+	relay := board.NewRelay(board.RelayConfig{
 		Team: cfg.AgentBoard.Team, CurrentRouting: routing, PaneHosts: paneHosts,
 		Limit: defaultBoardPollLimit, BackfillLimit: defaultBoardBackfillLimit, PersistCursors: persistBoardCursors,
 	})

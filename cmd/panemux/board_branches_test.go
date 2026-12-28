@@ -74,13 +74,8 @@ func boardEnabledConfig(panes ...*config.PaneConfig) *config.Config {
 
 // ── setupBoard ───────────────────────────────────────────────────────────────
 
-// The existing setupBoard test uses a default config, which has no
-// board-enabled pane, so every loop body inside it was skipped. With one
-// enabled pane and an agmsg install to find, the host is registered and a
-// client is built for it.
-func TestSetupBoard_BoardEnabledPane_BuildsAClientForItsHost(t *testing.T) {
+func TestSetupBoard_BoardEnabledPane_IsRoutedToItsHost(t *testing.T) {
 	isolatedHome(t)
-	installAgmsg(t, "")
 	cfg := boardEnabledConfig(paneConfig("pane-a"))
 
 	pool := hostexec.New(hostexec.Options{})
@@ -88,25 +83,23 @@ func TestSetupBoard_BoardEnabledPane_BuildsAClientForItsHost(t *testing.T) {
 	relay := setupBoard(cfg, pool, nil)
 
 	require.NotNil(t, relay)
-	assert.True(t, relay.HasClients(),
-		"the enabled pane's host must reach the relay's client map, or it is silently off the board")
+	assert.Equal(t, map[string]string{"pane-a": "local"}, configuredBoardPanes(cfg, false))
 }
 
-// With no agmsg installed the host is skipped rather than given a client that
-// would fail on every poll for the life of the process.
-func TestSetupBoard_NoAgmsgInstall_SkipsTheHost(t *testing.T) {
+// With no agmsg installed the lazy host client probes once, remembers the
+// absence, and keeps the rest of the relay alive instead of failing startup.
+func TestSetupBoard_NoAgmsgInstall_KeepsALazyRetryableClient(t *testing.T) {
 	isolatedHome(t)
-	cfg := boardEnabledConfig(
-		paneConfig("pane-a"),
-	)
+	logs := captureBoardLog(t)
+	cfg := boardEnabledConfig(paneConfig("pane-a"))
 
 	pool := hostexec.New(hostexec.Options{})
 	t.Cleanup(pool.Close)
 	relay := setupBoard(cfg, pool, nil)
 
 	require.NotNil(t, relay)
-	assert.True(t, relay.HasClients(), "the lazy host wrapper remembers a confirmed absent install")
 	relay.Poll(context.Background())
+	assert.Contains(t, logs.String(), "no agmsg installation")
 }
 
 // A cursor file panemux cannot parse is logged and ignored. Startup continues

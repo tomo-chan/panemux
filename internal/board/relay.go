@@ -47,11 +47,10 @@ type RelayConfig struct {
 }
 
 // Relay is panemux's message poller: it reads every known host's transport
-// team, updates BoardCache, and relays cross-host messages. See
+// team and relays cross-host messages. See
 // docs/backend/agent-board/relay.md's Cross-host relay section for the full design this
 // implements.
 type Relay struct {
-	cache          *BoardCache
 	ledger         *ownSendLedger
 	clients        map[string]MessageClient
 	paneHosts      map[string]string
@@ -69,14 +68,13 @@ type Relay struct {
 	backfilled     bool
 }
 
-// NewRelay returns a Relay that writes into cache as it polls.
-func NewRelay(cache *BoardCache, cfg RelayConfig) *Relay {
+// NewRelay returns a Relay for cfg.
+func NewRelay(cfg RelayConfig) *Relay {
 	opTimeout := cfg.OperationTimeout
 	if opTimeout <= 0 {
 		opTimeout = hostOperationTimeout
 	}
 	return &Relay{
-		cache:          cache,
 		ledger:         newOwnSendLedger(),
 		clients:        cfg.Clients,
 		paneHosts:      cfg.PaneHosts,
@@ -117,13 +115,6 @@ func (r *Relay) Cursors() []CursorEntry {
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Host < entries[j].Host })
 	return entries
-}
-
-// HasClients reports whether the relay knows of at least one message transport-reachable
-// host. Callers can use this to skip starting the poll loop altogether when
-// there is nothing to poll — see cmd/panemux/main.go's use of this before starting Run.
-func (r *Relay) HasClients() bool {
-	return len(r.routing().Clients) > 0
 }
 
 // Poll runs exactly one pass: on the very first call it performs the
@@ -265,8 +256,8 @@ func lastRowID(rows []Row, prev string) string {
 	return rows[len(rows)-1].ID
 }
 
-// processRow records accepted originals at their source host. Qualified senders
-// are copies (or forgeries), so they never enter history, status or relay again.
+// processRow routes one accepted original. Qualified senders are copies (or
+// forgeries), so they are never relayed again.
 func (r *Relay) processRow(ctx context.Context, sourceHost string, row Row) {
 	r.processRowUsing(ctx, sourceHost, row, r.routing(), nil)
 }
@@ -281,11 +272,7 @@ func (r *Relay) processRowUsing(
 	}
 
 	row.Host = sourceHost
-	r.cache.AppendMessage(row)
 	if row.To == SystemID {
-		if status, ok := IsStatusRow(row); ok {
-			r.cache.RecordStatus((Identity{Name: row.From, Host: sourceHost}).String(), status)
-		}
 		return
 	}
 	if row.From == SystemID {

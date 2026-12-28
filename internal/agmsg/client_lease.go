@@ -2,9 +2,7 @@ package agmsg
 
 import (
 	"context"
-	"errors"
 	"panemux/internal/board"
-	"panemux/internal/hosttools"
 )
 
 func (c *Client) begin() (func(), error) {
@@ -44,8 +42,6 @@ func (c leasedClient) Since(ctx context.Context, team, after string, limit int) 
 func (c leasedClient) Send(ctx context.Context, team, from, to, body string) error {
 	return c.send(ctx, team, from, to, body)
 }
-func (c leasedClient) Available(ctx context.Context) (bool, error) { return c.available(ctx) }
-
 func (c *Client) Since(ctx context.Context, team, after string, limit int) ([]board.Row, error) {
 	release, err := c.begin()
 	if err != nil {
@@ -61,15 +57,4 @@ func (c *Client) Send(ctx context.Context, team, from, to, body string) error {
 	}
 	defer release()
 	return c.send(ctx, team, from, to, body)
-}
-func (c *Client) Available(ctx context.Context) (bool, error) {
-	release, err := c.begin()
-	if err != nil {
-		if errors.Is(err, hosttools.ErrUpdating) {
-			return false, errors.Join(board.ErrParticipationPaused, err)
-		}
-		return false, err
-	}
-	defer release()
-	return c.available(ctx)
 }

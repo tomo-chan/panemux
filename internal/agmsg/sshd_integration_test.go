@@ -165,8 +165,7 @@ func TestSSHDRelayDeliversAcrossHostsWithoutDuplicates(t *testing.T) {
 	localClient := NewRemoteAgmsgClient(host.Local.BoardID(), writeSSHDRelayFixture(t), host.Bind(localPool, host.Local))
 
 	const team = "panemux-relay"
-	cache := board.NewBoardCache()
-	relay := board.NewRelay(cache, board.RelayConfig{Team: team, Limit: 100, BackfillLimit: 1000,
+	relay := board.NewRelay(board.RelayConfig{Team: team, Limit: 100, BackfillLimit: 1000,
 		Clients:   map[string]board.MessageClient{"local": localClient, remoteID: remoteClient},
 		PaneHosts: map[string]string{"local-worker": "local", "remote-worker": remoteID}})
 

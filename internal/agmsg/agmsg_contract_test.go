@@ -571,10 +571,9 @@ func TestAgmsgContract_ShellMetacharacterBodyRoundTrips(t *testing.T) {
 		"the body must round-trip byte for byte: no shell expansion, no SQL interpretation, no quote stripping")
 }
 
-// TestAgmsgContract_StatusRowRoundTrips walks the status path end to end
-// against a real store: a board_status body addressed to _system comes back
-// recognizable to the same parser the relay uses.
-func TestAgmsgContract_StatusRowRoundTrips(t *testing.T) {
+// TestAgmsgContract_SystemRowRoundTrips verifies that a JSON body addressed
+// to _system survives a real store round trip as opaque transport content.
+func TestAgmsgContract_SystemRowRoundTrips(t *testing.T) {
 	client, _ := contractClient(t, "contract")
 	ctx := contractCtx(t)
 
@@ -588,11 +587,7 @@ func TestAgmsgContract_StatusRowRoundTrips(t *testing.T) {
 	assert.Equal(t, board.SystemID, rows[0].To,
 		"the _system sentinel must survive agmsg's own agent-name handling verbatim")
 
-	status, ok := board.IsStatusRow(rows[0])
-	require.True(t, ok, "a board_status body must still be recognized after a real round trip")
-	assert.Equal(t, "working", status.State)
-	assert.Equal(t, "/tmp/sample-project", status.CWD)
-	assert.Equal(t, "fixing failing tests", status.Summary)
+	assert.Equal(t, body, rows[0].Body, "a status-shaped body is opaque transport content")
 }
 
 // TestAgmsgContract_SinceOnEmptyTeamIsEmptyNotAnError covers the cold-start

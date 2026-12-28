@@ -1,5 +1,5 @@
-// Package agmsg implements the board messaging and participation ports using
-// operator-installed agmsg scripts and the shared host execution port.
+// Package agmsg implements the board messaging port using operator-installed
+// agmsg scripts and the shared host execution port.
 package agmsg
 
 import (
@@ -37,7 +37,6 @@ func NewClient(cfg ClientConfig) *Client {
 }
 
 var _ board.MessageClient = (*Client)(nil)
-var _ board.Participation = (*Client)(nil)
 
 func resolveHostAgmsgPath(ctx context.Context, runner host.Runner, path string) (string, error) {
 	resolved, err := ResolveRemoteAgmsgPath(ctx, runner, path)
@@ -51,17 +50,15 @@ func resolveHostAgmsgPath(ctx context.Context, runner host.Runner, path string) 
 // a confirmed absent install is remembered until the tool manager changes its revision.
 // Discovery is published once; probes leave the cache mutex free while doing I/O.
 type Client struct {
-	beginCall         func() (func(), error)
-	revision          func() uint64
-	runner            host.Runner
-	sendRunner        host.Runner
-	resolvedPath      *string
-	participationPath string
-	id, path          string
-	participationMu   sync.Mutex
-	mu                sync.Mutex
-	seenRevision      uint64
-	absent            bool
+	beginCall    func() (func(), error)
+	revision     func() uint64
+	runner       host.Runner
+	sendRunner   host.Runner
+	resolvedPath *string
+	id, path     string
+	mu           sync.Mutex
+	seenRevision uint64
+	absent       bool
 }
 
 func (c *Client) HostID() string { return c.id }
@@ -154,36 +151,4 @@ func (c *Client) send(ctx context.Context, team, from, to, body string) error {
 		return fmt.Errorf("send host message: %w", err)
 	}
 	return nil
-}
-
-// participationRoot keeps bootstrap path discovery separate from relay absence
-// caching: a missing install is re-probed on every eligible bootstrap tick.
-func (c *Client) participationRoot(ctx context.Context) (string, error) {
-	c.participationMu.Lock()
-	defer c.participationMu.Unlock()
-	if c.participationPath != "" {
-		return c.participationPath, nil
-	}
-	path, err := resolveHostAgmsgPath(ctx, c.runner, c.path)
-	if err != nil {
-		return "", err
-	}
-	c.participationPath = path
-	return path, nil
-}
-func (c *Client) Description() board.ParticipationDescription {
-	return board.ParticipationDescription{Name: "agmsg", PathSetting: "agmsg installation path"}
-}
-func (c *Client) ValidateAddress(team, paneID string) error {
-	if err := validateIdentifiers(team, paneID, paneID); err != nil {
-		return fmt.Errorf("pane %q or team %q is not a valid agmsg identifier", paneID, team)
-	}
-	return nil
-}
-func (c *Client) available(ctx context.Context) (bool, error) {
-	path, err := c.participationRoot(ctx)
-	if err != nil {
-		return false, fmt.Errorf("%w: %w", board.ErrParticipationPath, err)
-	}
-	return RemoteAgmsgPresent(ctx, c.runner, path)
 }

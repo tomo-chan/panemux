@@ -88,18 +88,15 @@ func TestRelayPollAdvancesCursorAcrossUUIDRows(t *testing.T) {
 	}}
 	hostB := &fakeMessageClient{hostID: "host-b"}
 
-	cache := NewBoardCache()
-	r := newTestRelay(cache,
+	r := newTestRelay(
 		map[string]MessageClient{"host-a": hostA, "host-b": hostB},
 		map[string]string{"pane-a": "host-a", "pane-b": "host-b"})
 
 	require.NoError(t, r.Poll(context.Background()))
 	require.Len(t, hostB.sendCalls, 2, "first poll relays both rows to the destination host")
-	require.Len(t, cache.MessagesSince(0), 2)
 
 	require.NoError(t, r.Poll(context.Background()))
 	assert.Len(t, hostB.sendCalls, 2, "second poll must relay nothing: the cursor advanced past both rows")
-	assert.Len(t, cache.MessagesSince(0), 2, "and must not append the same rows to history again")
 }
 
 // TestRelayPollCursorOutsideWindowSelfCorrects pins the bounded shape of the
@@ -113,17 +110,17 @@ func TestRelayPollCursorOutsideWindowSelfCorrects(t *testing.T) {
 		uuidRelayRow(uuidIDs[2], "one"),
 		uuidRelayRow(uuidIDs[3], "two"),
 	}}
-	cache := NewBoardCache()
-	r := newTestRelay(cache,
-		map[string]MessageClient{"host-a": hostA},
-		map[string]string{"pane-a": "host-a", "pane-b": "host-a"})
+	hostB := &fakeMessageClient{hostID: "host-b"}
+	r := newTestRelay(
+		map[string]MessageClient{"host-a": hostA, "host-b": hostB},
+		map[string]string{"pane-a": "host-a", "pane-b": "host-b"})
 	// A cursor from before a burst larger than one poll's --limit: message transport
 	// can no longer show panemux where it left off.
 	r.LoadCursors([]CursorEntry{{Host: "host-a", Team: "panemux", Cursor: "missing-cursor"}})
 
 	require.NoError(t, r.Poll(context.Background()))
-	require.Len(t, cache.MessagesSince(0), 2, "an unresolvable cursor re-delivers the window rather than skipping it")
+	require.Len(t, hostB.sendCalls, 2, "an unresolvable cursor re-delivers the window rather than skipping it")
 
 	require.NoError(t, r.Poll(context.Background()))
-	assert.Len(t, cache.MessagesSince(0), 2, "and the next poll is quiet: the cursor now anchors inside the window")
+	assert.Len(t, hostB.sendCalls, 2, "and the next poll is quiet: the cursor now anchors inside the window")
 }

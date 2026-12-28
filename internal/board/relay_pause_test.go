@@ -29,7 +29,7 @@ func TestRelayPausedDestinationPreservesSourceCursor(t *testing.T) {
 		{ID: "1", Team: "panemux", From: "a-pane", To: "b-pane", Body: "hello"},
 	}}}
 	dest := &pausingClient{fakeMessageClient: &fakeMessageClient{hostID: "b"}, paused: true}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"a": source, "b": dest},
+	r := newTestRelay(map[string]MessageClient{"a": source, "b": dest},
 		map[string]string{"a-pane": "a", "b-pane": "b"})
 	require.ErrorContains(t, r.Poll(context.Background()), "updating")
 	require.Empty(t, r.Cursors())
@@ -43,7 +43,7 @@ func TestRelayPausedDestinationPreservesSourceCursor(t *testing.T) {
 
 func TestBroadcastWhilePausedDoesNotSend(t *testing.T) {
 	c := &pausingClient{fakeMessageClient: &fakeMessageClient{hostID: "a"}, paused: true}
-	r := newTestRelay(NewBoardCache(), map[string]MessageClient{"a": c}, map[string]string{"pane": "a"})
+	r := newTestRelay(map[string]MessageClient{"a": c}, map[string]string{"pane": "a"})
 	_, err := r.Broadcast(context.Background(), SystemID, []string{"pane"}, "hello")
 	require.ErrorContains(t, err, "updating")
 	require.Empty(t, c.sendCalls)
@@ -64,14 +64,11 @@ func TestRelayRejectedRowsDoNotLeasePausedDestination(t *testing.T) {
 				{ID: "2", Team: "panemux", From: "orch", To: SystemID, Body: `{"kind":"board_status","state":"working"}`},
 			}}
 			dest := &pausingClient{fakeMessageClient: &fakeMessageClient{hostID: "ssh:build"}, paused: true}
-			cache := NewBoardCache()
-			r := newTestRelay(cache, map[string]MessageClient{"local": source, "ssh:build": dest},
+			r := newTestRelay(map[string]MessageClient{"local": source, "ssh:build": dest},
 				map[string]string{"pane-b": "ssh:build"})
 			// Polling the paused host itself still fails; local processing must succeed.
 			require.ErrorContains(t, r.Poll(context.Background()), "updating")
 			require.Equal(t, "2", r.cursors["local"])
-			require.Len(t, cache.MessagesSince(0), 1)
-			require.Equal(t, "working", cache.StatusSnapshot()["orch@local"].State)
 			require.Empty(t, dest.sendCalls)
 		})
 	}
