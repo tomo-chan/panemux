@@ -60,7 +60,7 @@ func TestRelayRejectedRowsDoNotLeasePausedDestination(t *testing.T) {
 				map[string]string{"pane-b": "ssh:build"})
 			// Polling the paused host itself still fails; local processing must succeed.
 			require.ErrorContains(t, r.Poll(context.Background()), "updating")
-			require.Equal(t, "2", r.cursors["local"])
+			require.Equal(t, "2", testRelayCursor(r, "local"))
 			require.Empty(t, dest.sendCalls)
 		})
 	}
@@ -77,7 +77,7 @@ func TestRelayUnmatchedSystemRowDoesNotLeasePausedDestination(t *testing.T) {
 	r := newTestRelay(map[string]MessageClient{"local": source, "ssh:build": dest}, nil)
 	// Polling the paused host itself still fails; local processing must succeed.
 	require.ErrorContains(t, r.Poll(context.Background()), "updating")
-	require.Equal(t, "1", r.cursors["local"])
+	require.Equal(t, "1", testRelayCursor(r, "local"))
 	require.Empty(t, dest.sendCalls)
 }
 
@@ -93,7 +93,7 @@ func TestRelayLedgerMatchedSystemRowIsTerminal(t *testing.T) {
 
 	require.NoError(t, r.Poll(context.Background()))
 	require.Empty(t, dest.sendCalls)
-	require.Equal(t, "1", r.cursors["ssh:build"])
+	require.Equal(t, "1", testRelayCursor(r, "ssh:build"))
 	require.False(t, r.ledger.Consume("ssh:build", row.Team, row.To, row.Body),
 		"the matching row must consume exactly one ledger occurrence")
 }

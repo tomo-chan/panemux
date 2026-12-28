@@ -70,7 +70,7 @@ func TestRelay_IdentityRejection(t *testing.T) {
 			for _, h := range hosts {
 				assert.Empty(t, h.sendCalls)
 			}
-			assert.Equal(t, "1", r.cursors["local"], "rejected rows still advance the cursor")
+			assert.Equal(t, "1", testRelayCursor(r, "local"), "rejected rows still advance the cursor")
 		})
 	}
 }
@@ -94,11 +94,11 @@ func TestRelay_QualifiedDestinationPausePreservesSourceBatch(t *testing.T) {
 	r := newTestRelay(map[string]MessageClient{"local": source, "ssh:build": dest}, nil)
 	require.ErrorContains(t, r.Poll(context.Background()), "updating")
 	assert.Empty(t, dest.sendCalls)
-	assert.Empty(t, r.cursors)
+	assert.Empty(t, r.Cursors())
 	dest.paused = false
 	require.NoError(t, r.Poll(context.Background()))
 	assert.Len(t, dest.sendCalls, 1)
-	assert.Equal(t, "1", r.cursors["local"])
+	assert.Equal(t, "1", testRelayCursor(r, "local"))
 }
 
 func TestRelayDelayedPaneCopySurvivesRoutingChanges(t *testing.T) {
@@ -136,7 +136,7 @@ func TestRelayDelayedPaneCopySurvivesRoutingChanges(t *testing.T) {
 					require.NoError(t, r.Poll(context.Background()))
 					assert.Empty(t, hosts["local"].sendCalls, "the copy must not bounce to the moved recipient")
 					assert.Len(t, hosts["ssh:build"].sendCalls, 1)
-					assert.Equal(t, "copy", r.cursors["ssh:build"], "rejected copies still advance the cursor")
+					assert.Equal(t, "copy", testRelayCursor(r, "ssh:build"), "rejected copies still advance the cursor")
 					assert.Equal(t, "pane-a@local", forwarded.From)
 				})
 			}
