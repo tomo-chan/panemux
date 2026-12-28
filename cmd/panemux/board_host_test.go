@@ -61,6 +61,7 @@ func (c *boardCommandConn) Run(_ context.Context, cmd string, in io.Reader) ([]b
 }
 func (*boardCommandConn) Ping(context.Context) error { return nil }
 func (*boardCommandConn) Close() error               { return nil }
+func (*boardCommandConn) EndpointIdentity() string   { return "sshkey:demo@board-test" }
 func (*boardCommandConn) InspectGitContext(context.Context, string) (session.GitContext, error) {
 	return session.GitContext{}, nil
 }
@@ -191,7 +192,7 @@ func TestBoardPendingDialDoesNotDelayHealthyHost(t *testing.T) {
 	for range 2 {
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		started := time.Now()
-		require.Error(t, relay.Poll(ctx))
+		require.NoError(t, relay.Poll(ctx), "an unconfirmed endpoint is skipped rather than polled")
 		cancel()
 		require.Less(t, time.Since(started), 250*time.Millisecond, "a pending dial must not consume the poll deadline")
 	}

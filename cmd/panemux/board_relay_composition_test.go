@@ -16,10 +16,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/agmsg"
+	"panemux/internal/board"
 	"panemux/internal/config"
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
 	"panemux/internal/session"
+	"panemux/internal/sshconfig"
 )
 
 // shellEndpointConn is the test endpoint half of hostexec.Conn: it executes
@@ -27,7 +29,8 @@ import (
 // at one test-owned endpoint directory so independent endpoints keep independent
 // agmsg stores on this machine.
 type shellEndpointConn struct {
-	home string
+	home     string
+	identity string
 
 	mu             sync.Mutex
 	presenceProbes int
@@ -54,6 +57,7 @@ func (c *shellEndpointConn) Run(ctx context.Context, cmd string, in io.Reader) (
 
 func (c *shellEndpointConn) Ping(context.Context) error { return nil }
 func (c *shellEndpointConn) Close() error               { return nil }
+func (c *shellEndpointConn) EndpointIdentity() string   { return c.identity }
 func (c *shellEndpointConn) InspectGitContext(context.Context, string) (session.GitContext, error) {
 	return session.GitContext{}, nil
 }
@@ -99,6 +103,14 @@ func relayFixtureBodyCount(t *testing.T, home, body string) int {
 	return strings.Count(string(data), `"body":"`+body+`"`)
 }
 
+func writeRelayFixtureSSHConfig(t *testing.T, home, contents string, modTime time.Time) {
+	t.Helper()
+	path := filepath.Join(home, ".ssh", "config")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
+	require.NoError(t, os.Chtimes(path, modTime, modTime))
+}
+
 type relayCompositionFixture struct {
 	cfg       *config.Config
 	pool      *hostexec.Pool
@@ -115,7 +127,7 @@ func newRelayCompositionFixture(t *testing.T, endpointNames ...string) *relayCom
 	cfg := boardEnabledConfig()
 	endpoints := map[string]*shellEndpointConn{}
 	for _, name := range endpointNames {
-		endpoints[name] = &shellEndpointConn{home: t.TempDir()}
+		endpoints[name] = &shellEndpointConn{home: t.TempDir(), identity: "sshkey:demo@test-endpoint:" + name}
 	}
 	cfg.SSHConnections = map[string]config.SSHConnection{}
 	hostNames := func() []string {
@@ -128,7 +140,11 @@ func newRelayCompositionFixture(t *testing.T, endpointNames ...string) *relayCom
 	pool := hostexec.New(hostexec.Options{
 		Hosts: hostNames,
 		Dial: func(name string) (hostexec.Conn, error) {
-			endpoint := endpoints[cfg.SSHConnections[name].Host]
+			resolved, err := session.ResolveSSHConfig(name, cfg.SSHConnections, sshconfig.DefaultPath())
+			if err != nil {
+				return nil, err
+			}
+			endpoint := endpoints[resolved.Host]
 			if endpoint == nil {
 				return nil, fmt.Errorf("unknown test endpoint for %q", name)
 			}
@@ -146,12 +162,8 @@ func newRelayCompositionFixture(t *testing.T, endpointNames ...string) *relayCom
 	return &relayCompositionFixture{cfg: cfg, pool: pool, tools: tools, endpoints: endpoints, localHome: home}
 }
 
-func (f *relayCompositionFixture) pointDevAt(t *testing.T, endpoint string) {
-	t.Helper()
+func (f *relayCompositionFixture) pointDevAt(endpoint string) {
 	f.cfg.SSHConnections["dev"] = config.SSHConnection{Host: endpoint, User: "demo"}
-	f.pool.Forget("dev")
-	_, err := f.pool.Connect(context.Background(), "dev")
-	require.NoError(t, err)
 }
 
 func TestRelayConnectionReplacementDoesNotCarryCursorAcrossEndpoints(t *testing.T) {
@@ -177,7 +189,7 @@ func TestRelayConnectionReplacementDoesNotCarryCursorAcrossEndpoints(t *testing.
 	}
 	require.Equal(t, "2001", cursor)
 
-	fixture.pointDevAt(t, "endpoint-b.invalid")
+	fixture.pointDevAt("endpoint-b.invalid")
 	for _, row := range []struct{ id, body string }{
 		{"2000", "endpoint-b-2000"},
 		{"2001", "endpoint-b-2001"},
@@ -186,12 +198,16 @@ func TestRelayConnectionReplacementDoesNotCarryCursorAcrossEndpoints(t *testing.
 		seedRelayFixtureRow(t, endpointB.home, row.id, "worker", "orch@local", row.body)
 	}
 
-	require.NoError(t, relay.Poll(context.Background()))
-
-	for _, body := range []string{"endpoint-b-2000", "endpoint-b-2001", "endpoint-b-2002"} {
-		require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, body),
-			"endpoint replacement must neither skip nor duplicate %s", body)
-	}
+	require.Eventually(t, func() bool {
+		_ = relay.Poll(context.Background())
+		for _, body := range []string{"endpoint-b-2000", "endpoint-b-2001", "endpoint-b-2002"} {
+			if relayFixtureBodyCount(t, fixture.localHome, body) != 1 {
+				return false
+			}
+		}
+		return true
+	}, 2*time.Second, 10*time.Millisecond,
+		"endpoint replacement must neither skip nor duplicate the replacement store")
 
 	entry := fixture.cfg.SSHConnections["dev"]
 	entry.Password = "rotated-password"
@@ -204,6 +220,165 @@ func TestRelayConnectionReplacementDoesNotCarryCursorAcrossEndpoints(t *testing.
 	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-2003"))
 	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-2002"),
 		"an authentication-only edit must not replay the old endpoint window")
+}
+
+func TestRelaySSHConfigEndpointReplacementUsesReplacementConnection(t *testing.T) {
+	fixture := newRelayCompositionFixture(t, "endpoint-a.invalid", "endpoint-b.invalid")
+	writeRelayFixtureSSHConfig(t, fixture.localHome,
+		"Host dev\n  HostName endpoint-a.invalid\n  User demo\n", time.Unix(100, 0))
+	fixture.cfg.SSHConnections["dev"] = config.SSHConnection{}
+	_, err := fixture.pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	endpointA := fixture.endpoints["endpoint-a.invalid"]
+	endpointB := fixture.endpoints["endpoint-b.invalid"]
+	installRelayFixtureAgmsg(t, endpointA.home, 2000)
+	installRelayFixtureAgmsg(t, endpointB.home, 2000)
+	seedRelayFixtureRow(t, endpointA.home, "2001", "worker", "orch@local", "endpoint-a-first")
+
+	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	require.NotNil(t, relay)
+	require.NoError(t, relay.Poll(context.Background()))
+	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-a-first"))
+
+	writeRelayFixtureSSHConfig(t, fixture.localHome,
+		"Host dev\n  HostName endpoint-b.invalid\n  User demo\n", time.Unix(200, 0))
+	for _, row := range []struct{ id, body string }{
+		{"2000", "endpoint-b-2000"},
+		{"2001", "endpoint-b-2001"},
+		{"2002", "endpoint-b-2002"},
+	} {
+		seedRelayFixtureRow(t, endpointB.home, row.id, "worker", "orch@local", row.body)
+	}
+
+	require.Eventually(t, func() bool {
+		_ = relay.Poll(context.Background())
+		return relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-2000") == 1 &&
+			relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-2001") == 1 &&
+			relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-2002") == 1
+	}, 2*time.Second, 10*time.Millisecond, "editing the SSH config endpoint must redial and relay the replacement store")
+	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-a-first"),
+		"the old store must not be reread under the replacement endpoint")
+}
+
+func TestRelayProxyRouteResolutionFailureDoesNotMoveEstablishedEndpoint(t *testing.T) {
+	fixture := newRelayCompositionFixture(t, "endpoint-a.invalid")
+	writeRelayFixtureSSHConfig(t, fixture.localHome,
+		"Host jump\n  HostName jump.invalid\n  User jumpuser\n\n"+
+			"Host dev\n  HostName endpoint-a.invalid\n  User demo\n  ProxyJump jump\n", time.Unix(100, 0))
+	fixture.cfg.SSHConnections["dev"] = config.SSHConnection{}
+	_, err := fixture.pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	endpoint := fixture.endpoints["endpoint-a.invalid"]
+	installRelayFixtureAgmsg(t, endpoint.home, 2000)
+	seedRelayFixtureRow(t, endpoint.home, "2001", "worker", "orch@local", "before-proxy-edit")
+
+	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	require.NotNil(t, relay)
+	require.NoError(t, relay.Poll(context.Background()))
+	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "before-proxy-edit"))
+
+	writeRelayFixtureSSHConfig(t, fixture.localHome,
+		"Host dev\n  HostName endpoint-a.invalid\n  User demo\n  ProxyJump jump\n", time.Unix(200, 0))
+	seedRelayFixtureRow(t, endpoint.home, "2002", "worker", "orch@local", "after-proxy-edit")
+	require.Eventually(t, func() bool {
+		_ = relay.Poll(context.Background())
+		return relayFixtureBodyCount(t, fixture.localHome, "after-proxy-edit") == 1
+	}, 2*time.Second, 10*time.Millisecond,
+		"a missing ProxyJump alias must not move or suspend the established endpoint")
+	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "before-proxy-edit"))
+}
+
+func TestRelayReplacementEndpointFirstReadBackfillsBacklog(t *testing.T) {
+	fixture := newRelayCompositionFixture(t, "endpoint-a.invalid", "endpoint-b.invalid")
+	writeRelayFixtureSSHConfig(t, fixture.localHome,
+		"Host dev\n  HostName endpoint-a.invalid\n  User demo\n", time.Unix(100, 0))
+	fixture.cfg.SSHConnections["dev"] = config.SSHConnection{}
+	_, err := fixture.pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	endpointA := fixture.endpoints["endpoint-a.invalid"]
+	endpointB := fixture.endpoints["endpoint-b.invalid"]
+	installRelayFixtureAgmsg(t, endpointA.home, 2000)
+	installRelayFixtureAgmsg(t, endpointB.home, 3000)
+	seedRelayFixtureRow(t, endpointA.home, "2001", "worker", "orch@local", "endpoint-a-first")
+
+	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	require.NotNil(t, relay)
+	require.NoError(t, relay.Poll(context.Background()))
+	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-a-first"))
+
+	writeRelayFixtureSSHConfig(t, fixture.localHome,
+		"Host dev\n  HostName endpoint-b.invalid\n  User demo\n", time.Unix(200, 0))
+	for i := 1; i <= 250; i++ {
+		seedRelayFixtureRow(t, endpointB.home, fmt.Sprintf("3%03d", i), "worker", "orch@local",
+			fmt.Sprintf("endpoint-b-backlog-%03d", i))
+	}
+	require.Eventually(t, func() bool {
+		_ = relay.Poll(context.Background())
+		return relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-backlog-001") == 1 &&
+			relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-backlog-250") == 1
+	}, 10*time.Second, 20*time.Millisecond,
+		"the first read from a replacement endpoint must use the cold-start backfill window")
+}
+
+func TestRelayEndpointRoundTripThroughConfigDoesNotReplay(t *testing.T) {
+	fixture := newRelayCompositionFixture(t, "endpoint-a.invalid", "endpoint-b.invalid")
+	writeRelayFixtureSSHConfig(t, fixture.localHome,
+		"Host dev\n  HostName endpoint-a.invalid\n  User demo\n", time.Unix(100, 0))
+	fixture.cfg.SSHConnections["dev"] = config.SSHConnection{}
+	_, err := fixture.pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	endpointA := fixture.endpoints["endpoint-a.invalid"]
+	endpointB := fixture.endpoints["endpoint-b.invalid"]
+	installRelayFixtureAgmsg(t, endpointA.home, 2000)
+	installRelayFixtureAgmsg(t, endpointB.home, 3000)
+	seedRelayFixtureRow(t, endpointA.home, "2001", "worker", "orch@local", "endpoint-a-first")
+
+	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	require.NotNil(t, relay)
+	require.NoError(t, relay.Poll(context.Background()))
+	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-a-first"))
+
+	writeRelayFixtureSSHConfig(t, fixture.localHome,
+		"Host dev\n  HostName endpoint-b.invalid\n  User demo\n", time.Unix(200, 0))
+	require.Eventually(t, func() bool {
+		_ = relay.Poll(context.Background())
+		return endpointB.presenceProbeCount() > 0
+	}, 2*time.Second, 10*time.Millisecond, "the replacement endpoint should become the active connection")
+
+	writeRelayFixtureSSHConfig(t, fixture.localHome,
+		"Host dev\n  HostName endpoint-a.invalid\n  User demo\n", time.Unix(300, 0))
+	seedRelayFixtureRow(t, endpointA.home, "2002", "worker", "orch@local", "endpoint-a-second")
+	require.Eventually(t, func() bool {
+		_ = relay.Poll(context.Background())
+		return relayFixtureBodyCount(t, fixture.localHome, "endpoint-a-second") == 1
+	}, 2*time.Second, 10*time.Millisecond)
+	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-a-first"),
+		"returning to endpoint A must resume its own cursor rather than replaying its backlog")
+}
+
+func writeRelayFixtureLegacyCursor(t *testing.T, home string) {
+	t.Helper()
+	path, err := board.DefaultCursorFilePath()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, board.SaveCursorFile(path, []board.CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy"}}))
+}
+
+func TestRelayLegacyCursorIsNotAdoptedBeforeEndpointIdentityExists(t *testing.T) {
+	fixture := newRelayCompositionFixture(t, "endpoint-a.invalid")
+	fixture.cfg.SSHConnections["dev"] = config.SSHConnection{}
+	writeRelayFixtureLegacyCursor(t, fixture.localHome)
+
+	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	require.NotNil(t, relay)
+	_ = relay.Poll(context.Background())
+
+	path, err := board.DefaultCursorFilePath()
+	require.NoError(t, err)
+	entries, err := board.LoadCursorFile(path)
+	require.NoError(t, err)
+	require.Equal(t, []board.CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy"}}, entries,
+		"an unreachable or unidentified destination must not take ownership of a legacy cursor")
 }
 
 func TestRelayManualAgmsgInstallIsDiscoveredAfterConfirmedAbsence(t *testing.T) {

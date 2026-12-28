@@ -75,6 +75,52 @@ func TestPoolEndpointIdentityFollowsTheCurrentConnection(t *testing.T) {
 	require.Equal(t, "endpoint-b", identity)
 }
 
+func TestPoolRunEndpointRejectsAConnectionIdentityMismatch(t *testing.T) {
+	conn := &endpointTestConn{testConn: &testConn{}, identity: "endpoint-a"}
+	p := New(Options{Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (Conn, error) { return conn, nil }})
+	defer p.Close()
+	_, err := p.Connect(poolTestContext(t), "dev")
+	require.NoError(t, err)
+
+	_, err = p.RunEndpoint(poolTestContext(t), host.Host("dev"), "endpoint-b", "script")
+	require.ErrorIs(t, err, ErrEndpointMismatch)
+	require.Empty(t, conn.commands, "a mismatched replacement connection must not execute relay commands")
+
+	out, err := p.RunEndpoint(poolTestContext(t), host.Host("dev"), "endpoint-a", "script")
+	require.NoError(t, err)
+	require.Equal(t, "ok", string(out))
+	require.Equal(t, []string{"script"}, conn.scripts)
+}
+
+func TestPoolRunEndpointRejectsAnUnidentifiedConnection(t *testing.T) {
+	conn := &testConn{}
+	p := New(Options{Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (Conn, error) { return conn, nil }})
+	defer p.Close()
+	_, err := p.Connect(poolTestContext(t), "dev")
+	require.NoError(t, err)
+
+	_, err = p.RunEndpoint(poolTestContext(t), host.Host("dev"), "endpoint-a", "script")
+	require.ErrorIs(t, err, ErrEndpointMismatch)
+	require.Empty(t, conn.commands)
+}
+
+func TestPoolRunEndpointWithoutDialWaitDoesNotWaitForPendingDial(t *testing.T) {
+	release := make(chan struct{})
+	p := New(Options{Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (Conn, error) {
+			<-release
+			return &endpointTestConn{testConn: &testConn{}, identity: "endpoint-a"}, nil
+		}})
+	defer p.Close()
+	defer close(release)
+	p.EnsureConnect("dev")
+
+	_, err := p.RunEndpointWithoutDialWait(poolTestContext(t), host.Host("dev"), "endpoint-a", "script")
+	require.ErrorIs(t, err, ErrConnecting)
+}
+
 func TestPoolEnsureConnectStartsADialWithoutWaiting(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})

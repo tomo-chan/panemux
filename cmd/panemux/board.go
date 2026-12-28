@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
+	"os"
 	"panemux/internal/agmsg"
 	"panemux/internal/board"
 	"panemux/internal/config"
@@ -80,23 +82,118 @@ type boardClientState struct {
 	endpoint string
 }
 
-// boardEndpointIdentity is the relay's practical definition of "the same
-// destination": the effective SSH hostname, port, and remote user after
-// merging ssh_connections over ~/.ssh/config. Credentials, key files,
-// known_hosts files, and proxy routes can change without moving the agmsg
-// store, so they deliberately do not invalidate its cursor. An unresolvable
-// entry is keyed only by name until it becomes resolvable; it cannot have an
-// agmsg store while panemux cannot dial it.
-func boardEndpointIdentity(name string, connections map[string]config.SSHConnection) string {
-	resolved, err := session.ResolveSSHConfig(name, connections, sshconfig.DefaultPath())
+// boardSSHConfigParseHosts is a seam for the scaling tests. Production uses
+// the real parser; the tracker below calls it at most once for one observed
+// file revision, never once per host per relay pass.
+var boardSSHConfigParseHosts = sshconfig.ParseHosts
+
+// boardShallowDestination is only the target's hostname/user/port overlay.
+// It is an invalidation trigger for the pooled transport, not the relay's
+// endpoint identity: identity comes from the verified SSH host key and login
+// user after the handshake. ProxyJump and ProxyCommand are deliberately
+// absent, so a broken or edited route cannot move cursor ownership.
+type boardShallowDestination struct {
+	host string
+	user string
+	port int
+}
+
+type boardSSHConfigTracker struct {
+	path         string
+	fingerprint  string
+	hosts        map[string]sshconfig.Host
+	destinations map[string]boardShallowDestination
+	loaded       bool
+}
+
+func newBoardSSHConfigTracker(path string) *boardSSHConfigTracker {
+	return &boardSSHConfigTracker{
+		path: path, hosts: map[string]sshconfig.Host{}, destinations: map[string]boardShallowDestination{},
+	}
+}
+
+func boardSSHConfigFingerprint(path string) string {
+	info, err := os.Stat(path)
 	if err != nil {
-		return "unresolvable:" + name
+		if os.IsNotExist(err) {
+			return "missing"
+		}
+		return "unreadable"
 	}
-	port := resolved.Port
-	if port == 0 {
-		port = 22
+	return fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
+}
+
+// refresh reparses the SSH config only when its file fingerprint changes,
+// then forgets pooled connections whose shallow target changed. The file is
+// never resolved recursively here: transport routes belong to dialing, while
+// this tracker only notices that the target itself may now be elsewhere.
+func (t *boardSSHConfigTracker) refresh(connections map[string]config.SSHConnection, execution *hostexec.Pool) {
+	fingerprint := boardSSHConfigFingerprint(t.path)
+	if !t.loaded || fingerprint != t.fingerprint {
+		if hosts, err := boardSSHConfigParseHosts(t.path); err == nil {
+			t.hosts = make(map[string]sshconfig.Host, len(hosts))
+			for _, host := range hosts {
+				t.hosts[host.Name] = host
+			}
+		}
+		t.fingerprint = fingerprint
+		t.loaded = true
 	}
-	return fmt.Sprintf("ssh:%q:%q:%d", strings.ToLower(resolved.Host), resolved.User, port)
+	for name, connection := range connections {
+		destination := boardShallowDestinationFor(name, connection, t.hosts)
+		previous, known := t.destinations[name]
+		if known && previous != destination {
+			execution.Forget(name)
+		}
+		t.destinations[name] = destination
+	}
+	for name := range t.destinations {
+		if _, exists := connections[name]; !exists {
+			delete(t.destinations, name)
+		}
+	}
+}
+
+func boardShallowDestinationFor(
+	name string, connection config.SSHConnection, hosts map[string]sshconfig.Host,
+) boardShallowDestination {
+	destination := boardShallowDestination{
+		host: strings.ToLower(connection.Host), user: connection.User, port: connection.Port,
+	}
+	if host, exists := hosts[name]; exists {
+		if destination.host == "" {
+			destination.host = strings.ToLower(host.Hostname)
+		}
+		if destination.user == "" {
+			destination.user = host.User
+		}
+		if destination.port == 0 {
+			destination.port = host.Port
+		}
+	}
+	if destination.port == 0 {
+		destination.port = 22
+	}
+	return destination
+}
+
+// boardEndpointExecutor binds cursor-carrying relay traffic to the endpoint
+// identity that routing used for the client. If the pool swaps in a replacement
+// connection after routing but before execution, the command is rejected rather
+// than letting the old endpoint's cursor read or advance on the new host.
+type boardEndpointExecutor struct {
+	pool     *hostexec.Pool
+	endpoint string
+	waitDial bool
+}
+
+func (e boardEndpointExecutor) Run(
+	ctx context.Context, target host.Host, script string, args ...string,
+) ([]byte, error) {
+	if e.waitDial {
+		return e.pool.RunEndpoint(ctx, target, e.endpoint, script, args...) //nolint:wrapcheck // preserve execution errors
+	}
+	return e.pool.RunEndpointWithoutDialWait(ctx, target, e.endpoint, script, args...) //nolint:wrapcheck // preserve execution errors
 }
 
 // Live routing is scheduled only for boards enabled at startup.
@@ -105,6 +202,7 @@ func newBoardRouting(
 ) func() board.Routing {
 	var clientsMu sync.Mutex
 	clients := map[host.Host]boardClientState{}
+	tracker := newBoardSSHConfigTracker(sshconfig.DefaultPath())
 	return func() board.Routing {
 		result := board.Routing{
 			PaneHosts: map[string]string{}, Clients: map[string]board.MessageClient{}, Endpoints: map[string]string{},
@@ -121,23 +219,35 @@ func newBoardRouting(
 		})
 		clientsMu.Lock()
 		defer clientsMu.Unlock()
+		tracker.refresh(connections, execution)
 		for _, target := range targets {
 			endpoint := "local"
 			if target != host.Local {
-				endpoint = boardEndpointIdentity(string(target), connections)
+				endpoint = ""
+				if identity, confirmed := execution.EndpointIdentity(string(target)); confirmed {
+					endpoint = identity
+				} else {
+					execution.EnsureConnect(string(target))
+				}
 			}
 			result.Endpoints[target.BoardID()] = endpoint
 			state := clients[target]
-			if state.client == nil || state.endpoint != endpoint {
+			if state.client == nil || (endpoint != "" && state.endpoint != endpoint) {
 				var begin func() (func(), error)
 				var revision func() uint64
 				if tools != nil {
 					begin = func() (func(), error) { return tools.BeginCall(hosttools.AgmsgTool, target) }
 					revision = func() uint64 { return tools.Revision(hosttools.AgmsgTool, target) }
 				}
+				pollExecutor := host.Executor(execution.WithoutDialWait())
+				sendExecutor := host.Executor(execution)
+				if target != host.Local && endpoint != "" {
+					pollExecutor = boardEndpointExecutor{pool: execution, endpoint: endpoint}
+					sendExecutor = boardEndpointExecutor{pool: execution, endpoint: endpoint, waitDial: true}
+				}
 				state = boardClientState{endpoint: endpoint, client: agmsg.NewClient(agmsg.ClientConfig{
 					HostID: target.BoardID(), BeginCall: begin, Revision: revision, AbsentRetryAfter: boardAbsentRetryAfter,
-					Runner: host.Bind(execution.WithoutDialWait(), target), SendRunner: host.Bind(execution, target),
+					Runner: host.Bind(pollExecutor, target), SendRunner: host.Bind(sendExecutor, target),
 				})}
 				clients[target] = state
 			}

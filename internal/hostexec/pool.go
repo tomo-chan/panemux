@@ -34,6 +34,10 @@ type Conn interface {
 var ErrConnecting = ports.ErrConnecting
 var ErrUnknownHost = ports.ErrUnknownHost
 
+// ErrEndpointMismatch means the currently pooled connection is not the endpoint
+// a cursor-bound caller expected. The command is rejected before it starts.
+var ErrEndpointMismatch = errors.New("connection endpoint mismatch")
+
 const pingTimeout = 5 * time.Second
 const localWaitDelay = time.Second
 
@@ -103,6 +107,43 @@ func (e noDialWait) Run(ctx context.Context, target host.Host, script string, ar
 func (s *Pool) Run(ctx context.Context, target host.Host, script string, args ...string) ([]byte, error) {
 	return s.run(ctx, target, script, true, args...)
 }
+
+// RunEndpoint runs script only when the connection selected for target carries
+// endpoint. A selected matching connection remains the correct endpoint even if
+// the pool replaces its cached entry while the command is in flight; a mismatch
+// is rejected before any command bytes are written.
+func (s *Pool) RunEndpoint(
+	ctx context.Context, target host.Host, endpoint, script string, args ...string,
+) ([]byte, error) {
+	return s.runEndpoint(ctx, target, endpoint, script, true, args...)
+}
+
+// RunEndpointWithoutDialWait is RunEndpoint on the polling lane: a pending dial
+// reports ErrConnecting instead of consuming the caller's deadline.
+func (s *Pool) RunEndpointWithoutDialWait(
+	ctx context.Context, target host.Host, endpoint, script string, args ...string,
+) ([]byte, error) {
+	return s.runEndpoint(ctx, target, endpoint, script, false, args...)
+}
+
+func (s *Pool) runEndpoint(
+	ctx context.Context, target host.Host, endpoint, script string, wait bool, args ...string,
+) ([]byte, error) {
+	name := string(target)
+	if name == "" {
+		return s.run(ctx, target, script, wait, args...)
+	}
+	conn, err := s.connect(ctx, name, wait)
+	if err != nil {
+		return nil, err
+	}
+	actual, confirmed := endpointIdentityOf(conn)
+	if !confirmed || actual != endpoint {
+		return nil, fmt.Errorf("%w: %q", ErrEndpointMismatch, name)
+	}
+	out, err := conn.Run(ctx, command(args), strings.NewReader(script))
+	return s.finishRun(ctx, name, conn, out, err)
+}
 func (s *Pool) run(ctx context.Context, target host.Host, script string, wait bool, args ...string) ([]byte, error) {
 	name := string(target)
 	if name == "" {
@@ -165,6 +206,10 @@ func (s *Pool) EndpointIdentity(name string) (string, bool) {
 	if conn == nil {
 		return "", false
 	}
+	return endpointIdentityOf(conn)
+}
+
+func endpointIdentityOf(conn Conn) (string, bool) {
 	identified, ok := conn.(interface{ EndpointIdentity() string })
 	if !ok {
 		return "", false

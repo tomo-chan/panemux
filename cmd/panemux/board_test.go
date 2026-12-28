@@ -1,10 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"panemux/internal/agmsg"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,6 +16,7 @@ import (
 	"panemux/internal/config"
 	"panemux/internal/homedir"
 	"panemux/internal/hostexec"
+	"panemux/internal/sshconfig"
 )
 
 func TestSetupBoardDisabledReturnsNoRelay(t *testing.T) {
@@ -134,42 +138,30 @@ func TestVersionMismatchWarning_DistinguishesMatchFromMismatch(t *testing.T) {
 	assert.NotEmpty(t, agmsg.VersionMismatchWarning("local", "0.0.1"))
 }
 
-func TestBoardEndpointIdentityUsesEffectiveDestinationNotCredentials(t *testing.T) {
-	home := isolatedHome(t)
-	require.NoError(t, os.MkdirAll(filepath.Join(home, ".ssh"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(home, ".ssh", "config"), []byte(
-		"Host dev\n  HostName inherited.invalid\n  User inherited\n  Port 2222\n"), 0o600))
+func TestBoardShallowDestinationIgnoresProxyRoutesAndCredentials(t *testing.T) {
+	hosts := map[string]sshconfig.Host{
+		"dev": {Name: "dev", Hostname: "inherited.invalid", User: "inherited", Port: 2222, ProxyJump: "missing"},
+	}
+	inherited := boardShallowDestinationFor("dev", config.SSHConnection{}, hosts)
+	assert.Equal(t, boardShallowDestination{host: "inherited.invalid", user: "inherited", port: 2222}, inherited)
 
-	inherited := boardEndpointIdentity("dev", map[string]config.SSHConnection{"dev": {}})
-	assert.Equal(t, `ssh:"inherited.invalid":"inherited":2222`, inherited)
+	withoutProxy := map[string]sshconfig.Host{
+		"dev": {Name: "dev", Hostname: "inherited.invalid", User: "inherited", Port: 2222},
+	}
+	assert.Equal(t, inherited, boardShallowDestinationFor("dev", config.SSHConnection{}, withoutProxy),
+		"proxy route resolution must never move endpoint invalidation")
 
 	baseConnection := config.SSHConnection{
-		Host: "Example.Invalid", User: "demo", Password: "first",
-		KeyFile: "/keys/one", KnownHostsFile: "/keys/known",
+		Host: "Example.Invalid", User: "demo", Password: "first", KeyFile: "/keys/one", KnownHostsFile: "/keys/known",
 	}
-	base := boardEndpointIdentity("direct", map[string]config.SSHConnection{"direct": baseConnection})
-	assert.Contains(t, base, "example.invalid", "DNS names are case-insensitive destination identity")
-	assert.NotContains(t, base, "first", "credentials must never enter the persisted endpoint identity")
-
+	base := boardShallowDestinationFor("direct", baseConnection, nil)
+	assert.Equal(t, boardShallowDestination{host: "example.invalid", user: "demo", port: 22}, base)
 	rotated := baseConnection
 	rotated.Password = "second"
 	rotated.KeyFile = "/keys/two"
 	rotated.KnownHostsFile = "/keys/other-known"
-	assert.Equal(t, base, boardEndpointIdentity("direct", map[string]config.SSHConnection{"direct": rotated}),
-		"credential and host-key verification edits do not move the remote user's agmsg store")
-
-	explicitDefaultPort := baseConnection
-	explicitDefaultPort.Port = 22
-	assert.Equal(t, base, boardEndpointIdentity("direct", map[string]config.SSHConnection{"direct": explicitDefaultPort}))
-
-	proxiedConnections := map[string]config.SSHConnection{"proxied": {}}
-	require.NoError(t, os.WriteFile(filepath.Join(home, ".ssh", "config"), []byte(
-		"Host proxied\n  HostName endpoint.invalid\n  User demo\n  ProxyCommand cat\n"), 0o600))
-	withProxyCommand := boardEndpointIdentity("proxied", proxiedConnections)
-	require.NoError(t, os.WriteFile(filepath.Join(home, ".ssh", "config"), []byte(
-		"Host proxied\n  HostName endpoint.invalid\n  User demo\n"), 0o600))
-	assert.Equal(t, withProxyCommand, boardEndpointIdentity("proxied", proxiedConnections),
-		"the route to a host does not move the remote user's agmsg store")
+	assert.Equal(t, base, boardShallowDestinationFor("direct", rotated, nil),
+		"credential and known_hosts edits do not replace the shallow target")
 
 	for _, change := range []func(*config.SSHConnection){
 		func(c *config.SSHConnection) { c.Host = "elsewhere.invalid" },
@@ -178,8 +170,42 @@ func TestBoardEndpointIdentityUsesEffectiveDestinationNotCredentials(t *testing.
 	} {
 		changed := baseConnection
 		change(&changed)
-		assert.NotEqual(t, base, boardEndpointIdentity("direct", map[string]config.SSHConnection{"direct": changed}))
+		assert.NotEqual(t, base, boardShallowDestinationFor("direct", changed, nil))
 	}
+}
 
-	assert.Equal(t, "unresolvable:missing", boardEndpointIdentity("missing", nil))
+func TestBoardRoutingParsesSSHConfigAtMostOncePerFileRevision(t *testing.T) {
+	home := isolatedHome(t)
+	const hostCount = 20
+	connections := map[string]config.SSHConnection{}
+	var contents strings.Builder
+	for i := range hostCount {
+		name := fmt.Sprintf("dev-%02d", i)
+		connections[name] = config.SSHConnection{}
+		fmt.Fprintf(&contents, "Host %s\n  HostName endpoint-%02d.invalid\n  User demo\n", name, i)
+	}
+	writeRelayFixtureSSHConfig(t, home, contents.String(), time.Unix(100, 0))
+
+	parseCalls := 0
+	originalParse := boardSSHConfigParseHosts
+	boardSSHConfigParseHosts = func(path string) ([]sshconfig.Host, error) {
+		parseCalls++
+		return sshconfig.ParseHosts(path)
+	}
+	t.Cleanup(func() { boardSSHConfigParseHosts = originalParse })
+
+	cfg := &config.Config{Data: config.Data{SSHConnections: connections}}
+	pool := hostexec.New(hostexec.Options{})
+	t.Cleanup(pool.Close)
+	routing := newBoardRouting(func(visit func(*config.Config)) { visit(cfg) }, pool, nil)
+	for range 3 {
+		routing()
+	}
+	assert.Equal(t, 1, parseCalls, "an unchanged SSH config must not be reparsed once per host or routing snapshot")
+
+	writeRelayFixtureSSHConfig(t, home, contents.String()+"\n# unrelated comment\n", time.Unix(200, 0))
+	for range 3 {
+		routing()
+	}
+	assert.Equal(t, 2, parseCalls, "one changed file revision is parsed once for the whole relay routing closure")
 }
