@@ -1,4 +1,4 @@
-package agmsg
+package agent
 
 import (
 	"fmt"

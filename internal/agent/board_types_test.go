@@ -1,18 +1,17 @@
-package agmsg
+package agent
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"panemux/internal/agent"
 	"panemux/internal/ports"
 )
 
 // Every registration that declares board has exactly one transport type, and
 // no other registration has one.
 func TestBoardAdapters_MatchTheRegistry(t *testing.T) {
-	registrations := agent.Registrations()
+	registrations := Registrations()
 	require.NoError(t, ValidateBoardTypes(registrations))
 
 	types, err := boardTypesByID(registrations)
