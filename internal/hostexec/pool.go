@@ -184,6 +184,10 @@ func (s *Pool) finishRun(ctx context.Context, name string, conn Conn, out []byte
 }
 
 func (s *Pool) Current(host string) Conn {
+	return s.currentConn(host)
+}
+
+func (s *Pool) currentConn(host string) Conn {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if h := s.hosts[host]; h != nil {
@@ -197,12 +201,7 @@ func (s *Pool) Current(host string) Conn {
 // adapter connection that cannot identify its endpoint all report false:
 // callers must not treat alias reachability as endpoint identity.
 func (s *Pool) EndpointIdentity(name string) (string, bool) {
-	s.mu.Lock()
-	var conn Conn
-	if h := s.hosts[name]; h != nil {
-		conn = h.conn
-	}
-	s.mu.Unlock()
+	conn := s.currentConn(name)
 	if conn == nil {
 		return "", false
 	}
@@ -241,7 +240,15 @@ func (s *Pool) Reconnect(name string) error {
 // Forget discards a connection or pending dial without consulting membership.
 // Configuration writers may call it while holding their membership lock.
 func (s *Pool) Forget(name string) {
+	stale := s.forgetConn(name)
+	if stale != nil {
+		_ = stale.Close()
+	}
+}
+
+func (s *Pool) forgetConn(name string) Conn {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	var stale Conn
 	if h := s.hosts[name]; h != nil {
 		stale = h.conn
@@ -249,10 +256,7 @@ func (s *Pool) Forget(name string) {
 		// its result while the entry it was started for is still the host's.
 		delete(s.hosts, name)
 	}
-	s.mu.Unlock()
-	if stale != nil {
-		_ = stale.Close()
-	}
+	return stale
 }
 
 func (s *Pool) Close() {
