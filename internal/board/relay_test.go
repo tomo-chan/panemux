@@ -193,7 +193,7 @@ func TestRelay_CursorPersistence_AcrossSimulatedRestart(t *testing.T) {
 	assert.Equal(t, "two", dest.sendCalls[1].Body)
 }
 
-func endpointTrackedRelay(source MessageClient, endpoint *string, persist func([]CursorEntry)) *Relay {
+func endpointTrackedRelay(source MessageClient, endpoint *string, persist func([]CursorEntry) error) *Relay {
 	return NewRelay(RelayConfig{
 		Team: "panemux", Limit: 100, BackfillLimit: 1000,
 		CurrentRouting: func() Routing {
@@ -292,12 +292,35 @@ func TestRelayEndpointCursorEvictionResetsBackfillState(t *testing.T) {
 		"an endpoint whose cursor state was evicted is cold again and must use the backfill window")
 }
 
+func TestRelayCursorPersistenceFailureRetriesOnQuietPolls(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev"}
+	endpoint := "endpoint-a"
+	persistCalls := 0
+	r := endpointTrackedRelay(source, &endpoint, func(entries []CursorEntry) error {
+		persistCalls++
+		if persistCalls == 1 {
+			return errors.New("disk full")
+		}
+		return nil
+	})
+	r.LoadCursors([]CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy"}})
+
+	require.ErrorContains(t, r.Poll(context.Background()), "persisting relay cursors")
+	require.Equal(t, 1, persistCalls)
+
+	require.NoError(t, r.Poll(context.Background()), "the quiet retry must persist the already adopted legacy cursor")
+	require.Equal(t, 2, persistCalls)
+	require.NoError(t, r.Poll(context.Background()))
+	assert.Equal(t, 2, persistCalls, "once acknowledged, a quiet poll must not keep writing the cursor file")
+}
+
 func TestRelayEndpointLegacyCursorMigrationWaitsForIdentityAndPersistsImmediately(t *testing.T) {
 	source := &fakeMessageClient{hostID: "ssh:dev"}
 	endpoint := ""
 	var snapshots [][]CursorEntry
-	r := endpointTrackedRelay(source, &endpoint, func(entries []CursorEntry) {
+	r := endpointTrackedRelay(source, &endpoint, func(entries []CursorEntry) error {
 		snapshots = append(snapshots, entries)
+		return nil
 	})
 	r.LoadCursors([]CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy"}})
 
@@ -371,7 +394,7 @@ func TestRelay_Poll_PersistCursorsCalledWithSnapshot(t *testing.T) {
 		Team: "panemux", Clients: map[string]MessageClient{"host-a": hostA},
 		PaneHosts: map[string]string{"pane-a": "host-a", "pane-b": "host-a"},
 		Limit:     100, BackfillLimit: 1000,
-		PersistCursors: func(entries []CursorEntry) { captured = entries },
+		PersistCursors: func(entries []CursorEntry) error { captured = entries; return nil },
 	})
 
 	require.NoError(t, r.Poll(context.Background()))
@@ -391,7 +414,7 @@ func TestRelay_Poll_NoNewRows_PersistCursorsNotCalled(t *testing.T) {
 	r := NewRelay(RelayConfig{
 		Team: "panemux", Clients: map[string]MessageClient{"host-a": hostA},
 		Limit: 100, BackfillLimit: 1000,
-		PersistCursors: func([]CursorEntry) { persistCalls++ },
+		PersistCursors: func([]CursorEntry) error { persistCalls++; return nil },
 	})
 
 	require.NoError(t, r.Poll(context.Background()))
@@ -409,7 +432,7 @@ func TestRelay_Poll_NewRowThenSteadyState_PersistCursorsCalledOnceThenNotAgain(t
 		Team: "panemux", Clients: map[string]MessageClient{"host-a": hostA},
 		PaneHosts: map[string]string{"pane-a": "host-a", "pane-b": "host-a"},
 		Limit:     100, BackfillLimit: 1000,
-		PersistCursors: func([]CursorEntry) { persistCalls++ },
+		PersistCursors: func([]CursorEntry) error { persistCalls++; return nil },
 	})
 
 	require.NoError(t, r.Poll(context.Background())) // sees row 5, cursor advances

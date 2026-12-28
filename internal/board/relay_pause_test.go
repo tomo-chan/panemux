@@ -3,8 +3,10 @@ package board
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,6 +41,58 @@ func TestRelayPausedDestinationPreservesSourceCursor(t *testing.T) {
 	require.NoError(t, r.Poll(context.Background()))
 	require.Len(t, dest.sendCalls, 1)
 	require.Equal(t, "1", r.Cursors()[0].Cursor)
+}
+
+// windowedMessageClient models the transport's newest-window rule: --limit is
+// not only a hint, it determines which rows a cold cursor can even see.
+type windowedMessageClient struct{ *fakeMessageClient }
+
+func (c *windowedMessageClient) Since(ctx context.Context, team, afterID string, limit int) ([]Row, error) {
+	rows, err := c.fakeMessageClient.Since(ctx, team, afterID, limit)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) > limit {
+		return rows[len(rows)-limit:], nil
+	}
+	return rows, nil
+}
+
+func TestRelayPausedFirstBackfillRetriesWithBackfillLimit(t *testing.T) {
+	rows := make([]Row, 0, 250)
+	for i := 1; i <= 250; i++ {
+		rows = append(rows, Row{
+			ID: fmt.Sprintf("%03d", i), Team: "panemux", From: "worker", To: "worker@ssh:build",
+			Body: fmt.Sprintf("backlog-%03d", i),
+		})
+	}
+	source := &windowedMessageClient{fakeMessageClient: &fakeMessageClient{hostID: "ssh:source", sinceRows: rows}}
+	dest := &pausingClient{fakeMessageClient: &fakeMessageClient{hostID: "ssh:build"}, paused: true}
+	clients := map[string]MessageClient{"ssh:source": source, "ssh:build": dest}
+	r := NewRelay(RelayConfig{
+		Team: "panemux", Limit: 100, BackfillLimit: 1000,
+		CurrentRouting: func() Routing {
+			return Routing{
+				Clients: clients,
+				Endpoints: map[string]string{
+					"ssh:source": "endpoint-source", "ssh:build": "endpoint-build",
+				},
+			}
+		},
+	})
+
+	require.ErrorContains(t, r.Poll(context.Background()), "updating")
+	require.Empty(t, r.Cursors(), "a batch whose destination is not admitted must remain retryable")
+	require.Empty(t, dest.sendCalls)
+	assert.Equal(t, []int{1000}, source.sinceLimits)
+
+	dest.paused = false
+	require.NoError(t, r.Poll(context.Background()))
+	assert.Equal(t, []int{1000, 1000}, source.sinceLimits,
+		"the first endpoint read is still cold until its batch is admitted")
+	require.Len(t, dest.sendCalls, 250)
+	assert.Equal(t, "backlog-001", dest.sendCalls[0].Body,
+		"the retry must not reduce the first read to the steady-state newest window")
 }
 
 // Invalid rows must not reserve their apparent destination or block valid siblings.

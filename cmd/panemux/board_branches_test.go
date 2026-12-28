@@ -149,26 +149,29 @@ func TestSetupBoard_ValidPersistedState_IsLoadedIntoTheRelay(t *testing.T) {
 
 // ── agmsg version warning ────────────────────────────────────────────────────
 
-// A VERSION file that exists but cannot be read is a real problem, so it is
-// logged rather than treated as "version unknown".
-func TestPersistHelpers_NoHomeDirectory_LogAndGiveUp(t *testing.T) {
+// A home directory that cannot be resolved is a real problem, so the failure is
+// logged and returned rather than silently dropping cursor persistence.
+func TestPersistHelpers_NoHomeDirectory_LogAndReturnError(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
-		persist func()
+		persist func() error
 		want    string
 	}{
 		{
-			name:    "relay cursors",
-			persist: func() { persistBoardCursors([]board.CursorEntry{{Host: "local", Team: "panemux"}}) },
-			want:    "resolving relay cursor file path",
+			name: "relay cursors",
+			persist: func() error {
+				return persistBoardCursors([]board.CursorEntry{{Host: "local", Team: "panemux"}})
+			},
+			want: "resolving relay cursor file path",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			homedir.SetFailingForTest(t, errNoHomeDir)
 			buf := captureBoardLog(t)
 
-			tt.persist()
+			err := tt.persist()
 
+			require.ErrorContains(t, err, tt.want)
 			assert.Contains(t, buf.String(), tt.want)
 		})
 	}
@@ -176,7 +179,8 @@ func TestPersistHelpers_NoHomeDirectory_LogAndGiveUp(t *testing.T) {
 
 // A write that fails partway through — the disk filling, the filesystem going
 // read-only — is the failure the temp-file-plus-rename discipline exists to
-// survive, and it is also the one the persist helpers' second arm reports.
+// survive, and it is also the one the persist helpers' second arm reports and
+// returns so the relay keeps the cursor state dirty.
 // Neither is reachable against a real filesystem: the file being written is
 // one internal/fileops created itself moments earlier, and the suite runs as
 // root in CI.
@@ -185,16 +189,18 @@ func TestPersistHelpers_NoHomeDirectory_LogAndGiveUp(t *testing.T) {
 // a shared package rather than a variable inside internal/board: the callers
 // and the tests do not line up, so a package-private override would have been
 // invisible from here. Same shape as internal/homedir, same reason (#212).
-func TestPersistHelpers_FailureMidWrite_LogAndGiveUp(t *testing.T) {
+func TestPersistHelpers_FailureMidWrite_LogAndReturnError(t *testing.T) {
 	for _, tt := range []struct {
-		persist func()
+		persist func() error
 		name    string
 		want    string
 	}{
 		{
-			name:    "relay cursors",
-			persist: func() { persistBoardCursors([]board.CursorEntry{{Host: "local", Team: "panemux"}}) },
-			want:    "persisting relay cursor",
+			name: "relay cursors",
+			persist: func() error {
+				return persistBoardCursors([]board.CursorEntry{{Host: "local", Team: "panemux"}})
+			},
+			want: "persisting relay cursor",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -203,8 +209,9 @@ func TestPersistHelpers_FailureMidWrite_LogAndGiveUp(t *testing.T) {
 			fileops.SetOpsForTest(t, (&fileops.Spy{WriteErr: errors.New("no space left on device")}).Ops())
 			buf := captureBoardLog(t)
 
-			tt.persist()
+			err := tt.persist()
 
+			require.ErrorContains(t, err, "saving relay cursor file")
 			assert.Contains(t, buf.String(), tt.want)
 			assert.Contains(t, buf.String(), "no space left on device",
 				"the underlying failure must survive into the log line, or an operator "+

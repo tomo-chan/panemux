@@ -1326,3 +1326,42 @@ task observation therefore remain independent of messaging delivery.
 - **The relay stays in-process** as planned. Its boundary is narrow enough to move to another
   process later, but SSH reachability still makes the panemux server the only host that can poll
   every other host, so no extra resident process is introduced.
+
+## Connection-lifetime SSH resolution and retryable relay state (2026-12-29)
+
+PR #671's endpoint tracking originally tried to notice `~/.ssh/config` target edits with a shallow
+hostname/user/port tracker and forget the pooled connection when that tuple changed. Duplicate
+`Host` blocks made that tracker disagree with the real resolver: resolution uses the first matching
+block while the map-shaped tracker kept the last. Rather than grow a second approximation of
+OpenSSH configuration semantics, the relay no longer tracks `~/.ssh/config` revisions at all.
+
+- **SSH resolution belongs to dialing.** A shared command connection is resolved when it is dialed
+  and then keeps that destination for its lifetime, matching the connection-sharing model OpenSSH
+  uses for ControlMaster: configuration is consulted for a new master connection, while later users
+  of the master do not re-resolve it. When panemux's connection drops, is forgotten or reconnected,
+  or the process restarts, the new dial resolves `ssh_connections` and `~/.ssh/config` again.
+  Host edits made through panemux's own UI/API still use their existing explicit invalidation path;
+  this decision only removes the relay's separate shallow file tracking.
+- **Endpoint identity is unchanged.** Cursor ownership still comes from the verified final host key
+  plus the login user, never from the alias, shallow network target, credentials, or proxy route.
+  Until a handshake confirms that identity the endpoint is not polled, and cursor-carrying execution
+  remains bound to the identity of the connection it uses.
+- **Rejected: duplicate OpenSSH resolution in the relay.** Matching duplicate `Host` behavior would
+  require the tracker to share exact first-value/merge semantics, and still invite the next mismatch
+  around the parts of ssh_config panemux deliberately does not implement. File fingerprinting also
+  made every routing snapshot responsible for a problem that only dialing can answer correctly.
+- **Tradeoff:** if the operator edits `~/.ssh/config` externally on the panemux host, an already
+  established shared command connection does not move to the new target. The edit takes effect when
+  that connection is redialed after a failure, explicit forget/reconnect, or restart. This is
+  deliberate: it avoids pretending panemux can safely reinterpret a live connection as a different
+  endpoint, at the cost of requiring a reconnect for the new file resolution.
+- **First backfills remain cold until admitted.** Reading rows is not enough to consume an endpoint's
+  first-read backfill. If destination admission fails (for example during a managed agmsg update),
+  the next retry still uses `BackfillLimit`; only an admitted batch can move the endpoint to the
+  steady-state `Limit`. This preserves the older rows that the steady-state newest window would have
+  omitted. Ordinary forwarding failures after admission keep the documented best-effort semantics and
+  still advance the cursor.
+- **Legacy cursor adoption is durable or dirty.** Once a pre-endpoint cursor is adopted in memory,
+  failure to persist that ownership leaves the cursor state dirty. Every later poll retries the write,
+  including a quiet poll with no rows, until persistence is acknowledged; only then does the relay
+  return to its normal write-only-on-change behavior.

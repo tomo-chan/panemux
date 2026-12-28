@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
 	"panemux/internal/agmsg"
 	"panemux/internal/board"
 	"panemux/internal/config"
@@ -12,8 +11,6 @@ import (
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
 	"panemux/internal/session"
-	"panemux/internal/sshconfig"
-	"strings"
 	"sync"
 	"time"
 )
@@ -82,101 +79,6 @@ type boardClientState struct {
 	endpoint string
 }
 
-// boardSSHConfigParseHosts is a seam for the scaling tests. Production uses
-// the real parser; the tracker below calls it at most once for one observed
-// file revision, never once per host per relay pass.
-var boardSSHConfigParseHosts = sshconfig.ParseHosts
-
-// boardShallowDestination is only the target's hostname/user/port overlay.
-// It is an invalidation trigger for the pooled transport, not the relay's
-// endpoint identity: identity comes from the verified SSH host key and login
-// user after the handshake. ProxyJump and ProxyCommand are deliberately
-// absent, so a broken or edited route cannot move cursor ownership.
-type boardShallowDestination struct {
-	host string
-	user string
-	port int
-}
-
-type boardSSHConfigTracker struct {
-	hosts        map[string]sshconfig.Host
-	destinations map[string]boardShallowDestination
-	path         string
-	fingerprint  string
-	loaded       bool
-}
-
-func newBoardSSHConfigTracker(path string) *boardSSHConfigTracker {
-	return &boardSSHConfigTracker{
-		path: path, hosts: map[string]sshconfig.Host{}, destinations: map[string]boardShallowDestination{},
-	}
-}
-
-func boardSSHConfigFingerprint(path string) string {
-	info, err := os.Stat(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "missing"
-		}
-		return "unreadable"
-	}
-	return fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
-}
-
-// refresh reparses the SSH config only when its file fingerprint changes,
-// then forgets pooled connections whose shallow target changed. The file is
-// never resolved recursively here: transport routes belong to dialing, while
-// this tracker only notices that the target itself may now be elsewhere.
-func (t *boardSSHConfigTracker) refresh(connections map[string]config.SSHConnection, execution *hostexec.Pool) {
-	fingerprint := boardSSHConfigFingerprint(t.path)
-	if !t.loaded || fingerprint != t.fingerprint {
-		if hosts, err := boardSSHConfigParseHosts(t.path); err == nil {
-			t.hosts = make(map[string]sshconfig.Host, len(hosts))
-			for _, host := range hosts {
-				t.hosts[host.Name] = host
-			}
-		}
-		t.fingerprint = fingerprint
-		t.loaded = true
-	}
-	for name, connection := range connections {
-		destination := boardShallowDestinationFor(name, connection, t.hosts)
-		previous, known := t.destinations[name]
-		if known && previous != destination {
-			execution.Forget(name)
-		}
-		t.destinations[name] = destination
-	}
-	for name := range t.destinations {
-		if _, exists := connections[name]; !exists {
-			delete(t.destinations, name)
-		}
-	}
-}
-
-func boardShallowDestinationFor(
-	name string, connection config.SSHConnection, hosts map[string]sshconfig.Host,
-) boardShallowDestination {
-	destination := boardShallowDestination{
-		host: strings.ToLower(connection.Host), user: connection.User, port: connection.Port,
-	}
-	if host, exists := hosts[name]; exists {
-		if destination.host == "" {
-			destination.host = strings.ToLower(host.Hostname)
-		}
-		if destination.user == "" {
-			destination.user = host.User
-		}
-		if destination.port == 0 {
-			destination.port = host.Port
-		}
-	}
-	if destination.port == 0 {
-		destination.port = 22
-	}
-	return destination
-}
-
 // boardEndpointExecutor binds cursor-carrying relay traffic to the endpoint
 // identity that routing used for the client. If the pool swaps in a replacement
 // connection after routing but before execution, the command is rejected rather
@@ -203,24 +105,20 @@ func newBoardRouting(
 ) func() board.Routing {
 	var clientsMu sync.Mutex
 	clients := map[host.Host]boardClientState{}
-	tracker := newBoardSSHConfigTracker(sshconfig.DefaultPath())
 	return func() board.Routing {
 		result := board.Routing{
 			PaneHosts: map[string]string{}, Clients: map[string]board.MessageClient{}, Endpoints: map[string]string{},
 		}
 		targets := []host.Host{}
-		connections := map[string]config.SSHConnection{}
 		readConfig(func(current *config.Config) {
 			targets = append(targets, host.Local)
-			for name, connection := range current.SSHConnections {
-				connections[name] = connection
+			for name := range current.SSHConnections {
 				targets = append(targets, host.Host(name))
 			}
 			result.PaneHosts = configuredBoardPanes(current, false)
 		})
 		clientsMu.Lock()
 		defer clientsMu.Unlock()
-		tracker.refresh(connections, execution)
 		for _, target := range targets {
 			endpoint := "local"
 			if target != host.Local {
@@ -265,13 +163,15 @@ func boardHostForPane(cfg *config.Config, pane *config.PaneConfig) (host.Host, b
 	}
 	return host.Local, true
 }
-func persistBoardCursors(entries []board.CursorEntry) {
+func persistBoardCursors(entries []board.CursorEntry) error {
 	path, err := board.DefaultCursorFilePath()
 	if err != nil {
 		log.Printf("Warning: agent board: resolving relay cursor file path: %v", err)
-		return
+		return fmt.Errorf("resolving relay cursor file path: %w", err)
 	}
 	if err := board.SaveCursorFile(path, entries); err != nil {
 		log.Printf("Warning: agent board: persisting relay cursor: %v", err)
+		return fmt.Errorf("saving relay cursor file: %w", err)
 	}
+	return nil
 }

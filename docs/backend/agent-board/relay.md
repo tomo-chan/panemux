@@ -158,33 +158,36 @@ attribution is not same-user authentication: any same-user process on `H` can im
 - Hosts within a relay poll run concurrently, retaining per-host operation deadlines and the shared
   command connection's session semaphore. Each tick starts only hosts whose previous pass finished,
   so a slow host never delays another host's next cycle. Errors are joined in stable host order and
-  changed cursors are persisted once per pass.
+  cursor persistence is coordinated once per pass after the host reads.
 - Each poll reads a bounded newest window, selects rows after its opaque cursor, validates them,
   forwards eligible rows, and advances the source cursor even after a forwarding failure. The cursor
-  file is written atomically only when at least one cursor changed.
+  file is written atomically when at least one cursor changed. If that write fails, the unacknowledged
+  state is retried on every later poll, including a poll with no rows, until persistence succeeds.
 - A cursor belongs to the confirmed destination endpoint, not merely to the `ssh_connections` key.
   For an SSH host that identity is the SHA256 fingerprint of the verified target host key plus the
   login user whose agmsg store the connection reads; for the panemux host it is the fixed local
   identity. The fingerprint is observed only after normal `known_hosts` verification succeeds.
   ProxyJump host keys, credentials, key files, known-hosts files, network addresses, and proxy
-  routes do not form the identity. Relay polling therefore does not resolve `~/.ssh/config` once per
-  host or pass; routing parses the file at most once for one observed file revision and keeps only
-  a shallow hostname/user/port overlay, using it to discard a pooled connection whose target may
-  have moved. Until an SSH handshake confirms the endpoint, that
-  host is not polled and no legacy cursor is migrated.
+  routes do not form the identity. Relay routing does not track `~/.ssh/config` revisions or use a
+  shallow hostname/user/port tuple to retire a live pooled connection. Resolution belongs to dialing:
+  an established shared connection keeps the endpoint it was dialed to even if the file is edited
+  externally, while a dropped, forgotten, reconnected, or restarted connection resolves the file anew.
+  Until an SSH handshake confirms the endpoint, that host is not polled and no legacy cursor is migrated.
 - Cursors are retained per endpoint identity, at most eight per host/team. Returning to an endpoint
   resumes its own cursor instead of replaying rows already read there. Eviction is first-in
   first-out rather than least-recently-used so ordinary reads do not become cursor-file writes just
-  to refresh ordering. The first successful read from each endpoint uses the larger backfill
-  window, including a replacement endpoint or one whose cursor was evicted. Cursor entries written
-  before endpoint tracking have no stored identity: the first confirmed endpoint for that host
-  adopts the legacy cursor exactly once, and that ownership change is persisted immediately even
-  when the poll returns no rows.
+  to refresh ordering. The first read from each endpoint uses the larger backfill window, including a
+  replacement endpoint or one whose cursor was evicted. That first-read state is consumed only after
+  the read's destination batch is admitted; a paused destination leaves the retry in the backfill
+  window rather than narrowing it to the steady-state limit. Cursor entries written before endpoint
+  tracking have no stored identity: the first confirmed endpoint for that host adopts the legacy
+  cursor exactly once, and that ownership change is persisted even when the poll returns no rows.
+  A failed ownership write remains dirty and is retried on every later poll.
 - After one destination times out, remaining rows for it in that source pass skip sending while
   their cursor still advances; other destinations continue. Managed tool-update pauses are different:
   destination leases are admitted before ledger or cursor mutation, so a paused destination leaves
   the source batch retryable.
-- A larger bounded backfill per host/team re-reads recent rows on the first successful read from
+- A larger bounded backfill per host/team re-reads recent rows on the first admitted read from
   each confirmed endpoint. Confirmed agmsg absence is an unavailable transport, not a successful
   empty read, so manual installation after absence still receives that first-read backfill. Rows
   outside the backfill window are not recovered. Because the relay keeps no history projection,
@@ -199,7 +202,9 @@ attribution is not same-user authentication: any same-user process on `H` can im
   host-menu Reconnect clears cooldown); confirmed missing agmsg is retried at most once per minute
   per host and immediately after a managed installer attempt; updates pause only panemux calls
   (restart agents after Install/Update; failed installers may need manual recovery);
-  `~/.ssh/config`-only panes are excluded unless listed in `ssh_connections`.
+  `~/.ssh/config`-only panes are excluded unless listed in `ssh_connections`; editing
+  `~/.ssh/config` externally does not retarget an established shared command connection, so the new
+  resolution is used only after that connection drops or is forgotten/reconnected, or after restart.
 - **Delivery guarantees**: cross-host forwarding is best-effort (failed sends advance the cursor and
   never retry); a crash between forward and cursor persist can duplicate; bursts exceeding the poll
   window drop oldest overflow rows; there are no message claim/lease semantics; same-user

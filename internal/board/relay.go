@@ -44,7 +44,7 @@ type RelayConfig struct {
 	CurrentRouting func() Routing
 	Clients        map[string]MessageClient // keyed by MessageClient.HostID()
 	PaneHosts      map[string]string        // board-enabled pane ID -> host (a key into Clients)
-	PersistCursors func(entries []CursorEntry)
+	PersistCursors func(entries []CursorEntry) error
 	Team           string
 	Limit          int // steady-state row limit
 	BackfillLimit  int // cold-start row limit
@@ -165,7 +165,7 @@ type Relay struct {
 	clients        map[string]MessageClient
 	paneHosts      map[string]string
 	currentRouting func() Routing
-	persist        func([]CursorEntry)
+	persist        func([]CursorEntry) error
 	cursors        map[string]*cursorBook // host -> endpoint-scoped cursor history
 	polling        map[string]bool
 	lastPollErrors map[string]string
@@ -174,6 +174,7 @@ type Relay struct {
 	backfillLimit  int
 	opTimeout      time.Duration
 	mu             sync.Mutex
+	persistDirty   bool
 	persistMu      sync.Mutex
 }
 
@@ -293,23 +294,23 @@ func (r *Relay) markEndpointBackfilled(host, endpoint string) {
 	r.mu.Unlock()
 }
 
-// Poll runs exactly one pass. The first successful read from each endpoint
-// uses one BackfillLimit-sized Since call; later reads from that endpoint use
-// the steady-state Limit. It processes returned rows and advances cursors.
-// If PersistCursors is set, it is called only when cursor ownership or value
-// changed this pass — a poll that finds nothing new (the common steady-state
-// case, and the permanent case for an operator with no board-enabled panes at
-// all) must not turn into a disk write every single interval forever. Poll
-// never panics on a per-host error; it logs and continues with the remaining
-// hosts, returning a joined error only for callers that want to observe
-// failures.
+// Poll runs exactly one pass. The first successfully admitted read from each
+// endpoint uses one BackfillLimit-sized Since call; later reads from that endpoint
+// use the steady-state Limit. It processes returned rows and advances cursors.
+// If PersistCursors is set, it is called when cursor ownership or value changed,
+// and retried on every later pass until it reports success. Once the write is
+// acknowledged, a poll that finds nothing new (the common steady-state case, and
+// the permanent case for an operator with no board-enabled panes at all) must not
+// turn into a disk write every single interval forever. Poll never panics on a
+// per-host error; it logs and continues with the remaining hosts, returning a
+// joined error only for callers that want to observe failures.
 func (r *Relay) Poll(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("agent board relay: %w", err)
 	}
 
 	hosts := sortedHostKeys(r.routing().Clients)
-	errs := make([]error, len(hosts))
+	errs := make([]error, len(hosts)+1) // last slot is cursor persistence
 	changes := make([]bool, len(hosts))
 	var wg sync.WaitGroup
 	for i, host := range hosts {
@@ -338,9 +339,18 @@ func (r *Relay) Poll(ctx context.Context) error {
 		changed = changed || advanced
 	}
 
-	if changed && r.persist != nil {
+	if r.persist != nil {
 		r.persistMu.Lock()
-		r.persist(r.Cursors())
+		if changed {
+			r.persistDirty = true
+		}
+		if r.persistDirty {
+			if err := r.persist(r.Cursors()); err != nil {
+				errs[len(hosts)] = fmt.Errorf("persisting relay cursors: %w", err)
+			} else {
+				r.persistDirty = false
+			}
+		}
 		r.persistMu.Unlock()
 	}
 
@@ -381,16 +391,16 @@ func (r *Relay) pollHost(ctx context.Context, host string) (bool, error) {
 		}
 		return cursorChanged, fmt.Errorf("since: %w", err)
 	}
-	r.markEndpointBackfilled(host, endpoint)
-
-	// Admit all involved destinations before consuming ledger entries or moving the cursor.
-	// A paused destination leaves the source batch retryable on the next poll.
+	// Admit all involved destinations before consuming ledger entries, moving the
+	// cursor, or consuming this endpoint's first-read backfill. A paused destination
+	// leaves the source batch retryable with the same BackfillLimit window.
 	routing := r.routing()
 	leased, releaseDestinations, err := r.leaseDestinationClients(host, rows, routing, client)
 	if err != nil {
 		return cursorChanged, err
 	}
 	defer releaseDestinations()
+	r.markEndpointBackfilled(host, endpoint)
 	routing.Clients = leased
 	failedDestinations := make(map[string]bool)
 	for _, row := range rows {

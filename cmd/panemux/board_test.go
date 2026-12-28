@@ -1,13 +1,10 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"panemux/internal/agmsg"
 	"path/filepath"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,7 +13,6 @@ import (
 	"panemux/internal/config"
 	"panemux/internal/homedir"
 	"panemux/internal/hostexec"
-	"panemux/internal/sshconfig"
 )
 
 func TestSetupBoardDisabledReturnsNoRelay(t *testing.T) {
@@ -136,94 +132,4 @@ func installAgmsg(t *testing.T, version string) string {
 func TestVersionMismatchWarning_DistinguishesMatchFromMismatch(t *testing.T) {
 	assert.Empty(t, agmsg.VersionMismatchWarning("local", agmsg.TestedAgmsgVersion))
 	assert.NotEmpty(t, agmsg.VersionMismatchWarning("local", "0.0.1"))
-}
-
-func TestBoardShallowDestinationIgnoresProxyRoutesAndCredentials(t *testing.T) {
-	hosts := map[string]sshconfig.Host{
-		"dev": {Name: "dev", Hostname: "inherited.invalid", User: "inherited", Port: 2222, ProxyJump: "missing"},
-	}
-	inherited := boardShallowDestinationFor("dev", config.SSHConnection{}, hosts)
-	assert.Equal(t, boardShallowDestination{host: "inherited.invalid", user: "inherited", port: 2222}, inherited)
-
-	withoutProxy := map[string]sshconfig.Host{
-		"dev": {Name: "dev", Hostname: "inherited.invalid", User: "inherited", Port: 2222},
-	}
-	assert.Equal(t, inherited, boardShallowDestinationFor("dev", config.SSHConnection{}, withoutProxy),
-		"proxy route resolution must never move endpoint invalidation")
-
-	baseConnection := config.SSHConnection{
-		Host: "Example.Invalid", User: "demo", Password: "first", KeyFile: "/keys/one", KnownHostsFile: "/keys/known",
-	}
-	base := boardShallowDestinationFor("direct", baseConnection, nil)
-	assert.Equal(t, boardShallowDestination{host: "example.invalid", user: "demo", port: 22}, base)
-	rotated := baseConnection
-	rotated.Password = "second"
-	rotated.KeyFile = "/keys/two"
-	rotated.KnownHostsFile = "/keys/other-known"
-	assert.Equal(t, base, boardShallowDestinationFor("direct", rotated, nil),
-		"credential and known_hosts edits do not replace the shallow target")
-
-	for _, change := range []func(*config.SSHConnection){
-		func(c *config.SSHConnection) { c.Host = "elsewhere.invalid" },
-		func(c *config.SSHConnection) { c.User = "other" },
-		func(c *config.SSHConnection) { c.Port = 2200 },
-	} {
-		changed := baseConnection
-		change(&changed)
-		assert.NotEqual(t, base, boardShallowDestinationFor("direct", changed, nil))
-	}
-}
-
-func TestBoardSSHConfigFingerprintTreatsStatFailureAsUnreadable(t *testing.T) {
-	impossiblePath := strings.Repeat("x", 5000)
-	assert.Equal(t, "unreadable", boardSSHConfigFingerprint(impossiblePath))
-}
-
-func TestBoardSSHConfigTrackerDropsRemovedConnectionState(t *testing.T) {
-	tracker := newBoardSSHConfigTracker(filepath.Join(t.TempDir(), "missing-ssh-config"))
-	pool := hostexec.New(hostexec.Options{})
-	t.Cleanup(pool.Close)
-	connections := map[string]config.SSHConnection{"dev": {Host: "endpoint-a.invalid", User: "demo"}}
-
-	tracker.refresh(connections, pool)
-	require.Contains(t, tracker.destinations, "dev")
-	tracker.refresh(map[string]config.SSHConnection{}, pool)
-	assert.NotContains(t, tracker.destinations, "dev",
-		"a removed alias must not keep stale shallow destination state for a later re-addition")
-}
-
-func TestBoardRoutingParsesSSHConfigAtMostOncePerFileRevision(t *testing.T) {
-	home := isolatedHome(t)
-	const hostCount = 200
-	connections := map[string]config.SSHConnection{}
-	var contents strings.Builder
-	for i := range hostCount {
-		name := fmt.Sprintf("dev-%02d", i)
-		connections[name] = config.SSHConnection{}
-		fmt.Fprintf(&contents, "Host %s\n  HostName endpoint-%02d.invalid\n  User demo\n", name, i)
-	}
-	writeRelayFixtureSSHConfig(t, home, contents.String(), time.Unix(100, 0))
-
-	parseCalls := 0
-	originalParse := boardSSHConfigParseHosts
-	boardSSHConfigParseHosts = func(path string) ([]sshconfig.Host, error) {
-		parseCalls++
-		return sshconfig.ParseHosts(path)
-	}
-	t.Cleanup(func() { boardSSHConfigParseHosts = originalParse })
-
-	cfg := &config.Config{Data: config.Data{SSHConnections: connections}}
-	pool := hostexec.New(hostexec.Options{})
-	t.Cleanup(pool.Close)
-	routing := newBoardRouting(func(visit func(*config.Config)) { visit(cfg) }, pool, nil)
-	for range 3 {
-		routing()
-	}
-	assert.Equal(t, 1, parseCalls, "an unchanged SSH config must not be reparsed once per host or routing snapshot")
-
-	writeRelayFixtureSSHConfig(t, home, contents.String()+"\n# unrelated comment\n", time.Unix(200, 0))
-	for range 3 {
-		routing()
-	}
-	assert.Equal(t, 2, parseCalls, "one changed file revision is parsed once for the whole relay routing closure")
 }
