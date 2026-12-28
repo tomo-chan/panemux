@@ -42,6 +42,7 @@ func TestAdmittedBoardOperationsDrainWithoutNestedAdmission(t *testing.T) {
 		Runner:    &fakeVersionExecutor{out: []byte("no")},
 		BeginCall: func() (func(), error) { return gate.Begin(hosttools.AgmsgTool, host.Local) }})
 	c.absent = true
+	c.absentRetryAt = time.Now().Add(time.Minute)
 	messages, release, err := c.LeaseMessages()
 	require.NoError(t, err)
 	paused := make(chan func(), 1)

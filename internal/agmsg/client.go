@@ -16,15 +16,21 @@ import (
 const boardStartupProbeTimeout = 10 * time.Second
 const DefaultPath = "~/.agents/skills/agmsg"
 
+// DefaultAbsentRetryAfter bounds how often a host whose agmsg installation
+// was confirmed absent is probed again for a manual installation.
+const DefaultAbsentRetryAfter = time.Minute
+
 // ClientConfig binds a message transport to one host. Polling does not wait for
 // a pending dial; sends can use the waiting execution lane independently.
 type ClientConfig struct {
-	BeginCall  func() (func(), error)
-	Revision   func() uint64
-	Runner     host.Runner
-	SendRunner host.Runner
-	HostID     string
-	Path       string
+	BeginCall        func() (func(), error)
+	Revision         func() uint64
+	Runner           host.Runner
+	SendRunner       host.Runner
+	Now              func() time.Time
+	HostID           string
+	Path             string
+	AbsentRetryAfter time.Duration
 }
 
 func NewClient(cfg ClientConfig) *Client {
@@ -32,8 +38,16 @@ func NewClient(cfg ClientConfig) *Client {
 	if path == "" {
 		path = DefaultPath
 	}
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+	absentRetryAfter := cfg.AbsentRetryAfter
+	if absentRetryAfter <= 0 {
+		absentRetryAfter = DefaultAbsentRetryAfter
+	}
 	return &Client{beginCall: cfg.BeginCall, revision: cfg.Revision, id: cfg.HostID, path: path,
-		runner: cfg.Runner, sendRunner: cfg.SendRunner}
+		runner: cfg.Runner, sendRunner: cfg.SendRunner, now: now, absentRetryAfter: absentRetryAfter}
 }
 
 var _ board.MessageClient = (*Client)(nil)
@@ -47,24 +61,30 @@ func resolveHostAgmsgPath(ctx context.Context, runner host.Runner, path string) 
 }
 
 // Client resolves a host lazily. Transport failures leave it retryable;
-// a confirmed absent install is remembered until the tool manager changes its revision.
-// Discovery is published once; probes leave the cache mutex free while doing I/O.
+// a confirmed absent install is retried on a bounded schedule, and immediately
+// when the tool manager changes its revision. Discovery is published once;
+// probes leave the cache mutex free while doing I/O.
 type Client struct {
-	beginCall    func() (func(), error)
-	revision     func() uint64
-	runner       host.Runner
-	sendRunner   host.Runner
-	resolvedPath *string
-	id, path     string
-	mu           sync.Mutex
-	seenRevision uint64
-	absent       bool
+	beginCall           func() (func(), error)
+	revision            func() uint64
+	runner              host.Runner
+	sendRunner          host.Runner
+	now                 func() time.Time
+	resolvedPath        *string
+	id, path            string
+	absentRetryAfter    time.Duration
+	mu                  sync.Mutex
+	seenRevision        uint64
+	absent              bool
+	absentProbeInFlight bool
+	absentRetryAt       time.Time
 }
 
 func (c *Client) HostID() string { return c.id }
 func (c *Client) ready(ctx context.Context, runner host.Runner) (board.MessageClient, error) {
 	c.mu.Lock()
 	client, known := c.cachedClient(runner)
+	absentRetry := !known && c.absent
 	c.mu.Unlock()
 	if known {
 		return client, nil
@@ -73,23 +93,36 @@ func (c *Client) ready(ctx context.Context, runner host.Runner) (board.MessageCl
 	defer cancel()
 	path, err := resolveHostAgmsgPath(ctx, runner, c.path)
 	if err != nil {
+		if absentRetry {
+			c.endAbsentRetryProbe()
+		}
 		return nil, err
 	}
 	present, err := RemoteAgmsgPresent(ctx, runner, path)
 	if err != nil {
+		if absentRetry {
+			c.endAbsentRetryProbe()
+		}
 		return nil, fmt.Errorf("probe agmsg presence: %w", err)
 	}
 	if !present {
-		return c.finishProbe(runner, path, false, "", nil), nil
+		return c.finishProbe(runner, path, false, "", nil, absentRetry), nil
 	}
 	version, versionErr := RemoteAgmsgVersion(ctx, runner, path)
-	return c.finishProbe(runner, path, true, version, versionErr), nil
+	return c.finishProbe(runner, path, true, version, versionErr, absentRetry), nil
 }
 
 // cachedClient requires mu. The cache records discovery, not the execution lane.
+// A due absence retry is marked before probing so transport failures cannot
+// turn every relay poll into another SSH probe.
 func (c *Client) cachedClient(runner host.Runner) (board.MessageClient, bool) {
 	if c.absent {
-		return nil, true
+		if c.absentProbeInFlight || c.now().Before(c.absentRetryAt) {
+			return nil, true
+		}
+		c.absentProbeInFlight = true
+		c.absentRetryAt = c.now().Add(c.absentRetryAfter)
+		return nil, false
 	}
 	if c.resolvedPath == nil {
 		return nil, false
@@ -97,19 +130,32 @@ func (c *Client) cachedClient(runner host.Runner) (board.MessageClient, bool) {
 	return NewRemoteAgmsgClient(c.id, *c.resolvedPath, runner), true
 }
 
+func (c *Client) endAbsentRetryProbe() {
+	c.mu.Lock()
+	c.absentProbeInFlight = false
+	c.mu.Unlock()
+}
+
 // Probes run outside mu so a send waiting for SSH cannot block polling.
 // Concurrent successful discoveries publish one cache entry and one warning.
 func (c *Client) finishProbe(
-	runner host.Runner, path string, present bool, version string, versionErr error,
+	runner host.Runner, path string, present bool, version string, versionErr error, absentRetry bool,
 ) board.MessageClient {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if client, known := c.cachedClient(runner); known {
-		return client
+	if absentRetry {
+		c.absentProbeInFlight = false
+	}
+	if !c.absent && c.resolvedPath != nil {
+		return NewRemoteAgmsgClient(c.id, *c.resolvedPath, runner)
 	}
 	if !present {
+		if !c.absent {
+			log.Printf("Warning: agent board: no agmsg installation at %q on host %q, skipping that host", path, c.id)
+		}
 		c.absent = true
-		log.Printf("Warning: agent board: no agmsg installation at %q on host %q, skipping that host", path, c.id)
+		c.resolvedPath = nil
+		c.absentRetryAt = c.now().Add(c.absentRetryAfter)
 		return nil
 	}
 	if versionErr != nil {
@@ -117,6 +163,9 @@ func (c *Client) finishProbe(
 	} else if warning := VersionMismatchWarning(c.id, version); warning != "" {
 		log.Printf("Warning: %s", warning)
 	}
+	c.absent = false
+	c.absentProbeInFlight = false
+	c.absentRetryAt = time.Time{}
 	c.resolvedPath = &path
 	return NewRemoteAgmsgClient(c.id, path, runner)
 }

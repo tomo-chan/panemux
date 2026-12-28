@@ -17,10 +17,15 @@ import (
 )
 
 const (
-	defaultBoardPollInterval  = 5 * time.Second
-	defaultBoardPollLimit     = 200
-	defaultBoardBackfillLimit = 1000
+	defaultBoardPollInterval     = 5 * time.Second
+	defaultBoardPollLimit        = 200
+	defaultBoardBackfillLimit    = 1000
+	defaultBoardAbsentRetryAfter = agmsg.DefaultAbsentRetryAfter
 )
+
+// boardAbsentRetryAfter is a variable so production-composition tests can use
+// a short rediscovery delay without changing the production default.
+var boardAbsentRetryAfter = defaultBoardAbsentRetryAfter
 
 // setupBoard composes the cross-host messaging relay. A client is retained
 // even when its host cannot be reached at startup; polling retries through the pool.
@@ -130,7 +135,7 @@ func newBoardRouting(
 					revision = func() uint64 { return tools.Revision(hosttools.AgmsgTool, target) }
 				}
 				state = boardClientState{endpoint: endpoint, client: agmsg.NewClient(agmsg.ClientConfig{
-					HostID: target.BoardID(), BeginCall: begin, Revision: revision,
+					HostID: target.BoardID(), BeginCall: begin, Revision: revision, AbsentRetryAfter: boardAbsentRetryAfter,
 					Runner: host.Bind(execution.WithoutDialWait(), target), SendRunner: host.Bind(execution, target),
 				})}
 				clients[target] = state

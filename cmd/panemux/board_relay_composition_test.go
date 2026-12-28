@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -199,4 +200,32 @@ func TestRelayConnectionReplacementDoesNotCarryCursorAcrossEndpoints(t *testing.
 	require.NoError(t, relay.Poll(context.Background()))
 	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-2003"))
 	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-2002"), "an authentication-only edit must not replay the old endpoint window")
+}
+
+func TestRelayManualAgmsgInstallIsDiscoveredAfterConfirmedAbsence(t *testing.T) {
+	oldRetryAfter := boardAbsentRetryAfter
+	boardAbsentRetryAfter = 30 * time.Millisecond
+	t.Cleanup(func() { boardAbsentRetryAfter = oldRetryAfter })
+
+	fixture := newRelayCompositionFixture(t, "endpoint-a.invalid")
+	fixture.cfg.SSHConnections["dev"] = config.SSHConnection{Host: "endpoint-a.invalid", User: "demo"}
+	_, err := fixture.pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	endpoint := fixture.endpoints["endpoint-a.invalid"]
+
+	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	require.NotNil(t, relay)
+	require.NoError(t, relay.Poll(context.Background()))
+	firstProbeCount := endpoint.presenceProbeCount()
+	require.Equal(t, 1, firstProbeCount, "the first poll should confirm absence exactly once")
+
+	installRelayFixtureAgmsg(t, endpoint.home, 3000)
+	seedRelayFixtureRow(t, endpoint.home, "3001", "worker", "orch@local", "manual-install-delivered")
+
+	require.Eventually(t, func() bool {
+		_ = relay.Poll(context.Background())
+		return relayFixtureBodyCount(t, fixture.localHome, "manual-install-delivered") == 1
+	}, time.Second, 10*time.Millisecond, "a manually installed agmsg must be rediscovered without restarting panemux")
+	require.Equal(t, firstProbeCount+1, endpoint.presenceProbeCount(),
+		"rediscovery should use one bounded retry probe, not probe on every relay poll")
 }

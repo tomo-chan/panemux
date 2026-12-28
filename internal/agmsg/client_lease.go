@@ -3,6 +3,7 @@ package agmsg
 import (
 	"context"
 	"panemux/internal/board"
+	"time"
 )
 
 func (c *Client) begin() (func(), error) {
@@ -19,6 +20,8 @@ func (c *Client) begin() (func(), error) {
 		c.mu.Lock()
 		if c.seenRevision != revision {
 			c.absent, c.resolvedPath = false, nil
+			c.absentProbeInFlight = false
+			c.absentRetryAt = time.Time{}
 			c.seenRevision = revision
 		}
 		c.mu.Unlock()
