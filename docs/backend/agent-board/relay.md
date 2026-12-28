@@ -52,7 +52,7 @@ Panemux never reads or modifies agmsg's database or team files.
   behavior.
 - **State & persistence**: the relay is transport-only. It keeps no second message store and does
   not interpret message bodies. Panemux persists only local private (`0600`) operational metadata —
-  one opaque relay cursor and its destination identity per host/team in
+  a bounded history of opaque relay cursors and their destination identities per host/team in
   `~/.config/panemux/board-relay-cursor.json`.
 - **Package layout**: `internal/board` contains the relay, routing types, cursor file, identity
   validation, and own-send ledger. `internal/agmsg` contains the script client, paths, versions,
@@ -162,24 +162,32 @@ attribution is not same-user authentication: any same-user process on `H` can im
 - Each poll reads a bounded newest window, selects rows after its opaque cursor, validates them,
   forwards eligible rows, and advances the source cursor even after a forwarding failure. The cursor
   file is written atomically only when at least one cursor changed.
-- A cursor belongs to the effective destination, not merely to the `ssh_connections` key. For an
-  SSH host that identity is the lower-case effective hostname, remote user, and port after merging
-  the `ssh_connections` entry over `~/.ssh/config`; for the panemux host it is the fixed local
-  identity. If that identity changes, the relay discards the cursor and the cached agmsg client
-  before the next read rather than applying host-local IDs to another agmsg store. Credential,
-  key-file, known-hosts, and proxy-route edits do not invalidate the cursor because they do not move
-  the remote user's store. An unresolvable entry has only a key-scoped placeholder identity. It
-  cannot create a cursor until it resolves; if a previously resolvable entry becomes unresolvable,
-  the placeholder mismatch conservatively invalidates the old cursor rather than risking its reuse
-  at an unknown replacement. Cursor entries written before endpoint tracking have no stored
-  identity and are adopted once as belonging to the first destination that uses them.
+- A cursor belongs to the confirmed destination endpoint, not merely to the `ssh_connections` key.
+  For an SSH host that identity is the SHA256 fingerprint of the verified target host key plus the
+  login user whose agmsg store the connection reads; for the panemux host it is the fixed local
+  identity. The fingerprint is observed only after normal `known_hosts` verification succeeds.
+  ProxyJump host keys, credentials, key files, known-hosts files, network addresses, and proxy
+  routes do not form the identity. Relay polling therefore does not resolve `~/.ssh/config` once per
+  host or pass; routing parses the file at most once for one observed file revision and keeps only
+  a shallow hostname/user/port overlay, using it to discard a pooled connection whose target may
+  have moved. Until an SSH handshake confirms the endpoint, that
+  host is not polled and no legacy cursor is migrated.
+- Cursors are retained per endpoint identity, at most eight per host/team. Returning to an endpoint
+  resumes its own cursor instead of replaying rows already read there. Eviction is first-in
+  first-out rather than least-recently-used so ordinary reads do not become cursor-file writes just
+  to refresh ordering. The first successful read from each endpoint uses the larger backfill
+  window, including a replacement endpoint or one whose cursor was evicted. Cursor entries written
+  before endpoint tracking have no stored identity: the first confirmed endpoint for that host
+  adopts the legacy cursor exactly once, and that ownership change is persisted immediately even
+  when the poll returns no rows.
 - After one destination times out, remaining rows for it in that source pass skip sending while
   their cursor still advances; other destinations continue. Managed tool-update pauses are different:
   destination leases are admitted before ledger or cursor mutation, so a paused destination leaves
   the source batch retryable.
-- On startup, a larger bounded backfill per host/team re-reads recent rows. Rows outside the
-  backfill window are not recovered. Because the relay keeps no history projection, this backfill
-  exists only to transport still-unseen rows according to the persisted cursors.
+- A larger bounded backfill per host/team re-reads recent rows on the first successful read from
+  each confirmed endpoint. Rows outside the backfill window are not recovered. Because the relay
+  keeps no history projection, this backfill exists only to transport still-unseen rows according
+  to the persisted cursors.
 - SSH dials for polling and sending start in the background (returning connecting state rather than
   consuming the pass timeout). Repeated identical poll errors log only on each host's failure-state
   transitions, even when concurrent ticks skip that host while it is still polling.
@@ -195,7 +203,11 @@ attribution is not same-user authentication: any same-user process on `H` can im
   never retry); a crash between forward and cursor persist can duplicate; bursts exceeding the poll
   window drop oldest overflow rows; there are no message claim/lease semantics; same-user
   impersonation is possible on a host; panemux is always in the data path (no peer-to-peer host
-  connections).
+  connections). Endpoint identity follows SSH's host-key model: rotating a host key makes the
+  endpoint new even if its agmsg store survived, so the bounded backfill can duplicate rows there;
+  more than eight newer endpoint identities can also evict an older cursor and replay that
+  endpoint's backfill window. The tradeoff is deliberate because reusing host-local opaque IDs
+  across the wrong store can instead skip messages permanently.
 - **External dependency**: NUL-containing bodies (`U+0000`) are rejected by panemux's shell-variable
   wrapper before execution (never silently altered). Pinned agmsg v1.7.1
   (`f5898f49eb3d3c079c446dab4bca715b832da313`) and panemux's

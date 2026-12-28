@@ -176,7 +176,7 @@ func TestBoardShallowDestinationIgnoresProxyRoutesAndCredentials(t *testing.T) {
 
 func TestBoardRoutingParsesSSHConfigAtMostOncePerFileRevision(t *testing.T) {
 	home := isolatedHome(t)
-	const hostCount = 20
+	const hostCount = 200
 	connections := map[string]config.SSHConnection{}
 	var contents strings.Builder
 	for i := range hostCount {
