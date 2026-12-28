@@ -126,7 +126,7 @@ func TestOwnSendLedger_Forget_OnlyRemovesMatchingKey(t *testing.T) {
 
 func TestOwnSendLedger_DuplicateRecord_BothOccurrencesIndependentlyConsumable(t *testing.T) {
 	// Regression test (adversarial review round 2, finding B4a): two
-	// broadcasts with the identical destHost/team/to/body are two real,
+	// sends with the identical destHost/team/to/body are two real,
 	// independent sends — each will produce its own row when the relay
 	// polls the destination host back. A plain single-entry map would let
 	// the second Record silently overwrite the first, so only one of the

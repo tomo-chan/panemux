@@ -33,7 +33,7 @@ type ownSendKey struct {
 // docs/security/agent-board.md.
 //
 // entries is a multiset, not a set: it holds one expiry per occurrence of a
-// key, not one expiry per distinct key. Two broadcasts with the identical
+// key, not one expiry per distinct key. Two sends with the identical
 // (destHost, team, to, body) — a duplicate message, which is ordinary
 // input, not an attack — are two real, independent sends that will each
 // produce their own row on the destination host. A plain map keyed by

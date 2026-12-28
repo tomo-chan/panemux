@@ -124,9 +124,10 @@ agmsg is host-local. The relay polls `local` and each `ssh:<ssh_connections key>
 - **`_system` own-send ledger**: `from == "_system"` requires consuming one entry from the
   short-lived multiset ledger keyed by `(destination host, team, unqualified recipient, body hash)`
   (preserving identical repeated sends; failed sends cancel one entry; unmatched or expired rows are
-  rejected). A component send operation must validate all recipients before sending any and record
-  destination-visible unqualified recipients in the ledger immediately before each send attempt.
-  A ledger-matched own send is terminal and is never re-forwarded.
+  rejected). The relay currently exposes no panemux-originated send operation, so the ledger has no
+  production producer. When one is added, it must validate all recipients before sending any and
+  record destination-visible unqualified recipients in the ledger immediately before each send
+  attempt. A ledger-matched own send is terminal and is never re-forwarded.
 
 ## Plugin send and reply contract
 
