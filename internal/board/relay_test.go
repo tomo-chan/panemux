@@ -63,6 +63,15 @@ func newTestRelay(clients map[string]MessageClient, paneHosts map[string]string)
 	})
 }
 
+func requireRelayHostIdle(t *testing.T, relay *Relay, host string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		relay.mu.Lock()
+		defer relay.mu.Unlock()
+		return !relay.polling[host]
+	}, time.Second, time.Millisecond)
+}
+
 func testRelayCursor(r *Relay, host string) string {
 	for _, entry := range r.Cursors() {
 		if entry.Host == host {
@@ -568,9 +577,11 @@ func TestRelay_RunLoop_PollsImmediatelyThenOnEachTick(t *testing.T) {
 
 	// Immediate poll on entry.
 	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 1 }, time.Second, time.Millisecond)
+	requireRelayHostIdle(t, r, hostA.HostID())
 
 	tick <- time.Now()
 	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 2 }, time.Second, time.Millisecond)
+	requireRelayHostIdle(t, r, hostA.HostID())
 
 	cancel()
 	select {
@@ -593,8 +604,10 @@ func TestRelay_RunLoop_PollErrorDoesNotStopFutureTicks(t *testing.T) {
 	}()
 
 	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 1 }, time.Second, time.Millisecond)
+	requireRelayHostIdle(t, r, hostA.HostID())
 	tick <- time.Now()
 	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 2 }, time.Second, time.Millisecond)
+	requireRelayHostIdle(t, r, hostA.HostID())
 
 	hostA.mu.Lock()
 	hostA.sinceErr = nil
