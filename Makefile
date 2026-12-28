@@ -443,7 +443,7 @@ test-model-check:
 #
 # Go: measures every package that holds a decision — config, api, ws, server,
 #     board, portforward, tasks, and cmd/panemux
-#     (startup, board wiring, and bootstrap supervision).
+#     (startup, board wiring, and relay lifecycle).
 #
 #     Deliberately excluded, with reasons rather than by omission:
 #
@@ -466,7 +466,7 @@ test-model-check:
 #                          no branching, and internal/server measures what is
 #                          done with those assets.
 #
-#     Within the measured set, main()/runServer()/bootstrapWatcher.Run() stay
+#     Within the measured set, main()/runServer() stay
 #     uncovered for the same reason: they install signal handlers, start the
 #     listener and run poll loops for the life of the process. Every decision
 #     they used to embed has been extracted into the injectable units around

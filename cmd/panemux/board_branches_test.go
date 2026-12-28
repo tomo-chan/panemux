@@ -30,7 +30,7 @@ import (
 
 // isolatedHome points the home-directory seam at a directory this test owns,
 // so anything resolving ~/.config/panemux touches the fixture and never the
-// developer's real cursor or bootstrap-state files.
+// developer's real cursor files.
 func isolatedHome(t *testing.T) string {
 	t.Helper()
 

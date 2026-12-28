@@ -317,7 +317,7 @@ func TestAgmsgContract_TwoAgentsInOneProjectNeedTheClaim(t *testing.T) {
 	assert.NotContains(t, unclaimedErr, "contract/pane-a",
 		"with nothing claimed there is no dropped pair to report")
 
-	// The remedy panemux's bootstrap instruction now tells the agent to run.
+	// The claim remedy agmsg's official workflow owns.
 	// The claim is taken by a *separate* live process, because that is what
 	// agmsg checks: a lock survives only while its owning agent process does.
 	ownerPID, _ := liveAgentPID(t)
@@ -333,8 +333,8 @@ func TestAgmsgContract_TwoAgentsInOneProjectNeedTheClaim(t *testing.T) {
 	// sentence. agmsg v1.3.1 rewrote this line — "skipping pairs held by other
 	// sessions" became "not serving these pairs (held by another session, or
 	// unverified)" — because it now folds an unverified pair into the same
-	// report. The pair itself is what panemux's bootstrap instruction depends
-	// on being told about, and it is unchanged in both releases; the prose
+	// report. The pair itself is the interoperability evidence this contract
+	// keeps, and it is unchanged in both releases; the prose
 	// around it is agmsg's UI. If a future release stops naming the pair at
 	// all, that is a real change and this must fail.
 	assert.Contains(t, claimedErr, "contract/pane-a",
@@ -342,7 +342,7 @@ func TestAgmsgContract_TwoAgentsInOneProjectNeedTheClaim(t *testing.T) {
 }
 
 // TestAgmsgContract_ClaimIsRefusedWhileAnotherSessionHoldsIt covers the
-// branch panemux's bootstrap instruction tells the agent to stop on: a
+// branch agmsg's official claim workflow reports to the agent: a
 // second live session asking for a pane ID that is already owned.
 func TestAgmsgContract_ClaimIsRefusedWhileAnotherSessionHoldsIt(t *testing.T) {
 	scripts := contractScripts(t)
@@ -363,7 +363,7 @@ func TestAgmsgContract_ClaimIsRefusedWhileAnotherSessionHoldsIt(t *testing.T) {
 
 	assert.Error(t, err, "claiming a pane ID another live session owns must fail")
 	assert.Contains(t, string(out), "status=held",
-		"the refusal must be reported as status=held, the string the bootstrap instruction names")
+		"the refusal must be reported as status=held, the string the claim workflow exposes")
 
 	// The other half of the same rule, and the proof that the refusal above
 	// tracked the owning process rather than anything ambient: once that
