@@ -52,7 +52,8 @@ Panemux never reads or modifies agmsg's database or team files.
   behavior.
 - **State & persistence**: the relay is transport-only. It keeps no second message store and does
   not interpret message bodies. Panemux persists only local private (`0600`) operational metadata —
-  one opaque relay cursor per host/team in `~/.config/panemux/board-relay-cursor.json`.
+  one opaque relay cursor and its destination identity per host/team in
+  `~/.config/panemux/board-relay-cursor.json`.
 - **Package layout**: `internal/board` contains the relay, routing types, cursor file, identity
   validation, and own-send ledger. `internal/agmsg` contains the script client, paths, versions,
   parsing, installation/update tool, and compatibility fixtures.
@@ -90,8 +91,10 @@ agent_board:
   lifetime. Messaging does not start task observation: task/event observation starts only for its
   own stream or REST consumers.
 - Clients are lazy. A missing or offline host is retried through the shared execution pool on later
-  polls, and confirmed agmsg absence is cached only until a managed installer changes the host tool
-  revision.
+  polls. Confirmed agmsg absence is cached for one minute and then probed once more, so an
+  operator-installed copy is discovered without restarting panemux while absence retries cost at
+  most one probe per host per minute (the relay itself polls every five seconds). A managed
+  installer still invalidates that cache immediately through the host tool revision.
 - An SSH pane participates in legacy bare-pane recipient routing only when its `connection` exactly
   matches an `ssh_connections` key; a `~/.ssh/config`-only pane warns at startup and is excluded.
   Every configured pane ID is eligible while the instance-wide board is enabled; there is no process
@@ -159,6 +162,15 @@ attribution is not same-user authentication: any same-user process on `H` can im
 - Each poll reads a bounded newest window, selects rows after its opaque cursor, validates them,
   forwards eligible rows, and advances the source cursor even after a forwarding failure. The cursor
   file is written atomically only when at least one cursor changed.
+- A cursor belongs to the effective destination, not merely to the `ssh_connections` key. For an
+  SSH host that identity is the lower-case effective hostname, remote user, and port after merging
+  the `ssh_connections` entry over `~/.ssh/config`; for the panemux host it is the fixed local
+  identity. If that identity changes, the relay discards the cursor and the cached agmsg client
+  before the next read rather than applying host-local IDs to another agmsg store. Credential,
+  key-file, known-hosts, and proxy-route edits do not invalidate the cursor because they do not move
+  the remote user's store. An unresolvable entry has only a key-scoped placeholder identity and
+  cannot create a cursor until it resolves. Cursor entries written before endpoint tracking have no
+  stored identity and are adopted once as belonging to the first destination that uses them.
 - After one destination times out, remaining rows for it in that source pass skip sending while
   their cursor still advances; other destinations continue. Managed tool-update pauses are different:
   destination leases are admitted before ledger or cursor mutation, so a paused destination leaves
@@ -173,10 +185,10 @@ attribution is not same-user authentication: any same-user process on `H` can im
 ## Known limitations
 
 - **Availability & recovery**: failed SSH dials back off `60 s` (in-use drops redial immediately;
-  host-menu Reconnect clears cooldown); confirmed missing agmsg is cached as absent until a managed
-  installer attempt; updates pause only panemux calls (restart agents after Install/Update; failed
-  installers may need manual recovery); `~/.ssh/config`-only panes are excluded unless listed in
-  `ssh_connections`.
+  host-menu Reconnect clears cooldown); confirmed missing agmsg is retried at most once per minute
+  per host and immediately after a managed installer attempt; updates pause only panemux calls
+  (restart agents after Install/Update; failed installers may need manual recovery);
+  `~/.ssh/config`-only panes are excluded unless listed in `ssh_connections`.
 - **Delivery guarantees**: cross-host forwarding is best-effort (failed sends advance the cursor and
   never retry); a crash between forward and cursor persist can duplicate; bursts exceeding the poll
   window drop oldest overflow rows; there are no message claim/lease semantics; same-user

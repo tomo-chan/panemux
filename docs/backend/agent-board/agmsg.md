@@ -42,8 +42,10 @@ files:
   relay calls append the user's login-shell `PATH` (`"${SHELL:-/bin/sh}" -lc` with a marker line,
   only when one of `bash`, `sqlite3`, `tar`, `mktemp`, or `node` is missing from the current `PATH`).
   Presence and version probes emit a fixed marker line before the answer so remote rc output on stdout cannot be
-  misread as the probe result. The relay client caches confirmed absence until a managed installer
-  attempt changes the host tool revision.
+  misread as the probe result. The relay client caches confirmed absence for one minute, then uses
+  one bounded retry probe; this rediscovers an operator-installed copy without restarting panemux.
+  A managed installer attempt still invalidates the discovery cache immediately by changing the
+  host tool revision.
 - **Version coverage**: `agmsg.TestedAgmsgVersion` and `agmsg.TestedAgmsgCommit` pin the tested
   pair. Startup normalizes only whitespace and a leading `v` and warns on any mismatch (including a
   newer patch) without blocking messaging. Missing `VERSION`, describe builds, dirty trees, and

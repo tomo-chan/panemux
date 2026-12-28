@@ -87,7 +87,7 @@ Verification column values:
 
 | # | Scenario | Expected | Verification |
 |---|---|---|---|
-| C1 | agmsg is not installed on a relay host | That host is skipped without affecting panes and retried lazily after a managed install | `auto`: root — `TestSetupBoard_NoAgmsgInstall_KeepsALazyRetryableClient` |
+| C1 | agmsg is not installed on a relay host | That host is skipped without affecting panes; confirmed absence is retried at most once per minute so a manual install is rediscovered without restarting panemux, while a managed install invalidates the cache immediately | `auto`: root — `TestSetupBoard_NoAgmsgInstall_KeepsALazyRetryableClient`, `TestRelayManualAgmsgInstallIsDiscoveredAfterConfirmedAbsence`; `internal/agmsg` — `TestConfirmedAbsenceRetriesAfterInterval`, `TestConfirmedAbsenceRetryFailureDoesNotHotLoop` |
 | C2 | Agent Board is enabled with no pane or browser | The relay is composed for the server's lifetime without starting task observation, and polling continues after an initial host failure | `auto`: root — `TestBuildServerServicesComposesRelayForEnabledBoardWithoutPanes`; `internal/server` — `TestEnabledBoardDoesNotStartTaskObservationWithoutAConsumer`; `internal/board` — `TestRelay_RunLoop_PollErrorDoesNotStopFutureTicks` |
 | C3 | Agent Board is disabled | No relay or messaging client is composed | `auto`: root — `TestSetupBoardDisabledReturnsNoRelay`, `TestBuildServerServicesWiresSharedHosts` |
 | C4 | Browserless host-to-host relay over real sshd | Local and remote script adapters deliver a request and reply exactly once through the real relay without HTTP or WebSocket use | `auto (sshd CI)`: `internal/agmsg` — `TestSSHDRelayDeliversAcrossHostsWithoutDuplicates` |
@@ -100,6 +100,7 @@ Verification column values:
 
 | C439d | An unused SSH host is still connecting | Healthy hosts are polled without waiting for that dial; identical errors are logged on state change | `auto`: root — `TestBoardPendingDialDoesNotDelayHealthyHost`; `internal/board` — `TestPollLogsOnlyWhenFailureStateChanges`, `TestConcurrentPollTicksLogPersistentHostFailureOnce` |
 | C439e | A configured host key is removed while collection and messaging run | The execution port refuses further commands and dials even if the OpenSSH alias remains | `auto`: `internal/hostexec` — `TestRemovedHostCannotRunOrDialAgain` |
+| C439f | An `ssh_connections` key is repointed to another destination | The relay cursor and cached client are not carried across independent agmsg stores, so overlapping host-local IDs neither skip nor duplicate the new destination's messages; an authentication-only edit keeps the cursor | `auto`: root — `TestRelayConnectionReplacementDoesNotCarryCursorAcrossEndpoints`, `TestBoardEndpointIdentityUsesEffectiveDestinationNotCredentials`; `internal/board` — `TestRelayEndpointChangeDropsCursorBeforeNextRead` |
 
 
 ## F. Documentation
