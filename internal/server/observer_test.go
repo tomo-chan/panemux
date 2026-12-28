@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestEnabledBoardStartsObservationWithoutABrowserSubscriber(t *testing.T) {
+func TestEnabledBoardDoesNotStartTaskObservationWithoutAConsumer(t *testing.T) {
 	e := newAPIEnv(t)
 	e.cfg.AgentBoard.Enabled = true
 	observed := make(chan struct{}, 1)
@@ -25,12 +25,14 @@ func TestEnabledBoardStartsObservationWithoutABrowserSubscriber(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
 	e.srv.httpSrv.Addr = listener.Addr().String()
-	// Keep the port occupied: Start exercises observation startup without
-	// leaving a listening server for the test to discover and shut down.
+	// Keep the port occupied: Start exercises startup without leaving a
+	// listening server for the test to discover and shut down. Agent Board's
+	// relay is independent of task observation, so enablement alone must not
+	// start polling hosts before any browser or REST consumer asks for tasks.
 	require.Error(t, e.srv.Start())
 	select {
 	case <-observed:
-	case <-time.After(time.Second):
-		t.Fatal("enabled Board did not start its shared observer")
+		t.Fatal("enabled Board started task observation without a task consumer")
+	case <-time.After(150 * time.Millisecond):
 	}
 }

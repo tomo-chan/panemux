@@ -262,9 +262,17 @@ func TestBuildServerServicesWiresSharedHosts(t *testing.T) {
 	cfg := config.Default()
 	srv, relay, watcher := buildServerServices(cfg, session.NewManager())
 	require.NotNil(t, srv)
-	require.NotNil(t, relay)
-	require.NotNil(t, watcher)
-	require.False(t, relay.HasClients())
+	require.Nil(t, relay, "a disabled Agent Board must not compose a relay")
+	require.Nil(t, watcher, "messaging composition must not start the removed board UI projection")
+	require.NoError(t, srv.Shutdown(context.Background()))
+}
+
+func TestBuildServerServicesComposesRelayForEnabledBoardWithoutPanes(t *testing.T) {
+	isolatedHome(t)
+	cfg := boardEnabledConfig()
+	srv, relay, _ := buildServerServices(cfg, session.NewManager())
+	require.NotNil(t, srv)
+	require.NotNil(t, relay, "an enabled Agent Board relays while the server runs, even with no pane or browser")
 	require.NoError(t, srv.Shutdown(context.Background()))
 }
 

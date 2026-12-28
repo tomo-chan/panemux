@@ -4,10 +4,12 @@ import (
 	"context"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"panemux/internal/board"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
@@ -81,6 +83,121 @@ func TestSSHDInstallsAndUpdatesAgmsgOverARealExecChannel(t *testing.T) {
 	client := NewRemoteAgmsgClient("remote", resolvedPath, bound)
 	_, err = client.Since(ctx, "team", "", 10)
 	require.NoError(t, err, "the relay finds node through the login PATH")
+}
+
+const sshdRelayInstaller = `set -eu
+mkdir -p "$HOME/.agents/skills/agmsg/scripts"
+cat > "$HOME/.agents/skills/agmsg/scripts/api.sh" <<'PANEMUX_API'
+#!/bin/sh
+set -eu
+STORE="$(dirname "$0")/../messages.jsonl"
+[ -f "$STORE" ] || exit 0
+cat "$STORE"
+PANEMUX_API
+cat > "$HOME/.agents/skills/agmsg/scripts/send.sh" <<'PANEMUX_SEND'
+#!/bin/sh
+set -eu
+team="$1"
+from="$2"
+to="$3"
+shift 3
+case "${1:-}" in
+    --body)
+        [ "${2:-}" = - ] || exit 2
+        body="$(cat)"
+        ;;
+    --*) exit 2 ;;
+    *) body="${1:-}" ;;
+esac
+STORE_DIR="$(dirname "$0")/.."
+STORE="$STORE_DIR/messages.jsonl"
+ID_FILE="$STORE_DIR/next_id"
+id="$(cat "$ID_FILE")"
+printf '%s\n' "$((id + 1))" > "$ID_FILE"
+escaped_body="$(printf '%s' "$body" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
+printf '{"type":"message_sent","id":"%s","team":"%s","from":"%s","to":"%s","body":"%s","at":"%s"}\n' \
+    "$id" "$team" "$from" "$to" "$escaped_body" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$STORE"
+PANEMUX_SEND
+chmod +x "$HOME/.agents/skills/agmsg/scripts/api.sh" "$HOME/.agents/skills/agmsg/scripts/send.sh"
+printf '1000\n' > "$HOME/.agents/skills/agmsg/next_id"
+printf '%s\n' '` + TestedAgmsgVersion + `' > "$HOME/.agents/skills/agmsg/VERSION"
+printf 'owned\n' > "$HOME/.agents/skills/agmsg/.agmsg"
+`
+
+func writeSSHDRelayFixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	scripts := filepath.Join(root, "scripts")
+	require.NoError(t, os.Mkdir(scripts, 0o700))
+	for _, name := range []string{"api.sh", "send.sh"} {
+		source, err := os.ReadFile(filepath.Join("..", "..", "frontend", "e2e", "fixtures", "agmsg", "scripts", name))
+		require.NoError(t, err)
+		//nolint:gosec // executable repository fixture in a test-owned directory
+		require.NoError(t, os.WriteFile(filepath.Join(scripts, name), source, 0o700))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "next_id"), []byte("1000\n"), 0o600))
+	return root
+}
+
+// The messaging component's end-to-end contract uses no HTTP or WebSocket
+// client: two script adapters, one local and one on real sshd, and the real
+// relay between them.
+func TestSSHDRelayDeliversAcrossHostsWithoutDuplicates(t *testing.T) {
+	pool := sshdPoolFromEnv(t)
+	ctx := context.Background()
+	_, err := pool.Run(ctx, "remote", `if [ -d "$HOME/.agents" ]; then mv "$HOME/.agents" "$HOME/.agents.old-relay"; fi`)
+	require.NoError(t, err)
+	archive := installerFixture(t, sshdRelayInstaller)
+	tool := NewTool(ToolOptions{Execution: pool, Input: pool,
+		Archive: func(context.Context) ([]byte, error) { return archive, nil }})
+	state, err := tool.Install(ctx, "remote")
+	require.NoError(t, err)
+	require.Equal(t, hosttools.Installed, state.Status)
+
+	boundRemote := host.Bind(pool, "remote")
+	resolvedPath, err := ResolveRemoteAgmsgPath(ctx, boundRemote, "~/.agents/skills/agmsg")
+	require.NoError(t, err)
+	remoteID := host.Host("remote").BoardID()
+	remoteClient := NewRemoteAgmsgClient(remoteID, resolvedPath, boundRemote)
+
+	localPool := hostexec.New(hostexec.Options{})
+	t.Cleanup(localPool.Close)
+	localClient := NewRemoteAgmsgClient(host.Local.BoardID(), writeSSHDRelayFixture(t), host.Bind(localPool, host.Local))
+
+	const team = "panemux-relay"
+	cache := board.NewBoardCache()
+	relay := board.NewRelay(cache, board.RelayConfig{Team: team, Limit: 100, BackfillLimit: 1000,
+		Clients:   map[string]board.MessageClient{"local": localClient, remoteID: remoteClient},
+		PaneHosts: map[string]string{"local-worker": "local", "remote-worker": remoteID}})
+
+	require.NoError(t, localClient.Send(ctx, team, "local-worker", "remote-worker", "hello remote"))
+	require.NoError(t, relay.Poll(ctx))
+	remoteRows, err := remoteClient.Since(ctx, team, "", 100)
+	require.NoError(t, err)
+	require.Len(t, remoteRows, 1)
+	require.Equal(t, "local-worker@local", remoteRows[0].From)
+	require.Equal(t, "remote-worker", remoteRows[0].To)
+	require.Equal(t, "hello remote", remoteRows[0].Body)
+
+	require.NoError(t, remoteClient.Send(ctx, team, "remote-worker", "local-worker@local", "reply local"))
+	require.NoError(t, relay.Poll(ctx))
+	localRows, err := localClient.Since(ctx, team, "", 100)
+	require.NoError(t, err)
+	require.Len(t, localRows, 2)
+	require.Equal(t, "hello remote", localRows[0].Body)
+	require.Equal(t, "remote-worker@"+remoteID, localRows[1].From)
+	require.Equal(t, "local-worker", localRows[1].To)
+	require.Equal(t, "reply local", localRows[1].Body)
+
+	for range 2 {
+		require.NoError(t, relay.Poll(ctx))
+	}
+	localRows, err = localClient.Since(ctx, team, "", 100)
+	require.NoError(t, err)
+	require.Len(t, localRows, 2, "steady-state polling must not duplicate the original or the reply")
+	remoteRows, err = remoteClient.Since(ctx, team, "", 100)
+	require.NoError(t, err)
+	require.Len(t, remoteRows, 1, "the forwarded copy must not be relayed back or duplicated")
 }
 
 func TestSSHDReportsStderrOfAFailedCommand(t *testing.T) {
