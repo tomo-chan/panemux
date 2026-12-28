@@ -76,10 +76,10 @@ type endpointCursorState struct {
 // plus at most one pre-endpoint-tracking legacy cursor awaiting its first
 // confirmed endpoint.
 type cursorBook struct {
-	legacyCursor string
-	hasLegacy    bool
 	byEndpoint   map[string]endpointCursorState
+	legacyCursor string
 	order        []string // insertion order, oldest first
+	hasLegacy    bool
 }
 
 func newCursorBook() *cursorBook {
@@ -383,23 +383,11 @@ func (r *Relay) pollHost(ctx context.Context, host string) (bool, error) {
 	// Admit all involved destinations before consuming ledger entries or moving the cursor.
 	// A paused destination leaves the source batch retryable on the next poll.
 	routing := r.routing()
-	leased := map[string]MessageClient{host: client}
-	for _, row := range rows {
-		target, ok := resolveRecipient(row.To, routing)
-		dest := target.Host
-		if !ok || row.From == SystemID || !r.senderEligibleUsing(host, row, routing) ||
-			dest == "" || (dest == host && !strings.Contains(row.To, "@")) ||
-			leased[dest] != nil || routing.Clients[dest] == nil {
-
-			continue
-		}
-		c, done, err := leaseMessages(routing.Clients[dest])
-		if err != nil {
-			return cursorChanged, err
-		}
-		defer done()
-		leased[dest] = c
+	leased, releaseDestinations, err := r.leaseDestinationClients(host, rows, routing, client)
+	if err != nil {
+		return cursorChanged, err
 	}
+	defer releaseDestinations()
 	routing.Clients = leased
 	failedDestinations := make(map[string]bool)
 	for _, row := range rows {
@@ -414,6 +402,40 @@ func (r *Relay) pollHost(ctx context.Context, host string) (bool, error) {
 		cursorChanged = true
 	}
 	return cursorChanged, nil
+}
+
+// leaseDestinationClients admits every destination needed by rows before any
+// row is consumed. The returned release function owns every successful lease;
+// if admission fails partway, leases already taken are released before the
+// error reaches the caller.
+func (r *Relay) leaseDestinationClients(
+	host string, rows []Row, routing Routing, source MessageClient,
+) (map[string]MessageClient, func(), error) {
+	leased := map[string]MessageClient{host: source}
+	releases := []func(){}
+	releaseAll := func() {
+		for i := len(releases) - 1; i >= 0; i-- {
+			releases[i]()
+		}
+	}
+	for _, row := range rows {
+		target, ok := resolveRecipient(row.To, routing)
+		dest := target.Host
+		if !ok || row.From == SystemID || !r.senderEligibleUsing(host, row, routing) ||
+			dest == "" || (dest == host && !strings.Contains(row.To, "@")) ||
+			leased[dest] != nil || routing.Clients[dest] == nil {
+
+			continue
+		}
+		client, release, err := leaseMessages(routing.Clients[dest])
+		if err != nil {
+			releaseAll()
+			return nil, nil, err
+		}
+		releases = append(releases, release)
+		leased[dest] = client
+	}
+	return leased, releaseAll, nil
 }
 
 // lastRowID returns the cursor to store after a poll: the id of the LAST
