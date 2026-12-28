@@ -41,7 +41,8 @@ func TestSnapshotRejectsInvalidatedInFlightObservationAndRefreshesWithoutOverlap
 	src := &revisionSource{fakeSource: newFakeSource()}
 	p := New(src, Options{Interval: time.Hour})
 	t.Cleanup(p.Close)
-	p.Observe()
+	_, _, keepObserving := p.Subscribe()
+	defer keepObserving()
 	src.awaitStart(t, "")
 	src.revision.Add(1) // a launch, reconnect, or config edit invalidated this host
 	done := make(chan agent.Snapshot, 1)
@@ -64,7 +65,8 @@ func TestSnapshotCoalescesInvalidationsBeforeTheFirstObservationFinishes(t *test
 	src.revision.Store(1)
 	p := New(src, Options{Interval: time.Hour})
 	t.Cleanup(p.Close)
-	p.Observe()
+	_, _, keepObserving := p.Subscribe()
+	defer keepObserving()
 	src.awaitStart(t, "")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -112,28 +114,12 @@ func TestSnapshotStopsObservationAfterItsLastReaderLeaves(t *testing.T) {
 	assert.Equal(t, HostPending, snapshot.Hosts[0].Status, "a new consumer must restart the stopped observer")
 }
 
-func TestBoardKeepsObservationActiveAfterRestAndStreamReadersLeave(t *testing.T) {
-	src := immediateSource{newFakeSource()}
-	p := New(src, Options{Interval: time.Hour})
-	t.Cleanup(func() { p.Close(); p.Wait() })
-	p.Observe()
-	p.Observe() // process startup may request the same lifetime observation twice
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	require.Len(t, requestSnapshot(ctx, t, p).Hosts, 1)
-	_, _, unsubscribe := p.Subscribe()
-	unsubscribe()
-	snapshot, _, next := p.Subscribe()
-	defer next()
-	require.Len(t, snapshot.Hosts, 1)
-	assert.Equal(t, agent.HostOK, snapshot.Hosts[0].Status, "Board keeps the same observation active")
-}
-
 func TestSnapshotSynchronizesAddedAndRemovedHostsBeforeReturning(t *testing.T) {
 	src := immediateSource{newFakeSource()}
 	p := New(src, Options{Interval: time.Hour})
 	t.Cleanup(func() { p.Close(); p.Wait() })
-	p.Observe()
+	_, _, keepObserving := p.Subscribe()
+	defer keepObserving()
 	require.Len(t, requestSnapshot(context.Background(), t, p).Hosts, 1)
 	src.setHosts("new")
 	snapshot := requestSnapshot(context.Background(), t, p)
@@ -193,5 +179,4 @@ func TestSnapshotRequestStartsObservationAndCancellationReleasesIt(t *testing.T)
 	p.Close()
 	p.Wait()
 	assert.Empty(t, requestSnapshot(context.Background(), t, p).Tasks)
-	p.Observe() // shutdown cannot start new observation
 }

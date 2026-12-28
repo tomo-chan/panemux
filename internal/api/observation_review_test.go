@@ -95,22 +95,3 @@ func liveTaskCollection(full []byte) []byte {
 	}
 	return []byte(strings.Join(lines, "\n"))
 }
-
-func TestBoardObservationHostsFollowConfiguredPanes(t *testing.T) {
-	cfg := defaultTestConfig()
-	cfg.SSHConnections = map[string]config.SSHConnection{"used": {}, "unused": {}}
-	cfg.Layout.Children = []config.LayoutChild{
-		{Pane: &config.PaneConfig{ID: "local", Type: config.PaneTypeTmux}},
-		{Pane: &config.PaneConfig{ID: "ssh", Type: config.PaneTypeSSH, Connection: "used"}},
-		{Pane: &config.PaneConfig{ID: "tmux", Type: config.PaneTypeSSHTmux, Connection: "used"}},
-		{Pane: &config.PaneConfig{ID: "absent", Type: config.PaneTypeSSH, Connection: "unconfigured"}},
-	}
-	h := newTestHandler(cfg, session.NewManager())
-	defer h.Close()
-	source := h.TaskEventSource().(events.BoardSource)
-	assert.Equal(t, []string{"", "used"}, source.BoardHosts())
-	cfg.Layout.Children = cfg.Layout.Children[1:3]
-	assert.Equal(t, []string{"used"}, source.BoardHosts())
-	cfg.Layout.Children = nil
-	assert.Empty(t, source.BoardHosts())
-}
