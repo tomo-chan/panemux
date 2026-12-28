@@ -25,6 +25,7 @@ type fakeMessageClient struct {
 	hostID      string
 	sinceRows   []Row
 	sinceLimits []int
+	sinceAfter  []string
 	sendCalls   []sentMessage
 	mu          sync.Mutex
 }
@@ -35,6 +36,7 @@ func (f *fakeMessageClient) Since(_ context.Context, _, afterID string, limit in
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sinceLimits = append(f.sinceLimits, limit)
+	f.sinceAfter = append(f.sinceAfter, afterID)
 	if f.sinceErr != nil {
 		return nil, f.sinceErr
 	}
@@ -171,6 +173,87 @@ func TestRelay_CursorPersistence_AcrossSimulatedRestart(t *testing.T) {
 
 	require.Len(t, dest.sendCalls, 2, "only the genuinely new row (id 2) should be delivered after resuming")
 	assert.Equal(t, "two", dest.sendCalls[1].Body)
+}
+
+func TestRelayEndpointChangeDropsCursorBeforeNextRead(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev", sinceRows: []Row{
+		{ID: "1", Team: "panemux", From: "worker", To: "local-row", Body: "one"},
+	}}
+	endpoint := "endpoint-a"
+	var snapshots [][]CursorEntry
+	r := NewRelay(RelayConfig{
+		Team: "panemux", Limit: 100, BackfillLimit: 1000,
+		CurrentRouting: func() Routing {
+			return Routing{
+				Clients:   map[string]MessageClient{"ssh:dev": source},
+				Endpoints: map[string]string{"ssh:dev": endpoint},
+			}
+		},
+		PersistCursors: func(entries []CursorEntry) { snapshots = append(snapshots, entries) },
+	})
+
+	require.NoError(t, r.Poll(context.Background()))
+	require.Equal(t, []CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "1", Endpoint: "endpoint-a"}}, r.Cursors())
+
+	source.sinceRows = nil
+	endpoint = "endpoint-b"
+	require.NoError(t, r.Poll(context.Background()))
+
+	require.Len(t, source.sinceAfter, 2)
+	assert.Empty(t, source.sinceAfter[0])
+	assert.Empty(t, source.sinceAfter[1], "the next read must not interpret endpoint A's opaque cursor inside endpoint B")
+	assert.Empty(t, r.Cursors())
+	require.Len(t, snapshots, 2)
+	assert.Empty(t, snapshots[1], "invalidating a cursor must remove the stale persisted entry at once")
+}
+
+func TestRelayEndpointLegacyCursorIsAdoptedThenReplaced(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev"}
+	endpoint := "endpoint-a"
+	persistCalls := 0
+	r := NewRelay(RelayConfig{
+		Team: "panemux", Limit: 100, BackfillLimit: 1000,
+		CurrentRouting: func() Routing {
+			return Routing{
+				Clients:   map[string]MessageClient{"ssh:dev": source},
+				Endpoints: map[string]string{"ssh:dev": endpoint},
+			}
+		},
+		PersistCursors: func([]CursorEntry) { persistCalls++ },
+	})
+	r.LoadCursors([]CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy"}})
+
+	require.NoError(t, r.Poll(context.Background()))
+	assert.Equal(t, []CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy", Endpoint: "endpoint-a"}}, r.Cursors())
+	assert.Zero(t, persistCalls, "adopting a legacy cursor's endpoint must not rewrite or discard it")
+
+	endpoint = "endpoint-b"
+	require.NoError(t, r.Poll(context.Background()))
+	assert.Empty(t, r.Cursors())
+	assert.Equal(t, 1, persistCalls)
+}
+
+func TestRelayEndpointChangeWithoutACursorDoesNotPersist(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev"}
+	endpoint := "endpoint-a"
+	persistCalls := 0
+	r := NewRelay(RelayConfig{
+		Team: "panemux", Limit: 100, BackfillLimit: 1000,
+		CurrentRouting: func() Routing {
+			return Routing{
+				Clients:   map[string]MessageClient{"ssh:dev": source},
+				Endpoints: map[string]string{"ssh:dev": endpoint},
+			}
+		},
+		PersistCursors: func([]CursorEntry) { persistCalls++ },
+	})
+
+	require.NoError(t, r.Poll(context.Background()))
+	endpoint = "endpoint-b"
+	require.NoError(t, r.Poll(context.Background()))
+
+	assert.Empty(t, r.Cursors())
+	assert.Zero(t, persistCalls, "an endpoint token with no cursor is only bookkeeping and must not write on every rename")
 }
 
 //efficacy:exempt test-only rename to match the documented guarantee; implementation behavior is unchanged

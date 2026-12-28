@@ -133,3 +133,43 @@ func TestVersionMismatchWarning_DistinguishesMatchFromMismatch(t *testing.T) {
 	assert.Empty(t, agmsg.VersionMismatchWarning("local", agmsg.TestedAgmsgVersion))
 	assert.NotEmpty(t, agmsg.VersionMismatchWarning("local", "0.0.1"))
 }
+
+func TestBoardEndpointIdentityUsesEffectiveDestinationNotCredentials(t *testing.T) {
+	home := isolatedHome(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".ssh"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".ssh", "config"), []byte(
+		"Host dev\n  HostName inherited.invalid\n  User inherited\n  Port 2222\n"), 0o600))
+
+	inherited := boardEndpointIdentity("dev", map[string]config.SSHConnection{"dev": {}})
+	assert.Contains(t, inherited, "inherited.invalid")
+	assert.Contains(t, inherited, "inherited")
+	assert.Contains(t, inherited, "2222")
+
+	baseConnection := config.SSHConnection{Host: "Example.Invalid", User: "demo", Password: "first", KeyFile: "/keys/one", KnownHostsFile: "/keys/known"}
+	base := boardEndpointIdentity("direct", map[string]config.SSHConnection{"direct": baseConnection})
+	assert.Contains(t, base, "example.invalid", "DNS names are case-insensitive destination identity")
+	assert.NotContains(t, base, "first", "credentials must never enter the persisted endpoint identity")
+
+	rotated := baseConnection
+	rotated.Password = "second"
+	rotated.KeyFile = "/keys/two"
+	rotated.KnownHostsFile = "/keys/other-known"
+	assert.Equal(t, base, boardEndpointIdentity("direct", map[string]config.SSHConnection{"direct": rotated}),
+		"credential and host-key verification edits do not move the remote user's agmsg store")
+
+	explicitDefaultPort := baseConnection
+	explicitDefaultPort.Port = 22
+	assert.Equal(t, base, boardEndpointIdentity("direct", map[string]config.SSHConnection{"direct": explicitDefaultPort}))
+
+	for _, change := range []func(*config.SSHConnection){
+		func(c *config.SSHConnection) { c.Host = "elsewhere.invalid" },
+		func(c *config.SSHConnection) { c.User = "other" },
+		func(c *config.SSHConnection) { c.Port = 2200 },
+	} {
+		changed := baseConnection
+		change(&changed)
+		assert.NotEqual(t, base, boardEndpointIdentity("direct", map[string]config.SSHConnection{"direct": changed}))
+	}
+
+	assert.Equal(t, "unresolvable:missing", boardEndpointIdentity("missing", nil))
+}

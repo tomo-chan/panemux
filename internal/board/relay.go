@@ -24,6 +24,12 @@ const hostOperationTimeout = 10 * time.Second
 type Routing struct {
 	PaneHosts map[string]string
 	Clients   map[string]MessageClient
+	// Endpoints carries the composition root's opaque destination identity for
+	// each client key. A cursor belongs to one endpoint identity, not merely to
+	// the ssh_connections alias that currently reaches it. Empty means the
+	// caller has no endpoint identity (the fixed-client tests and callers that
+	// predate endpoint tracking); such clients keep cursor compatibility.
+	Endpoints map[string]string
 }
 
 // RelayConfig supplies fixed transports or a live routing snapshot. Building it
@@ -57,6 +63,7 @@ type Relay struct {
 	currentRouting func() Routing
 	persist        func([]CursorEntry)
 	cursors        map[string]string // host -> host-local opaque cursor ID
+	endpoints      map[string]string // host -> endpoint identity owning that cursor
 	polling        map[string]bool
 	lastPollErrors map[string]string
 	team           string
@@ -81,6 +88,7 @@ func NewRelay(cfg RelayConfig) *Relay {
 		currentRouting: cfg.CurrentRouting,
 		persist:        cfg.PersistCursors,
 		cursors:        make(map[string]string),
+		endpoints:      make(map[string]string),
 		polling:        make(map[string]bool),
 		lastPollErrors: make(map[string]string),
 		team:           cfg.Team,
@@ -101,6 +109,9 @@ func (r *Relay) LoadCursors(entries []CursorEntry) {
 			continue
 		}
 		r.cursors[e.Host] = e.Cursor
+		if e.Endpoint != "" {
+			r.endpoints[e.Host] = e.Endpoint
+		}
 	}
 }
 
@@ -111,10 +122,39 @@ func (r *Relay) Cursors() []CursorEntry {
 	defer r.mu.Unlock()
 	entries := make([]CursorEntry, 0, len(r.cursors))
 	for host, cursor := range r.cursors {
-		entries = append(entries, CursorEntry{Host: host, Team: r.team, Cursor: cursor})
+		entries = append(entries, CursorEntry{Host: host, Team: r.team, Cursor: cursor, Endpoint: r.endpoints[host]})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Host < entries[j].Host })
 	return entries
+}
+
+// reconcileEndpoint attaches host's cursor state to the endpoint identity the
+// current routing reports. The first sighting of an identity (including a
+// pre-endpoint-tracking persisted cursor, which has no stored identity) adopts
+// it. A later mismatch means the same ssh_connections key now denotes another
+// agmsg store: drop the cursor rather than interpreting its opaque host-local
+// ID inside that independent store. It reports whether cursor state changed and
+// therefore needs persistence.
+func (r *Relay) reconcileEndpoint(host, endpoint string) bool {
+	if endpoint == "" {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	stored, known := r.endpoints[host]
+	if !known {
+		r.endpoints[host] = endpoint
+		return false
+	}
+	if stored == endpoint {
+		return false
+	}
+	r.endpoints[host] = endpoint
+	if _, hasCursor := r.cursors[host]; !hasCursor {
+		return false
+	}
+	delete(r.cursors, host)
+	return true
 }
 
 // Poll runs exactly one pass: on the very first call it performs the
@@ -187,13 +227,15 @@ func (r *Relay) Poll(ctx context.Context) error {
 
 // pollHost polls one host and reports whether its cursor advanced.
 func (r *Relay) pollHost(ctx context.Context, host string, limit int) (bool, error) {
-	client := r.routing().Clients[host]
+	routing := r.routing()
+	client := routing.Clients[host]
 	if client == nil {
 		return false, nil
 	}
+	endpointChanged := r.reconcileEndpoint(host, routing.Endpoints[host])
 	client, release, err := leaseMessages(client)
 	if err != nil {
-		return false, err
+		return endpointChanged, err
 	}
 	defer release()
 
@@ -205,12 +247,11 @@ func (r *Relay) pollHost(ctx context.Context, host string, limit int) (bool, err
 	rows, err := client.Since(sinceCtx, r.team, cursor, limit)
 	cancel()
 	if err != nil {
-		return false, fmt.Errorf("since: %w", err)
+		return endpointChanged, fmt.Errorf("since: %w", err)
 	}
 
 	// Admit all involved destinations before consuming ledger entries or moving the cursor.
 	// A paused destination leaves the source batch retryable on the next poll.
-	routing := r.routing()
 	leased := map[string]MessageClient{host: client}
 	for _, row := range rows {
 		target, ok := resolveRecipient(row.To, routing)
@@ -223,7 +264,7 @@ func (r *Relay) pollHost(ctx context.Context, host string, limit int) (bool, err
 		}
 		c, done, err := leaseMessages(routing.Clients[dest])
 		if err != nil {
-			return false, err
+			return endpointChanged, err
 		}
 		defer done()
 		leased[dest] = c
@@ -236,7 +277,7 @@ func (r *Relay) pollHost(ctx context.Context, host string, limit int) (bool, err
 
 	newCursor := lastRowID(rows, cursor)
 	if newCursor == cursor {
-		return false, nil
+		return endpointChanged, nil
 	}
 	r.mu.Lock()
 	r.cursors[host] = newCursor

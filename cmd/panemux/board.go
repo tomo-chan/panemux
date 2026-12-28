@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"panemux/internal/agmsg"
 	"panemux/internal/board"
@@ -9,6 +10,8 @@ import (
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
 	"panemux/internal/session"
+	"panemux/internal/sshconfig"
+	"strings"
 	"sync"
 	"time"
 )
@@ -67,18 +70,45 @@ func configuredBoardPanes(cfg *config.Config, warn bool) map[string]string {
 	return paneHosts
 }
 
+type boardClientState struct {
+	client   *agmsg.Client
+	endpoint string
+}
+
+// boardEndpointIdentity is the relay's practical definition of "the same
+// destination": the effective SSH hostname, port, and remote user after
+// merging ssh_connections over ~/.ssh/config. Credentials, key files,
+// known_hosts files, and proxy routes can change without moving the agmsg
+// store, so they deliberately do not invalidate its cursor. An unresolvable
+// entry is keyed only by name until it becomes resolvable; it cannot have an
+// agmsg store while panemux cannot dial it.
+func boardEndpointIdentity(name string, connections map[string]config.SSHConnection) string {
+	resolved, err := session.ResolveSSHConfig(name, connections, sshconfig.DefaultPath())
+	if err != nil {
+		return "unresolvable:" + name
+	}
+	port := resolved.Port
+	if port == 0 {
+		port = 22
+	}
+	return fmt.Sprintf("ssh:%q:%q:%d", strings.ToLower(resolved.Host), resolved.User, port)
+}
+
 // Live routing is scheduled only for boards enabled at startup.
 func newBoardRouting(
 	readConfig func(func(*config.Config)), execution *hostexec.Pool, tools *hosttools.Service,
 ) func() board.Routing {
 	var clientsMu sync.Mutex
-	clients := map[host.Host]*agmsg.Client{}
+	clients := map[host.Host]boardClientState{}
 	return func() board.Routing {
-		result := board.Routing{PaneHosts: map[string]string{}, Clients: map[string]board.MessageClient{}}
-		targets := []host.Host{}
+		result := board.Routing{
+			PaneHosts: map[string]string{}, Clients: map[string]board.MessageClient{}, Endpoints: map[string]string{},
+		}
+		targets := []host.Host{host.Local}
+		connections := map[string]config.SSHConnection{}
 		readConfig(func(current *config.Config) {
-			targets = append(targets, host.Local)
-			for name := range current.SSHConnections {
+			for name, connection := range current.SSHConnections {
+				connections[name] = connection
 				targets = append(targets, host.Host(name))
 			}
 			result.PaneHosts = configuredBoardPanes(current, false)
@@ -86,17 +116,26 @@ func newBoardRouting(
 		clientsMu.Lock()
 		defer clientsMu.Unlock()
 		for _, target := range targets {
-			if clients[target] == nil {
+			endpoint := "local"
+			if target != host.Local {
+				endpoint = boardEndpointIdentity(string(target), connections)
+			}
+			result.Endpoints[target.BoardID()] = endpoint
+			state := clients[target]
+			if state.client == nil || state.endpoint != endpoint {
 				var begin func() (func(), error)
 				var revision func() uint64
 				if tools != nil {
 					begin = func() (func(), error) { return tools.BeginCall(hosttools.AgmsgTool, target) }
 					revision = func() uint64 { return tools.Revision(hosttools.AgmsgTool, target) }
 				}
-				clients[target] = agmsg.NewClient(agmsg.ClientConfig{HostID: target.BoardID(), BeginCall: begin, Revision: revision,
-					Runner: host.Bind(execution.WithoutDialWait(), target), SendRunner: host.Bind(execution, target)})
+				state = boardClientState{endpoint: endpoint, client: agmsg.NewClient(agmsg.ClientConfig{
+					HostID: target.BoardID(), BeginCall: begin, Revision: revision,
+					Runner: host.Bind(execution.WithoutDialWait(), target), SendRunner: host.Bind(execution, target),
+				})}
+				clients[target] = state
 			}
-			result.Clients[target.BoardID()] = clients[target]
+			result.Clients[target.BoardID()] = state.client
 		}
 		return result
 	}

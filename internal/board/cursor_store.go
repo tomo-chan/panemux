@@ -22,6 +22,9 @@ type CursorEntry struct {
 	Host   string
 	Team   string
 	Cursor string
+	// Endpoint is the opaque destination identity the cursor belongs to.
+	// Empty entries written before endpoint tracking are adopted once at load.
+	Endpoint string `json:",omitempty"`
 }
 
 // LoadCursorFile reads previously persisted cursor entries. A missing file
