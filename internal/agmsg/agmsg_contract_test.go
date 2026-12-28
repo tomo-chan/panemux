@@ -282,15 +282,14 @@ func watchDelivery(t *testing.T, scripts, sessionID, project, expect string, sen
 	return outBuf.String(), errBuf.String()
 }
 
-// TestAgmsgContract_TwoAgentsInOneProjectNeedTheClaim is the mechanical
-// version of the manual verification recorded in docs/backend/agent-board/agmsg.md
-// ("Two panes in one directory and agent type mapping"). It asserts both halves:
-// the exposure that exists without a claim, and that the claim closes it.
+// TestAgmsgContract_TwoAgentsInOneProjectNeedTheClaim verifies the upstream
+// participation workflow panemux delegates to: it asserts both the exposure
+// that exists without a claim and that the claim closes it.
 //
 // If a future agmsg release makes identities.sh project-scoped differently,
 // or changes watch.sh's exclusivity handling, this test fails — which is
-// the entire point. panemux's bootstrap instruction tells an agent to run
-// actas-claim.sh precisely because of the behavior asserted here.
+// the entire point. Operators and agents using actas-claim.sh depend on the
+// behavior asserted here.
 //
 //efficacy:exempt documentation-only reference update; implementation behavior is unchanged
 func TestAgmsgContract_TwoAgentsInOneProjectNeedTheClaim(t *testing.T) {
@@ -318,7 +317,7 @@ func TestAgmsgContract_TwoAgentsInOneProjectNeedTheClaim(t *testing.T) {
 	assert.NotContains(t, unclaimedErr, "contract/pane-a",
 		"with nothing claimed there is no dropped pair to report")
 
-	// The remedy panemux's bootstrap instruction now tells the agent to run.
+	// The claim remedy agmsg's official workflow owns.
 	// The claim is taken by a *separate* live process, because that is what
 	// agmsg checks: a lock survives only while its owning agent process does.
 	ownerPID, _ := liveAgentPID(t)
@@ -334,8 +333,8 @@ func TestAgmsgContract_TwoAgentsInOneProjectNeedTheClaim(t *testing.T) {
 	// sentence. agmsg v1.3.1 rewrote this line — "skipping pairs held by other
 	// sessions" became "not serving these pairs (held by another session, or
 	// unverified)" — because it now folds an unverified pair into the same
-	// report. The pair itself is what panemux's bootstrap instruction depends
-	// on being told about, and it is unchanged in both releases; the prose
+	// report. The pair itself is the interoperability evidence this contract
+	// keeps, and it is unchanged in both releases; the prose
 	// around it is agmsg's UI. If a future release stops naming the pair at
 	// all, that is a real change and this must fail.
 	assert.Contains(t, claimedErr, "contract/pane-a",
@@ -343,7 +342,7 @@ func TestAgmsgContract_TwoAgentsInOneProjectNeedTheClaim(t *testing.T) {
 }
 
 // TestAgmsgContract_ClaimIsRefusedWhileAnotherSessionHoldsIt covers the
-// branch panemux's bootstrap instruction tells the agent to stop on: a
+// branch agmsg's official claim workflow reports to the agent: a
 // second live session asking for a pane ID that is already owned.
 func TestAgmsgContract_ClaimIsRefusedWhileAnotherSessionHoldsIt(t *testing.T) {
 	scripts := contractScripts(t)
@@ -364,7 +363,7 @@ func TestAgmsgContract_ClaimIsRefusedWhileAnotherSessionHoldsIt(t *testing.T) {
 
 	assert.Error(t, err, "claiming a pane ID another live session owns must fail")
 	assert.Contains(t, string(out), "status=held",
-		"the refusal must be reported as status=held, the string the bootstrap instruction names")
+		"the refusal must be reported as status=held, the string the claim workflow exposes")
 
 	// The other half of the same rule, and the proof that the refusal above
 	// tracked the owning process rather than anything ambient: once that
@@ -571,10 +570,9 @@ func TestAgmsgContract_ShellMetacharacterBodyRoundTrips(t *testing.T) {
 		"the body must round-trip byte for byte: no shell expansion, no SQL interpretation, no quote stripping")
 }
 
-// TestAgmsgContract_StatusRowRoundTrips walks the status path end to end
-// against a real store: a board_status body addressed to _system comes back
-// recognizable to the same parser the relay uses.
-func TestAgmsgContract_StatusRowRoundTrips(t *testing.T) {
+// TestAgmsgContract_SystemRowRoundTrips verifies that a JSON body addressed
+// to _system survives a real store round trip as opaque transport content.
+func TestAgmsgContract_SystemRowRoundTrips(t *testing.T) {
 	client, _ := contractClient(t, "contract")
 	ctx := contractCtx(t)
 
@@ -588,11 +586,7 @@ func TestAgmsgContract_StatusRowRoundTrips(t *testing.T) {
 	assert.Equal(t, board.SystemID, rows[0].To,
 		"the _system sentinel must survive agmsg's own agent-name handling verbatim")
 
-	status, ok := board.IsStatusRow(rows[0])
-	require.True(t, ok, "a board_status body must still be recognized after a real round trip")
-	assert.Equal(t, "working", status.State)
-	assert.Equal(t, "/tmp/sample-project", status.CWD)
-	assert.Equal(t, "fixing failing tests", status.Summary)
+	assert.Equal(t, body, rows[0].Body, "a status-shaped body is opaque transport content")
 }
 
 // TestAgmsgContract_SinceOnEmptyTeamIsEmptyNotAnError covers the cold-start

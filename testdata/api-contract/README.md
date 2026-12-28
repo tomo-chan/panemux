@@ -41,7 +41,7 @@ or on every machine and leave a clean checkout dirty:
 |---|---|---|
 | Any RFC3339 timestamp | `2026-01-01T00:00:00Z` | Wall clock at capture time |
 | The capture's temp `HOME` | `/tmp/sample-project` | Machine-specific, and [DEVELOPMENT.md](../../DEVELOPMENT.md)'s path-sanitization rule forbids committing a real path |
-| `BoardCache.Epoch()` | `0000000000000000` | Random per process |
+| The task event epoch | `0000000000000000` | Random per process |
 | The detected local shell | `/bin/sh` | Whatever shell the capturing machine runs |
 
 `TestAPIContractFixtures_ContainNoMachinePaths` re-checks the path rule against

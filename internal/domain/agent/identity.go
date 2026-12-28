@@ -38,7 +38,7 @@ const (
 	Summary Capability = "summary"
 	// Usage: its usage limits and spend can be read (#345; no agent yet).
 	Usage Capability = "usage"
-	// Board: it can join Agent Board through the message transport.
+	// Board: interactive processes appear as Board evidence in host observation.
 	Board Capability = "board"
 )
 

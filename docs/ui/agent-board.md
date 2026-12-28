@@ -19,7 +19,7 @@ version, newer release warning (kept unchanged), `Cannot install` with setup rea
 
 - `Install` / `Update` explains that the tested installer can write outside the skill directory and
   that existing agent scripts keep running. Errors preserve installer exit/output details; success
-  asks agents to restart and explains that panemux participates from its next poll.
+  asks agents to restart and explains that the relay discovers the installation on its next poll.
 - **Update automatically (all hosts)** edits the single global preference in every host menu,
   including hosts with newer or unconfirmed copies. Consent stays visible beside it even when no
   manual action is offered, explaining unattended execution and writes outside the skill directory.

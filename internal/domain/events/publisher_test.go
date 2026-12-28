@@ -368,6 +368,18 @@ func TestPublisher_DroppingTheLastSubscriberStopsObservation(t *testing.T) {
 	assert.False(t, open)
 }
 
+func TestPublisherHostNeededRequiresAConsumer(t *testing.T) {
+	p := New(newFakeSource(), Options{})
+	assert.False(t, p.hostNeededLocked(""))
+
+	p.readers = 1
+	assert.True(t, p.hostNeededLocked(""))
+
+	p.readers = 0
+	p.subs[&eventSubscriber{}] = struct{}{}
+	assert.True(t, p.hostNeededLocked(""))
+}
+
 func TestFrame_MarshalJSONWritesOnlyItsTypesFields(t *testing.T) {
 	since := time.Date(2026, 10, 2, 9, 59, 58, 0, time.UTC)
 	snap, err := json.Marshal(Frame{Type: FrameSnapshot, Epoch: testEpoch, Seq: 0})

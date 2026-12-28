@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"panemux/internal/board"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -65,6 +64,11 @@ func TestAgmsgFixture_TeamMessages_ParsesAllRowsInOrder(t *testing.T) {
 
 	assert.Equal(t, fixtureMessages(t)[3].ID, rows[3].ID)
 	assert.Equal(t, "lgtm, merging now", rows[3].Body)
+	assert.Equal(t, `{"kind":"board_status","state":"working","cwd":"/tmp/sample-project","branch":"feature/x",`+
+		`"repo":"owner/repo","pr_url":"https://github.com/owner/repo/pull/123","last_tool":"Edit internal/api/handler.go",`+
+		`"summary":"fixing failing tests"}`, rows[1].Body,
+		"status-shaped payloads remain opaque transport bodies")
+	assert.Equal(t, `{"state":"looks like status but has no kind field"}`, rows[2].Body)
 }
 
 //efficacy:exempt parser regression against a real release capture; parsing already preserved arbitrary from/to strings
@@ -84,43 +88,6 @@ func TestAgmsgFixture_QualifiedMessages(t *testing.T) {
 		assert.Equal(t, "'quoted' $(id) `whoami`\n世界", row.Body)
 		assert.NotEmpty(t, row.ID)
 		assert.False(t, row.At.IsZero())
-	}
-}
-
-func TestAgmsgFixture_TeamMessages_StatusRowRecognized(t *testing.T) {
-	data := readFixture(t, "get_team_messages.jsonl")
-	rows := parseAgmsgMessageRows(data, "local")
-	require.Len(t, rows, 4)
-
-	status, ok := board.IsStatusRow(rows[1])
-	require.True(t, ok, "row 2 (addressed to _system with kind=board_status) must be recognized as a status report")
-	assert.Equal(t, "working", status.State)
-	assert.Equal(t, "/tmp/sample-project", status.CWD)
-	assert.Equal(t, "feature/x", status.Branch)
-	assert.Equal(t, "owner/repo", status.Repo)
-	assert.Equal(t, "https://github.com/owner/repo/pull/123", status.PRURL)
-}
-
-func TestAgmsgFixture_TeamMessages_CoincidentalJSONNotMistakenForStatus(t *testing.T) {
-	data := readFixture(t, "get_team_messages.jsonl")
-	rows := parseAgmsgMessageRows(data, "local")
-	require.Len(t, rows, 4)
-
-	// board.Row 3 is addressed to _system and happens to be valid JSON with a
-	// "state" field, but has no "kind": "board_status" discriminator — it
-	// must be left alone as an ordinary message, not swallowed into status.
-	_, ok := board.IsStatusRow(rows[2])
-	assert.False(t, ok)
-}
-
-func TestAgmsgFixture_TeamMessages_OrdinaryRowsNotMistakenForStatus(t *testing.T) {
-	data := readFixture(t, "get_team_messages.jsonl")
-	rows := parseAgmsgMessageRows(data, "local")
-	require.Len(t, rows, 4)
-
-	for _, i := range []int{0, 3} {
-		_, ok := board.IsStatusRow(rows[i])
-		assert.False(t, ok, "row %d is not addressed to _system and must never be treated as status", i)
 	}
 }
 
@@ -169,36 +136,4 @@ func TestAgmsgFixture_TeamMessages_LexicographicOrderDiffersFromReturnedOrder(t 
 	assert.NotEqual(t, returned, sorted,
 		"sorting these ids as strings must not reproduce api.sh's own order — a fixture where it "+
 			"does no longer demonstrates the hazard it was captured for")
-}
-
-func TestAgmsgFixture_TeamMessages_BoardCacheIntegration(t *testing.T) {
-	data := readFixture(t, "get_team_messages.jsonl")
-	rows := parseAgmsgMessageRows(data, "local")
-
-	cache := board.NewBoardCache()
-	for _, r := range rows {
-		if status, ok := board.IsStatusRow(r); ok {
-			cache.RecordStatus(r.From, status)
-			continue
-		}
-		cache.AppendMessage(r)
-	}
-
-	snapshot := cache.StatusSnapshot()
-	require.Contains(t, snapshot, "pane-a")
-	assert.Equal(t, "working", snapshot["pane-a"].State)
-
-	// Only the two ordinary messages (rows 1 and 4) should have been
-	// appended to history — the status row (2) and the coincidental-JSON
-	// row (3, addressed to _system but not a status report) are handled
-	// differently: 2 goes to RecordStatus and never AppendMessage; 3 is an
-	// ordinary message and IS appended.
-	history := cache.MessagesSince(0)
-	require.Len(t, history, 3)
-	bodies := []string{history[0].Row.Body, history[1].Row.Body, history[2].Row.Body}
-	assert.Equal(t, []string{
-		"please review my latest commit",
-		`{"state":"looks like status but has no kind field"}`,
-		"lgtm, merging now",
-	}, bodies)
 }

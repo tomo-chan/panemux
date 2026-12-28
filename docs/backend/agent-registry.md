@@ -28,9 +28,9 @@ enumerating the vendor packages itself. Design rationale lives in
 | `grok-build` | Grok Build | — | detect, board |
 | `opencode` | opencode | — | detect, board |
 
-Registration order is matching order: the first Board rule matching a process names its type. The
-four agents declaring only detect and board belong to Agent Board alone and are not listed on the
-task dashboard.
+Registration order is matching order: the first Board rule matching a process names its agent. The
+four agents declaring only detect and board contribute no task-dashboard behavior and are not
+listed there.
 
 ## Identity and session keys
 
@@ -40,9 +40,6 @@ task dashboard.
 - **Aliases**: alternate names for the same agent (such as `claude-code` for npm installations).
   `agent.Resolve` maps an ID or alias to its canonical ID. IDs and aliases share the same shape rule
   and are globally unique across both sets.
-- External messaging type names are registration data: a Board rule carries the agent's
-  [agmsg type](agent-board/agmsg.md#agent-type-mapping), and the agmsg adapter validates that
-  every `board` declaration has a unique, well-formed type.
 - **Session keys (`agent.SessionKey{Host, Agent, SessionID}`)**: identify one agent session (`Host`
   is `""` for the panemux host or an `ssh_connections` key). Session IDs are unique only within an
   `(Host, Agent)` pair. A session whose ID is not yet decided has no key and never matches a keyed
@@ -66,7 +63,7 @@ exposes registered `agents`, per-host `availability`, and per-task `actions`.
 | `workdir` | Working directories and conversation logs can be resolved | Task rule |
 | `summary` | Sessions can be summarized | — |
 | `usage` | Usage limits and spend can be read (declared by no agent yet, #345) | — |
-| `board` | Can participate in Agent Board via the message port | Board rule |
+| `board` | Interactive processes appear as Board evidence | Board rule |
 
 A Task rule may be present before `collect` or `workdir` support arrives; declaring either of those
 capabilities still requires one. Until then it has no task-dashboard or pane-session consumer.
@@ -95,14 +92,14 @@ Devin CLI records neither a turn state nor a format version.
 
 ## Detection rules
 
-Two rule sets exist: Board rules detect interactive agents for Agent Board participation, while Task
+Two rule sets exist: Board rules detect interactive agents into the shared host observation's `BoardAgents` evidence, while Task
 rules are the process predicates task collection and pane-header worktree resolution consume. Within
 a rule set, agents are tried in registration order and the first matching program decides: a headless
 invocation of that agent yields no agent even if a later rule could match.
 
 | Rule | Consumer | Matching semantics |
 |---|---|---|
-| Board | Agent Board pane detection (`BoardAgents` in the shared host observation) | Program basename against patterns (trailing `*` matches any suffix). A registration with a driver-owned `Interactive` predicate uses that judgment after the program match; otherwise a legacy exclude token anywhere in argv rejects the process |
+| Board | `BoardAgents` evidence in the shared host observation (currently no messaging consumer) | Program basename against patterns (trailing `*` matches any suffix). A registration with a driver-owned `Interactive` predicate uses that judgment after the program match; otherwise a legacy exclude token anywhere in argv rejects the process |
 | Task | Task collection and pane workdirs (`ActiveWorkdirGetter` through the interactive-session matcher composed into `paneagents` for `workdir` agents) | Claude Code: exact lower-case path component `claude` or `claude-code` in the host-reported executable value (or `argv[0]` fallback), or in the first script argument a `node`/`bun`/`deno` executable runs, excluding `-p`/`--print`. Codex: exact lower-case executable basename `codex` whose first positional argument is not a non-interactive subcommand. Devin CLI: case-insensitive basename `devin` with no print/help/version flag (including clustered or attached short forms) or non-interactive subcommand (`list`, `cloud`, `ssh`, `acp`, `daemon`, `connect`, `worker`, and the rest verified in `devin 3000.17.20`) before `--`; Devin recognizes such a subcommand even after a path or where a separate option value would be, while everything after `--` is prompt text. Antigravity CLI: case-sensitive basename `agy` or `agy-*` with no print flag (`-p`, `--print`, `--prompt`, including their `=` forms) before `--`. Value-taking options (`--add-dir`, `--agent`, `--conversation`, `-r`, `--resume`, `--effort`, `--hub-port`, `-i`, `--prompt-interactive`, `--input-format`, `--json-schema`, `--log-file`, `--mode`, `--model`, `--output-format`, `--print-timeout`, `--project`, `--settings`) skip the next argument, and the first positional argument then found must not be a non-interactive subcommand (`acp`, `agent`, `agents`, `changelog`, `conversations`, `help`, `install`, `login`, `logout`, `mcp`, `mic-serve`, `models`, `plugin`, `plugins`, `remote-control`, `server`, `update`, `usage`). Once that first positional argument is accepted, later positional arguments belong to it rather than the root command. `--` ends option parsing rather than starting prompt text: when no positional argument preceded it, the first positional argument after it is still judged and a flag-shaped one fails closed. Unknown arguments still count as interactive |
 
 For agy, the value-taking option table matches the root help verified in agy 1.6.2, and one-dash spellings of those long options canonicalize to the same entries.
@@ -183,11 +180,9 @@ implements only the vendor-neutral host-reading port and neutral observation sna
   an unexpected answer model or nothing. Registration order is agent matching order, not the legacy
   unqualified summary endpoint's agent: composition marks Claude `DefaultSummary`, and a new summary
   registration does not set that mark.
-- **Board participation (`internal/board` ports implemented by `internal/agmsg`)**: session
-  detection returns `agent.ID` from Board rules. The same Board registration carries the agent's
-  agmsg transport type ([Agent type mapping](agent-board/agmsg.md#agent-type-mapping)); entry
-  composition passes the registrations to `internal/agmsg`, which validates their type shape and
-  uniqueness and checks host availability without writing to PTYs.
+- **Board evidence**: session detection returns `agent.ID` from Board rules into `BoardAgents`
+  evidence. The messaging relay does not consume process detection, join agents, write to PTYs, or
+  probe participation.
 
 ## Adding an agent
 
@@ -207,9 +202,7 @@ branch on agent name:
    unknown/repeated capabilities, and mismatched rules; invalid registrations stop startup).
 5. Update `TestRegisteredAgents` in the same change.
 6. Add contract test inputs for every declared capability (summary adapters require a contract
-   sample). For `board`, set `AgmsgType` on the registration's `ports.BoardProcessRule` (a
-   board-only catalog entry passes it to `boardOnly`); no adapter-side mapping or vendorlint
-   exception is needed.
+   sample). Board-only catalog entries need no adapter-side implementation.
 7. Match CLI name to agent ID (launch scripts and availability probes currently look up the CLI by
    ID, [#428](https://github.com/tomo-chan/panemux/issues/428)).
 8. Add acceptance rows to [docs/scenarios.md](../scenarios.md) and collection details to
@@ -225,7 +218,7 @@ branch on agent name:
 | `resume` | `ports.ResumeDriver`, composed by `internal/app` | the registration's `Resume` port | `TestLaunchAdapters_MatchTheRegistry` | `tasks[].actions.resume`; Resume button; `POST /api/tasks/resume` |
 | `summary` | `summarySource` & `summaryRunner` (`internal/app/task_summary_adapters.go`); drivers implement `ports.SummarySource` & `ports.SummaryRunner` | the registration's `SummarySource` and `SummaryRunner` ports, received by `summaryAdapters` | `TestSummaryAdapters_MatchTheRegistry`, `TestSummaryAdapters_Contract` | `tasks[].actions.summary`, `tasks[].summary`; Work & Summarize |
 | `workdir` | `ports.WorkdirResolver` (`internal/ports`) | the registration's `WorkdirResolver` port, dispatched by `internal/adapters/paneagents` | `TestWorkdirAdaptersMatchDeclarations` | Pane header working directory and log follow agent session |
-| `board` | `MessageClient` / `Participation` (`internal/board`), implemented by `internal/agmsg` | `AgmsgType` in the registration's `Board` rule | `TestBoardAdapters_MatchTheRegistry` | Detected for Agent Board display (detection never joins) |
+| `board` | Board `ProcessRule` in the registry | the registration's `Board` rule | `TestRegisteredDefinitionsAreValid` | `BoardAgents` process evidence only (detection never joins) |
 | `usage` | — (declared by no agent yet, [#345](https://github.com/tomo-chan/panemux/issues/345)) | — | — | — |
 
 An absent capability is absent everywhere (no availability row, no task action, no button, and

@@ -44,6 +44,13 @@ write_base_tree() {
 		"$tree/internal/domain/events" \
 		"$tree/internal/ports" \
 		"$tree/internal/hostexec" \
+		"$tree/internal/hosttools" \
+		"$tree/internal/fileops" \
+		"$tree/internal/homedir" \
+		"$tree/internal/cachedir" \
+		"$tree/internal/board" \
+		"$tree/internal/agmsg" \
+		"$tree/internal/config" \
 		"$tree/internal/agent" \
 		"$tree/internal/app" \
 		"$tree/internal/adapters/hostlink" \
@@ -97,6 +104,80 @@ EOF
 package agent
 
 type Definition struct{}
+EOF
+
+	cat > "$tree/internal/hosttools/hosttools.go" <<'EOF'
+package hosttools
+
+type Tools struct{}
+EOF
+
+	cat > "$tree/internal/fileops/fileops.go" <<'EOF'
+package fileops
+
+type Files struct{}
+EOF
+
+	cat > "$tree/internal/homedir/homedir.go" <<'EOF'
+package homedir
+
+type Home struct{}
+EOF
+
+	cat > "$tree/internal/cachedir/cachedir.go" <<'EOF'
+package cachedir
+
+type Cache struct{}
+EOF
+
+	cat > "$tree/internal/config/config.go" <<'EOF'
+package config
+
+type Config struct{}
+EOF
+
+	cat > "$tree/internal/board/board.go" <<'EOF'
+package board
+
+import (
+	"panemux/internal/cachedir"
+	"panemux/internal/fileops"
+	"panemux/internal/homedir"
+	"panemux/internal/hostexec"
+	"panemux/internal/hosttools"
+)
+
+var (
+	_ = cachedir.Cache{}
+	_ = fileops.Files{}
+	_ = homedir.Home{}
+	_ = hostexec.Executor{}
+	_ = hosttools.Tools{}
+)
+
+type Relay struct{}
+EOF
+
+	cat > "$tree/internal/agmsg/agmsg.go" <<'EOF'
+package agmsg
+
+import (
+	"panemux/internal/board"
+	"panemux/internal/cachedir"
+	"panemux/internal/fileops"
+	"panemux/internal/homedir"
+	"panemux/internal/hostexec"
+	"panemux/internal/hosttools"
+)
+
+var (
+	_ = board.Relay{}
+	_ = cachedir.Cache{}
+	_ = fileops.Files{}
+	_ = homedir.Home{}
+	_ = hostexec.Executor{}
+	_ = hosttools.Tools{}
+)
 EOF
 
 	cat > "$tree/internal/app/app.go" <<'EOF'
@@ -253,6 +334,22 @@ EOF
 add_hostagent_violation() {
 	cat > "$1/internal/hostagent/violation.go" <<EOF
 package hostagent
+
+import _ "$2"
+EOF
+}
+
+add_board_violation() {
+	cat > "$1/internal/board/violation.go" <<EOF
+package board
+
+import _ "$2"
+EOF
+}
+
+add_agmsg_violation() {
+	cat > "$1/internal/agmsg/violation.go" <<EOF
+package agmsg
 
 import _ "$2"
 EOF
@@ -480,6 +577,8 @@ check_case() {
 	api) add_api_violation "$tree" "$bad_import" ;;
 	hostagent) add_hostagent_violation "$tree" "$bad_import" ;;
 	adapter) add_adapter_violation "$tree" "$bad_import" ;;
+	board) add_board_violation "$tree" "$bad_import" ;;
+	agmsg) add_agmsg_violation "$tree" "$bad_import" ;;
 	paneagents) add_paneagents_violation "$tree" "$bad_import" ;;
 	paneagents-alias) add_paneagents_alias_violation "$tree" ;;
 	paneagents-dot) add_paneagents_dot_violation "$tree" ;;
@@ -668,6 +767,10 @@ check_case clean clean
 check_case domain-imports-ports domain panemux/internal/ports
 check_case app-imports-adapter app panemux/internal/adapters/store
 check_case api-imports-adapter api panemux/internal/adapters/store
+check_case board-imports-ports board panemux/internal/ports
+check_case board-imports-session board panemux/internal/session
+check_case agmsg-imports-ports agmsg panemux/internal/ports
+check_case agmsg-imports-api agmsg panemux/internal/api
 check_case api-imports-os-exec api os/exec
 check_case hostagent-imports-app hostagent panemux/internal/app
 check_case hostagent-imports-session hostagent panemux/internal/session

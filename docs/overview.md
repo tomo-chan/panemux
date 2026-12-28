@@ -26,7 +26,7 @@ structure, [Backend specifications](backend/index.md) for runtime contracts, or 
 - Browser notifications and attention indicators when a coding agent starts waiting for the
   operator, from a stream of the agents' state changes that the server publishes.
 - Loopback OAuth callback forwarding for CLI login flows running in SSH-backed panes.
-- Optional Agent Board relay of status reports and messages between agents on different hosts.
+- Optional UI-less Agent Board relay of agmsg messages between agents on different hosts.
 - A self-contained CLI binary with the React frontend embedded at build time.
 
 ## System at a glance
@@ -39,10 +39,10 @@ Go server -------- REST APIs -------- browser workspace
     |                                      |
     +-- session manager                    +-- React layout and controls
     |     +-- local PTY                    +-- xterm.js terminal panes
-    |     +-- SSH shell                    +-- Agent Board overlays
+    |     +-- SSH shell                    +-- task dashboard and host tools
     |     +-- local tmux
     |     `-- tmux over SSH
-    +-- shared host execution (task and agent boards; one SSH connection per host)
+    +-- shared host execution (tasks and Agent Board relay; one SSH connection per host)
     |
     `------------ WebSocket terminal streams ---------^
 ```

@@ -47,11 +47,10 @@ type RelayConfig struct {
 }
 
 // Relay is panemux's message poller: it reads every known host's transport
-// team, updates BoardCache, and relays cross-host messages. See
+// team and relays cross-host messages. See
 // docs/backend/agent-board/relay.md's Cross-host relay section for the full design this
 // implements.
 type Relay struct {
-	cache          *BoardCache
 	ledger         *ownSendLedger
 	clients        map[string]MessageClient
 	paneHosts      map[string]string
@@ -69,14 +68,13 @@ type Relay struct {
 	backfilled     bool
 }
 
-// NewRelay returns a Relay that writes into cache as it polls.
-func NewRelay(cache *BoardCache, cfg RelayConfig) *Relay {
+// NewRelay returns a Relay for cfg.
+func NewRelay(cfg RelayConfig) *Relay {
 	opTimeout := cfg.OperationTimeout
 	if opTimeout <= 0 {
 		opTimeout = hostOperationTimeout
 	}
 	return &Relay{
-		cache:          cache,
 		ledger:         newOwnSendLedger(),
 		clients:        cfg.Clients,
 		paneHosts:      cfg.PaneHosts,
@@ -117,13 +115,6 @@ func (r *Relay) Cursors() []CursorEntry {
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Host < entries[j].Host })
 	return entries
-}
-
-// HasClients reports whether the relay knows of at least one message transport-reachable
-// host. Callers can use this to skip starting the poll loop altogether when
-// there is nothing to poll — see cmd/panemux/main.go's use of this before starting Run.
-func (r *Relay) HasClients() bool {
-	return len(r.routing().Clients) > 0
 }
 
 // Poll runs exactly one pass: on the very first call it performs the
@@ -217,7 +208,7 @@ func (r *Relay) pollHost(ctx context.Context, host string, limit int) (bool, err
 		return false, fmt.Errorf("since: %w", err)
 	}
 
-	// Admit all involved destinations before touching cache, ledger or cursor.
+	// Admit all involved destinations before consuming ledger entries or moving the cursor.
 	// A paused destination leaves the source batch retryable on the next poll.
 	routing := r.routing()
 	leased := map[string]MessageClient{host: client}
@@ -265,8 +256,8 @@ func lastRowID(rows []Row, prev string) string {
 	return rows[len(rows)-1].ID
 }
 
-// processRow records accepted originals at their source host. Qualified senders
-// are copies (or forgeries), so they never enter history, status or relay again.
+// processRow routes one accepted original. Qualified senders are copies (or
+// forgeries), so they are never relayed again.
 func (r *Relay) processRow(ctx context.Context, sourceHost string, row Row) {
 	r.processRowUsing(ctx, sourceHost, row, r.routing(), nil)
 }
@@ -281,15 +272,11 @@ func (r *Relay) processRowUsing(
 	}
 
 	row.Host = sourceHost
-	r.cache.AppendMessage(row)
 	if row.To == SystemID {
-		if status, ok := IsStatusRow(row); ok {
-			r.cache.RecordStatus((Identity{Name: row.From, Host: sourceHost}).String(), status)
-		}
 		return
 	}
 	if row.From == SystemID {
-		// A ledger match is an already delivered Broadcast, not a relay request.
+		// A ledger match is an already delivered system send, not a relay request.
 		return
 	}
 
@@ -333,10 +320,6 @@ func resolveRecipient(raw string, routing Routing) (Identity, bool) {
 	}
 	id.Host = routing.PaneHosts[id.Name]
 	return id, true
-}
-
-func (r *Relay) validFrom(sourceHost string, row Row) bool {
-	return r.validFromUsing(sourceHost, row, r.routing())
 }
 
 func (r *Relay) validFromUsing(sourceHost string, row Row, routing Routing) bool {
@@ -400,73 +383,6 @@ func (r *Relay) logPollResult(host string, err error) {
 	if changed && err != nil {
 		log.Printf("agent board relay: poll error: %v", err)
 	}
-}
-
-// UnknownPaneError retains the existing API error type for unresolved recipients,
-// including malformed qualified addresses or unknown Board hosts.
-type UnknownPaneError struct{ IDs []string }
-
-func (e *UnknownPaneError) Error() string {
-	return "agent board: invalid or unknown recipient(s): " + strings.Join(e.IDs, ", ")
-}
-
-// Broadcast sends body from `from` to qualified identities or legacy pane IDs.
-// All recipients are resolved before any Send is
-// issued (all-or-nothing): an unknown pane returns *UnknownPaneError naming
-// every unresolved ID, and no Send happens at all. When from == SystemID,
-// an own-send-ledger entry is recorded for each target immediately before
-// its Send — matching exactly what the relay's own from-validation later
-// checks for such a row, closing the from-forgery gap docs/security/agent-board.md
-// describes. If that Send then fails, the just-recorded
-// entry is immediately forgotten again: leaving it live would let any pane
-// on that destination host impersonate SystemID for up to the ledger's TTL
-// with nothing ever actually delivered behind it. On a
-// resolved-but-unreachable-host or a Send failure, Broadcast stops at the
-// first failure and returns the pane IDs successfully delivered so far,
-// plus the error (fail-fast — a deliberate PR2 simplification, not an
-// oversight).
-func (r *Relay) Broadcast(ctx context.Context, from string, to []string, body string) ([]string, error) {
-	routing := r.routing()
-	targets := make(map[string]Identity, len(to))
-	var unknown []string
-	for _, pane := range to {
-		target, ok := resolveRecipient(pane, routing)
-		if !ok || target.Host == "" {
-			unknown = append(unknown, pane)
-			continue
-		}
-		targets[pane] = target
-	}
-	if len(unknown) > 0 {
-		return nil, &UnknownPaneError{IDs: unknown}
-	}
-
-	delivered := make([]string, 0, len(to))
-	for _, pane := range to {
-		target := targets[pane]
-		host := target.Host
-		client, ok := routing.Clients[host]
-		if !ok {
-			return delivered, fmt.Errorf("agent board: no client for host %q (pane %q)", host, pane)
-		}
-		client, release, err := leaseMessages(client)
-		if err != nil {
-			return delivered, err
-		}
-		if from == SystemID {
-			r.ledger.Record(host, r.team, target.Name, body)
-		}
-		err = client.Send(ctx, r.team, from, target.Name, body)
-		release()
-		if err != nil {
-			if from == SystemID {
-				r.ledger.Forget(host, r.team, target.Name, body)
-			}
-			return delivered, fmt.Errorf("agent board: broadcast to %q failed: %w", pane, err)
-		}
-		delivered = append(delivered, pane)
-	}
-	return delivered, nil
 }
 
 func (r *Relay) routing() Routing {

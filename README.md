@@ -185,14 +185,15 @@ Full design lives in [Agent Board backend](docs/backend/agent-board/index.md).
 
 ### Prerequisites
 
-Agent Board uses the panemux host and `ssh_connections` keys. For an SSH pane to join Agent Board,
-its `connection` must match a key exactly. A name found only in `~/.ssh/config` is excluded with a
-startup warning; add a name-only entry to `ssh_connections` to include it. Board execution needs no
-pane on the host. Initially unreachable hosts retry on later polls with the shared 60-second dial
+Agent Board uses the panemux host and `ssh_connections` keys. For an SSH pane's bare ID to remain
+compatible board routing, its `connection` must match a key exactly. A name found only in
+`~/.ssh/config` is excluded with a startup warning; add a name-only entry to `ssh_connections` to
+include it. The relay needs no
+pane or browser session on the host. Initially unreachable hosts retry on later polls with the shared 60-second dial
 cooldown; **Reconnect** in the task dashboard's host menu clears that wait.
 
-**[agmsg](https://github.com/fujibee/agmsg) must be installed** on every host whose panes join
-the board — including remote hosts for `ssh`/`ssh_tmux` panes. panemux is tested against the
+**[agmsg](https://github.com/fujibee/agmsg) must be installed** on every host that relays
+messages — including remote `ssh_connections` hosts with no panes. panemux is tested against the
 [pinned agmsg version and commit](docs/engineering/agmsg-maintenance.md#bumping-the-pinned-agmsg-version); it reads each host's `VERSION` on its first successful probe and logs a warning for anything else, without
 blocking. agmsg promises compatibility only for reading through `scripts/api.sh`, while panemux also
 depends on `send.sh` for messaging and `install.sh` for managed Install / Update, so a different
@@ -200,18 +201,19 @@ version may work or may misbehave.
 The host menu can Install / Update the tested fixed-SHA source, with one optional automatic-update
 preference for older installed copies on all hosts. Discovery looks for `scripts/api.sh` under the
 fixed `~/.agents/skills/agmsg` location. If it isn't there, panemux logs one warning naming the host and the path it looked in,
-and skips that host — panes there simply stay off the board, and nothing else about them changes.
+and skips that host — that host is left out of relaying, and nothing else about its panes changes.
 
-Remote hosts run these scripts over the SSH exec channel, which does not source `.bashrc`/`.profile`.
-Whatever agmsg needs (`bash`, `node`, `sqlite3`) must be on the non-interactive `PATH` — a common
-surprise when agmsg was installed under `nvm`/`asdf` in an interactive session.
+Remote hosts run these scripts over the SSH exec channel, which starts as a non-interactive shell.
+When a required command (`bash`, `node`, `sqlite3`) is missing there, panemux reads the user's
+login-shell `PATH` and appends the marked result as data, so an `nvm`/`asdf` installation visible
+only after login can still be found.
 
 ### Configuration
 
 ```yaml
 agent_board:
-    team: panemux                      # shared agmsg team for all participating panes
-    enabled: true                     # default false; all configured panes
+    team: panemux                      # shared agmsg team for relayed agents
+    enabled: true                     # default false; instance-wide relay
     agmsg_auto_update: false           # update older installed copies on all hosts
 
 workspaces:
@@ -222,7 +224,7 @@ workspaces:
             direction: horizontal
             children:
                 - pane:
-                    id: api          # this id becomes the pane's agmsg identity
+                    id: api          # this id is a compatibility board address
                     type: local
                   size: 50
 ```
@@ -234,20 +236,21 @@ Set enablement in the top-level YAML block. Pane Settings has no board controls.
 With Agent Board enabled, each task-board host menu can Install / Update the tested agmsg source.
 Dependencies must already be installed. The menu explains installer effects and restart guidance;
 newer versions are kept unchanged. See [manual installation](docs/backend/agent-board/agmsg.md#manual-install--update-get-and-post-apihostsagmsg).
-Enabling Agent Board authorizes detection and relay polling. It never writes instructions into
-terminal panes or changes agent delivery settings. Removed pane-level `agent_board` and
+Enabling Agent Board authorizes relay polling while the server runs, whether or not a browser is open.
+It never writes instructions into terminal panes or changes agent delivery settings. Removed pane-level `agent_board` and
 `agent_board.agmsg_path` settings cause migration errors.
 
-### Pane detection and participation
+### Joining and addressing agents
 
-Start an interactive agent in a configured pane. Panemux polls every 5s and displays detected agents
-without sending terminal input. It checks agmsg availability after two consecutive detections, retrying until confirmed and then
-skipping further probes for that session. Host changes and session replacement reset confirmation.
-Detection is not proof of registration or reception. Use agmsg's official participation, identity,
-and delivery workflow. To use Board relay and status, join the configured `agent_board.team` with
-your agmsg name exactly equal to the pane ID on that host; panemux does not set up this membership.
+Panemux does not detect whether an agent has joined agmsg, register membership, choose identities,
+or write to a terminal. Use agmsg's official participation, identity, and delivery workflow to join
+the configured `agent_board.team` on each host. Existing registrations and delivery hooks are left
+untouched.
+
+A message whose recipient is `<name>@local` or `<name>@ssh:<key>` is forwarded to that host, with the
+sender qualified by its source host. An unqualified recipient stays local unless it exactly matches a
+configured pane ID on another host, which is kept as compatibility routing for pane-addressed agents.
 See [agmsg integration](docs/backend/agent-board/agmsg.md#integration-with-agmsg).
-Existing registrations and delivery hooks are left untouched, as is `board-bootstrap-state.json`.
 
 `agent_board.mode` is deprecated for one release: values are still validated, but a configured key
 produces one warning per load and is ignored. Saving configuration removes this deprecated key.
@@ -261,10 +264,9 @@ one poll. Nothing arriving? In order of likelihood:
 - **agmsg isn't where panemux looked.** The startup log carries one
   `no agmsg installation at "<path>" on host "<host>"` warning per affected host. Confirm
   `~/.agents/skills/agmsg/scripts/api.sh` exists there.
-- **The agent wasn't detected.** Headless invocations are deliberately ignored (`claude -p`,
-  `codex exec`), so the agent must be running interactively in the pane.
-- **The agent's agmsg name is not the pane ID.** Only a name equal to a configured pane ID on that
-  host takes part; see the participation section above.
+- **The recipient or team is wrong.** Cross-host delivery needs `<name>@local` or
+  `<name>@ssh:<key>` in the configured `agent_board.team`; bare pane IDs are only compatibility
+  routing. See the joining section above.
 - **Remote `PATH`.** See the prerequisites above.
 
 A relayed message is an ordinary message to the receiving agent, not a pre-authorized command. That

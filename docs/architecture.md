@@ -45,7 +45,7 @@ layout rendering, terminal emulation, interaction state, and presentation.
 | `internal/hostagent` | Implement the resident observation agent's command lifecycle, local socket security, protocol, server/client behavior, shared live and full observation fanout, release source, and tool installation. `cli.go` is panemux-agent's composition root; the remaining files are runtime machinery. |
 | `internal/domain/agent` | Decide every agent session's state: the six states, the evidence a vendor driver reads them from, `Reduce` (the one order of trust between state file, hook and process, and which waits marked `Input given` end), the wait signature, the session ID format (`Key.ID`), and which session claims labels held for a task started without a session ID (`ClaimLabels`). Pure; `depguard` keeps its non-test files to the standard library. See [How a state is decided](backend/tasks/collection.md#how-a-state-is-decided). |
 | `internal/domain/events` | Own the event stream's domain model and shared observation lifecycle: run each needed host on its own cycle through the injected source, keep what was last observed, publish each difference as an ordered event numbered by `epoch` and `seq`, assign unsigned waits their `wait_id`, and fan events out to subscribers without waiting on any one of them. Its non-test files import only the standard library and `internal/domain/agent`; it decides nothing about notifications, panes, or transport. |
-| `internal/ports` | Define the plain values and capability interfaces between the application core and one coding agent's driver, host execution, or persistence adapter: host observations, sessions, log versions, diagnostics, launch/resume driver commands, launch execution and host membership, resume-state lookup, Board process rules and their agmsg transport types, pane working-directory host/resolver and active-observation ports, pane environment customization, summary sources and runners, cross-agent transcript and summary contracts, task record/summary storage values, and the panemux host's workspace directory-read, Git, pull-request and editor tool boundary. It imports only the standard library and `internal/domain/agent`. |
+| `internal/ports` | Define the plain values and capability interfaces between the application core and one coding agent's driver, host execution, or persistence adapter: host observations, sessions, log versions, diagnostics, launch/resume driver commands, launch execution and host membership, resume-state lookup, Board process rules, pane working-directory host/resolver and active-observation ports, pane environment customization, summary sources and runners, cross-agent transcript and summary contracts, task record/summary storage values, and the panemux host's workspace directory-read, Git, pull-request and editor tool boundary. It imports only the standard library and `internal/domain/agent`. |
 | `internal/app` | Own application use cases. For the task dashboard it turns parsed host observations into tasks, owns task identity/state/location derivation, availability and action semantics, answered input waits, summary planning/scheduling and persistence orchestration, launch/resume, and the deferred-label handoff. Launch composition validates every value that crosses into the fixed host script and serializes resumes. Its non-test files import only the standard library, `internal/domain`, and `internal/ports`; adapters and `internal/api` are composition consumers, not dependencies. |
 | `internal/adapters/drivers` | Compose the coding-agent drivers panemux ships: list every driver's `ports.AgentRegistration` explicitly in matching order, with the fixture agent's registration added only in a `panemux_fixture_agent` build. Init-time self-registration is deliberately not used, so registration order and the build tag stay visible at the composition point. `scripts/vendorlint` inventories production vendor identifiers outside these packages, permits vendor-driver imports inside a driver only for that same vendor, reserves cross-vendor imports for the catalog composition files, and rejects every vendor-driver import outside these packages without exceptions. |
 | `internal/adapters/drivers/claude` | Implement Claude Code's collection, launch, resume, working-directory and summary capabilities behind `internal/ports`. The driver owns Claude's registration and process-detection predicates, the `~/.claude/sessions` parser, transcript working-directory resolution, collection fragments and parsers, command fragments, transcript reader and summary CLI invocation; it never imports `internal/app`. |
@@ -62,8 +62,8 @@ layout rendering, terminal emulation, interaction state, and presentation.
 | `internal/server` | Compose middleware, API routes, WebSocket routes, static assets, and SPA fallback into the production router. It is also the server-side composition root for the task application and workspace tools: the shared host execution adapter, hostlink observer and Git inspector, launch executor, local workspace tools adapter, record/summary stores, registry registrations and the circular resume/invalidation link are wired there before requests are served. |
 | `internal/preview` | Resolve a clicked HTML or Markdown path (relative against the session's working directories, or explicit absolute, `~/…`, and escaping `../` paths outside them, while still refusing escaping symlinks placed inside a working directory), register the file under a random token for the server's lifetime (`Registry.OpenFound`, restricting files directly under `/`, home, or `/tmp` to single-file serving), and serve it sandboxed in an opaque origin, rendering Markdown and enabling the bundled Mermaid runtime only for diagram documents. For an SSH session the same is done on the host over SFTP (`Remote`, `ResolveRemote`, `Registry.OpenRemoteFound`, expanding `~/…` via SFTP `Getwd()`) through a preview-owned connection that uses the terminal layer's exported SSH dialing seam, and a clicked localhost URL of the host is relayed to a port of its own on `127.0.0.1` (`Relays`). `internal/preview/urlopen` owns the browser-open shim installed through the pane environment port. |
 | `internal/portforward` | Maintain short-lived loopback listeners that forward callback traffic through a session's SSH connection. |
-| `internal/board` | Define messaging and participation ports, validate senders, relay rows across configured hosts, and maintain the in-memory status/history view. |
-| `internal/agmsg` | Implement board messaging and participation through agmsg scripts, including path discovery, versions, parsing, validation of registration-carried agent types, and the pinned-source tool adapter (cache, archive transfer, installer and prerequisites). |
+| `internal/board` | Define the messaging port, validate sender/recipient identities, relay rows across configured hosts, persist opaque polling cursors, and maintain the own-send ledger. It keeps no UI projection or message-history cache. |
+| `internal/agmsg` | Implement board messaging through agmsg scripts, including path discovery, versions and parsing, plus the pinned-source tool adapter (cache, archive transfer, installer and prerequisites). |
 | `internal/homedir`, `internal/cachedir` | Centralize OS directory lookups and provide scoped test substitutions. |
 | `internal/fileops` | Centralize atomic persistent writes and injectable filesystem operations. |
 
@@ -88,6 +88,12 @@ transport packages in non-test Go files:
   `internal/hostagent/cli.go` is panemux-agent's composition root. Runtime files may use only
   domain/registry vocabulary and host execution machinery; `cli.go` alone may assemble the task
   application, hostlink adapter, session validation, and ports needed to serve observations.
+- `internal/board` and `internal/agmsg` are the UI-less cross-host messaging component. Production
+  files there may use only host connectivity (`internal/host`, `internal/hostexec`,
+  `internal/hosttools`), low-level path/file helpers (`internal/fileops`, `internal/homedir`,
+  `internal/cachedir`), and the standard library; `internal/agmsg` alone may also implement
+  `internal/board`'s port. They may not import ports, configuration, sessions, transports, or the
+  agent registry.
 
 ## Frontend component map
 
@@ -121,7 +127,7 @@ transport packages in non-test Go files:
   result for the behavior-defined interval.
 - The API handler owns the shared `internal/hostexec` pool for its process-service lifetime; closing
   or replacing the task consumer does not close an injected pool. The pool owns one command
-  connection per SSH host, shared by both boards and separate
+  connection per SSH host, shared by task observation, messaging, and host tools, and separate
   from pane sessions. The launch application's pending-label handoff keeps the labels of tasks
   whose agents choose their own session IDs, started but not yet collected (in memory). On the panemux host, the store adapter
   persists the done and label records a person set (`~/.config/panemux/tasks.json`) and, while
@@ -132,8 +138,8 @@ transport packages in non-test Go files:
 - The task event stream's last observation, `epoch`, `seq` and unsigned wait IDs are in memory and
   last until the server restarts. Which waits a tab has already notified is in that tab's
   session storage; the server keeps no per-viewer state.
-- Agent Board's status/history cache is in memory. Relay cursors and the task dashboard's done and label records and summaries use dedicated
-  persisted files.
+- Agent Board keeps no message-history or status projection. Its relay cursors and the task
+  dashboard's done and label records and summaries use dedicated persisted files.
 - Host tool management owns Codex hook settings in `~/.config/panemux/codex-hook.json` and the
   per-process automatic-update outcomes. It shares the handler-owned execution pool and closes
   its background checks before that pool closes. Task collection reports success through a generic
@@ -157,10 +163,12 @@ REST handlers and are persisted atomically when a save path is available.
 
 ### Agent Board flow
 
-Board-enabled agents report through agmsg. `internal/board` polls configured hosts, validates and
-relays rows, and updates `BoardCache`. The browser has no Board route; it reads only
-`agent_board_enabled` from `GET /api/session`. Only `internal/agmsg`
-invokes agmsg scripts, through `host.Runner`; board logic uses its message ports. Full detail is in
+Agents send and receive through their own agmsg memberships. When Agent Board is enabled,
+`internal/board` polls every configured host for the server lifetime — with or without panes or a
+browser — validates rows, forwards cross-host recipients, and persists opaque cursors. It does not
+interpret status-shaped bodies or keep a UI projection. The browser has no Board route; it reads only
+`agent_board_enabled` from `GET /api/session`. Only `internal/agmsg` invokes agmsg scripts, through
+`host.Runner`; board logic uses its message port. Full detail is in
 [Agent Board architecture](backend/agent-board/relay.md#architecture-and-ownership).
 
 ### Task dashboard flow
@@ -176,15 +184,15 @@ that host boundary but have separate lifecycle contracts. See [Tasks backend](ba
 
 ### Task event flow
 
-While event subscribers, REST readers, or enabled Agent Board need observations,
+While event subscribers or REST readers need observations,
 `internal/domain/events` observes hosts with lightweight live collection, each host 5 seconds after its
 previous observation finished, and
 publishes the difference from what it last observed: tasks added, changed and removed, and hosts'
 statuses, each numbered by `seq` within the server's `epoch`. A new subscriber first gets a snapshot.
 A host that fails publishes only its status; its tasks stay as last observed. Observation stops
-when no consumer needs the host, keeping the event model. Board alone observes only hosts referenced
-by configured panes; REST requests full collection through the same host loop. The server publishes every state change, and a `touch` frame for every change made or learned
-outside task observation (records, summaries, board updates, pane sessions), and decides
+when no consumer needs the host, keeping the event model. Messaging no longer keeps observation
+active. REST requests full collection through the same host loop. The server publishes every state change, and a `touch` frame for every change made or learned
+outside task observation (records, summaries, and pane sessions), and decides
 nothing about it: each tab's store feeds the task dashboard's states, the pane and workspace
 attention and the browser notifications, and the tab matches tasks to panes itself. Full behavior is
 in [Task events](backend/tasks/events.md).
@@ -239,7 +247,7 @@ Their lifetime is independent of terminal sessions. See [Split preview](backend/
   paths, and subprocess operands follow the per-sink rules in [Security overview](security/overview.md).
 - Optional `panemux-agent` runs local observation collectors on a remote host, using a private
   per-user Unix socket over SSH streamlocal and falling back to exec on failure. It owns no terminal
-  or agent process. The task and agent boards share a per-host command connection through `internal/host` and `internal/hostexec`, running trusted fixed scripts
+  or agent process. Task observation, messaging, and host tools share a per-host command connection through `internal/host` and `internal/hostexec`, running trusted fixed scripts
   with variable values in positional arguments. Terminal panes keep their own SSH sessions. The
   split preview keeps its own SSH connection per host too, and runs no command over it: it reads files
   over SFTP and opens direct-tcpip channels to the host's loopback.
@@ -263,8 +271,8 @@ Their lifetime is independent of terminal sessions. See [Split preview](backend/
 
 Agent Board enablement is instance-wide; delivery mode is deprecated and ignored. Its relay accepts valid unqualified
 agmsg names on their source hosts without pane or roster prerequisites, rejects qualified senders
-and wrong-host configured pane IDs, and routes qualified recipients by BoardID; bootstrap records a
-synchronized participation snapshot. The relay has no UI and no REST surface: it runs in the server
+and wrong-host configured pane IDs, and routes qualified recipients by BoardID. The relay has no UI,
+no REST surface, and no participation projection: it runs in the server
 whether or not a browser is open, and the dashboard's only Agent Board control is agmsg in the host
 menu ([Agent Board UI](ui/agent-board.md)).
 The agmsg installation location is fixed per host. Host tool management coordinates manual

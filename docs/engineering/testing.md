@@ -74,7 +74,7 @@ non-parallel tests** ([filesystem seams decision](../decisions/architecture.md#f
 - `frontend/e2e/stand-ins.sh` prepends CLI stand-ins to `PATH` before panemux starts and fails if
   any command resolves elsewhere (see [the fixture agent's tagged build](quality-gates.md#the-fixture-agents-tagged-build)).
 - The shared E2E/screenshot agmsg fixture supports both positional seed rows and `--body -` stdin
-  sends (`TestE2EAgmsgFixtureBroadcastReachesRelayCache`, `TestE2EAgmsgFixturePositionalSeedingStillWorks`).
+  sends (`TestE2EAgmsgFixtureStdinBodiesRoundTrip`, `TestE2EAgmsgFixturePositionalSeedingStillWorks`).
 - `make test-screenshots-check` verifies staging, tmux isolation, stand-in precedence, and process
   filters (skips `ps` checks in the Claude sandbox, fails in CI). Test sockets use `tmux_short_dir`
   (`TMPDIR` if it fits, else `/tmp`). Temporary files follow
@@ -96,7 +96,7 @@ interleavings. The pilot model is `internal/board`'s `ownSendLedger` (`spec/agen
 Verification uses two tiers ([D12](../decisions/quality-gateway.md#d12-a-model-checkers-output-is-checked-in-the-checker-itself-is-not-in-make-check)):
 
 - **Tier 1 (hermetic, in `make check`)**: `internal/board/ledger_conformance_test.go` traces the real
-  `ownSendLedger` (directly and via `Relay.Broadcast`/`Poll`) against the committed transition table
+  `ownSendLedger` directly against the committed transition table
   `internal/board/testdata/ownsendledger-transitions.json`, requiring every modeled non-expiry
   transition to be exercised. Do not write a second Go reference model.
 - **Tier 2 (`make model-check`, PR CI)**: Runs TLC over `spec/agentboard/OwnSendLedger.tla`, checks
@@ -118,22 +118,20 @@ TLA_TOOLS_JAR=/tmp/tla2tools.jar make model-check-write  # regenerate table
 
 Tests must protect these observable contracts rather than internal structure:
 
-- **Message and relay semantics**: Exact `board_status` discriminator; latest status wins per
-  host-qualified name; opaque host-local agmsg IDs;
+- **Message and relay semantics**: Opaque host-local agmsg IDs and bodies;
   replay on cursor loss, no retry after cursor advance, bounded-loss overflow; pane-free unqualified
   senders accepted while qualified senders, wrong-host pane senders, and unmatched `_system` senders
   are rejected; qualified forwarding strips recipient host and qualifies every sender (delayed
   copies rejected after pane removal, movement, or restart); SSH key alphabet matrix (`._-+`,
   Unicode, rejecting whitespace/`@`/control chars regardless of Board enablement); multiset ledger
-  expiry/rollback; pre-delivery broadcast recipient validation and partial-delivery reporting;
-  NUL-body rejection before host execution; E2E fixture stdin/positional body parity.
+  expiry/rollback; NUL-body rejection before host execution; E2E fixture stdin/positional body parity.
 - **Execution and security**: Shell-safe remote args on reads/writes; arbitrary body round-trip;
   `--force` writes compensated by sender validation; non-loopback requires explicit token;
   every `/api` and `/ws` route token-gated except the one-time login-code exchange.
-- **Bootstrap and dependencies**: No Board path ever calls `Session.Write`; home-path expansion
-  before commands; missing install/failed presence retries without PTY writes; legacy mode validated,
-  warned once, ignored, and omitted on save; presence debounce (2 detections, stop after success,
-  reset on session/host change, silent managed pauses); retired bootstrap state left untouched.
+- **Lifecycle and dependencies**: No Board path ever calls `Session.Write`; home-path expansion
+  before commands; missing installs are cached only until a managed tool revision change; legacy mode
+  is validated, warned once, ignored, and omitted on save; an enabled relay runs for the server
+  lifetime without a browser or task-observation consumer.
 - **Frontend**: the agmsg host tool appears only while `GET /api/session` reports
   `agent_board_enabled`.
 

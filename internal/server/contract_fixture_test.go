@@ -75,15 +75,14 @@ const contractFixtureDir = "../../testdata/api-contract"
 // key or a type — the shape a schema validates is never touched.
 const (
 	// fixtureTimestamp replaces every RFC3339 value. Timestamps are wall
-	// clock by construction (BoardCache.RecordStatus stamps its own, and
-	// history entries carry the moment the query ran).
+	// clock by construction in the task, host-tool, and event observations.
 	fixtureTimestamp = "2026-01-01T00:00:00Z"
 	// fixtureHomePath replaces the test's temp HOME. Required by
 	// DEVELOPMENT.md's path-sanitization rule as much as by determinism: a
 	// captured directory listing would otherwise commit a real path from
 	// whichever machine last ran the suite.
 	fixtureHomePath = "/tmp/sample-project"
-	// fixtureEpoch replaces BoardCache.Epoch(), which is random per process.
+	// fixtureEpoch replaces the task event epoch, which is random per process.
 	fixtureEpoch = "0000000000000000"
 	// fixtureShell replaces whatever GET /api/detect-shell resolved to,
 	// which is the shell of the machine running the suite.

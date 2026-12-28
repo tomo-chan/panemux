@@ -27,7 +27,7 @@ proof that assertions detect defects.
 | Interaction capability | Component tests, keyboard/focus E2E, and axe-core ceilings |
 | Performance efficiency | `make bench` observations (no timing gate; prefer allocation/shape unit tests) |
 | Flexibility | Config compatibility and platform-aware session tests; some environment coverage remains manual |
-| Safety | Tests around PTY writes, bootstrap retries, persistence, and remote side effects |
+| Safety | Tests around PTY writes, background-service lifecycle, persistence, and remote side effects |
 
 | Principle | Current rule |
 |---|---|

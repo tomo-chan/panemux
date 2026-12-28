@@ -959,10 +959,6 @@ func (s *SSHSession) Close() error {
 // ConnectionName returns the panemux connection alias for this SSH session.
 func (s *SSHSession) ConnectionName() string { return s.connectionName }
 
-// BoardHostID identifies this session's Agent Board host as its SSH
-// connection name — the same identifier ConnectionName already returns.
-func (s *SSHSession) BoardHostID() string { return s.connectionName }
-
 // PreviewSSHConfig is the connection the session was dialed with.
 func (s *SSHSession) PreviewSSHConfig() SSHConfig { return s.previewCfg }
 

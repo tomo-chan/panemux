@@ -117,6 +117,37 @@ linters:
             - panemux/internal/homedir
             - panemux/internal/ports
             - panemux/internal/session
+        # Cross-host messaging is UI-less runtime machinery. The relay depends
+        # only on host connectivity (component ①) and low-level path/file
+        # helpers, never on configuration, sessions, ports, transports, or the
+        # agent registry. internal/board and internal/agmsg need separate rules
+        # because the agmsg adapter may depend on the relay's types, not the
+        # reverse.
+        board:
+          files:
+            - "**/internal/board/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - panemux/internal/cachedir
+            - panemux/internal/fileops
+            - panemux/internal/homedir
+            - panemux/internal/host
+            - panemux/internal/hostexec
+            - panemux/internal/hosttools
+        agmsg:
+          files:
+            - "**/internal/agmsg/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - panemux/internal/board
+            - panemux/internal/cachedir
+            - panemux/internal/fileops
+            - panemux/internal/homedir
+            - panemux/internal/host
+            - panemux/internal/hostexec
+            - panemux/internal/hosttools
         # The API is a transport entry. It may use the task application, the
         # domain and ports, plus the not-yet-separated HTTP-adjacent packages
         # it already owns composition for; adapters, the registry catalog, the

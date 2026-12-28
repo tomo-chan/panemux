@@ -40,12 +40,12 @@ A task is one coding-agent session:
   [SSH connections](../workspace/sessions.md#defining-connections-in-ssh_connections)).
 - Entries are editable via [`/api/config/ssh-connections`](../../api/workspace.md#apiconfigssh-connections).
   After create/edit/delete, the key's pooled connection and pending dial are discarded under the
-  config lock before Board observation invalidation so recreated keys never reuse stale targets.
+  config lock before task-observation invalidation so recreated keys never reuse stale targets.
   `key_file` and `known_hosts_file` compare as the exact strings produced by load/save-time leading
   `~/` expansion, so only a save that respells `~/…` as that exact expanded string is unchanged;
   other path spellings, defaults, and inherited SSH config values are not normalized. Unchanged
   entries and failed saves keep their connections.
-- Each SSH host shares **one** command connection between the task and agent boards (using the same
+- Each SSH host shares **one** command connection between task observation, messaging, and host tools (using the same
   dialer as panes: `ProxyJump`, `ProxyCommand`, `known_hosts`), never shared with panes; each
   operation runs on its own exec channel so cancellation is isolated.
 - Connections failing in use drop and redial on the next collection; failed dials back off for
@@ -63,8 +63,8 @@ A task is one coding-agent session:
 
 ## Optional resident host agent
 
-`panemux-agent` shares local task and Board observation across panemux clients belonging to the same
-host user. It reuses the local collectors and session parsers; it owns no terminal, task, agent
+`panemux-agent` shares local task observation and Board process evidence across panemux clients
+belonging to the same host user. It reuses the local collectors and session parsers; it owns no terminal, task, agent
 registration, or agmsg process. Each live/full lane collects once for all its subscribers, with
 independent deadlines so a stalled full scan does not block live observation. The server renders
 host-qualified task and wait IDs for each configured SSH alias without collecting again.
@@ -136,9 +136,9 @@ overlong or unsafe path fails closed and leaves SSH exec available; there is no 
 ## Collection
 
 A single host observer in `internal/domain/events` runs lightweight live collection `5 s` after each
-host's previous observation finishes. Event subscribers observe every configured host; without a
-browser, enabled Agent Board keeps only hosts referenced by its configured panes active. These
-cycles read no stopped-session transcripts and run no availability probes.
+host's previous observation finishes while event subscribers or REST readers need it. It observes
+every configured host. These cycles read no stopped-session transcripts and run no availability
+probes.
 
 REST dashboard reads request full collection, including stopped sessions and availability probes,
 through the same host loop. A full result is reused until the next live observation or the host loop
@@ -146,7 +146,7 @@ stops; a read waits for a requested full result without overlapping a script alr
 (`GET /api/tasks?refresh=1`) invalidates configured hosts and wakes those loops. Configuration edits
 and task mutations invalidate affected hosts; answered waits include their host, with legacy
 requests invalidating all hosts. Host synchronization also removes deleted hosts' remembered and
-persisted summaries. Observation stops when no REST reader, stream subscriber, or Board pane needs
+persisted summaries. Observation stops when no REST reader or stream subscriber needs
 that host. On-demand launch/resume validation remains separate. Live stream precedence is owned by
 [Task events](events.md#task-dashboard).
 

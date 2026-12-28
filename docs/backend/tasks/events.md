@@ -86,11 +86,11 @@ while observation is stopped. A removed host's answer is dropped with it.
  observation:  stopped ──▶ running ──none left──▶ stopped (model kept)
 ```
 
-- **Shared demand**: one host loop serves event subscribers, REST snapshot readers, and enabled
-  Agent Board. Stream subscribers observe all configured hosts (unanswered hosts appear `pending`).
-  Board alone observes only hosts referenced by configured panes. Periodic cycles run lightweight
-  live scripts; REST requests full collection through the same loop and reuses a full result until
-  the next live observation or host-loop stop. Full results exclude stopped tasks from event frames.
+- **Shared demand**: one host loop serves event subscribers and REST snapshot readers; messaging
+  does not keep it alive. Consumers observe all configured hosts (unanswered hosts appear `pending`).
+  Periodic cycles run lightweight live scripts; REST requests full collection through the same loop
+  and reuses a full result until the next live observation or host-loop stop. Full results exclude
+  stopped tasks from event frames.
 - **Per-host cycle**: each host runs `5 s` after its previous observation finishes (no overlap; slow
   hosts lengthen only their own cycle up to the `15 s` collection timeout). Configured hosts are
   reread each cycle so `ssh_connections` additions/removals take effect.
@@ -98,8 +98,8 @@ while observation is stopped. A removed host's answer is dropped with it.
   invalidate affected snapshots. Manual Refresh invalidates all configured hosts; an answered wait
   with a host invalidates only that host (legacy requests without a host invalidate all). REST synchronizes host membership and revisions before returning,
   waking the existing host loop rather than starting a parallel collector. An in-flight result
-  from an older revision is discarded before publication or Board side effects.
-- **Stop preserves model**: when the last consumer leaves and no Board pane references the host, observation stops while retaining
+  from an older revision is discarded before publication.
+- **Stop preserves model**: when the last consumer leaves, observation stops while retaining
   last-observed tasks, availability, `epoch`, `seq`, and unsigned `wait_id`s (so reloads do not re-mint unsigned
   wait IDs). Stopping clears the full result and marks that host `pending` until it answers
   again; subsequent observations publish diffs against the retained tasks.
@@ -110,9 +110,8 @@ while observation is stopped. A removed host's answer is dropped with it.
 - **Non-blocking fan-out**: publishing never waits on a slow subscriber. Frames are never dropped
   mid-stream; a stalled connection is closed so its tab reconnects from a fresh snapshot. Socket
   writes carry no deadline, so only the stalled connection's handler waits for its socket to close.
-- **Publisher lock never reaches the configuration lock**: host membership and Board references are
-  read with the publisher lock released, and a collection's accept callback runs after it is
-  released. A config writer holds the configuration lock while its invalidation publishes
+- **Publisher lock never reaches the configuration lock**: host membership is read with the
+  publisher lock released. A config writer holds the configuration lock while its invalidation publishes
   availability, so any read of it under the publisher lock deadlocks both waits. The availability
   recompute does run under the publisher lock; it reads only the task service and the observer,
   which never wait on the publisher while holding their own locks.

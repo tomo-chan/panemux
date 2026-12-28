@@ -311,7 +311,6 @@ func (h *Handler) replaceSSHConnections(w http.ResponseWriter, next map[string]c
 		h.tasks.ForgetHost(name)
 		h.hostAgent.Invalidate(host.Host(name))
 	}
-	h.invalidateObservedConnections(changed)
 	return true
 }
 

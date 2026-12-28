@@ -33,13 +33,9 @@ type Handler struct {
 	manager            *session.Manager
 	login              *loginCodes
 	touch              func(events.Topic)
-	hostGenerations    map[string]uint64
-	hostGenerationsMu  sync.Mutex
-	hostGeneration     uint64
 	gitInfoCache       *swrCache[string, gitInfoResponse]
 	tasks              *TaskApplication
 	taskSnapshot       func(context.Context) app.Snapshot
-	hostObserved       func(app.HostResult)
 	execution          *hostexec.Pool
 	hostTools          *hosttools.Service
 	hostAgent          *hostagent.Client

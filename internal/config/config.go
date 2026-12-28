@@ -563,7 +563,7 @@ func (c *Config) write() error {
 // old contents.
 //
 // It is here rather than inside AtomicWrite deliberately. The other files that
-// go through the seam — the relay cursor and bootstrap state — have always
+// go through the seam — the relay cursor — have always
 // been written by rename and so have never followed a symlink; teaching the
 // seam to follow one would newly let a link planted at any of those paths
 // redirect a write. These two are the files where following

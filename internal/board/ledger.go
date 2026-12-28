@@ -25,7 +25,7 @@ type ownSendKey struct {
 }
 
 // ownSendLedger is a short-lived, in-memory record of Send calls panemux
-// itself has issued through Relay.Broadcast, used
+// itself has issued through the messaging component, used
 // only to verify a row the relay later observes with From == SystemID
 // actually corresponds to one of panemux's own sends — the message transport
 // never checks From against a roster, so an ordinary board pane could
@@ -33,7 +33,7 @@ type ownSendKey struct {
 // docs/security/agent-board.md.
 //
 // entries is a multiset, not a set: it holds one expiry per occurrence of a
-// key, not one expiry per distinct key. Two broadcasts with the identical
+// key, not one expiry per distinct key. Two sends with the identical
 // (destHost, team, to, body) — a duplicate message, which is ordinary
 // input, not an attack — are two real, independent sends that will each
 // produce their own row on the destination host. A plain map keyed by
@@ -214,8 +214,8 @@ func ledgerResultOf(matched bool) string {
 // closes that window immediately instead of waiting out the TTL.
 //
 // It is safe to remove any one occurrence rather than specifically the one
-// this caller's own Record just added, even under concurrent Broadcast
-// calls racing on the identical key: every occurrence for a key is
+// this caller's own Record just added, even under concurrent send calls
+// racing on the identical key: every occurrence for a key is
 // interchangeable (same destHost/team/to/bodyHash, only the expiry
 // timestamp differs, and those are all within one Record-to-Forget span of
 // each other). What matters is that the live count stays equal to the

@@ -66,10 +66,9 @@ test-go:
 # rather than dropping out of it, and so does a package none of it matches.
 # This suite covers internal packages only; it needs no embedded frontend assets.
 FIXTURE_AGENT_TAG := panemux_fixture_agent
-FIXTURE_AGENT_PKGS := ./internal/agmsg ./internal/agent ./internal/adapters/paneagents ./internal/app ./internal/api ./internal/server ./internal/adapters/drivers/fixture
+FIXTURE_AGENT_PKGS := ./internal/agent ./internal/adapters/paneagents ./internal/app ./internal/api ./internal/server ./internal/adapters/drivers/fixture
 FIXTURE_AGENT_RUN := ^Test(FixtureAgent|[A-Za-z]+_MatchTheRegistry$$|SummaryAdapters_Contract$$|CollectPrefilter_CoversEveryTaskRule$$|RegisteredDefinitionsAreValid$$|WorkdirAdaptersMatchDeclarations$$|APIContractFixtures_FixtureAgent$$)
 FIXTURE_AGENT_REQUIRED := \
-	./internal/agmsg:TestBoardAdapters_MatchTheRegistry \
 	./internal/adapters/paneagents:TestWorkdirAdaptersMatchDeclarations \
 	./internal/agent:TestRegisteredDefinitionsAreValid \
 	./internal/app:TestCollectAdapters_MatchTheRegistry \
@@ -444,7 +443,7 @@ test-model-check:
 #
 # Go: measures every package that holds a decision — config, api, ws, server,
 #     board, portforward, tasks, and cmd/panemux
-#     (startup, board wiring, and bootstrap supervision).
+#     (startup, board wiring, and relay lifecycle).
 #
 #     Deliberately excluded, with reasons rather than by omission:
 #
@@ -467,7 +466,7 @@ test-model-check:
 #                          no branching, and internal/server measures what is
 #                          done with those assets.
 #
-#     Within the measured set, main()/runServer()/bootstrapWatcher.Run() stay
+#     Within the measured set, main()/runServer() stay
 #     uncovered for the same reason: they install signal handlers, start the
 #     listener and run poll loops for the life of the process. Every decision
 #     they used to embed has been extracted into the injectable units around

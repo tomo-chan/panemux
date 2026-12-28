@@ -83,7 +83,7 @@ func (d Definition) Has(c Capability) bool {
 // Detection holds the independent Board and Task process rules. A Task rule is
 // consumed only with the collect or workdir capability it supports.
 type Detection struct {
-	// Board finds the agent in a pane for Agent Board participation polling.
+	// Board finds the agent as interactive process evidence in host observation.
 	Board *ProcessRule
 	// Task finds the agent's processes in a host's `ps` output for task
 	// collection, and the agent's session in a pane (MatchInteractiveSession)

@@ -277,67 +277,17 @@ func (s taskEventSource) ObservationRevision(name string) uint64 {
 }
 
 func (s taskEventSource) CollectHostLive(ctx context.Context, name string) (app.HostResult, []app.Task) {
-	result, list, accept := s.CollectHostLiveDeferred(ctx, name)
-	accept()
-	return result, list
+	return s.h.tasks.CollectHostLive(ctx, name)
 }
 
-// CollectHostLiveDeferred lets the publisher discard results before board cache writes.
-func (s taskEventSource) CollectHostLiveDeferred(
-	ctx context.Context, name string,
-) (app.HostResult, []app.Task, func()) {
-	return s.observe(ctx, name, s.h.tasks.CollectHostLive)
+func (s taskEventSource) CollectHostSnapshot(ctx context.Context, name string) (app.HostResult, []app.Task) {
+	return s.h.tasks.CollectHostSnapshot(ctx, name)
 }
 
-func (s taskEventSource) CollectHostSnapshotDeferred(
-	ctx context.Context, name string,
-) (app.HostResult, []app.Task, func()) {
-	return s.observe(ctx, name, s.h.tasks.CollectHostSnapshot)
-}
-
-func (s taskEventSource) observe(
-	ctx context.Context, name string, collect func(context.Context, string) (app.HostResult, []app.Task),
-) (app.HostResult, []app.Task, func()) {
-	generation := s.h.beginHostCollection()
-	result, list := collect(ctx, name)
-	return result, list, func() {
-		if s.h.acceptHostResult(generation, result) && s.h.hostObserved != nil {
-			s.h.hostObserved(result)
-		}
-	}
-}
-
-func (s taskEventSource) BoardHosts() []string {
-	s.h.cfgMu.RLock()
-	defer s.h.cfgMu.RUnlock()
-	hosts := map[string]bool{}
-	for _, pane := range s.h.cfg.AllPanes() {
-		name := ""
-		if pane.Type == config.PaneTypeSSH || pane.Type == config.PaneTypeSSHTmux {
-			name = pane.Connection
-			if _, exists := s.h.cfg.SSHConnections[name]; !exists {
-				continue
-			}
-		}
-		hosts[name] = true
-	}
-	names := make([]string, 0, len(hosts))
-	for name := range hosts {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
-}
-
-// SetTaskObservation connects REST and Board to the event publisher's single
+// SetTaskObservation connects REST readers to the event publisher's single
 // host observation loop. Configure it before serving requests.
 func (h *Handler) SetTaskObservation(collect func(context.Context) app.Snapshot) {
 	h.taskSnapshot = collect
-}
-
-// SetHostObserver registers the process's Board projection before startup.
-func (h *Handler) SetHostObserver(observed func(app.HostResult)) {
-	h.hostObserved = observed
 }
 
 // TaskEventSource is the task collector as the task event publisher
@@ -651,7 +601,7 @@ func (h *Handler) lookupTaskGitWithStatus(ctx context.Context, host, cwd string,
 	return info, true
 }
 
-// HostExecution is the shared execution owner used by both boards.
+// HostExecution is the shared execution owner used by task observation, messaging, and host tools.
 func (h *Handler) HostExecution() *hostexec.Pool { return h.execution }
 
 // TaskHostNames is the host list the composed task application collects from.
@@ -666,16 +616,10 @@ func (h *Handler) AfterHostCollection(target host.Host) { h.hostTools.AfterColle
 
 // collectTaskSnapshot also supports handlers embedded without a stream server.
 func (h *Handler) collectTaskSnapshot(ctx context.Context) app.Snapshot {
-	generation := h.beginHostCollection()
 	collect := h.taskSnapshot
 	if collect == nil {
 		collect = h.tasks.Collect
 	}
 	snapshot := collect(ctx)
-	if h.taskSnapshot == nil {
-		for _, result := range snapshot.Hosts {
-			h.acceptHostResult(generation, result)
-		}
-	}
 	return snapshot
 }

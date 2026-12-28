@@ -149,7 +149,7 @@ func TestStateSavesReportAFailureMidWrite(t *testing.T) {
 // one. Adopting them would resume the new team's poll at a position derived
 // from a different team's message stream.
 func TestLoadCursorsIgnoresEntriesForAnotherTeam(t *testing.T) {
-	r := newTestRelay(NewBoardCache(), nil, nil)
+	r := newTestRelay(nil, nil)
 
 	r.LoadCursors([]CursorEntry{
 		{Host: "host-a", Team: "panemux", Cursor: "10"},
@@ -163,7 +163,7 @@ func TestLoadCursorsIgnoresEntriesForAnotherTeam(t *testing.T) {
 // Cursors are written to disk on every poll, so an unstable order would make
 // the file churn on every tick with no change of meaning.
 func TestCursorsAreSortedByHost(t *testing.T) {
-	r := newTestRelay(NewBoardCache(), nil, nil)
+	r := newTestRelay(nil, nil)
 	r.LoadCursors([]CursorEntry{
 		{Host: "host-c", Team: "panemux", Cursor: "3"},
 		{Host: "host-a", Team: "panemux", Cursor: "1"},
@@ -189,8 +189,7 @@ func TestRelaySkipsDeliveryToAHostWithNoClient(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "host-a", sinceRows: []Row{
 		{ID: "1", Team: "panemux", From: "claude-a", To: "codex-b", Body: "please review"},
 	}}
-	cache := NewBoardCache()
-	r := newTestRelay(cache, map[string]MessageClient{"host-a": hostA},
+	r := newTestRelay(map[string]MessageClient{"host-a": hostA},
 		map[string]string{"claude-a": "host-a", "codex-b": "host-unreachable"})
 
 	require.NoError(t, r.Poll(context.Background()),
@@ -198,8 +197,6 @@ func TestRelaySkipsDeliveryToAHostWithNoClient(t *testing.T) {
 
 	assert.Contains(t, logs.String(), `no client for host "host-unreachable"`)
 	assert.Contains(t, logs.String(), `pane "codex-b"`)
-	assert.Len(t, cache.MessagesSince(0), 1,
-		"the message is still recorded locally; only the cross-host delivery is skipped")
 }
 
 // A Send that fails is logged and the poll continues. The alternative —
@@ -211,8 +208,7 @@ func TestRelayLogsAFailedSendAndKeepsPolling(t *testing.T) {
 		{ID: "1", Team: "panemux", From: "claude-a", To: "codex-b", Body: "please review"},
 	}}
 	hostB := &fakeMessageClient{hostID: "host-b", sendErr: errors.New("ssh: connection refused")}
-	cache := NewBoardCache()
-	r := newTestRelay(cache, map[string]MessageClient{"host-a": hostA, "host-b": hostB},
+	r := newTestRelay(map[string]MessageClient{"host-a": hostA, "host-b": hostB},
 		map[string]string{"claude-a": "host-a", "codex-b": "host-b"})
 
 	require.NoError(t, r.Poll(context.Background()),
@@ -220,5 +216,4 @@ func TestRelayLogsAFailedSendAndKeepsPolling(t *testing.T) {
 
 	assert.Contains(t, logs.String(), `relaying to host "host-b" failed`)
 	assert.Contains(t, logs.String(), "ssh: connection refused")
-	assert.Len(t, cache.MessagesSince(0), 1)
 }

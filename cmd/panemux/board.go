@@ -2,11 +2,9 @@ package main
 
 import (
 	"log"
-	"panemux/internal/agent"
 	"panemux/internal/agmsg"
 	"panemux/internal/board"
 	"panemux/internal/config"
-	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
@@ -19,36 +17,25 @@ const (
 	defaultBoardPollInterval  = 5 * time.Second
 	defaultBoardPollLimit     = 200
 	defaultBoardBackfillLimit = 1000
-	boardHostIDLocal          = "local"
 )
 
-func init() {
-	//coverage:exempt invalid registrations are rejected by the overlaid initialization test
-	if err := agmsg.ValidateBoardTypes(agent.Registrations()); err != nil {
-		panic("agent board registrations: " + err.Error())
-	}
-}
-
-// setupBoard separates host execution from pane eligibility. A client is retained
+// setupBoard composes the cross-host messaging relay. A client is retained
 // even when its host cannot be reached at startup; polling retries through the pool.
 func setupBoard(
-	cfg *config.Config, manager *session.Manager, execution *hostexec.Pool, tools *hosttools.Service,
+	cfg *config.Config, execution *hostexec.Pool, tools *hosttools.Service,
 	readers ...func(func(*config.Config)),
-) (*board.BoardCache, *board.Relay, *bootstrapWatcher) {
-	cache := board.NewBoardCache()
+) *board.Relay {
+	if !cfg.AgentBoard.Enabled {
+		return nil
+	}
 	paneHosts := configuredBoardPanes(cfg, true)
-	cache.SyncParticipation(paneHosts)
 	readConfig := func(visit func(*config.Config)) { visit(cfg) }
 	if len(readers) > 0 {
 		readConfig = readers[0]
 	}
 	routing := newBoardRouting(readConfig, execution, tools)
-	var liveRouting func() board.Routing
-	if cfg.AgentBoard.Enabled {
-		liveRouting = routing
-	}
-	relay := board.NewRelay(cache, board.RelayConfig{
-		Team: cfg.AgentBoard.Team, CurrentRouting: liveRouting, PaneHosts: paneHosts,
+	relay := board.NewRelay(board.RelayConfig{
+		Team: cfg.AgentBoard.Team, CurrentRouting: routing, PaneHosts: paneHosts,
 		Limit: defaultBoardPollLimit, BackfillLimit: defaultBoardBackfillLimit, PersistCursors: persistBoardCursors,
 	})
 	if path, err := board.DefaultCursorFilePath(); err == nil {
@@ -58,34 +45,9 @@ func setupBoard(
 			log.Printf("Warning: agent board: loading relay cursor file: %v", err)
 		}
 	}
-	bootstrap := newBootstrapWatcher(bootstrapWatcherConfig{
-		PaneLocation: func(id string) domainagent.Location {
-			location := domainagent.Location{Kind: domainagent.LocationOutside, PaneID: id}
-			readConfig(func(current *config.Config) {
-				for _, pane := range current.AllPanes() {
-					if pane.ID == id && (pane.Type == config.PaneTypeTmux || pane.Type == config.PaneTypeSSHTmux) {
-						location = domainagent.Location{Kind: domainagent.LocationTmux, TmuxSession: pane.TmuxSession}
-					}
-				}
-			})
-			return location
-		},
-		Manager: manager, PaneHosts: paneHosts,
-		CurrentPaneHosts:  func() map[string]string { return routing().PaneHosts },
-		WatchEnabled:      cfg.AgentBoard.Enabled,
-		SyncParticipation: cache.SyncParticipation,
-		ParticipationForHost: func(id string) board.Participation {
-			client := routing().Clients[id]
-			if client == nil {
-				return nil
-			}
-			return client.(board.Participation)
-		},
-		Team:    cfg.AgentBoard.Team,
-		Observe: cache.RecordParticipation,
-	})
-	return cache, relay, bootstrap
+	return relay
 }
+
 func configuredBoardPanes(cfg *config.Config, warn bool) map[string]string {
 	paneHosts := map[string]string{}
 	for _, pane := range cfg.AllPanes() {

@@ -6,12 +6,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"io"
-	"maps"
 	"panemux/internal/adapters/hostlink"
 	"panemux/internal/agent"
 	"panemux/internal/agmsg"
 	"panemux/internal/app"
-	"panemux/internal/board"
 	"panemux/internal/config"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
@@ -108,7 +106,7 @@ func TestBoardHostWithoutPanesSharesTaskConnectionAndRecovers(t *testing.T) {
 	t.Cleanup(p.Close)
 	cfg := boardEnabledConfig(paneConfig("local-agent"))
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev": {}}
-	_, relay, _ := setupBoard(cfg, session.NewManager(), p, nil)
+	relay := setupBoard(cfg, p, nil)
 	_, err := p.Connect(context.Background(), "dev")
 	require.Error(t, err)
 	relay.Poll(context.Background())
@@ -153,57 +151,11 @@ func TestBoardExcludedPaneWarnsWithConfigurationRemedy(t *testing.T) {
 	cfg := boardEnabledConfig(pane)
 	p := hostexec.New(hostexec.Options{})
 	defer p.Close()
-	_, relay, bootstrap := setupBoard(cfg, session.NewManager(), p, nil)
-	assert.True(t, relay.HasClients())
-	assert.True(t, bootstrap.HasWork())
-	require.NotContains(t, bootstrap.paneHosts, "excluded")
+	relay := setupBoard(cfg, p, nil)
+	require.NotNil(t, relay)
+	require.NotContains(t, configuredBoardPanes(cfg, false), "excluded")
 	assert.Contains(t, logs.String(), "ssh_connections")
 	assert.Contains(t, logs.String(), "ssh-config-only")
-}
-
-func setupTestBoard(
-	t *testing.T, cfg *config.Config, manager *session.Manager,
-) (*board.BoardCache, *board.Relay, *bootstrapWatcher) {
-	t.Helper()
-	p := hostexec.New(hostexec.Options{})
-	t.Cleanup(p.Close)
-	return setupBoard(cfg, manager, p, nil)
-}
-
-type hostRunnerFunc func(context.Context, string, ...string) ([]byte, error)
-
-func (f hostRunnerFunc) Run(ctx context.Context, script string, args ...string) ([]byte, error) {
-	return f(ctx, script, args...)
-}
-
-func TestBootstrapRecoversAfterPathResolutionFailure(t *testing.T) {
-	logs := captureBootstrapLog(t)
-	sess := &fakeAgentSession{id: "pane-a", detectType: "codex", detectOK: true}
-	manager := session.NewManager()
-	manager.Add(sess)
-	attempts := 0
-	watcher := newTestBootstrapWatcher(testBootstrapWatcherConfig{
-		Manager: manager, PaneHosts: map[string]string{"pane-a": "ssh:dev"}, Team: "panemux",
-		ResolvePath: func(context.Context, string) (string, error) {
-			attempts++
-			if attempts == 1 {
-				return "", errors.New("offline")
-			}
-			return "/remote/home/demo/agmsg", nil
-		},
-		RunnerForHost: func(string) host.Runner {
-			return hostRunnerFunc(func(context.Context, string, ...string) ([]byte, error) {
-				return []byte(testAgmsgProbePrefix + "yes"), nil
-			})
-		},
-	})
-	watcher.pollOnce(context.Background())
-	watcher.pollOnce(context.Background())
-	require.Empty(t, sess.writes)
-	watcher.pollOnce(context.Background())
-	require.Empty(t, sess.writes)
-	require.Equal(t, 2, attempts)
-	require.NotContains(t, logs.String(), "agmsg not found")
 }
 
 func TestHostPathResolutionUsesLocalRunner(t *testing.T) {
@@ -235,7 +187,7 @@ func TestBoardPendingDialDoesNotDelayHealthyHost(t *testing.T) {
 	require.NoError(t, err)
 	cfg := boardEnabledConfig(paneConfig("local-agent"))
 	cfg.SSHConnections = map[string]config.SSHConnection{"a-unused": {}, "b-live": {}}
-	_, relay, _ := setupBoard(cfg, session.NewManager(), pool, nil)
+	relay := setupBoard(cfg, pool, nil)
 	for range 2 {
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		started := time.Now()
@@ -260,200 +212,17 @@ func TestTaskServiceBorrowsSharedExecutionLifetime(t *testing.T) {
 func TestBuildServerServicesWiresSharedHosts(t *testing.T) {
 	isolatedHome(t)
 	cfg := config.Default()
-	srv, relay, watcher := buildServerServices(cfg, session.NewManager())
+	srv, relay := buildServerServices(cfg, session.NewManager())
 	require.NotNil(t, srv)
-	require.NotNil(t, relay)
-	require.NotNil(t, watcher)
-	require.False(t, relay.HasClients())
+	require.Nil(t, relay, "a disabled Agent Board must not compose a relay")
 	require.NoError(t, srv.Shutdown(context.Background()))
 }
 
-func TestSetupBoardBootstrapUsesSharedRunner(t *testing.T) {
+func TestBuildServerServicesComposesRelayForEnabledBoardWithoutPanes(t *testing.T) {
 	isolatedHome(t)
-	sess := &fakeAgentSession{id: "pane-a", detectType: "codex", detectOK: true}
-	manager := session.NewManager()
-	manager.Add(sess)
-	installAgmsg(t, agmsg.TestedAgmsgVersion)
-	cfg := boardEnabledConfig(paneConfig("pane-a"))
-	srv, _, watcher := buildServerServices(cfg, manager)
-	defer func() { require.NoError(t, srv.Shutdown(context.Background())) }()
-	watcher.pollOnce(context.Background())
-	watcher.pollOnce(context.Background())
-	require.Empty(t, sess.writes)
-}
-
-func TestBootstrapWithoutHostRunnerDoesNotWrite(t *testing.T) {
-	sess := &fakeAgentSession{id: "pane-a", detectType: "codex", detectOK: true}
-	manager := session.NewManager()
-	manager.Add(sess)
-	watcher := newTestBootstrapWatcher(testBootstrapWatcherConfig{
-		Manager: manager, PaneHosts: map[string]string{"pane-a": "ssh:dev"},
-		ResolvedPaths: map[string]string{"ssh:dev": "/opt/agmsg"}, Team: "panemux",
-		RunnerForHost: func(string) host.Runner { return nil },
-	})
-	watcher.pollOnce(context.Background())
-	watcher.pollOnce(context.Background())
-	require.Empty(t, sess.writes)
-}
-
-func TestBoardSendWaitsForDialBeforePollAndAfterConnectionLoss(t *testing.T) {
-	for _, state := range []string{"initial", "reconnect", "dropped"} {
-		t.Run(state, func(t *testing.T) {
-			isolatedHome(t)
-			gate, started := make(chan struct{}), make(chan struct{}, 1)
-			if state != "initial" {
-				close(gate)
-			}
-			defer func() {
-				select {
-				case <-gate:
-				default:
-					close(gate)
-				}
-			}()
-			conn := &boardCommandConn{}
-			pool := hostexec.New(hostexec.Options{Hosts: func() []string { return []string{"dev"} },
-				Dial: func(string) (hostexec.Conn, error) { started <- struct{}{}; <-gate; return conn, nil }})
-			defer pool.Close()
-			pane := paneConfig("remote-agent")
-			pane.Type, pane.Connection = "ssh", "dev"
-			cfg := boardEnabledConfig(pane)
-			cfg.SSHConnections = map[string]config.SSHConnection{"dev": {}}
-			_, relay, _ := setupBoard(cfg, session.NewManager(), pool, nil)
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			if state != "initial" {
-				_, err := pool.Connect(ctx, "dev")
-				require.NoError(t, err)
-				<-started
-				require.NoError(t, relay.Poll(ctx))
-				if state == "reconnect" {
-					require.NoError(t, pool.Reconnect("dev"))
-				} else {
-					_, err = pool.Run(ctx, "dev", "force transport failure")
-					require.Error(t, err)
-				}
-				gate = make(chan struct{})
-			}
-			done := make(chan error, 1)
-			go func() { _, err := relay.Broadcast(ctx, board.SystemID, []string{"remote-agent"}, "hello"); done <- err }()
-			select {
-			case <-started:
-			case <-ctx.Done():
-				t.Fatal("send did not start a dial")
-			}
-			select {
-			case err := <-done:
-				t.Fatalf("send returned before dial completion: %v", err)
-			default:
-			}
-			close(gate)
-			select {
-			case err := <-done:
-				require.NoError(t, err)
-			case <-ctx.Done():
-				t.Fatal("send did not finish after dial completion")
-			}
-		})
-	}
-}
-
-func TestGlobalBoardIncludesShellAddressesAndPublishesParticipation(t *testing.T) {
-	isolatedHome(t)
-	installAgmsg(t, agmsg.TestedAgmsgVersion)
-	manager := session.NewManager()
-	agentSession := &fakeAgentSession{id: "agent", detectType: "codex", detectOK: true}
-	manager.Add(agentSession)
-	cfg := boardEnabledConfig(paneConfig("agent"), paneConfig("shell"))
-	remote := paneConfig("remote-shell")
-	remote.Type, remote.Connection = "ssh", "build"
-	cfg.Workspaces.Items[0].Layout.Children = append(cfg.Workspaces.Items[0].Layout.Children,
-		config.LayoutChild{Pane: remote})
-	cfg.SSHConnections = map[string]config.SSHConnection{"build": {}}
-	cache, _, watcher := setupTestBoard(t, cfg, manager)
-	require.Equal(t, map[string]string{"agent": "local", "shell": "local", "remote-shell": "ssh:build"}, watcher.paneHosts)
-	watcher.ObserveHost(app.HostResult{Status: app.HostOK, BoardAgents: []app.BoardAgent{
-		{Agent: agent.Codex, PID: 1, Location: app.Location{Kind: app.LocationOutside, PaneID: "agent"}},
-	}})
-	watcher.pollOnce(context.Background())
-	state := cache.ParticipationSnapshot()["agent"]
-	require.Equal(t, "codex", state.AgentType)
-	watcher.pollOnce(context.Background())
-	require.Empty(t, cache.ParticipationSnapshot()["shell"].AgentType)
-	watcher.ObserveHost(app.HostResult{Status: app.HostOK})
-	watcher.pollOnce(context.Background())
-	require.Empty(t, cache.ParticipationSnapshot()["agent"].AgentType)
-	cfg.AgentBoard.Enabled = false
-	_, relay, disabled := setupTestBoard(t, cfg, manager)
-	require.False(t, relay.HasClients())
-	require.False(t, disabled.HasWork())
-}
-
-func TestBoardTracksPanesAddedAndRemovedAfterStartup(t *testing.T) {
-	isolatedHome(t)
-	installAgmsg(t, agmsg.TestedAgmsgVersion)
 	cfg := boardEnabledConfig()
-	manager := session.NewManager()
-	cache, relay, watcher := setupTestBoard(t, cfg, manager)
-	require.True(t, watcher.HasWork(), "enabled board must keep watching an initially empty layout")
-	require.True(t, relay.HasClients())
-	added := &fakeAgentSession{id: "added", detectType: "codex", detectOK: true}
-	manager.Add(added)
-	cfg.Workspaces.Items[0].Layout.Children = []config.LayoutChild{{Pane: paneConfig("added")}}
-	watcher.pollOnce(context.Background())
-	watcher.pollOnce(context.Background())
-	require.Empty(t, added.writes)
-	cfg.Workspaces.Items[0].Layout.Children = nil
-	_, err := relay.Broadcast(context.Background(), board.SystemID, []string{"added"}, "removed")
-	require.ErrorContains(t, err, "unknown")
-	watcher.pollOnce(context.Background())
-	require.NotContains(t, cache.ParticipationSnapshot(), "added")
-}
-
-func TestBootstrapForgetsInstructionWhenPaneChangesHost(t *testing.T) {
-	for _, next := range []string{"host-a", "host-b", ""} {
-		t.Run(next, func(t *testing.T) {
-			current := map[string]string{}
-			if next != "" {
-				current["pane"] = next
-			}
-			watcher := newFixtureBootstrapWatcher(bootstrapWatcherConfig{
-				PaneHosts:        map[string]string{"pane": "host-a"},
-				CurrentPaneHosts: func() map[string]string { return current },
-			})
-			watcher.pending["pane"] = &fakeAgentSession{id: "pane"}
-			watcher.refreshPanes()
-			_, pending := watcher.pending["pane"]
-			require.Equal(t, next == "host-a", pending)
-			require.Equal(t, current, watcher.paneHosts)
-		})
-	}
-}
-
-func TestBootstrapSkipsHostRemovedBetweenParticipationSnapshots(t *testing.T) {
-	isolatedHome(t)
-	pane := paneConfig("agent")
-	pane.Type, pane.Connection = "ssh", "removed"
-	cfg := boardEnabledConfig(pane)
-	cfg.SSHConnections = map[string]config.SSHConnection{"removed": {}}
-	manager := session.NewManager()
-	sess := &fakeAgentSession{id: "agent", detectType: "codex", detectOK: true}
-	manager.Add(sess)
-	pool := hostexec.New(hostexec.Options{})
-	defer pool.Close()
-	snapshots := 0
-	read := func(visit func(*config.Config)) {
-		snapshots++
-		if snapshots == 2 {
-			next := maps.Clone(cfg.SSHConnections)
-			delete(next, "removed")
-			cfg.SSHConnections = next
-		}
-		visit(cfg)
-	}
-	cache, _, watcher := setupBoard(cfg, manager, pool, nil, read)
-	watcher.pollOnce(context.Background())
-	require.Equal(t, 2, snapshots)
-	require.Empty(t, sess.writes)
-	require.Empty(t, cache.ParticipationSnapshot()["agent"].AgentType)
+	srv, relay := buildServerServices(cfg, session.NewManager())
+	require.NotNil(t, srv)
+	require.NotNil(t, relay, "an enabled Agent Board relays while the server runs, even with no pane or browser")
+	require.NoError(t, srv.Shutdown(context.Background()))
 }

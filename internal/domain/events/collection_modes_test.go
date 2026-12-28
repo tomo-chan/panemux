@@ -12,32 +12,24 @@ import (
 
 type collectionModeSource struct {
 	live, full map[string]int
-	board      []string
 	mu         sync.Mutex
 }
 
 func newCollectionModeSource() *collectionModeSource {
-	return &collectionModeSource{live: map[string]int{}, full: map[string]int{}, board: []string{"dev"}}
+	return &collectionModeSource{live: map[string]int{}, full: map[string]int{}}
 }
 func (s *collectionModeSource) Hosts() []string { return []string{"dev", "unused"} }
-func (s *collectionModeSource) BoardHosts() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]string{}, s.board...)
-}
 func (s *collectionModeSource) CollectHostLive(_ context.Context, name string) (agent.HostResult, []agent.Task) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.live[name]++
 	return okHost(name), nil
 }
-func (s *collectionModeSource) CollectHostSnapshotDeferred(
-	_ context.Context, name string,
-) (agent.HostResult, []agent.Task, func()) {
+func (s *collectionModeSource) CollectHostSnapshot(_ context.Context, name string) (agent.HostResult, []agent.Task) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.full[name]++
-	return okHost(name), []agent.Task{{ID: name + ":stopped", Host: name, State: agent.StateStop}}, nil
+	return okHost(name), []agent.Task{{ID: name + ":stopped", Host: name, State: agent.StateStop}}
 }
 func (s *collectionModeSource) counts(name string) (int, int) {
 	s.mu.Lock()
@@ -68,74 +60,41 @@ func TestSubscriptionsUseLiveCollectionsAndRestRequestsFullWithoutOverlap(t *tes
 	_, full = src.counts("")
 	assert.Equal(t, 2, full, "REST refreshes a full snapshot after live observation")
 }
-func TestBoardKeepAliveOnlyObservesReferencedHosts(t *testing.T) {
-	src := newCollectionModeSource()
-	p := New(src, Options{Interval: 10 * time.Millisecond})
-	defer func() { p.Close(); p.Wait() }()
-	p.Observe()
-	require.Eventually(t, func() bool { live, _ := src.counts("dev"); return live >= 2 }, time.Second, time.Millisecond)
-	live, full := src.counts("unused")
-	assert.Zero(t, live)
-	assert.Zero(t, full)
-	live, _ = src.counts("")
-	assert.Zero(t, live, "no local Board pane exists")
-	src.mu.Lock()
-	src.board = []string{"unused"}
-	src.mu.Unlock()
-	require.Eventually(t, func() bool { live, _ := src.counts("unused"); return live >= 1 }, time.Second, time.Millisecond)
-	_, _, cancel := p.Subscribe()
-	require.Eventually(t, func() bool { live, _ := src.counts(""); return live >= 1 }, time.Second, time.Millisecond)
-	cancel()
-}
 
-func TestBoardKeepAliveStoppedHostsRequireFreshFullCollection(t *testing.T) {
+func TestStoppedHostsRequireFreshFullCollection(t *testing.T) {
 	src := newCollectionModeSource()
 	p := New(src, Options{Interval: 10 * time.Millisecond})
 	defer func() { p.Close(); p.Wait() }()
-	p.Observe()
+	_, _, keepObserving := p.Subscribe()
 	require.Len(t, requestSnapshot(context.Background(), t, p).Tasks, 3)
-	for _, name := range []string{"", "unused"} {
+	for _, name := range []string{"", "dev", "unused"} {
 		_, full := src.counts(name)
 		require.Equal(t, 1, full)
 	}
-	// Wait for the non-Board loops to end before opening another consumer.
+	keepObserving()
 	require.Eventually(t, func() bool {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		return !p.looping[""] && !p.looping["unused"]
+		return len(p.looping) == 0
 	}, time.Second, time.Millisecond)
 	require.Len(t, requestSnapshot(context.Background(), t, p).Tasks, 3)
-	for _, name := range []string{"", "unused"} {
+	for _, name := range []string{"", "dev", "unused"} {
 		_, full := src.counts(name)
 		assert.Equal(t, 2, full, "host %q must not reuse its stopped loop's result", name)
-	}
-	require.Eventually(t, func() bool {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		return !p.looping[""] && !p.looping["unused"]
-	}, time.Second, time.Millisecond)
-	snapshot, _, cancel := p.Subscribe()
-	defer cancel()
-	for _, host := range snapshot.Hosts {
-		if host.Name != "dev" {
-			assert.Equal(t, HostPending, host.Status, "stopped host %q", host.Name)
-		}
 	}
 }
 
 type fullRevisionSource struct{ *revisionSource }
 
-func (s fullRevisionSource) CollectHostSnapshotDeferred(
-	ctx context.Context, name string,
-) (agent.HostResult, []agent.Task, func()) {
-	result, list := s.CollectHostLive(ctx, name)
-	return result, list, nil
+func (s fullRevisionSource) CollectHostSnapshot(ctx context.Context, name string) (agent.HostResult, []agent.Task) {
+	return s.CollectHostLive(ctx, name)
 }
 func TestFullRequestCoalescesWithRevisionWakeAndInFlightLiveCollection(t *testing.T) {
 	src := fullRevisionSource{&revisionSource{fakeSource: newFakeSource()}}
 	p := New(src, Options{Interval: time.Hour})
 	defer func() { p.Close(); p.Wait() }()
-	p.Observe()
+	_, _, keepObserving := p.Subscribe()
+	defer keepObserving()
 	src.awaitStart(t, "")
 	src.revision.Add(1)
 	ctx, cancel := context.WithCancel(context.Background())

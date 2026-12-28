@@ -261,10 +261,6 @@ func (s *TmuxSSHSession) Resize(cols, rows uint16) error {
 // ConnectionName returns the panemux connection alias for this SSH session.
 func (s *TmuxSSHSession) ConnectionName() string { return s.connectionName }
 
-// BoardHostID identifies this session's Agent Board host as its SSH
-// connection name — the same identifier ConnectionName already returns.
-func (s *TmuxSSHSession) BoardHostID() string { return s.connectionName }
-
 // PreviewSSHConfig is the connection the session was dialed with.
 func (s *TmuxSSHSession) PreviewSSHConfig() SSHConfig { return s.previewCfg }
 

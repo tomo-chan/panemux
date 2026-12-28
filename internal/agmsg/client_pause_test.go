@@ -27,8 +27,6 @@ func TestClientPauseRefusesEveryOperationAndInvalidatesAbsence(t *testing.T) {
 	require.ErrorIs(t, err, hosttools.ErrUpdating)
 	err = c.Send(context.Background(), "team", "from", "to", "body")
 	require.ErrorIs(t, err, hosttools.ErrUpdating)
-	_, err = c.Available(context.Background())
-	require.ErrorIs(t, err, hosttools.ErrUpdating)
 	resume()
 	revision++
 	client, release, err := c.LeaseMessages()
@@ -56,8 +54,6 @@ func TestAdmittedBoardOperationsDrainWithoutNestedAdmission(t *testing.T) {
 	require.Eventually(t, func() bool { return gate.Updating(hosttools.AgmsgTool, host.Local) },
 		time.Second, time.Millisecond)
 	_, _, err = c.LeaseMessages()
-	require.ErrorIs(t, err, hosttools.ErrUpdating)
-	_, err = c.Available(context.Background())
 	require.ErrorIs(t, err, hosttools.ErrUpdating)
 	rows, err := messages.Since(context.Background(), "team", "", 10)
 	require.NoError(t, err)
