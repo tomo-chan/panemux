@@ -168,9 +168,11 @@ attribution is not same-user authentication: any same-user process on `H` can im
   identity. If that identity changes, the relay discards the cursor and the cached agmsg client
   before the next read rather than applying host-local IDs to another agmsg store. Credential,
   key-file, known-hosts, and proxy-route edits do not invalidate the cursor because they do not move
-  the remote user's store. An unresolvable entry has only a key-scoped placeholder identity and
-  cannot create a cursor until it resolves. Cursor entries written before endpoint tracking have no
-  stored identity and are adopted once as belonging to the first destination that uses them.
+  the remote user's store. An unresolvable entry has only a key-scoped placeholder identity. It
+  cannot create a cursor until it resolves; if a previously resolvable entry becomes unresolvable,
+  the placeholder mismatch conservatively invalidates the old cursor rather than risking its reuse
+  at an unknown replacement. Cursor entries written before endpoint tracking have no stored
+  identity and are adopted once as belonging to the first destination that uses them.
 - After one destination times out, remaining rows for it in that source pass skip sending while
   their cursor still advances; other destinations continue. Managed tool-update pauses are different:
   destination leases are admitted before ledger or cursor mutation, so a paused destination leaves
