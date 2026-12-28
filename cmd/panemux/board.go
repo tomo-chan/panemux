@@ -109,9 +109,10 @@ func newBoardRouting(
 		result := board.Routing{
 			PaneHosts: map[string]string{}, Clients: map[string]board.MessageClient{}, Endpoints: map[string]string{},
 		}
-		targets := []host.Host{host.Local}
+		targets := []host.Host{}
 		connections := map[string]config.SSHConnection{}
 		readConfig(func(current *config.Config) {
+			targets = append(targets, host.Local)
 			for name, connection := range current.SSHConnections {
 				connections[name] = connection
 				targets = append(targets, host.Host(name))

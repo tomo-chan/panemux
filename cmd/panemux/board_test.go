@@ -141,9 +141,7 @@ func TestBoardEndpointIdentityUsesEffectiveDestinationNotCredentials(t *testing.
 		"Host dev\n  HostName inherited.invalid\n  User inherited\n  Port 2222\n"), 0o600))
 
 	inherited := boardEndpointIdentity("dev", map[string]config.SSHConnection{"dev": {}})
-	assert.Contains(t, inherited, "inherited.invalid")
-	assert.Contains(t, inherited, "inherited")
-	assert.Contains(t, inherited, "2222")
+	assert.Equal(t, `ssh:"inherited.invalid":"inherited":2222`, inherited)
 
 	baseConnection := config.SSHConnection{
 		Host: "Example.Invalid", User: "demo", Password: "first",
@@ -163,6 +161,15 @@ func TestBoardEndpointIdentityUsesEffectiveDestinationNotCredentials(t *testing.
 	explicitDefaultPort := baseConnection
 	explicitDefaultPort.Port = 22
 	assert.Equal(t, base, boardEndpointIdentity("direct", map[string]config.SSHConnection{"direct": explicitDefaultPort}))
+
+	proxiedConnections := map[string]config.SSHConnection{"proxied": {}}
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".ssh", "config"), []byte(
+		"Host proxied\n  HostName endpoint.invalid\n  User demo\n  ProxyCommand cat\n"), 0o600))
+	withProxyCommand := boardEndpointIdentity("proxied", proxiedConnections)
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".ssh", "config"), []byte(
+		"Host proxied\n  HostName endpoint.invalid\n  User demo\n"), 0o600))
+	assert.Equal(t, withProxyCommand, boardEndpointIdentity("proxied", proxiedConnections),
+		"the route to a host does not move the remote user's agmsg store")
 
 	for _, change := range []func(*config.SSHConnection){
 		func(c *config.SSHConnection) { c.Host = "elsewhere.invalid" },

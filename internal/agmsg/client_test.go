@@ -392,6 +392,7 @@ func TestConcurrentConfirmedAbsenceRetryProbesOnce(t *testing.T) {
 	clock := newManualClock()
 	entered, release := make(chan struct{}), make(chan struct{})
 	var mu sync.Mutex
+	var enteredOnce sync.Once
 	probes := 0
 	runner := hostRunnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
@@ -404,7 +405,7 @@ func TestConcurrentConfirmedAbsenceRetryProbesOnce(t *testing.T) {
 			if count == 1 {
 				return []byte(testProbePrefix + "no"), nil
 			}
-			close(entered)
+			enteredOnce.Do(func() { close(entered) })
 			<-release
 			return []byte(testProbePrefix + "yes"), nil
 		case strings.Contains(joined, "board-agmsg-version"):
@@ -426,7 +427,11 @@ func TestConcurrentConfirmedAbsenceRetryProbesOnce(t *testing.T) {
 		_, err := client.Since(context.Background(), "panemux", "", 10)
 		first <- err
 	}()
-	<-entered
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("due absence retry did not start")
+	}
 	second := make(chan error, 1)
 	go func() {
 		_, err := client.Since(context.Background(), "panemux", "", 10)
@@ -436,6 +441,7 @@ func TestConcurrentConfirmedAbsenceRetryProbesOnce(t *testing.T) {
 	case err := <-second:
 		require.NoError(t, err)
 	case <-time.After(100 * time.Millisecond):
+		close(release)
 		t.Fatal("concurrent poll waited for the in-flight absence retry")
 	}
 	close(release)

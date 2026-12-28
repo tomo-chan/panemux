@@ -227,12 +227,12 @@ func (r *Relay) Poll(ctx context.Context) error {
 
 // pollHost polls one host and reports whether its cursor advanced.
 func (r *Relay) pollHost(ctx context.Context, host string, limit int) (bool, error) {
-	routing := r.routing()
-	client := routing.Clients[host]
+	sourceRouting := r.routing()
+	client := sourceRouting.Clients[host]
 	if client == nil {
 		return false, nil
 	}
-	endpointChanged := r.reconcileEndpoint(host, routing.Endpoints[host])
+	endpointChanged := r.reconcileEndpoint(host, sourceRouting.Endpoints[host])
 	client, release, err := leaseMessages(client)
 	if err != nil {
 		return endpointChanged, err
@@ -252,6 +252,7 @@ func (r *Relay) pollHost(ctx context.Context, host string, limit int) (bool, err
 
 	// Admit all involved destinations before consuming ledger entries or moving the cursor.
 	// A paused destination leaves the source batch retryable on the next poll.
+	routing := r.routing()
 	leased := map[string]MessageClient{host: client}
 	for _, row := range rows {
 		target, ok := resolveRecipient(row.To, routing)
