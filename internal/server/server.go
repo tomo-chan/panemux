@@ -169,9 +169,6 @@ func (s *Server) Addr() string {
 // Start begins listening and serving.
 func (s *Server) Start() error {
 	go watchSessionStates(s.watchCtx, s.manager, sessionWatchInterval, s.touchSessions)
-	if s.cfg.AgentBoard.Enabled {
-		s.taskEvents.Observe()
-	}
 	if err := s.httpSrv.ListenAndServe(); err != nil {
 		if errors.Is(err, http.ErrServerClosed) {
 			return http.ErrServerClosed

@@ -16,7 +16,7 @@ import (
 	"panemux/internal/config"
 	"panemux/internal/fileops"
 	"panemux/internal/homedir"
-	"panemux/internal/session"
+	"panemux/internal/hostexec"
 )
 
 // These are branches `make coverage-blocks` reported as never entered in
@@ -27,8 +27,6 @@ import (
 // Every one of them is a startup decision an operator only ever sees through
 // a log line, so a wrong answer here is silent: a host quietly off the board,
 // or a stale cursor file quietly ignored.
-
-const legacyBootstrapStateFileName = "board-bootstrap-state.json"
 
 // isolatedHome points the home-directory seam at a directory this test owns,
 // so anything resolving ~/.config/panemux touches the fixture and never the
@@ -85,14 +83,13 @@ func TestSetupBoard_BoardEnabledPane_BuildsAClientForItsHost(t *testing.T) {
 	installAgmsg(t, "")
 	cfg := boardEnabledConfig(paneConfig("pane-a"))
 
-	cache, relay, bootstrap := setupTestBoard(t, cfg, session.NewManager())
+	pool := hostexec.New(hostexec.Options{})
+	t.Cleanup(pool.Close)
+	relay := setupBoard(cfg, pool, nil)
 
-	require.NotNil(t, cache)
 	require.NotNil(t, relay)
-	require.NotNil(t, bootstrap)
 	assert.True(t, relay.HasClients(),
 		"the enabled pane's host must reach the relay's client map, or it is silently off the board")
-	assert.True(t, bootstrap.HasWork(), "the enabled pane is the work the watcher has to do")
 }
 
 // With no agmsg installed the host is skipped rather than given a client that
@@ -103,12 +100,13 @@ func TestSetupBoard_NoAgmsgInstall_SkipsTheHost(t *testing.T) {
 		paneConfig("pane-a"),
 	)
 
-	_, relay, bootstrap := setupTestBoard(t, cfg, session.NewManager())
+	pool := hostexec.New(hostexec.Options{})
+	t.Cleanup(pool.Close)
+	relay := setupBoard(cfg, pool, nil)
 
-	require.NotNil(t, relay, "the relay is still built; it just has no client to poll")
+	require.NotNil(t, relay)
 	assert.True(t, relay.HasClients(), "the lazy host wrapper remembers a confirmed absent install")
 	relay.Poll(context.Background())
-	assert.True(t, bootstrap.HasWork(), "bootstrap eligibility is a separate decision from the relay client")
 }
 
 // A cursor file panemux cannot parse is logged and ignored. Startup continues
@@ -126,33 +124,15 @@ func TestSetupBoard_UnparsableCursorFile_LogsAndContinues(t *testing.T) {
 	installAgmsg(t, "")
 	cfg := boardEnabledConfig(paneConfig("pane-a"))
 
-	_, relay, _ := setupTestBoard(t, cfg, session.NewManager())
+	pool := hostexec.New(hostexec.Options{})
+	t.Cleanup(pool.Close)
+	relay := setupBoard(cfg, pool, nil)
 
 	require.NotNil(t, relay)
 	assert.Contains(t, buf.String(), "loading relay cursor file")
 }
 
-func TestSetupBoard_UnparsableBootstrapStateFile_LogsAndContinues(t *testing.T) {
-	home := isolatedHome(t)
-	panemuxConfigDir(t, home)
-	statePath := filepath.Join(home, ".config", "panemux", legacyBootstrapStateFileName)
-	require.NoError(t, os.WriteFile(statePath, []byte("{not json"), 0o600))
-
-	buf := captureBoardLog(t)
-	installAgmsg(t, "")
-	cfg := boardEnabledConfig(paneConfig("pane-a"))
-
-	_, _, bootstrap := setupTestBoard(t, cfg, session.NewManager())
-
-	require.NotNil(t, bootstrap)
-	assert.NotContains(t, buf.String(), "loading bootstrap state file")
-	got, err := os.ReadFile(statePath)
-	require.NoError(t, err)
-	assert.Equal(t, "{not json", string(got))
-}
-
-// Relay cursors still load; retired bootstrap state is left untouched.
-func TestSetupBoard_ValidPersistedState_IsLoadedIntoTheRelayAndWatcher(t *testing.T) {
+func TestSetupBoard_ValidPersistedState_IsLoadedIntoTheRelay(t *testing.T) {
 	home := isolatedHome(t)
 	panemuxConfigDir(t, home)
 
@@ -161,19 +141,17 @@ func TestSetupBoard_ValidPersistedState_IsLoadedIntoTheRelayAndWatcher(t *testin
 	cursors := []board.CursorEntry{{Host: boardHostIDLocal, Team: "panemux", Cursor: "42"}}
 	require.NoError(t, board.SaveCursorFile(cursorPath, cursors))
 
-	statePath := filepath.Join(home, ".config", "panemux", legacyBootstrapStateFileName)
-	require.NoError(t, os.WriteFile(statePath, []byte(`["pane-a"]`), 0o600))
-
 	buf := captureBoardLog(t)
 	installAgmsg(t, "")
 	cfg := boardEnabledConfig(paneConfig("pane-a"))
 
-	_, relay, _ := setupTestBoard(t, cfg, session.NewManager())
+	pool := hostexec.New(hostexec.Options{})
+	t.Cleanup(pool.Close)
+	relay := setupBoard(cfg, pool, nil)
 
 	require.NotNil(t, relay)
 	assert.Equal(t, cursors, relay.Cursors(), "the parsed cursors must reach the relay")
 	assert.NotContains(t, buf.String(), "loading relay cursor file")
-	assert.NotContains(t, buf.String(), "loading bootstrap state file")
 }
 
 // ── agmsg version warning ────────────────────────────────────────────────────

@@ -12,21 +12,13 @@ import (
 	"panemux/internal/board"
 	"panemux/internal/config"
 	"panemux/internal/homedir"
-	"panemux/internal/session"
+	"panemux/internal/hostexec"
 )
 
-func TestSetupBoard_ReturnsNonNilBootstrapWatcher(t *testing.T) {
-	cfg := config.Default()
-	manager := session.NewManager()
-
-	_, _, bootstrap := setupTestBoard(t, cfg, manager)
-
-	if bootstrap == nil {
-		t.Fatal("expected setupBoard to return a non-nil bootstrapWatcher")
-	}
-	if bootstrap.HasWork() {
-		t.Fatal("expected HasWork()=false for a config with no board-enabled panes")
-	}
+func TestSetupBoardDisabledReturnsNoRelay(t *testing.T) {
+	pool := hostexec.New(hostexec.Options{})
+	t.Cleanup(pool.Close)
+	require.Nil(t, setupBoard(config.Default(), pool, nil))
 }
 
 // TestAgmsgPresentOnHostLocal covers the gate that keeps the relay from
