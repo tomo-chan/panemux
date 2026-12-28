@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"log"
 	"panemux/internal/agmsg"
+	"panemux/internal/board"
 	"panemux/internal/hostexec"
 	"strings"
 	"sync"
@@ -43,6 +44,19 @@ func requireBoardCallScript(t *testing.T, script string, args []string) {
 		require.True(t, strings.HasSuffix(script, `exec "$@"`))
 	} else {
 		require.Equal(t, `exec "$@"`, script)
+	}
+}
+
+func requireHostAgmsgSinceOutcome(t *testing.T, c *agmsg.Client, failure string, first bool) {
+	t.Helper()
+	_, err := c.Since(context.Background(), "panemux", "", 10)
+	switch {
+	case failure == "absent":
+		require.ErrorIs(t, err, board.ErrMessagesUnavailable)
+	case first && (failure == "home" || failure == "presence"):
+		require.Error(t, err)
+	default:
+		require.NoError(t, err)
 	}
 }
 
@@ -84,15 +98,9 @@ func TestHostAgmsgClientRetriesProbesAndSends(t *testing.T) {
 				}
 			})
 			c := agmsg.NewClient(agmsg.ClientConfig{HostID: "ssh:dev", Path: "~/agmsg", Runner: runner})
-			_, err := c.Since(context.Background(), "panemux", "", 10)
-			if failure == "home" || failure == "presence" {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
-			_, err = c.Since(context.Background(), "panemux", "", 10)
-			require.NoError(t, err)
-			err = c.Send(context.Background(), "panemux", "pane-a", "pane-b", "hello; $(false)")
+			requireHostAgmsgSinceOutcome(t, c, failure, true)
+			requireHostAgmsgSinceOutcome(t, c, failure, false)
+			err := c.Send(context.Background(), "panemux", "pane-a", "pane-b", "hello; $(false)")
 			if failure == "absent" {
 				require.ErrorContains(t, err, "not installed")
 				require.Contains(t, logs.String(), "no agmsg installation")
@@ -296,18 +304,18 @@ func TestConfirmedAbsenceRetriesAfterInterval(t *testing.T) {
 	})
 
 	rows, err := client.Since(context.Background(), "panemux", "", 10)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, board.ErrMessagesUnavailable)
 	require.Empty(t, rows)
 	require.Equal(t, 1, probes)
 
 	clock.Advance(59 * time.Second)
 	_, err = client.Since(context.Background(), "panemux", "", 10)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, board.ErrMessagesUnavailable)
 	require.Equal(t, 1, probes, "absence must not be reprobed on every relay poll")
 
 	clock.Advance(time.Second)
 	_, err = client.Since(context.Background(), "panemux", "", 10)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, board.ErrMessagesUnavailable)
 	require.Equal(t, 2, probes, "absence should be retried at the configured interval")
 	require.Equal(t, 1, strings.Count(logs.String(), "no agmsg installation"),
 		"a still-absent retry must not repeat the warning every minute")
@@ -363,7 +371,7 @@ func TestConfirmedAbsenceRetryFailureDoesNotHotLoop(t *testing.T) {
 			})
 
 			_, err := client.Since(context.Background(), "panemux", "", 10)
-			require.NoError(t, err)
+			require.ErrorIs(t, err, board.ErrMessagesUnavailable)
 			clock.Advance(time.Minute)
 			failRetry = true
 			beforeRetry := probeCommands
@@ -376,7 +384,7 @@ func TestConfirmedAbsenceRetryFailureDoesNotHotLoop(t *testing.T) {
 			require.Equal(t, expectedCommands, probeCommands)
 
 			_, err = client.Since(context.Background(), "panemux", "", 10)
-			require.NoError(t, err)
+			require.ErrorIs(t, err, board.ErrMessagesUnavailable)
 			require.Equal(t, expectedCommands, probeCommands, "a failed retry must wait for the next interval")
 
 			failRetry = false
@@ -419,7 +427,7 @@ func TestConcurrentConfirmedAbsenceRetryProbesOnce(t *testing.T) {
 		Now: clock.Now, AbsentRetryAfter: time.Minute,
 	})
 	_, err := client.Since(context.Background(), "panemux", "", 10)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, board.ErrMessagesUnavailable)
 
 	clock.Advance(time.Minute)
 	first := make(chan error, 1)
@@ -439,7 +447,7 @@ func TestConcurrentConfirmedAbsenceRetryProbesOnce(t *testing.T) {
 	}()
 	select {
 	case err := <-second:
-		require.NoError(t, err)
+		require.ErrorIs(t, err, board.ErrMessagesUnavailable)
 	case <-time.After(100 * time.Millisecond):
 		close(release)
 		t.Fatal("concurrent poll waited for the in-flight absence retry")

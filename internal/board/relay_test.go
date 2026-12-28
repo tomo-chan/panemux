@@ -241,6 +241,20 @@ func TestRelayEndpointFirstReadUsesBackfillLimit(t *testing.T) {
 		"the first successful read from each endpoint is a cold-start backfill, then steady-state polling resumes")
 }
 
+func TestRelayUnavailableTransportDoesNotConsumeEndpointBackfill(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev", sinceErr: ErrMessagesUnavailable}
+	endpoint := "endpoint-a"
+	r := endpointTrackedRelay(source, &endpoint, nil)
+
+	require.NoError(t, r.Poll(context.Background()), "confirmed transport absence is a skipped source, not relay noise")
+	source.sinceErr = nil
+	require.NoError(t, r.Poll(context.Background()))
+	require.NoError(t, r.Poll(context.Background()))
+
+	assert.Equal(t, []int{1000, 1000, 100}, source.sinceLimits,
+		"an unavailable transport is not a successful empty read and must leave the first read cold")
+}
+
 func TestCursorBookSameCursorRewriteIsNotAStateChange(t *testing.T) {
 	book := newCursorBook()
 	require.True(t, book.set("endpoint-a", "cursor-a"))

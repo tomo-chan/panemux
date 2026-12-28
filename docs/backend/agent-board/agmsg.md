@@ -44,8 +44,9 @@ files:
   Presence and version probes emit a fixed marker line before the answer so remote rc output on stdout cannot be
   misread as the probe result. The relay client caches confirmed absence for one minute, then uses
   one bounded retry probe; this rediscovers an operator-installed copy without restarting panemux.
-  A managed installer attempt still invalidates the discovery cache immediately by changing the
-  host tool revision.
+  Confirmed absence is reported as an unavailable transport rather than a successful empty read,
+  so it does not consume the endpoint's first-read backfill. A managed installer attempt still
+  invalidates the discovery cache immediately by changing the host tool revision.
 - **Version coverage**: `agmsg.TestedAgmsgVersion` and `agmsg.TestedAgmsgCommit` pin the tested
   pair. Startup normalizes only whitespace and a leading `v` and warns on any mismatch (including a
   newer patch) without blocking messaging. Missing `VERSION`, describe builds, dirty trees, and

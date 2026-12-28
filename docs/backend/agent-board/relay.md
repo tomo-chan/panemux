@@ -185,9 +185,10 @@ attribution is not same-user authentication: any same-user process on `H` can im
   destination leases are admitted before ledger or cursor mutation, so a paused destination leaves
   the source batch retryable.
 - A larger bounded backfill per host/team re-reads recent rows on the first successful read from
-  each confirmed endpoint. Rows outside the backfill window are not recovered. Because the relay
-  keeps no history projection, this backfill exists only to transport still-unseen rows according
-  to the persisted cursors.
+  each confirmed endpoint. Confirmed agmsg absence is an unavailable transport, not a successful
+  empty read, so manual installation after absence still receives that first-read backfill. Rows
+  outside the backfill window are not recovered. Because the relay keeps no history projection,
+  this backfill exists only to transport still-unseen rows according to the persisted cursors.
 - SSH dials for polling and sending start in the background (returning connecting state rather than
   consuming the pass timeout). Repeated identical poll errors log only on each host's failure-state
   transitions, even when concurrent ticks skip that host while it is still polling.

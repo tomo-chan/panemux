@@ -450,6 +450,36 @@ func TestRelayLegacyCursorAdoptionIsDurableAcrossQuietRestart(t *testing.T) {
 		"after a quiet restart the replacement endpoint must start with its own backfill, not the migrated legacy ID")
 }
 
+func TestRelayManualAgmsgInstallFirstReadBackfillsBacklog(t *testing.T) {
+	oldRetryAfter := boardAbsentRetryAfter
+	boardAbsentRetryAfter = 30 * time.Millisecond
+	t.Cleanup(func() { boardAbsentRetryAfter = oldRetryAfter })
+
+	fixture := newRelayCompositionFixture(t, "endpoint-a.invalid")
+	fixture.cfg.SSHConnections["dev"] = config.SSHConnection{Host: "endpoint-a.invalid", User: "demo"}
+	_, err := fixture.pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	endpoint := fixture.endpoints["endpoint-a.invalid"]
+
+	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	require.NotNil(t, relay)
+	require.NoError(t, relay.Poll(context.Background()))
+	require.Equal(t, 1, endpoint.presenceProbeCount(), "the first poll should confirm absence exactly once")
+
+	installRelayFixtureAgmsg(t, endpoint.home, 3000)
+	for i := 1; i <= 250; i++ {
+		seedRelayFixtureRow(t, endpoint.home, fmt.Sprintf("3%03d", i), "worker", "orch@local",
+			fmt.Sprintf("manual-install-backlog-%03d", i))
+	}
+
+	require.Eventually(t, func() bool {
+		_ = relay.Poll(context.Background())
+		return relayFixtureBodyCount(t, fixture.localHome, "manual-install-backlog-001") == 1 &&
+			relayFixtureBodyCount(t, fixture.localHome, "manual-install-backlog-250") == 1
+	}, 10*time.Second, 20*time.Millisecond,
+		"a host with no cursor must use the cold-start backfill window when manual installation first appears")
+}
+
 func TestRelayManualAgmsgInstallIsDiscoveredAfterConfirmedAbsence(t *testing.T) {
 	oldRetryAfter := boardAbsentRetryAfter
 	boardAbsentRetryAfter = 30 * time.Millisecond

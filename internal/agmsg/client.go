@@ -173,8 +173,11 @@ func (c *Client) finishProbe(
 
 func (c *Client) since(ctx context.Context, team, after string, limit int) ([]board.Row, error) {
 	client, err := c.ready(ctx, c.runner)
-	if err != nil || client == nil {
+	if err != nil {
 		return nil, err
+	}
+	if client == nil {
+		return nil, board.ErrMessagesUnavailable
 	}
 	rows, err := client.Since(ctx, team, after, limit)
 	if err != nil {

@@ -376,6 +376,9 @@ func (r *Relay) pollHost(ctx context.Context, host string) (bool, error) {
 	rows, err := client.Since(sinceCtx, r.team, cursor, limit)
 	cancel()
 	if err != nil {
+		if errors.Is(err, ErrMessagesUnavailable) {
+			return cursorChanged, nil
+		}
 		return cursorChanged, fmt.Errorf("since: %w", err)
 	}
 	r.markEndpointBackfilled(host, endpoint)
