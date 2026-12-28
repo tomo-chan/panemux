@@ -91,10 +91,10 @@ agent_board:
   lifetime. Messaging does not start task observation: task/event observation starts only for its
   own stream or REST consumers.
 - Clients are lazy. A missing or offline host is retried through the shared execution pool on later
-  polls. Confirmed agmsg absence is cached for one minute and then probed once more, so an
-  operator-installed copy is discovered without restarting panemux while absence retries cost at
-  most one probe per host per minute (the relay itself polls every five seconds). A managed
-  installer still invalidates that cache immediately through the host tool revision.
+  polls. Confirmed agmsg absence is retried at most once per minute, so an operator-installed
+  copy is discovered without restarting panemux while absence retries cost at most one probe per
+  host per minute (the relay itself polls every five seconds). A managed installer still
+  invalidates that cache immediately through the host tool revision.
 - An SSH pane participates in legacy bare-pane recipient routing only when its `connection` exactly
   matches an `ssh_connections` key; a `~/.ssh/config`-only pane warns at startup and is excluded.
   Every configured pane ID is eligible while the instance-wide board is enabled; there is no process
