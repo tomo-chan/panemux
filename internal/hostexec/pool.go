@@ -151,6 +151,39 @@ func (s *Pool) Current(host string) Conn {
 	return nil
 }
 
+// EndpointIdentity returns the destination identity carried by the currently
+// established connection. A missing connection, a pending dial, and a test or
+// adapter connection that cannot identify its endpoint all report false:
+// callers must not treat alias reachability as endpoint identity.
+func (s *Pool) EndpointIdentity(name string) (string, bool) {
+	s.mu.Lock()
+	var conn Conn
+	if h := s.hosts[name]; h != nil {
+		conn = h.conn
+	}
+	s.mu.Unlock()
+	if conn == nil {
+		return "", false
+	}
+	identified, ok := conn.(interface{ EndpointIdentity() string })
+	if !ok {
+		return "", false
+	}
+	identity := identified.EndpointIdentity()
+	return identity, identity != ""
+}
+
+// EnsureConnect starts the pool's ordinary asynchronous dial for name when no
+// connection or dial is already present. It deliberately does not wait: relay
+// routing uses it to discover the endpoint on a later pass without letting one
+// slow SSH handshake block other hosts.
+func (s *Pool) EnsureConnect(name string) {
+	if !s.known(name) {
+		return
+	}
+	_, _, _, _ = s.beginConnect(name) //nolint:dogsled // the connection is intentionally not ready yet
+}
+
 func (s *Pool) Reconnect(name string) error {
 	if !s.known(name) {
 		return fmt.Errorf("%w: %q", ErrUnknownHost, name)

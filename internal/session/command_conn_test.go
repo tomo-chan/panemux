@@ -3,7 +3,10 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 func TestCommandConnRunReturnsStdoutOverARealExecChannel(t *testing.T) {
@@ -188,6 +192,64 @@ func TestCommandConnInspectGitContext(t *testing.T) {
 	assert.Equal(t, GitContextCauseInvalidCWD, gitErr.Cause)
 }
 
+func startCommandConnDialTestServer(t *testing.T, signer ssh.Signer) SSHConfig {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	serverCfg := &ssh.ServerConfig{NoClientAuth: true}
+	serverCfg.AddHostKey(signer)
+	transport := &testSSHTransport{}
+	go func() {
+		for {
+			raw, acceptErr := listener.Accept()
+			if acceptErr != nil {
+				return
+			}
+			go transport.serve(raw, serverCfg)
+		}
+	}()
+
+	addr := listener.Addr().(*net.TCPAddr)
+	knownHostsPath := filepath.Join(t.TempDir(), "known_hosts")
+	knownHostsLine := knownhosts.Line([]string{fmt.Sprintf("[%s]:%d", addr.IP.String(), addr.Port)}, signer.PublicKey()) + "\n"
+	require.NoError(t, os.WriteFile(knownHostsPath, []byte(knownHostsLine), 0o600))
+	return SSHConfig{
+		Host: addr.IP.String(), Port: addr.Port, User: "demo",
+		KnownHostsFile: knownHostsPath,
+	}
+}
+
+func TestDialCommandConnEndpointIdentityUsesVerifiedHostKeyAndUser(t *testing.T) {
+	signer := testSSHSigner(t)
+	conn, err := DialCommandConn(startCommandConnDialTestServer(t, signer))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	assert.Equal(t, "sshkey:demo@"+ssh.FingerprintSHA256(signer.PublicKey()), conn.EndpointIdentity())
+}
+
+func TestDialCommandConnEndpointIdentityChangesWithHostKeyOrUser(t *testing.T) {
+	firstSigner := testSSHSigner(t)
+	first, err := DialCommandConn(startCommandConnDialTestServer(t, firstSigner))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = first.Close() })
+
+	secondSigner := testSSHSigner(t)
+	second, err := DialCommandConn(startCommandConnDialTestServer(t, secondSigner))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = second.Close() })
+
+	otherUserConfig := startCommandConnDialTestServer(t, firstSigner)
+	otherUserConfig.User = "other"
+	otherUser, err := DialCommandConn(otherUserConfig)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = otherUser.Close() })
+
+	assert.NotEqual(t, first.EndpointIdentity(), second.EndpointIdentity(), "a replacement host key is a replacement endpoint")
+	assert.NotEqual(t, first.EndpointIdentity(), otherUser.EndpointIdentity(), "a different login user owns a different agmsg store")
+}
+
 func TestDialCommandConnReportsADialFailure(t *testing.T) {
 	_, err := DialCommandConn(SSHConfig{Host: "example.invalid", KeyFile: "relative/key"})
 	require.Error(t, err)
@@ -255,7 +317,7 @@ func TestCommandConnLimitsConcurrentExecSessionsAndRespectsContext(t *testing.T)
 		inFlight.Add(-1)
 		return testSSHResponse{stdout: command}
 	})
-	conn := newCommandConnWithLimits(client, nil, 2, 0, 0)
+	conn := newCommandConnWithLimits(client, nil, 2, 0, 0, "")
 	t.Cleanup(func() { _ = conn.Close() })
 
 	done := make(chan error, 2)
@@ -279,7 +341,7 @@ func TestCommandConnLimitsConcurrentExecSessionsAndRespectsContext(t *testing.T)
 
 func TestCommandConnKeepaliveClosesDeadConnection(t *testing.T) {
 	client, transport := startSessionTestSSHServer(t, nil)
-	conn := newCommandConnWithLimits(client, nil, commandMaxSessions, 20*time.Millisecond, 20*time.Millisecond)
+	conn := newCommandConnWithLimits(client, nil, commandMaxSessions, 20*time.Millisecond, 20*time.Millisecond, "")
 	t.Cleanup(func() { _ = conn.Close() })
 
 	// Drop the underlying transport so the periodic keepalive fails and closes

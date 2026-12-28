@@ -36,6 +36,67 @@ func (*testConn) InspectGitContext(context.Context, string) (session.GitContext,
 }
 func (c *testConn) Close() error { c.mu.Lock(); defer c.mu.Unlock(); c.closed++; return nil }
 
+type endpointTestConn struct {
+	*testConn
+	identity string
+}
+
+func (c *endpointTestConn) EndpointIdentity() string { return c.identity }
+
+func TestPoolEndpointIdentityFollowsTheCurrentConnection(t *testing.T) {
+	first := &endpointTestConn{testConn: &testConn{}, identity: "endpoint-a"}
+	second := &endpointTestConn{testConn: &testConn{}, identity: "endpoint-b"}
+	dials := 0
+	p := New(Options{Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (Conn, error) {
+			dials++
+			if dials == 1 {
+				return first, nil
+			}
+			return second, nil
+		}})
+	defer p.Close()
+
+	_, ok := p.EndpointIdentity("dev")
+	require.False(t, ok, "an unconnected alias has no confirmed endpoint identity")
+	_, err := p.Connect(poolTestContext(t), "dev")
+	require.NoError(t, err)
+	identity, ok := p.EndpointIdentity("dev")
+	require.True(t, ok)
+	require.Equal(t, "endpoint-a", identity)
+
+	require.NoError(t, p.Reconnect("dev"))
+	_, ok = p.EndpointIdentity("dev")
+	require.False(t, ok, "forgetting the connection unconfirms the endpoint until the replacement handshake")
+	_, err = p.Connect(poolTestContext(t), "dev")
+	require.NoError(t, err)
+	identity, ok = p.EndpointIdentity("dev")
+	require.True(t, ok)
+	require.Equal(t, "endpoint-b", identity)
+}
+
+func TestPoolEnsureConnectStartsADialWithoutWaiting(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	p := New(Options{Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (Conn, error) {
+			close(started)
+			<-release
+			return &endpointTestConn{testConn: &testConn{}, identity: "endpoint-a"}, nil
+		}})
+	defer p.Close()
+	defer close(release)
+
+	p.EnsureConnect("dev")
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("EnsureConnect must start the asynchronous dial")
+	}
+	_, ok := p.EndpointIdentity("dev")
+	require.False(t, ok, "a pending dial is not yet a confirmed endpoint")
+}
+
 func TestSharedConnectionAndReconnect(t *testing.T) {
 	first, second := &testConn{}, &testConn{}
 	dials := 0

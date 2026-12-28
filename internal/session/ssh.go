@@ -99,7 +99,14 @@ func resolveKnownHostsFile(knownHostsFile string) (string, error) {
 // and ProxyCommand. Returns (client, jumpClient, error). jumpClient is non-nil only when
 // a ProxyJump is used; the caller must close jumpClient after closing client.
 func dialSSHClient(cfg SSHConfig) (*ssh.Client, *ssh.Client, error) {
-	return dialSSHClientUntil(cfg, nowFn().Add(dialRetryBudget), nil)
+	return dialSSHClientObserved(cfg, nil)
+}
+
+// dialSSHClientObserved is dialSSHClient with observe called for the final
+// target's verified host key. ProxyJump host keys authenticate their own hops
+// but never identify the target endpoint, so nested dials pass no observer.
+func dialSSHClientObserved(cfg SSHConfig, observe func(ssh.PublicKey)) (*ssh.Client, *ssh.Client, error) {
+	return dialSSHClientUntilObserved(cfg, nowFn().Add(dialRetryBudget), nil, observe)
 }
 
 // dialSSHClientUntil is dialSSHClient with an explicit retry deadline. A
@@ -111,6 +118,12 @@ func dialSSHClient(cfg SSHConfig) (*ssh.Client, *ssh.Client, error) {
 func dialSSHClientUntil(
 	cfg SSHConfig, deadline time.Time, wrap func(net.Conn) net.Conn,
 ) (*ssh.Client, *ssh.Client, error) {
+	return dialSSHClientUntilObserved(cfg, deadline, wrap, nil)
+}
+
+func dialSSHClientUntilObserved(
+	cfg SSHConfig, deadline time.Time, wrap func(net.Conn) net.Conn, observe func(ssh.PublicKey),
+) (*ssh.Client, *ssh.Client, error) {
 	authMethods, err := buildAuthMethods(cfg)
 	if err != nil {
 		return nil, nil, err
@@ -119,6 +132,16 @@ func dialSSHClientUntil(
 	hkCallback, knownHostsPath, err := buildHostKeyCallback(cfg.KnownHostsFile)
 	if err != nil {
 		return nil, nil, err
+	}
+	if observe != nil {
+		verified := hkCallback
+		hkCallback = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+			if err := verified(hostname, remote, key); err != nil {
+				return err
+			}
+			observe(key)
+			return nil
+		}
 	}
 
 	port := cfg.Port
