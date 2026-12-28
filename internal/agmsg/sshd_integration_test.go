@@ -204,7 +204,8 @@ func TestSSHDRelayDeliversAcrossHostsWithoutDuplicates(t *testing.T) {
 	require.Len(t, localRows, 2, "steady-state polling must not duplicate the original or the reply")
 	remoteRows, err = remoteClient.Since(ctx, team, "", 100)
 	require.NoError(t, err)
-	require.Len(t, remoteRows, 2, "the remote reply belongs in its source store; the forwarded copy must not be relayed back or duplicated")
+	require.Len(t, remoteRows, 2,
+		"the remote reply belongs in its source store; the forwarded copy must not be relayed back or duplicated")
 	require.Equal(t, "hello remote", remoteRows[0].Body)
 	require.Equal(t, "reply local", remoteRows[1].Body)
 }
