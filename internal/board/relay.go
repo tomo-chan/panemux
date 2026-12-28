@@ -63,9 +63,13 @@ type RelayConfig struct {
 // least-recently-used order.
 const maxEndpointCursorsPerHost = 8
 
-type endpointSlot struct {
-	host     string
-	endpoint string
+// endpointCursorState is one endpoint's cursor and first-read state. They are
+// evicted together so a returning endpoint cannot look already backfilled
+// after its cursor was forgotten.
+type endpointCursorState struct {
+	cursor     string
+	hasCursor  bool
+	backfilled bool
 }
 
 // cursorBook owns every endpoint cursor known for one source host/team,
@@ -74,27 +78,39 @@ type endpointSlot struct {
 type cursorBook struct {
 	legacyCursor string
 	hasLegacy    bool
-	byEndpoint   map[string]string
+	byEndpoint   map[string]endpointCursorState
 	order        []string // insertion order, oldest first
 }
 
 func newCursorBook() *cursorBook {
-	return &cursorBook{byEndpoint: map[string]string{}}
+	return &cursorBook{byEndpoint: map[string]endpointCursorState{}}
+}
+
+// ensure admits endpoint to the bounded history even before it has rows. The
+// backfill bit is part of the same slot, so FIFO eviction makes a returning
+// endpoint cold again instead of falsely remembering that its first read
+// already happened.
+func (b *cursorBook) ensure(endpoint string) {
+	if _, exists := b.byEndpoint[endpoint]; exists {
+		return
+	}
+	b.byEndpoint[endpoint] = endpointCursorState{}
+	b.order = append(b.order, endpoint)
+	for len(b.order) > maxEndpointCursorsPerHost {
+		delete(b.byEndpoint, b.order[0])
+		b.order = b.order[1:]
+	}
 }
 
 func (b *cursorBook) set(endpoint, cursor string) bool {
-	current, exists := b.byEndpoint[endpoint]
-	if exists && current == cursor {
+	b.ensure(endpoint)
+	state := b.byEndpoint[endpoint]
+	if state.hasCursor && state.cursor == cursor {
 		return false
 	}
-	if !exists {
-		b.order = append(b.order, endpoint)
-		for len(b.order) > maxEndpointCursorsPerHost {
-			delete(b.byEndpoint, b.order[0])
-			b.order = b.order[1:]
-		}
-	}
-	b.byEndpoint[endpoint] = cursor
+	state.cursor = cursor
+	state.hasCursor = true
+	b.byEndpoint[endpoint] = state
 	return true
 }
 
@@ -102,8 +118,9 @@ func (b *cursorBook) set(endpoint, cursor string) bool {
 // host's legacy cursor exactly once; until then the legacy cursor stays
 // unowned so an unreachable or unidentified replacement cannot reinterpret it.
 func (b *cursorBook) adopt(endpoint string) (cursor string, hasCursor bool, changed bool) {
-	if cursor, exists := b.byEndpoint[endpoint]; exists {
-		return cursor, true, false
+	b.ensure(endpoint)
+	if state := b.byEndpoint[endpoint]; state.hasCursor {
+		return state.cursor, true, false
 	}
 	if !b.hasLegacy {
 		return "", false, false
@@ -115,14 +132,25 @@ func (b *cursorBook) adopt(endpoint string) (cursor string, hasCursor bool, chan
 	return cursor, true, true
 }
 
+func (b *cursorBook) backfilled(endpoint string) bool {
+	return b.byEndpoint[endpoint].backfilled
+}
+
+func (b *cursorBook) markBackfilled(endpoint string) {
+	b.ensure(endpoint)
+	state := b.byEndpoint[endpoint]
+	state.backfilled = true
+	b.byEndpoint[endpoint] = state
+}
+
 func (b *cursorBook) entries(host, team string) []CursorEntry {
 	var entries []CursorEntry
 	if b.hasLegacy {
 		entries = append(entries, CursorEntry{Host: host, Team: team, Cursor: b.legacyCursor})
 	}
 	for _, endpoint := range b.order {
-		if cursor, exists := b.byEndpoint[endpoint]; exists {
-			entries = append(entries, CursorEntry{Host: host, Team: team, Cursor: cursor, Endpoint: endpoint})
+		if state, exists := b.byEndpoint[endpoint]; exists && state.hasCursor {
+			entries = append(entries, CursorEntry{Host: host, Team: team, Cursor: state.cursor, Endpoint: endpoint})
 		}
 	}
 	return entries
@@ -139,7 +167,6 @@ type Relay struct {
 	currentRouting func() Routing
 	persist        func([]CursorEntry)
 	cursors        map[string]*cursorBook // host -> endpoint-scoped cursor history
-	backfilled     map[endpointSlot]bool
 	polling        map[string]bool
 	lastPollErrors map[string]string
 	team           string
@@ -163,7 +190,6 @@ func NewRelay(cfg RelayConfig) *Relay {
 		currentRouting: cfg.CurrentRouting,
 		persist:        cfg.PersistCursors,
 		cursors:        make(map[string]*cursorBook),
-		backfilled:     make(map[endpointSlot]bool),
 		polling:        make(map[string]bool),
 		lastPollErrors: make(map[string]string),
 		team:           cfg.Team,
@@ -257,12 +283,18 @@ func (r *Relay) advanceEndpointCursor(host, endpoint, cursor string) bool {
 func (r *Relay) endpointBackfilled(host, endpoint string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.backfilled[endpointSlot{host: host, endpoint: endpoint}]
+	book := r.cursors[host]
+	return book != nil && book.backfilled(endpoint)
 }
 
 func (r *Relay) markEndpointBackfilled(host, endpoint string) {
 	r.mu.Lock()
-	r.backfilled[endpointSlot{host: host, endpoint: endpoint}] = true
+	book := r.cursors[host]
+	if book == nil {
+		book = newCursorBook()
+		r.cursors[host] = book
+	}
+	book.markBackfilled(endpoint)
 	r.mu.Unlock()
 }
 

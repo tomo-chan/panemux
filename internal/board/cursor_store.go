@@ -14,16 +14,18 @@ import (
 const cursorFileName = "board-relay-cursor.json"
 const cursorFileMode os.FileMode = 0600
 
-// CursorEntry is one (host, team) relay poll cursor. Persisted as a JSON
-// array rather than a map keyed by an encoded "host|team" string, since
-// host names (SSH connection aliases in particular) and team names aren't
-// constrained enough to guarantee any chosen delimiter is collision-free.
+// CursorEntry is one (host, team, endpoint) relay poll cursor. Persisted as a
+// JSON array rather than a map keyed by an encoded "host|team|endpoint"
+// string, since host names (SSH connection aliases in particular), team names,
+// and endpoint identities aren't constrained enough to guarantee any chosen
+// delimiter is collision-free.
 type CursorEntry struct {
 	Host   string
 	Team   string
 	Cursor string
 	// Endpoint is the opaque destination identity the cursor belongs to.
-	// Empty entries written before endpoint tracking are adopted once at load.
+	// Empty entries written before endpoint tracking stay unowned until that
+	// host first confirms an endpoint, then migrate to it exactly once.
 	Endpoint string `json:",omitempty"`
 }
 

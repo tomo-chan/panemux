@@ -241,6 +241,28 @@ func TestRelayEndpointFirstReadUsesBackfillLimit(t *testing.T) {
 		"the first successful read from each endpoint is a cold-start backfill, then steady-state polling resumes")
 }
 
+func TestRelayEndpointCursorEvictionResetsBackfillState(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev"}
+	endpoint := ""
+	r := endpointTrackedRelay(source, &endpoint, nil)
+
+	for i := range 9 {
+		endpoint = fmt.Sprintf("endpoint-%d", i)
+		require.NoError(t, r.Poll(context.Background()))
+		require.NoError(t, r.Poll(context.Background()))
+	}
+	endpoint = "endpoint-0"
+	require.NoError(t, r.Poll(context.Background()))
+
+	want := []int{}
+	for range 9 {
+		want = append(want, 1000, 100)
+	}
+	want = append(want, 1000)
+	assert.Equal(t, want, source.sinceLimits,
+		"an endpoint whose cursor state was evicted is cold again and must use the backfill window")
+}
+
 func TestRelayEndpointLegacyCursorMigrationWaitsForIdentityAndPersistsImmediately(t *testing.T) {
 	source := &fakeMessageClient{hostID: "ssh:dev"}
 	endpoint := ""
