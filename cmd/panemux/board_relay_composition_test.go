@@ -130,21 +130,41 @@ func newRelayCompositionFixture(t *testing.T, endpointNames ...string) *relayCom
 		endpoints[name] = &shellEndpointConn{home: t.TempDir(), identity: "sshkey:demo@test-endpoint:" + name}
 	}
 	cfg.SSHConnections = map[string]config.SSHConnection{}
-	hostNames := func() []string {
+	fixture := &relayCompositionFixture{cfg: cfg, endpoints: endpoints, localHome: home}
+	fixture.restartConnections(t)
+	return fixture
+}
+
+func relayFixtureHostNames(cfg *config.Config) func() []string {
+	return func() []string {
 		names := make([]string, 0, len(cfg.SSHConnections))
 		for name := range cfg.SSHConnections {
 			names = append(names, name)
 		}
 		return names
 	}
+}
+
+// restartConnections discards every pooled connection and host-tool worker the
+// way a panemux restart does, while keeping the same test endpoints, config,
+// home, cursor file, and agmsg stores.
+func (f *relayCompositionFixture) restartConnections(t *testing.T) {
+	t.Helper()
+	if f.pool != nil {
+		f.pool.Close()
+	}
+	if f.tools != nil {
+		f.tools.Close()
+	}
+	hostNames := relayFixtureHostNames(f.cfg)
 	pool := hostexec.New(hostexec.Options{
 		Hosts: hostNames,
 		Dial: func(name string) (hostexec.Conn, error) {
-			resolved, err := session.ResolveSSHConfig(name, cfg.SSHConnections, sshconfig.DefaultPath())
+			resolved, err := session.ResolveSSHConfig(name, f.cfg.SSHConnections, sshconfig.DefaultPath())
 			if err != nil {
 				return nil, err
 			}
-			endpoint := endpoints[resolved.Host]
+			endpoint := f.endpoints[resolved.Host]
 			if endpoint == nil {
 				return nil, fmt.Errorf("unknown test endpoint for %q", name)
 			}
@@ -159,7 +179,8 @@ func newRelayCompositionFixture(t *testing.T, endpointNames ...string) *relayCom
 		},
 	})
 	t.Cleanup(tools.Close)
-	return &relayCompositionFixture{cfg: cfg, pool: pool, tools: tools, endpoints: endpoints, localHome: home}
+	f.pool = pool
+	f.tools = tools
 }
 
 func (f *relayCompositionFixture) pointDevAt(endpoint string) {
@@ -212,7 +233,9 @@ func TestRelayConnectionReplacementDoesNotCarryCursorAcrossEndpoints(t *testing.
 	entry := fixture.cfg.SSHConnections["dev"]
 	entry.Password = "rotated-password"
 	fixture.cfg.SSHConnections["dev"] = entry
-	fixture.pool.Forget("dev")
+	// Reconnect is the production host-menu/config-write invalidation path; the
+	// endpoint replacement scenarios above never use it.
+	require.NoError(t, fixture.pool.Reconnect("dev"))
 	_, err = fixture.pool.Connect(context.Background(), "dev")
 	require.NoError(t, err)
 	seedRelayFixtureRow(t, endpointB.home, "2003", "worker", "orch@local", "endpoint-b-2003")
@@ -379,6 +402,49 @@ func TestRelayLegacyCursorIsNotAdoptedBeforeEndpointIdentityExists(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, []board.CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy"}}, entries,
 		"an unreachable or unidentified destination must not take ownership of a legacy cursor")
+}
+
+func TestRelayLegacyCursorAdoptionIsDurableAcrossQuietRestart(t *testing.T) {
+	fixture := newRelayCompositionFixture(t, "endpoint-a.invalid", "endpoint-b.invalid")
+	fixture.cfg.SSHConnections["dev"] = config.SSHConnection{Host: "endpoint-a.invalid", User: "demo"}
+	_, err := fixture.pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	endpointA := fixture.endpoints["endpoint-a.invalid"]
+	endpointB := fixture.endpoints["endpoint-b.invalid"]
+	installRelayFixtureAgmsg(t, endpointA.home, 2000)
+	installRelayFixtureAgmsg(t, endpointB.home, 3000)
+	writeRelayFixtureLegacyCursor(t, fixture.localHome)
+
+	first := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	require.NotNil(t, first)
+	require.NoError(t, first.Poll(context.Background()), "a quiet first endpoint poll still adopts the legacy cursor")
+
+	path, err := board.DefaultCursorFilePath()
+	require.NoError(t, err)
+	entries, err := board.LoadCursorFile(path)
+	require.NoError(t, err)
+	require.Equal(t, []board.CursorEntry{{
+		Host: "ssh:dev", Team: "panemux", Cursor: "legacy", Endpoint: endpointA.identity,
+	}}, entries, "adoption must reach the cursor file even when the first confirmed poll has no rows")
+
+	fixture.pointDevAt("endpoint-b.invalid")
+	fixture.restartConnections(t)
+	for _, row := range []struct{ id, body string }{
+		{"b-before", "endpoint-b-before"},
+		{"legacy", "endpoint-b-collision"},
+		{"b-new", "endpoint-b-new"},
+	} {
+		seedRelayFixtureRow(t, endpointB.home, row.id, "worker", "orch@local", row.body)
+	}
+	restarted := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	require.NotNil(t, restarted)
+	require.Eventually(t, func() bool {
+		_ = restarted.Poll(context.Background())
+		return relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-before") == 1 &&
+			relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-collision") == 1 &&
+			relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-new") == 1
+	}, 2*time.Second, 10*time.Millisecond,
+		"after a quiet restart the replacement endpoint must start with its own backfill, not the migrated legacy ID")
 }
 
 func TestRelayManualAgmsgInstallIsDiscoveredAfterConfirmedAbsence(t *testing.T) {
