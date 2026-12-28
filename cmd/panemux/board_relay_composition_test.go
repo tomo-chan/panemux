@@ -103,6 +103,11 @@ func relayFixtureBodyCount(t *testing.T, home, body string) int {
 	return strings.Count(string(data), `"body":"`+body+`"`)
 }
 
+func relayFixtureHasBodyCount(home, body string, want int) bool {
+	data, err := os.ReadFile(filepath.Join(home, ".agents", "skills", "agmsg", "messages.jsonl"))
+	return err == nil && strings.Count(string(data), `"body":"`+body+`"`) == want
+}
+
 func writeRelayFixtureSSHConfig(t *testing.T, home, contents string, modTime time.Time) {
 	t.Helper()
 	path := filepath.Join(home, ".ssh", "config")
@@ -222,7 +227,7 @@ func TestRelayConnectionReplacementDoesNotCarryCursorAcrossEndpoints(t *testing.
 	require.Eventually(t, func() bool {
 		_ = relay.Poll(context.Background())
 		for _, body := range []string{"endpoint-b-2000", "endpoint-b-2001", "endpoint-b-2002"} {
-			if relayFixtureBodyCount(t, fixture.localHome, body) != 1 {
+			if !relayFixtureHasBodyCount(fixture.localHome, body, 1) {
 				return false
 			}
 		}
@@ -275,9 +280,9 @@ func TestRelaySSHConfigEndpointReplacementUsesReplacementConnection(t *testing.T
 
 	require.Eventually(t, func() bool {
 		_ = relay.Poll(context.Background())
-		return relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-2000") == 1 &&
-			relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-2001") == 1 &&
-			relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-2002") == 1
+		return relayFixtureHasBodyCount(fixture.localHome, "endpoint-b-2000", 1) &&
+			relayFixtureHasBodyCount(fixture.localHome, "endpoint-b-2001", 1) &&
+			relayFixtureHasBodyCount(fixture.localHome, "endpoint-b-2002", 1)
 	}, 2*time.Second, 10*time.Millisecond, "editing the SSH config endpoint must redial and relay the replacement store")
 	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-a-first"),
 		"the old store must not be reread under the replacement endpoint")
@@ -305,7 +310,7 @@ func TestRelayProxyRouteResolutionFailureDoesNotMoveEstablishedEndpoint(t *testi
 	seedRelayFixtureRow(t, endpoint.home, "2002", "worker", "orch@local", "after-proxy-edit")
 	require.Eventually(t, func() bool {
 		_ = relay.Poll(context.Background())
-		return relayFixtureBodyCount(t, fixture.localHome, "after-proxy-edit") == 1
+		return relayFixtureHasBodyCount(fixture.localHome, "after-proxy-edit", 1)
 	}, 2*time.Second, 10*time.Millisecond,
 		"a missing ProxyJump alias must not move or suspend the established endpoint")
 	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "before-proxy-edit"))
@@ -337,8 +342,8 @@ func TestRelayReplacementEndpointFirstReadBackfillsBacklog(t *testing.T) {
 	}
 	require.Eventually(t, func() bool {
 		_ = relay.Poll(context.Background())
-		return relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-backlog-001") == 1 &&
-			relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-backlog-250") == 1
+		return relayFixtureHasBodyCount(fixture.localHome, "endpoint-b-backlog-001", 1) &&
+			relayFixtureHasBodyCount(fixture.localHome, "endpoint-b-backlog-250", 1)
 	}, 10*time.Second, 20*time.Millisecond,
 		"the first read from a replacement endpoint must use the cold-start backfill window")
 }
@@ -373,7 +378,7 @@ func TestRelayEndpointRoundTripThroughConfigDoesNotReplay(t *testing.T) {
 	seedRelayFixtureRow(t, endpointA.home, "2002", "worker", "orch@local", "endpoint-a-second")
 	require.Eventually(t, func() bool {
 		_ = relay.Poll(context.Background())
-		return relayFixtureBodyCount(t, fixture.localHome, "endpoint-a-second") == 1
+		return relayFixtureHasBodyCount(fixture.localHome, "endpoint-a-second", 1)
 	}, 2*time.Second, 10*time.Millisecond)
 	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-a-first"),
 		"returning to endpoint A must resume its own cursor rather than replaying its backlog")
@@ -443,9 +448,9 @@ func TestRelayLegacyCursorAdoptionIsDurableAcrossQuietRestart(t *testing.T) {
 	require.NotNil(t, restarted)
 	require.Eventually(t, func() bool {
 		_ = restarted.Poll(context.Background())
-		return relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-before") == 1 &&
-			relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-collision") == 1 &&
-			relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-new") == 1
+		return relayFixtureHasBodyCount(fixture.localHome, "endpoint-b-before", 1) &&
+			relayFixtureHasBodyCount(fixture.localHome, "endpoint-b-collision", 1) &&
+			relayFixtureHasBodyCount(fixture.localHome, "endpoint-b-new", 1)
 	}, 2*time.Second, 10*time.Millisecond,
 		"after a quiet restart the replacement endpoint must start with its own backfill, not the migrated legacy ID")
 }
@@ -474,8 +479,8 @@ func TestRelayManualAgmsgInstallFirstReadBackfillsBacklog(t *testing.T) {
 
 	require.Eventually(t, func() bool {
 		_ = relay.Poll(context.Background())
-		return relayFixtureBodyCount(t, fixture.localHome, "manual-install-backlog-001") == 1 &&
-			relayFixtureBodyCount(t, fixture.localHome, "manual-install-backlog-250") == 1
+		return relayFixtureHasBodyCount(fixture.localHome, "manual-install-backlog-001", 1) &&
+			relayFixtureHasBodyCount(fixture.localHome, "manual-install-backlog-250", 1)
 	}, 10*time.Second, 20*time.Millisecond,
 		"a host with no cursor must use the cold-start backfill window when manual installation first appears")
 }
@@ -502,7 +507,7 @@ func TestRelayManualAgmsgInstallIsDiscoveredAfterConfirmedAbsence(t *testing.T) 
 
 	require.Eventually(t, func() bool {
 		_ = relay.Poll(context.Background())
-		return relayFixtureBodyCount(t, fixture.localHome, "manual-install-delivered") == 1
+		return relayFixtureHasBodyCount(fixture.localHome, "manual-install-delivered", 1)
 	}, time.Second, 10*time.Millisecond, "a manually installed agmsg must be rediscovered without restarting panemux")
 	require.Equal(t, firstProbeCount+1, endpoint.presenceProbeCount(),
 		"rediscovery should use one bounded retry probe, not probe on every relay poll")
