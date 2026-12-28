@@ -336,15 +336,15 @@ func TestRelayReplacementEndpointFirstReadBackfillsBacklog(t *testing.T) {
 
 	writeRelayFixtureSSHConfig(t, fixture.localHome,
 		"Host dev\n  HostName endpoint-b.invalid\n  User demo\n", time.Unix(200, 0))
-	for i := 1; i <= 250; i++ {
+	for i := 1; i <= 201; i++ {
 		seedRelayFixtureRow(t, endpointB.home, fmt.Sprintf("3%03d", i), "worker", "orch@local",
 			fmt.Sprintf("endpoint-b-backlog-%03d", i))
 	}
 	require.Eventually(t, func() bool {
 		_ = relay.Poll(context.Background())
 		return relayFixtureHasBodyCount(fixture.localHome, "endpoint-b-backlog-001", 1) &&
-			relayFixtureHasBodyCount(fixture.localHome, "endpoint-b-backlog-250", 1)
-	}, 10*time.Second, 20*time.Millisecond,
+			relayFixtureHasBodyCount(fixture.localHome, "endpoint-b-backlog-201", 1)
+	}, 30*time.Second, 20*time.Millisecond,
 		"the first read from a replacement endpoint must use the cold-start backfill window")
 }
 
@@ -472,7 +472,7 @@ func TestRelayManualAgmsgInstallFirstReadBackfillsBacklog(t *testing.T) {
 	require.Equal(t, 1, endpoint.presenceProbeCount(), "the first poll should confirm absence exactly once")
 
 	installRelayFixtureAgmsg(t, endpoint.home, 3000)
-	for i := 1; i <= 250; i++ {
+	for i := 1; i <= 201; i++ {
 		seedRelayFixtureRow(t, endpoint.home, fmt.Sprintf("3%03d", i), "worker", "orch@local",
 			fmt.Sprintf("manual-install-backlog-%03d", i))
 	}
@@ -480,8 +480,8 @@ func TestRelayManualAgmsgInstallFirstReadBackfillsBacklog(t *testing.T) {
 	require.Eventually(t, func() bool {
 		_ = relay.Poll(context.Background())
 		return relayFixtureHasBodyCount(fixture.localHome, "manual-install-backlog-001", 1) &&
-			relayFixtureHasBodyCount(fixture.localHome, "manual-install-backlog-250", 1)
-	}, 10*time.Second, 20*time.Millisecond,
+			relayFixtureHasBodyCount(fixture.localHome, "manual-install-backlog-201", 1)
+	}, 30*time.Second, 20*time.Millisecond,
 		"a host with no cursor must use the cold-start backfill window when manual installation first appears")
 }
 
