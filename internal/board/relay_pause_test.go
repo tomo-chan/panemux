@@ -80,3 +80,20 @@ func TestRelayUnmatchedSystemRowDoesNotLeasePausedDestination(t *testing.T) {
 	require.Equal(t, "1", r.cursors["local"])
 	require.Empty(t, dest.sendCalls)
 }
+
+// A ledger-matched system row is the delivered copy of panemux's own send.
+// It is terminal bookkeeping, never a relay request.
+func TestRelayLedgerMatchedSystemRowIsTerminal(t *testing.T) {
+	row := Row{ID: "1", Team: "panemux", From: SystemID, To: "worker",
+		Body: `{"kind":"board_status","state":"working"}`}
+	source := &fakeMessageClient{hostID: "ssh:build", sinceRows: []Row{row}}
+	dest := &fakeMessageClient{hostID: "local"}
+	r := newTestRelay(map[string]MessageClient{"ssh:build": source, "local": dest}, nil)
+	r.ledger.Record("ssh:build", row.Team, row.To, row.Body)
+
+	require.NoError(t, r.Poll(context.Background()))
+	require.Empty(t, dest.sendCalls)
+	require.Equal(t, "1", r.cursors["ssh:build"])
+	require.False(t, r.ledger.Consume("ssh:build", row.Team, row.To, row.Body),
+		"the matching row must consume exactly one ledger occurrence")
+}

@@ -99,6 +99,7 @@ func main() {
 		go openChrome(base + "/")
 	}
 
+	//coverage:exempt process entry point; runServer owns the process-lifetime signal loop
 	runServer(srv, manager, boardRelay)
 }
 
@@ -226,6 +227,7 @@ func runServer(
 	// The relay is composed only when Agent Board is enabled. Once composed it
 	// keeps polling for the server's lifetime: its clients are lazy, so an SSH
 	// host that is unreachable at startup can still join later without a browser.
+	//coverage:exempt process-lifetime goroutine wiring; composition tests pin when boardRelay exists
 	if boardRelay != nil {
 		go boardRelay.Run(boardCtx, defaultBoardPollInterval)
 	}
