@@ -124,9 +124,9 @@ private storage):
   sends never rename caller panes or leave a durable skip mark blocking the sender's next enabled
   action while keeping `HOME`, `PATH`, and agmsg storage settings intact. Review new drivers when
   bumping the pinned version.
-- **Body contract**: NUL (`U+0000`) rejected before execution (no silent alteration; broadcast
-  cancels ledger entry and returns no delivery; relay logs and keeps original under best-effort
-  cursor). Option-like text (`--force`, `--body`, `--body-file`, `--`, `--help`), shell syntax,
+- **Body contract**: NUL (`U+0000`) rejected before execution (no silent alteration; relay logs and
+  keeps the original under its best-effort cursor). Option-like text (`--force`, `--body`,
+  `--body-file`, `--`, `--help`), shell syntax,
   Unicode, and embedded newlines pass as stdin via `--body - --force`
   (`TestAgmsgContract_OptionLikeBodiesRoundTrip`). Trailing newlines follow pinned upstream
   normalization (`TestAgmsgContract_TrailingNewlinesAreNormalized`).

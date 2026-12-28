@@ -133,8 +133,6 @@ const roundTrips: RoundTrip[] = [
 // merely red: a schema added without a fixture has to be classified here, in
 // the diff, and "component of X" is a claim a reviewer can check.
 const fixtureless: Record<string, string> = {
-  // Broadcast is side-effectful; its live response is checked by the isolated
-  // relay/script E2E, while form tests cover 422/502 and malformed responses.
   // Request bodies. panemux never receives these from the server, so there is
   // no server output to round-trip them against; index.test.ts covers them.
   CreateSessionRequestSchema: 'request body sent to POST /api/sessions',

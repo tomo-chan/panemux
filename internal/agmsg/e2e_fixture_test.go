@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -29,6 +30,27 @@ func e2eFixtureClient(t *testing.T) (*agmsg.Client, string) {
 	pool := hostexec.New(hostexec.Options{})
 	t.Cleanup(pool.Close)
 	return agmsg.NewClient(agmsg.ClientConfig{HostID: "local", Path: root, Runner: host.Bind(pool, host.Local)}), root
+}
+
+func TestE2EAgmsgFixtureStdinBodiesRoundTrip(t *testing.T) {
+	for _, body := range []string{"stdin body", "--force", "--body", "--body-file", "--", "--help"} {
+		t.Run(body, func(t *testing.T) {
+			client, root := e2eFixtureClient(t)
+			// Exercise the public stdin ABI independently of the wrapper: an old
+			// positional wrapper paired with an old fixture would otherwise mask drift.
+			//nolint:gosec // repository fixture in a test-owned installation
+			seed := exec.Command("sh", filepath.Join(root, "scripts", "send.sh"),
+				"panemux-e2e", "board-worker", "board-worker", "--body", "-", "--force")
+			seed.Stdin = strings.NewReader(body)
+			output, seedErr := seed.CombinedOutput()
+			require.NoError(t, seedErr, string(output))
+
+			rows, err := client.Since(context.Background(), "panemux-e2e", "", 100)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Equal(t, body, rows[0].Body)
+		})
+	}
 }
 
 //efficacy:exempt Pins existing positional fixture seeding used by E2E and screenshots; unchanged behavior.

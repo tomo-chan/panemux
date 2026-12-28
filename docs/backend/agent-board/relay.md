@@ -124,9 +124,9 @@ agmsg is host-local. The relay polls `local` and each `ssh:<ssh_connections key>
 - **`_system` own-send ledger**: `from == "_system"` requires consuming one entry from the
   short-lived multiset ledger keyed by `(destination host, team, unqualified recipient, body hash)`
   (preserving identical repeated sends; failed sends cancel one entry; unmatched or expired rows are
-  rejected). `Relay.Broadcast` validates all recipients before sending any and records
-  destination-visible unqualified recipients in the ledger immediately before each successful send
-  attempt. A ledger-matched own send is terminal and is never re-forwarded.
+  rejected). A component send operation must validate all recipients before sending any and record
+  destination-visible unqualified recipients in the ledger immediately before each send attempt.
+  A ledger-matched own send is terminal and is never re-forwarded.
 
 ## Plugin send and reply contract
 
@@ -182,7 +182,7 @@ attribution is not same-user authentication: any same-user process on `H` can im
   impersonation is possible on a host; panemux is always in the data path (no peer-to-peer host
   connections).
 - **External dependency**: NUL-containing bodies (`U+0000`) are rejected by panemux's shell-variable
-  wrapper before execution (never silently altered; `Relay.Broadcast` returns an error with no
-  delivery). Pinned agmsg v1.7.1 (`f5898f49eb3d3c079c446dab4bca715b832da313`) and panemux's
+  wrapper before execution (never silently altered). Pinned agmsg v1.7.1
+  (`f5898f49eb3d3c079c446dab4bca715b832da313`) and panemux's
   command-substitution wrapper normalize trailing newlines. agmsg promises compatibility only for
   its read API, not write scripts; untested versions warn and continue.

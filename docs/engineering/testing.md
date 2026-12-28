@@ -74,7 +74,7 @@ non-parallel tests** ([filesystem seams decision](../decisions/architecture.md#f
 - `frontend/e2e/stand-ins.sh` prepends CLI stand-ins to `PATH` before panemux starts and fails if
   any command resolves elsewhere (see [the fixture agent's tagged build](quality-gates.md#the-fixture-agents-tagged-build)).
 - The shared E2E/screenshot agmsg fixture supports both positional seed rows and `--body -` stdin
-  sends (`TestE2EAgmsgFixtureBroadcastReachesRelayCache`, `TestE2EAgmsgFixturePositionalSeedingStillWorks`).
+  sends (`TestE2EAgmsgFixtureStdinBodiesRoundTrip`, `TestE2EAgmsgFixturePositionalSeedingStillWorks`).
 - `make test-screenshots-check` verifies staging, tmux isolation, stand-in precedence, and process
   filters (skips `ps` checks in the Claude sandbox, fails in CI). Test sockets use `tmux_short_dir`
   (`TMPDIR` if it fits, else `/tmp`). Temporary files follow
@@ -96,7 +96,7 @@ interleavings. The pilot model is `internal/board`'s `ownSendLedger` (`spec/agen
 Verification uses two tiers ([D12](../decisions/quality-gateway.md#d12-a-model-checkers-output-is-checked-in-the-checker-itself-is-not-in-make-check)):
 
 - **Tier 1 (hermetic, in `make check`)**: `internal/board/ledger_conformance_test.go` traces the real
-  `ownSendLedger` (directly and via `Relay.Broadcast`/`Poll`) against the committed transition table
+  `ownSendLedger` directly against the committed transition table
   `internal/board/testdata/ownsendledger-transitions.json`, requiring every modeled non-expiry
   transition to be exercised. Do not write a second Go reference model.
 - **Tier 2 (`make model-check`, PR CI)**: Runs TLC over `spec/agentboard/OwnSendLedger.tla`, checks
@@ -124,8 +124,7 @@ Tests must protect these observable contracts rather than internal structure:
   are rejected; qualified forwarding strips recipient host and qualifies every sender (delayed
   copies rejected after pane removal, movement, or restart); SSH key alphabet matrix (`._-+`,
   Unicode, rejecting whitespace/`@`/control chars regardless of Board enablement); multiset ledger
-  expiry/rollback; pre-delivery broadcast recipient validation and partial-delivery reporting;
-  NUL-body rejection before host execution; E2E fixture stdin/positional body parity.
+  expiry/rollback; NUL-body rejection before host execution; E2E fixture stdin/positional body parity.
 - **Execution and security**: Shell-safe remote args on reads/writes; arbitrary body round-trip;
   `--force` writes compensated by sender validation; non-loopback requires explicit token;
   every `/api` and `/ws` route token-gated except the one-time login-code exchange.

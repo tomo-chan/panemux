@@ -76,12 +76,11 @@ Verification column values:
 | B505b | Qualified/forged sender, malformed or unknown destination, or another team | No forwarding; the row is rejected and the source cursor still advances | `auto`: `internal/board` — `TestRelay_IdentityRejection`; `internal/agmsg` — `TestRemoteAgmsgClient_QualifiedIdentifiers` |
 | B505c | Pane or pane-free sender addresses a legacy bare pane ID | Every forwarded sender is qualified and replies use that address; bare pane-ID destination routing remains | `auto`: `internal/board` — `TestRelay_PaneFreeSenderToLegacyPaneDoesNotDuplicateDelivery`, `TestRelayBarePaneRecipientReplyUsesQualifiedSender`, `TestRelay_IdentityRoutes` |
 | B540f | SSH connection keys enter through configuration or API, then appear in pane sends/replies | One Unicode letter/mark/number and `._-+` rule preserves exact keys; invalid configuration prevents startup regardless of Board enablement and invalid API writes fail with the key and allowed characters | `auto`: `internal/config` — `TestLoadSSHConnectionKeyAlphabet`, `TestValidateSSHConnectionName`; `internal/api` — `TestConfigSSHConnectionKeyRuleAtWriteBoundaries`, `TestConfigSSHConnectionRoutes_FindEscapedNames`; `internal/board` — `TestIdentitySSHKeyAlphabet`; `internal/agmsg` — `TestPaneRelaySSHKeySendAndReply`; UI — `frontend/src/components/DashboardHostsDialog.test.tsx`; `auto (opt-in)`: `TestAgmsgContract_SSHKeyCharactersSendAndHistory` |
-| B540d | E2E fixture receives a `Relay.Broadcast` send via stdin (no production caller since #615) | Actual fixture preserves normal and option-like bodies so the own-send ledger admits one row; positional seed calls remain supported | `auto`: `internal/agmsg` — `TestE2EAgmsgFixtureBroadcastRoundTripsThroughRelay`, `TestE2EAgmsgFixturePositionalSeedingStillWorks` |
-| B540e | NUL-containing body reaches direct, lazy, leased or Broadcast send paths | Reject before host discovery or script execution; Broadcast claims no delivery, relay logs the rejection and retains the original rather than sending altered text | `auto`: `internal/agmsg` — `TestAgmsgClientsRejectNULBeforeExecution`, `TestE2EAgmsgFixtureNULBroadcastReportsNoDelivery`, `TestRelayNULBodyRejectionIsNotForwarded` |
+| B540d | E2E fixture receives stdin and positional seed sends | Actual fixture preserves normal and option-like bodies through the public stdin ABI; positional seed calls remain supported | `auto`: `internal/agmsg` — `TestE2EAgmsgFixtureStdinBodiesRoundTrip`, `TestE2EAgmsgFixturePositionalSeedingStillWorks` |
+| B540e | NUL-containing body reaches direct, lazy, leased or relayed send paths | Reject before host discovery or script execution; relay logs the rejection and retains the original rather than sending altered text | `auto`: `internal/agmsg` — `TestAgmsgClientsRejectNULBeforeExecution`, `TestRelayNULBodyRejectionIsNotForwarded` |
 | B540c | Destination read reconnects after sender-pane removal or movement and recipient movement | Qualified copies cannot become originals, gain a false source host or bounce back; rejection survives restart with persisted cursors and advances the destination cursor | `auto`: `internal/board` — `TestRelayDelayedPaneCopySurvivesRoutingChanges` |
 | B540a | Rejected relay row targets a paused host | Qualified, malformed and foreign-pane senders cannot block a following valid source row or cursor; team and recipient rejection also reserve no destination | `auto`: `internal/board` — `TestRelayRejectedRowsDoNotLeasePausedDestination` |
 | B540b | Relay sends option-like message text | Public stdin body interface preserves option-like text rather than parsing it as send options on local and SSH shell boundaries | `auto`: `internal/agmsg` — `TestSendBase64WrapperScript_RealShell_DecodesMetacharacterBody`, `TestAgmsgContract_OptionLikeBodiesRoundTrip` (opt-in real install) |
-| B505e | Qualified Broadcast recipients, invalid mixtures and downstream failure | Invalid mixtures send zero; partial delivery preserves requested IDs; ledger matches bare recipients once per successful send, cancels failures and never re-routes own sends | `auto`: `internal/board` — `TestRelay_QualifiedBroadcast`, `TestRelay_QualifiedBroadcastRecipientDoesNotRerouteOwnSend`, `TestRelay_QualifiedDestinationPausePreservesSourceBatch` |
 | B505f | Qualified names and arbitrary bodies cross the script boundary | @, :, . names, shell-looking text, Unicode and embedded newlines survive --force and public API reads | `auto`: `internal/agmsg` — `TestRemoteAgmsgClient_QualifiedIdentifiers`, `TestAgmsgFixture_QualifiedMessages`, `TestSendBase64WrapperScript_RealShell_DecodesMetacharacterBody`; `auto (opt-in)`: `TestAgmsgContract_QualifiedIdentifiersRoundTrip` |
 
 ## C. Cross-host messaging operation
@@ -89,8 +88,9 @@ Verification column values:
 | # | Scenario | Expected | Verification |
 |---|---|---|---|
 | C1 | agmsg is not installed on a relay host | That host is skipped without affecting panes and retried lazily after a managed install | `auto`: root — `TestSetupBoard_NoAgmsgInstall_KeepsALazyRetryableClient` |
-| C2 | Agent Board is enabled with no pane or browser | The relay is composed for the server's lifetime without starting task observation | `auto`: root — `TestBuildServerServicesComposesRelayForEnabledBoardWithoutPanes`; `internal/server` — `TestEnabledBoardDoesNotStartTaskObservationWithoutAConsumer` |
+| C2 | Agent Board is enabled with no pane or browser | The relay is composed for the server's lifetime without starting task observation, and polling continues after an initial host failure | `auto`: root — `TestBuildServerServicesComposesRelayForEnabledBoardWithoutPanes`; `internal/server` — `TestEnabledBoardDoesNotStartTaskObservationWithoutAConsumer`; `internal/board` — `TestRelay_RunLoop_PollErrorDoesNotStopFutureTicks` |
 | C3 | Agent Board is disabled | No relay or messaging client is composed | `auto`: root — `TestSetupBoardDisabledReturnsNoRelay`, `TestBuildServerServicesWiresSharedHosts` |
+| C4 | Browserless host-to-host relay over real sshd | Local and remote script adapters deliver a request and reply exactly once through the real relay without HTTP or WebSocket use | `auto (sshd CI)`: `internal/agmsg` — `TestSSHDRelayDeliversAcrossHostsWithoutDuplicates` |
 | C5a | Board calls agmsg with inherited self-naming settings | Local and SSH reads/sends override self-naming with `AGMSG_SELF_NAME=off`; Install / Update inherit the same fixed opt-out. Bash startup cannot re-enable it; caller-pane markers are removed to avoid durable rename skip marks. HOME, exact post-login PATH and storage settings are preserved | `auto`: `internal/agmsg` — `TestAgmsgScriptsDisableSelfNaming`, `TestInstallerUsesArchiveAndIsolatedHome`, `TestAgmsgBashStartupAndPaneIsolation`; `auto (opt-in)`: `internal/agmsg` — `TestAgmsgContract_BoardSendDoesNotSuppressLaterRename` |
 | C6 | agmsg really does need that claim, and honors it | Without a claim, one pane's watcher receives the *other* pane's messages; after `actas-claim.sh` it receives only its own | `auto (opt-in)`: `make test-agmsg-contract AGMSG_PATH=~/.agents/skills/agmsg` — `internal/agmsg/agmsg_contract_test.go`; runs in CI via `.github/workflows/agmsg-contract.yml` |
 
@@ -101,7 +101,6 @@ Verification column values:
 | C439d | An unused SSH host is still connecting | Healthy hosts are polled without waiting for that dial; identical errors are logged on state change | `auto`: root — `TestBoardPendingDialDoesNotDelayHealthyHost`; `internal/board` — `TestPollLogsOnlyWhenFailureStateChanges`, `TestConcurrentPollTicksLogPersistentHostFailureOnce` |
 | C439e | A configured host key is removed while collection and messaging run | The execution port refuses further commands and dials even if the OpenSSH alias remains | `auto`: `internal/hostexec` — `TestRemovedHostCannotRunOrDialAgain` |
 
-| C439f | Sending before polling, after reconnect or after connection loss | A send waits for a successful dial within its context; polling still does not wait | `auto`: root — `TestBoardSendWaitsForDialBeforePollAndAfterConnectionLoss`, `TestBoardPendingDialDoesNotDelayHealthyHost` |
 
 ## F. Documentation
 
@@ -395,18 +394,18 @@ Stated explicitly, because an absent row reads as an oversight and these are dec
 - **K15's two SSH hosts are in-process fixtures.** The real-`sshd` acceptance ran on one machine,
   whose loopback is the panemux host's own, so the same port on two real hosts is verified only
   against fixtures standing in for them.
-- **Remote (`ssh` / `ssh_tmux`) board panes have no end-to-end scenario.** The remote paths are
-  unit-tested (C7) but never walked end to end, because doing so needs a second host the suite
-  cannot assume. Host routing combinations rely on `internal/board`'s `TestRelay_IdentityRoutes` and
-  `TestRelay_QualifiedBroadcast`, not live SSH, and the agmsg fixture is exercised by
-  `internal/agmsg`'s `TestE2EAgmsgFixture*` rather than an installed agmsg release.
+- **Remote (`ssh` / `ssh_tmux`) board panes have no end-to-end scenario.** The real-sshd job verifies
+  agmsg installation and browserless host-to-host relaying, but not a configured SSH pane or layout
+  path. Host routing combinations rely on `internal/board`'s `TestRelay_IdentityRoutes`, and the
+  agmsg fixture is exercised by `internal/agmsg`'s `TestE2EAgmsgFixture*` rather than an installed
+  agmsg release.
 - **The agmsg contract tests stay opt-in locally** (C6, G2–G8). They need a real agmsg install and
   `sqlite3`, so running them inside `make check` would stop it being hermetic. CI does run them
   (G9/G10), which is where the drift signal comes from; a contributor without agmsg installed sees
   them skip.
-- **Nothing verifies the contract against a *remote* agmsg install.** `RemoteAgmsgClient` builds and
-  escapes its commands identically and is unit-tested, but Tier 2 only ever drives the local client,
-  for the same reason C7's remote paths have no e2e row: a second host cannot be assumed.
+- **The full agmsg compatibility contract does not run against a *remote* install.** The sshd job
+  probes one real remote install and relays through a fixture-backed remote adapter, but the Tier 2
+  compatibility matrix still drives only the local client.
 - **Install scenarios A1/A2 are manual.** CI builds the binary on every PR, but nobody automatically
   downloads a release artifact and runs it.
 - **Every row in section F is manual.** Documentation accuracy is not mechanically checkable here.
@@ -470,7 +469,7 @@ genuinely alters no use case.
 | # | Scenario | Expected | Verification |
 |---|---|---|---|
 | G435a | Manually install or update pinned agmsg | Missing offers Install, older offers Update, newer remains unchanged, alternate install is refused, verified cache works offline | `auto`: `internal/agmsg` — `TestAgmsgToolStatesAndInstallSafety`, `TestPinnedSourceFetchVerifyAndOfflineCache`, `TestPinnedWarningIncludesNewerPatch`, `TestToolReleaseOrderingAtEveryComponent` |
-| G435b | Update while board calls are active | Paused calls fail promptly; affected relay cursors remain retryable and the absence cache resets after the tool revision changes | `auto`: `internal/board` — `TestRelayPausedDestinationPreservesSourceCursor`, `TestBroadcastWhilePausedDoesNotSend`; `internal/agmsg` — `TestClientPauseRefusesEveryOperationAndInvalidatesAbsence`; `internal/hosttools` — `TestToolRevisionIncreasesAfterSuccessfulOrPartialInstall` |
+| G435b | Update while board calls are active | Paused calls fail promptly; affected relay cursors remain retryable and the absence cache resets after the tool revision changes | `auto`: `internal/board` — `TestRelayPausedDestinationPreservesSourceCursor`; `internal/agmsg` — `TestClientPauseRefusesEveryOperationAndInvalidatesAbsence`; `internal/hosttools` — `TestToolRevisionIncreasesAfterSuccessfulOrPartialInstall` |
 | G435c | Host menu feedback | Version, newer warning, installer consent, failure output, retry and restart guidance; one global Update automatically checkbox and unattended-installer consent | `auto`: `frontend/src/components/HostTools.agmsg.test.tsx` |
 | G435d | Local prerequisites or pinned-source git fails | Missing dependencies and git stderr remain in setup/acquisition errors | `auto`: `internal/agmsg` — `TestLocalPrerequisitesPreserveMissingToolNames`, `TestLocalGitFailuresRetainSourceDiagnostics` |
 | G435e | A describe or dirty agmsg tree is installed | Unknown version, startup warning, and no Install / Update that could overwrite an unordered build | `auto`: `internal/agmsg` — `TestNonReleaseProvenanceIsNotInstalledOrSilentlyDowngraded` |

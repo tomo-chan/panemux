@@ -234,7 +234,7 @@ the surfaces were not used, and they carried about a fifth of the test code (Go 
   the host menu's agmsg Install / Update. `GET /api/session` stays and now reports only
   `agent_board_enabled`, which gates that host tool. `BoardCache`'s readers and `Relay.Broadcast`
   stay without a production caller, because the planned cross-host send and subscribe API is their
-  consumer; deleting and rewriting them would lose their tests. The cache half of this decision is
+  consumer; deleting and rewriting them would lose their tests. Both halves of this decision are
   superseded by [UI-less cross-host messaging](#ui-less-cross-host-messaging-2026-12-28).
 - **The host observation generations**, which drop a collection result older than the host's last
   accepted one or from a replaced connection, stay as `internal/api/host_observation.go`: the relay's
@@ -1297,9 +1297,12 @@ task observation therefore remain independent of messaging delivery.
   removed Agent Board UI. Removing the watcher also removed the need for host-observation generations
   and deferred observation commits, so task observation is again consumer-driven rather than kept
   alive for the relay.
-- **`Relay.Broadcast` stays for now** even though composition has no production caller. It is the
-  existing send primitive behind the own-send ledger whose security behavior this stage is required
-  to preserve. No subscription, delivery-status, or HTTP messaging API is added before its caller
+- **`Relay.Broadcast` is deleted** after checking that every remaining caller is a test. A send
+  operation without a production caller is not part of the component's public API; when a later
+  diagnostics/send stage needs one, it must add that entry point back together with the own-send
+  ledger's record-on-send/forget-on-failure integration. The ledger itself and its model-checked
+  behavior stay unchanged because this stage is required not to alter relay, ledger, or cursor
+  behavior. No subscription, delivery-status, or HTTP messaging API is added before its caller
   arrives; that API is deliberately left to the diagnostics/send stage that will use it.
 - **Board process evidence stays out of this stage's deletion scope**: `BoardAgents`, Board process
   rules, and the registry `board` capability are part of the component-③ observation/registry
