@@ -65,10 +65,11 @@ func resolveHostAgmsgPath(ctx context.Context, runner host.Runner, path string) 
 // when the tool manager changes its revision. Discovery is published once;
 // probes leave the cache mutex free while doing I/O.
 type Client struct {
-	beginCall           func() (func(), error)
-	revision            func() uint64
 	runner              host.Runner
 	sendRunner          host.Runner
+	absentRetryAt       time.Time
+	beginCall           func() (func(), error)
+	revision            func() uint64
 	now                 func() time.Time
 	resolvedPath        *string
 	id, path            string
@@ -77,7 +78,6 @@ type Client struct {
 	seenRevision        uint64
 	absent              bool
 	absentProbeInFlight bool
-	absentRetryAt       time.Time
 }
 
 func (c *Client) HostID() string { return c.id }
@@ -117,11 +117,12 @@ func (c *Client) ready(ctx context.Context, runner host.Runner) (board.MessageCl
 // turn every relay poll into another SSH probe.
 func (c *Client) cachedClient(runner host.Runner) (board.MessageClient, bool) {
 	if c.absent {
-		if c.absentProbeInFlight || c.now().Before(c.absentRetryAt) {
+		now := c.now()
+		if c.absentProbeInFlight || now.Before(c.absentRetryAt) {
 			return nil, true
 		}
 		c.absentProbeInFlight = true
-		c.absentRetryAt = c.now().Add(c.absentRetryAfter)
+		c.absentRetryAt = now.Add(c.absentRetryAfter)
 		return nil, false
 	}
 	if c.resolvedPath == nil {

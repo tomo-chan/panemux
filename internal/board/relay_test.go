@@ -224,7 +224,9 @@ func TestRelayEndpointLegacyCursorIsAdoptedThenReplaced(t *testing.T) {
 	r.LoadCursors([]CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy"}})
 
 	require.NoError(t, r.Poll(context.Background()))
-	assert.Equal(t, []CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy", Endpoint: "endpoint-a"}}, r.Cursors())
+	assert.Equal(t,
+		[]CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy", Endpoint: "endpoint-a"}},
+		r.Cursors())
 	assert.Zero(t, persistCalls, "adopting a legacy cursor's endpoint must not rewrite or discard it")
 
 	endpoint = "endpoint-b"

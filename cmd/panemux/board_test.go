@@ -145,7 +145,10 @@ func TestBoardEndpointIdentityUsesEffectiveDestinationNotCredentials(t *testing.
 	assert.Contains(t, inherited, "inherited")
 	assert.Contains(t, inherited, "2222")
 
-	baseConnection := config.SSHConnection{Host: "Example.Invalid", User: "demo", Password: "first", KeyFile: "/keys/one", KnownHostsFile: "/keys/known"}
+	baseConnection := config.SSHConnection{
+		Host: "Example.Invalid", User: "demo", Password: "first",
+		KeyFile: "/keys/one", KnownHostsFile: "/keys/known",
+	}
 	base := boardEndpointIdentity("direct", map[string]config.SSHConnection{"direct": baseConnection})
 	assert.Contains(t, base, "example.invalid", "DNS names are case-insensitive destination identity")
 	assert.NotContains(t, base, "first", "credentials must never enter the persisted endpoint identity")

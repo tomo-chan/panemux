@@ -249,8 +249,8 @@ func TestConcurrentHostDiscoveryPublishesOneVersionWarning(t *testing.T) {
 }
 
 type manualClock struct {
-	mu      sync.Mutex
 	current time.Time
+	mu      sync.Mutex
 }
 
 func newManualClock() *manualClock {
@@ -309,7 +309,8 @@ func TestConfirmedAbsenceRetriesAfterInterval(t *testing.T) {
 	_, err = client.Since(context.Background(), "panemux", "", 10)
 	require.NoError(t, err)
 	require.Equal(t, 2, probes, "absence should be retried at the configured interval")
-	require.Equal(t, 1, strings.Count(logs.String(), "no agmsg installation"), "a still-absent retry must not repeat the warning every minute")
+	require.Equal(t, 1, strings.Count(logs.String(), "no agmsg installation"),
+		"a still-absent retry must not repeat the warning every minute")
 	require.Zero(t, reads)
 
 	present = true

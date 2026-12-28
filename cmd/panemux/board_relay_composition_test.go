@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -75,7 +76,7 @@ func installRelayFixtureAgmsg(t *testing.T, home string, nextID int) {
 		require.NoError(t, os.WriteFile(filepath.Join(scripts, name), source, 0o700))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "VERSION"), []byte(agmsg.TestedAgmsgVersion+"\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "next_id"), []byte(fmt.Sprint(nextID)+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "next_id"), []byte(strconv.Itoa(nextID)+"\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "messages.jsonl"), nil, 0o600))
 }
 
@@ -84,8 +85,9 @@ func seedRelayFixtureRow(t *testing.T, home, id, from, to, body string) {
 	store := filepath.Join(home, ".agents", "skills", "agmsg", "messages.jsonl")
 	file, err := os.OpenFile(store, os.O_APPEND|os.O_WRONLY, 0o600)
 	require.NoError(t, err)
-	_, err = fmt.Fprintf(file, `{"type":"message_sent","id":"%s","team":"panemux","from":"%s","to":"%s","body":"%s","at":"2026-01-01T00:00:00Z"}`+"\n",
-		id, from, to, body)
+	rowFormat := `{"type":"message_sent","id":"%s","team":"panemux",` +
+		`"from":"%s","to":"%s","body":"%s","at":"2026-01-01T00:00:00Z"}` + "\n"
+	_, err = fmt.Fprintf(file, rowFormat, id, from, to, body)
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
 }
@@ -187,7 +189,8 @@ func TestRelayConnectionReplacementDoesNotCarryCursorAcrossEndpoints(t *testing.
 	require.NoError(t, relay.Poll(context.Background()))
 
 	for _, body := range []string{"endpoint-b-2000", "endpoint-b-2001", "endpoint-b-2002"} {
-		require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, body), "endpoint replacement must neither skip nor duplicate %s", body)
+		require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, body),
+			"endpoint replacement must neither skip nor duplicate %s", body)
 	}
 
 	entry := fixture.cfg.SSHConnections["dev"]
@@ -199,7 +202,8 @@ func TestRelayConnectionReplacementDoesNotCarryCursorAcrossEndpoints(t *testing.
 	seedRelayFixtureRow(t, endpointB.home, "2003", "worker", "orch@local", "endpoint-b-2003")
 	require.NoError(t, relay.Poll(context.Background()))
 	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-2003"))
-	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-2002"), "an authentication-only edit must not replay the old endpoint window")
+	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-b-2002"),
+		"an authentication-only edit must not replay the old endpoint window")
 }
 
 func TestRelayManualAgmsgInstallIsDiscoveredAfterConfirmedAbsence(t *testing.T) {
