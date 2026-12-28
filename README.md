@@ -203,9 +203,10 @@ preference for older installed copies on all hosts. Discovery looks for `scripts
 fixed `~/.agents/skills/agmsg` location. If it isn't there, panemux logs one warning naming the host and the path it looked in,
 and skips that host — that host is left out of relaying, and nothing else about its panes changes.
 
-Remote hosts run these scripts over the SSH exec channel, which does not source `.bashrc`/`.profile`.
-Whatever agmsg needs (`bash`, `node`, `sqlite3`) must be on the non-interactive `PATH` — a common
-surprise when agmsg was installed under `nvm`/`asdf` in an interactive session.
+Remote hosts run these scripts over the SSH exec channel, which starts as a non-interactive shell.
+When a required command (`bash`, `node`, `sqlite3`) is missing there, panemux reads the user's
+login-shell `PATH` and appends the marked result as data, so an `nvm`/`asdf` installation visible
+only after login can still be found.
 
 ### Configuration
 
