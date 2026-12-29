@@ -1355,13 +1355,62 @@ OpenSSH configuration semantics, the relay no longer tracks `~/.ssh/config` revi
   that connection is redialed after a failure, explicit forget/reconnect, or restart. This is
   deliberate: it avoids pretending panemux can safely reinterpret a live connection as a different
   endpoint, at the cost of requiring a reconnect for the new file resolution.
-- **First backfills remain cold until admitted.** Reading rows is not enough to consume an endpoint's
-  first-read backfill. If destination admission fails (for example during a managed agmsg update),
-  the next retry still uses `BackfillLimit`; only an admitted batch can move the endpoint to the
-  steady-state `Limit`. This preserves the older rows that the steady-state newest window would have
-  omitted. Ordinary forwarding failures after admission keep the documented best-effort semantics and
-  still advance the cursor.
+- **First-read page size is not a loss boundary.** The initial version of this decision treated the
+  backfill and steady-state limits as windows and kept best-effort forwarding after admission. The
+  acknowledged-delivery decision below supersedes that part: the renamed `BackfillPageSize` and
+  `PollPageSize` only bound one backward-pagination read, and a paused destination retains rows
+  already read instead of making the relay reread a moving window.
 - **Legacy cursor adoption is durable or dirty.** Once a pre-endpoint cursor is adopted in memory,
   failure to persist that ownership leaves the cursor state dirty. Every later poll retries the write,
   including a quiet poll with no rows, until persistence is acknowledged; only then does the relay
   return to its normal write-only-on-change behavior.
+
+
+## Acknowledged cross-host relay delivery (2026-12-29)
+
+The follow-up to PR #671 changes relay delivery from UDP-like best effort to TCP-like acknowledged
+transport. Two review findings motivated the resource and read-shape parts: a paused destination
+made every poll reread the whole backfill window (losing rows as that window slid), and a blocked
+cursor write could park another poll goroutine on every tick.
+
+- **The cursor is an acknowledgment.** A source cursor advances only after the destination write
+  succeeds or the row becomes terminally complete. The cursor write is attempted before the next
+  row is sent, and a failed write is retried before any later read or delivery. This makes the
+  durable position mean "everything before here was written or deliberately completed", not merely
+  "these rows were read".
+- **Count limits are page sizes, not loss budgets.** agmsg exposes backward pagination through
+  `--before-id` but no forward cursor, so the relay walks pages back to its cursor instead of
+  dropping rows outside one newest window. Measurements from the real board workload were small —
+  one team had 365 messages over 9.5 days, at most 18 messages in one hour, and a largest body of
+  584 bytes — so the former 200/1000 row limits were never needed as performance protection. They
+  remain only as `PollPageSize`/`BackfillPageSize` SSH/script round-trip sizes.
+- **Ordering follows the acknowledgment shape.** Messages from one sender must arrive in send order.
+  Since agmsg offers one source cursor rather than per-row acknowledgments, the implementation uses
+  stricter source-order processing: a failed row blocks every later row already read from that
+  source. That head-of-line cost is deliberate; letting unrelated rows overtake would still leave
+  their acknowledgments stuck behind the failed row and would widen duplication after a restart.
+- **Loss is explicit.** If pagination reaches the oldest available source row without finding the
+  cursor, the relay stops that source with a possible-loss flag instead of silently skipping ahead
+  or replaying the newest window. `Relay.DeliveryStatus` exposes per-destination pending count,
+  oldest pending age, and that flag in process. No HTTP diagnostics endpoint is added before its
+  stage-8.2 caller.
+- **Failure is visible to the sender.** Unknown hosts and roster-unknown recipient names produce an
+  immediate plain-text `_system` non-delivery notice and complete the row. A continuously failing
+  destination produces one ten-minute "still undelivered" notice and a 24-hour final notice before
+  the row completes. `_system` notices are terminal and never relayed, preventing loops. Destination
+  roster reads are cached only within one already read batch; an unreadable roster is an
+  unreachable destination, not proof of an unknown name. The precheck is necessary because the
+  `send.sh --force` needed for `_system` and qualified remote senders bypasses agmsg's own recipient
+  membership validation as well.
+- **Ticks are serialized.** Hosts inside one pass still run concurrently, but a pass is synchronous
+  and a tick arriving while it runs coalesces through `time.Ticker`'s normal single pending value.
+  This removes the parked-goroutine accumulation without making one slow host exclude healthy hosts
+  from its own pass.
+- **Deduplication remains impossible to complete with the current agmsg write contract.** `send.sh`
+  has no idempotency key and the destination-side read schema has no sender-connection plus
+  source-message-ID field the relay could use as a deduplication key. The accepted residual window
+  is a crash after a successful send but before the cursor write reaches disk; because sends and
+  cursor writes are row-at-a-time, only that row can duplicate. Failure timers and the warning-sent
+  bit are in-memory retry state, so a restart can repeat the ten-minute notice even though the row
+  itself is not lost. A row queued behind a failed earlier row has not been attempted, so its own
+  failure timer starts when it reaches the front.

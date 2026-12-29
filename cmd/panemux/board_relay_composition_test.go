@@ -27,6 +27,10 @@ import (
 	"panemux/internal/sshconfig"
 )
 
+const relayFixtureMembers = `{"name":"orch","types":[],"project":null}
+{"name":"worker","types":[],"project":null}
+`
+
 // shellEndpointConn is the test endpoint half of hostexec.Conn: it executes
 // the same sh -s command shape an SSH exec channel receives, with HOME pointing
 // at one test-owned endpoint directory so independent endpoints keep independent
@@ -85,6 +89,7 @@ func installRelayFixtureAgmsg(t *testing.T, home string, nextID int) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "VERSION"), []byte(agmsg.TestedAgmsgVersion+"\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "next_id"), []byte(strconv.Itoa(nextID)+"\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "messages.jsonl"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "members.jsonl"), []byte(relayFixtureMembers), 0o600))
 }
 
 func seedRelayFixtureRow(t *testing.T, home, id, from, to, body string) {
@@ -367,7 +372,7 @@ func TestRelayReplacementEndpointFirstReadBackfillsBacklog(t *testing.T) {
 		return relayFixtureHasBodyCount(fixture.localHome, "endpoint-b-backlog-001", 1) &&
 			relayFixtureHasBodyCount(fixture.localHome, "endpoint-b-backlog-201", 1)
 	}, 30*time.Second, 20*time.Millisecond,
-		"the first read from a replacement endpoint must use the cold-start backfill window")
+		"the first read from a replacement endpoint must use the cold-start backfill page")
 }
 
 func TestRelayEndpointRoundTripThroughConfigDoesNotReplay(t *testing.T) {
@@ -444,6 +449,7 @@ func TestRelayLegacyCursorAdoptionIsDurableAcrossQuietRestart(t *testing.T) {
 	endpointB := fixture.endpoints["endpoint-b.invalid"]
 	installRelayFixtureAgmsg(t, endpointA.home, 2000)
 	installRelayFixtureAgmsg(t, endpointB.home, 3000)
+	seedRelayFixtureRow(t, endpointA.home, "legacy", "worker", "worker", "legacy-source-row")
 	writeRelayFixtureLegacyCursor(t, fixture.localHome)
 
 	first := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
@@ -516,7 +522,7 @@ func TestRelayManualAgmsgInstallFirstReadBackfillsBacklog(t *testing.T) {
 		return relayFixtureHasBodyCount(fixture.localHome, "manual-install-backlog-001", 1) &&
 			relayFixtureHasBodyCount(fixture.localHome, "manual-install-backlog-201", 1)
 	}, 30*time.Second, 20*time.Millisecond,
-		"a host with no cursor must use the cold-start backfill window when manual installation first appears")
+		"a host with no cursor must use the cold-start backfill page when manual installation first appears")
 }
 
 func TestRelayManualAgmsgInstallIsDiscoveredAfterConfirmedAbsence(t *testing.T) {

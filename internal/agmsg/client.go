@@ -50,7 +50,15 @@ func NewClient(cfg ClientConfig) *Client {
 		runner: cfg.Runner, sendRunner: cfg.SendRunner, now: now, absentRetryAfter: absentRetryAfter}
 }
 
-var _ board.MessageClient = (*Client)(nil)
+var (
+	_ board.MessageClient       = (*Client)(nil)
+	_ board.MessageMemberLister = (*Client)(nil)
+)
+
+type remoteMessageClient interface {
+	board.MessageClient
+	board.MessageMemberLister
+}
 
 func resolveHostAgmsgPath(ctx context.Context, runner host.Runner, path string) (string, error) {
 	resolved, err := ResolveRemoteAgmsgPath(ctx, runner, path)
@@ -81,7 +89,7 @@ type Client struct {
 }
 
 func (c *Client) HostID() string { return c.id }
-func (c *Client) ready(ctx context.Context, runner host.Runner) (board.MessageClient, error) {
+func (c *Client) ready(ctx context.Context, runner host.Runner) (remoteMessageClient, error) {
 	c.mu.Lock()
 	client, known := c.cachedClient(runner)
 	absentRetry := !known && c.absent
@@ -115,7 +123,7 @@ func (c *Client) ready(ctx context.Context, runner host.Runner) (board.MessageCl
 // cachedClient requires mu. The cache records discovery, not the execution lane.
 // A due absence retry is marked before probing so transport failures cannot
 // turn every relay poll into another SSH probe.
-func (c *Client) cachedClient(runner host.Runner) (board.MessageClient, bool) {
+func (c *Client) cachedClient(runner host.Runner) (remoteMessageClient, bool) {
 	if c.absent {
 		now := c.now()
 		if c.absentProbeInFlight || now.Before(c.absentRetryAt) {
@@ -141,7 +149,7 @@ func (c *Client) endAbsentRetryProbe() {
 // Concurrent successful discoveries publish one cache entry and one warning.
 func (c *Client) finishProbe(
 	runner host.Runner, path string, present bool, version string, versionErr error, absentRetry bool,
-) board.MessageClient {
+) remoteMessageClient {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if absentRetry {
@@ -185,6 +193,36 @@ func (c *Client) since(ctx context.Context, team, after string, limit int) ([]bo
 	}
 	return rows, nil
 }
+func (c *Client) messagesBefore(ctx context.Context, team, beforeID string, limit int) ([]board.Row, error) {
+	client, err := c.ready(ctx, c.runner)
+	if err != nil {
+		return nil, err
+	}
+	if client == nil {
+		return nil, board.ErrMessagesUnavailable
+	}
+	rows, err := client.MessagesBefore(ctx, team, beforeID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read host message pages: %w", err)
+	}
+	return rows, nil
+}
+
+func (c *Client) members(ctx context.Context, team string) ([]string, error) {
+	client, err := c.ready(ctx, c.runner)
+	if err != nil {
+		return nil, err
+	}
+	if client == nil {
+		return nil, board.ErrMessagesUnavailable
+	}
+	members, err := client.Members(ctx, team)
+	if err != nil {
+		return nil, fmt.Errorf("read host message roster: %w", err)
+	}
+	return members, nil
+}
+
 func (c *Client) send(ctx context.Context, team, from, to, body string) error {
 	if err := validateMessageBody(body); err != nil {
 		return err

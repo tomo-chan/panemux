@@ -56,6 +56,31 @@ func parseAgmsgMessageRows(data []byte, host string) []board.Row {
 	return rows
 }
 
+// agmsgMemberRow is the JSONL shape api.sh's "members" verb emits per line.
+// Only the member name is part of panemux's routing decision; type and project
+// metadata remain agmsg-owned.
+type agmsgMemberRow struct {
+	Name string `json:"name"`
+}
+
+// parseAgmsgMemberNames decodes `api.sh get teams <team> members` JSONL with
+// the same line-tolerant convention as message rows.
+func parseAgmsgMemberNames(data []byte) []string {
+	var names []string
+	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		var raw agmsgMemberRow
+		if err := json.Unmarshal(line, &raw); err != nil || raw.Name == "" {
+			continue
+		}
+		names = append(names, raw.Name)
+	}
+	return names
+}
+
 // filterRowsAfter returns the rows that follow afterID in the order api.sh
 // itself returned them.
 //
@@ -77,13 +102,11 @@ func parseAgmsgMessageRows(data []byte, host string) []board.Row {
 // never re-delivers a row an earlier poll already handled.
 //
 // Two cases yield every row: an afterID that is empty (no cursor yet, i.e.
-// cold start) and one that is absent from this response. Absent means the
-// cursor scrolled out of the poll window — more than --limit new rows since
-// the last poll, or a reset store — and agmsg has no forward "since"
-// primitive to resolve it with (only backwards --before-id pagination), so
-// the window is re-delivered rather than skipped. This may duplicate a
-// successful forward and self-corrects on the next poll; it does not imply
-// retries for failed forwards. See docs/backend/agent-board/relay.md.
+// cold start) and one that is absent from this response. This compatibility
+// window behavior is retained for Since callers, but the relay no longer uses
+// it for cursor recovery: relay pagination reads backward with MessagesBefore
+// and treats a cursor absent from the source history as possible loss instead.
+// See docs/backend/agent-board/relay.md.
 func filterRowsAfter(rows []board.Row, afterID string) []board.Row {
 	if afterID == "" {
 		return rows

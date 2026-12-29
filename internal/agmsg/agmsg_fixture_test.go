@@ -91,6 +91,13 @@ func TestAgmsgFixture_QualifiedMessages(t *testing.T) {
 	}
 }
 
+func TestAgmsgFixture_TeamMembers_ParseNamesInOrder(t *testing.T) {
+	data := readFixture(t, "get_team_members.jsonl")
+
+	assert.Equal(t, []string{"pane-a", "pane-b"}, parseAgmsgMemberNames(data),
+		"the relay's roster precheck must consume the members JSONL shape captured from real agmsg")
+}
+
 func TestAgmsgFixture_TeamMessages_FilterRowsAfterCursor(t *testing.T) {
 	data := readFixture(t, "get_team_messages.jsonl")
 	rows := parseAgmsgMessageRows(data, "local")

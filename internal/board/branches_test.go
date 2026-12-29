@@ -195,7 +195,7 @@ func TestRelaySkipsDeliveryToAHostWithNoClient(t *testing.T) {
 	require.NoError(t, r.Poll(context.Background()),
 		"an undeliverable message must not fail the whole poll")
 
-	assert.Contains(t, logs.String(), `no client for host "host-unreachable"`)
+	assert.Contains(t, logs.String(), `unknown host "host-unreachable"`)
 	assert.Contains(t, logs.String(), `pane "codex-b"`)
 }
 
@@ -211,8 +211,8 @@ func TestRelayLogsAFailedSendAndKeepsPolling(t *testing.T) {
 	r := newTestRelay(map[string]MessageClient{"host-a": hostA, "host-b": hostB},
 		map[string]string{"claude-a": "host-a", "codex-b": "host-b"})
 
-	require.NoError(t, r.Poll(context.Background()),
-		"one host's delivery failure must not abort the tick for every other host")
+	require.ErrorContains(t, r.Poll(context.Background()), "ssh: connection refused",
+		"the failed write must be visible while other hosts continue in the same pass")
 
 	assert.Contains(t, logs.String(), `relaying to host "host-b" failed`)
 	assert.Contains(t, logs.String(), "ssh: connection refused")

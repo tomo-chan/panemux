@@ -16,6 +16,16 @@ import (
 	"panemux/internal/session"
 )
 
+const sshdFixtureMembers = `{"name":"pane-a","types":[],"project":null}
+{"name":"pane-b","types":[],"project":null}
+{"name":"board-worker","types":[],"project":null}
+{"name":"board-main","types":[],"project":null}
+{"name":"local-worker","types":[],"project":null}
+{"name":"remote-worker","types":[],"project":null}
+{"name":"orch","types":[],"project":null}
+{"name":"worker","types":[],"project":null}
+`
+
 // sshdPoolFromEnv dials the container `make test-sshd` starts
 // (scripts/test-sshd.sh). Without it the test is skipped.
 func sshdPoolFromEnv(t *testing.T) *hostexec.Pool {
@@ -136,6 +146,7 @@ func writeSSHDRelayFixture(t *testing.T) string {
 		require.NoError(t, os.WriteFile(filepath.Join(scripts, name), source, 0o700))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "next_id"), []byte("1000\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "members.jsonl"), []byte(sshdFixtureMembers), 0o600))
 	return root
 }
 
@@ -173,7 +184,7 @@ func TestSSHDRelayDeliversAcrossHostsWithoutDuplicates(t *testing.T) {
 	localClient := NewRemoteAgmsgClient(host.Local.BoardID(), writeSSHDRelayFixture(t), host.Bind(localPool, host.Local))
 
 	const team = "panemux-relay"
-	relay := board.NewRelay(board.RelayConfig{Team: team, Limit: 100, BackfillLimit: 1000,
+	relay := board.NewRelay(board.RelayConfig{Team: team, PollPageSize: 100, BackfillPageSize: 1000,
 		Clients:   map[string]board.MessageClient{"local": localClient, remoteID: remoteClient},
 		PaneHosts: map[string]string{"local-worker": "local", "remote-worker": remoteID}})
 

@@ -98,13 +98,16 @@ func validateAgmsgIdentifier(label, value string) error {
 	return nil
 }
 
-var _ board.MessageClient = (*RemoteAgmsgClient)(nil)
+var (
+	_ board.MessageClient       = (*RemoteAgmsgClient)(nil)
+	_ board.MessageMemberLister = (*RemoteAgmsgClient)(nil)
+)
 
 // Shell variables cannot represent NUL bytes. Reject before executing a script
 // rather than silently sending altered text or breaking own-send ledger hashes.
 func validateMessageBody(body string) error {
 	if strings.IndexByte(body, 0) >= 0 {
-		return errors.New("agmsg: message body contains unsupported NUL byte")
+		return fmt.Errorf("%w: agmsg message body contains unsupported NUL byte", board.ErrUnsupportedMessage)
 	}
 	return nil
 }
@@ -155,17 +158,43 @@ func (c *RemoteAgmsgClient) Send(ctx context.Context, team, from, to, body strin
 	return nil
 }
 
-func (c *RemoteAgmsgClient) Since(ctx context.Context, team, afterID string, limit int) ([]board.Row, error) {
+func (c *RemoteAgmsgClient) messagesPage(ctx context.Context, team, beforeID string, limit int) ([]board.Row, error) {
 	if err := validateAgmsgIdentifier("team", team); err != nil {
 		return nil, err
 	}
 
 	args := []string{c.apiScript(), "get", "teams", team, "messages", "--limit", strconv.Itoa(limit)}
+	if beforeID != "" {
+		args = append(args, "--before-id", beforeID)
+	}
 	out, err := c.executor.Run(ctx, agmsgExecArguments, args...)
 	if err != nil {
 		return nil, fmt.Errorf("agmsg api.sh (remote): %w", err)
 	}
-	return filterRowsAfter(parseAgmsgMessageRows(out, c.HostID()), afterID), nil
+	return parseAgmsgMessageRows(out, c.HostID()), nil
+}
+
+func (c *RemoteAgmsgClient) MessagesBefore(ctx context.Context, team, beforeID string, limit int) ([]board.Row, error) {
+	return c.messagesPage(ctx, team, beforeID, limit)
+}
+
+func (c *RemoteAgmsgClient) Since(ctx context.Context, team, afterID string, limit int) ([]board.Row, error) {
+	rows, err := c.messagesPage(ctx, team, "", limit)
+	if err != nil {
+		return nil, err
+	}
+	return filterRowsAfter(rows, afterID), nil
+}
+
+func (c *RemoteAgmsgClient) Members(ctx context.Context, team string) ([]string, error) {
+	if err := validateAgmsgIdentifier("team", team); err != nil {
+		return nil, err
+	}
+	out, err := c.executor.Run(ctx, agmsgExecArguments, c.apiScript(), "get", "teams", team, "members")
+	if err != nil {
+		return nil, fmt.Errorf("agmsg api.sh members (remote): %w", err)
+	}
+	return parseAgmsgMemberNames(out), nil
 }
 
 func validateIdentifiers(team, from, to string) error {

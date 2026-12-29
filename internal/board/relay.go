@@ -5,13 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 )
 
-// hostOperationTimeout bounds every individual Since/Send call the relay
+// hostOperationTimeout bounds every individual read, roster, or send call the relay
 // makes against one host. Poll's own ctx is process-lifetime (canceled only
 // on shutdown), so an operation deadline also bounds a half-open connection
 // or wedged messaging process. Poll runs hosts concurrently: a slow source
@@ -41,17 +42,14 @@ type Routing struct {
 // not import internal/config or internal/session, mirroring
 // MessageClient/host.Runner's own existing dependency direction.
 type RelayConfig struct {
-	CurrentRouting func() Routing
-	Clients        map[string]MessageClient // keyed by MessageClient.HostID()
-	PaneHosts      map[string]string        // board-enabled pane ID -> host (a key into Clients)
-	PersistCursors func(entries []CursorEntry) error
-	Team           string
-	Limit          int // steady-state row limit
-	BackfillLimit  int // cold-start row limit
-	// OperationTimeout bounds every individual Since/Send call against one
-	// host. Zero (the default for every real caller) falls back to
-	// hostOperationTimeout; tests that need to exercise the timeout itself
-	// without an actual multi-second wait can set a small value here.
+	CurrentRouting   func() Routing
+	Clients          map[string]MessageClient // keyed by stable host ID (panemux / ssh:<key>)
+	PaneHosts        map[string]string        // board-enabled pane ID -> stable host ID
+	PersistCursors   func(entries []CursorEntry) error
+	Now              func() time.Time // supplies relay time; nil uses time.Now
+	Team             string
+	PollPageSize     int // steady-state rows per backward-pagination page
+	BackfillPageSize int // rows per page on an endpoint's first read
 	OperationTimeout time.Duration
 }
 
@@ -161,21 +159,24 @@ func (b *cursorBook) entries(host, team string) []CursorEntry {
 // docs/backend/agent-board/relay.md's Cross-host relay section for the full design this
 // implements.
 type Relay struct {
-	ledger         *ownSendLedger
-	clients        map[string]MessageClient
+	lastPollErrors map[string]string
+	now            func() time.Time
 	paneHosts      map[string]string
 	currentRouting func() Routing
 	persist        func([]CursorEntry) error
-	cursors        map[string]*cursorBook // host -> endpoint-scoped cursor history
+	cursors        map[string]*cursorBook
+	sources        map[string]*sourceDeliveryState
 	polling        map[string]bool
-	lastPollErrors map[string]string
+	clients        map[string]MessageClient
+	ledger         *ownSendLedger
 	team           string
-	limit          int
-	backfillLimit  int
+	backfillSize   int
 	opTimeout      time.Duration
+	pollPageSize   int
+	cursorVersion  uint64
 	mu             sync.Mutex
-	persistDirty   bool
 	persistMu      sync.Mutex
+	persistDirty   bool
 }
 
 // NewRelay returns a Relay for cfg.
@@ -184,6 +185,18 @@ func NewRelay(cfg RelayConfig) *Relay {
 	if opTimeout <= 0 {
 		opTimeout = hostOperationTimeout
 	}
+	pollPageSize := cfg.PollPageSize
+	if pollPageSize <= 0 {
+		pollPageSize = 100
+	}
+	backfillSize := cfg.BackfillPageSize
+	if backfillSize <= 0 {
+		backfillSize = 1000
+	}
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
 	return &Relay{
 		ledger:         newOwnSendLedger(),
 		clients:        cfg.Clients,
@@ -191,12 +204,14 @@ func NewRelay(cfg RelayConfig) *Relay {
 		currentRouting: cfg.CurrentRouting,
 		persist:        cfg.PersistCursors,
 		cursors:        make(map[string]*cursorBook),
+		sources:        make(map[string]*sourceDeliveryState),
 		polling:        make(map[string]bool),
 		lastPollErrors: make(map[string]string),
 		team:           cfg.Team,
-		limit:          cfg.Limit,
-		backfillLimit:  cfg.BackfillLimit,
+		pollPageSize:   pollPageSize,
+		backfillSize:   backfillSize,
 		opTimeout:      opTimeout,
+		now:            now,
 	}
 }
 
@@ -221,6 +236,7 @@ func (r *Relay) LoadCursors(entries []CursorEntry) {
 		} else {
 			book.set(e.Endpoint, e.Cursor)
 		}
+		r.cursorVersion++
 	}
 }
 
@@ -267,7 +283,11 @@ func (r *Relay) endpointCursor(host, endpoint string) (cursor string, hasCursor 
 		book = newCursorBook()
 		r.cursors[host] = book
 	}
-	return book.adopt(endpoint)
+	cursor, hasCursor, changed = book.adopt(endpoint)
+	if changed {
+		r.cursorVersion++
+	}
+	return cursor, hasCursor, changed
 }
 
 // advanceEndpointCursor requires endpointCursor's book creation earlier in the
@@ -276,7 +296,11 @@ func (r *Relay) endpointCursor(host, endpoint string) (cursor string, hasCursor 
 func (r *Relay) advanceEndpointCursor(host, endpoint, cursor string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.cursors[host].set(endpoint, cursor)
+	changed := r.cursors[host].set(endpoint, cursor)
+	if changed {
+		r.cursorVersion++
+	}
+	return changed
 }
 
 func (r *Relay) endpointBackfilled(host, endpoint string) bool {
@@ -294,24 +318,63 @@ func (r *Relay) markEndpointBackfilled(host, endpoint string) {
 	r.mu.Unlock()
 }
 
-// Poll runs exactly one pass. The first successfully admitted read from each
-// endpoint uses one BackfillLimit-sized Since call; later reads from that endpoint
-// use the steady-state Limit. It processes returned rows and advances cursors.
-// If PersistCursors is set, it is called when cursor ownership or value changed,
-// and retried on every later pass until it reports success. Once the write is
-// acknowledged, a poll that finds nothing new (the common steady-state case, and
-// the permanent case for an operator with no board-enabled panes at all) must not
-// turn into a disk write every single interval forever. Poll never panics on a
-// per-host error; it logs and continues with the remaining hosts, returning a
-// joined error only for callers that want to observe failures.
+const (
+	deliveryWarningAfter = 10 * time.Minute
+	deliveryGiveUpAfter  = 24 * time.Hour
+)
+
+var errRelayPossibleLoss = errors.New("possible loss: relay cursor is absent from the source message history")
+
+type pendingDeliveryRow struct {
+	firstSeenAt    time.Time
+	failedSince    time.Time
+	row            Row
+	targetHost     string
+	warningSent    bool
+	cursorAdvanced bool
+}
+
+type sourceDeliveryState struct {
+	endpoint     string
+	pending      []pendingDeliveryRow
+	possibleLoss bool
+}
+
+// DestinationDeliveryStatus is the relay's in-memory retry-queue view for one
+// destination host. It is operational state, not a second message store: rows
+// not yet read because an earlier row is retrying are not part of the count.
+type DestinationDeliveryStatus struct {
+	Pending          int
+	OldestPendingFor time.Duration
+}
+
+// DeliveryStatus is the small status port diagnostics callers can poll. A
+// possible loss means one source cursor no longer exists in that source's
+// history; the relay refuses to skip forward silently.
+type DeliveryStatus struct {
+	ByDestination map[string]DestinationDeliveryStatus
+	PossibleLoss  bool
+}
+
+// Poll runs exactly one pass. A poll whose cursor write is still unacknowledged
+// first retries that write and does not read or deliver more rows until the
+// write succeeds. Hosts inside one pass still run concurrently, but Poll itself
+// is synchronous; Run never starts a second pass while one is alive.
 func (r *Relay) Poll(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("agent board relay: %w", err)
 	}
+	if r.persistenceDirty() {
+		if err := r.persistCursors(); err != nil {
+			err = fmt.Errorf("agent board relay: persisting relay cursors before new delivery: %w", err)
+			r.logPollResult("<relay>", err)
+			return err
+		}
+	}
+	r.logPollResult("<relay>", nil)
 
 	hosts := sortedHostKeys(r.routing().Clients)
-	errs := make([]error, len(hosts)+1) // last slot is cursor persistence
-	changes := make([]bool, len(hosts))
+	errs := make([]error, len(hosts))
 	var wg sync.WaitGroup
 	for i, host := range hosts {
 		r.mu.Lock()
@@ -325,8 +388,7 @@ func (r *Relay) Poll(ctx context.Context) error {
 		}
 		wg.Go(func() {
 			defer func() { r.mu.Lock(); delete(r.polling, host); r.mu.Unlock() }()
-			var err error
-			changes[i], err = r.pollHost(ctx, host)
+			err := r.pollHost(ctx, host)
 			if err != nil {
 				errs[i] = fmt.Errorf("host %q: %w", host, err)
 			}
@@ -334,25 +396,6 @@ func (r *Relay) Poll(ctx context.Context) error {
 		})
 	}
 	wg.Wait()
-	changed := false
-	for _, advanced := range changes {
-		changed = changed || advanced
-	}
-
-	if r.persist != nil {
-		r.persistMu.Lock()
-		if changed {
-			r.persistDirty = true
-		}
-		if r.persistDirty {
-			if err := r.persist(r.Cursors()); err != nil {
-				errs[len(hosts)] = fmt.Errorf("persisting relay cursors: %w", err)
-			} else {
-				r.persistDirty = false
-			}
-		}
-		r.persistMu.Unlock()
-	}
 
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("agent board relay: %w", err)
@@ -360,173 +403,495 @@ func (r *Relay) Poll(ctx context.Context) error {
 	return nil
 }
 
-// pollHost polls one host and reports whether cursor ownership or value changed.
-func (r *Relay) pollHost(ctx context.Context, host string) (bool, error) {
+func (r *Relay) persistenceDirty() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.persist != nil && r.persistDirty
+}
+
+func (r *Relay) cursorSnapshot() ([]CursorEntry, uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	hosts := make([]string, 0, len(r.cursors))
+	for host := range r.cursors {
+		hosts = append(hosts, host)
+	}
+	sort.Strings(hosts)
+	var entries []CursorEntry
+	for _, host := range hosts {
+		entries = append(entries, r.cursors[host].entries(host, r.team)...)
+	}
+	return entries, r.cursorVersion
+}
+
+// persistCursors writes one coherent cursor snapshot. If another host advances
+// a cursor while the write is in flight, success for the older snapshot leaves
+// the dirty bit set instead of falsely acknowledging the newer state.
+func (r *Relay) persistCursors() error {
+	if r.persist == nil {
+		return nil
+	}
+	r.persistMu.Lock()
+	defer r.persistMu.Unlock()
+	entries, version := r.cursorSnapshot()
+	err := r.persist(entries)
+	r.mu.Lock()
+	if err != nil || r.cursorVersion != version {
+		r.persistDirty = true
+	} else {
+		r.persistDirty = false
+	}
+	r.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("persisting relay cursors: %w", err)
+	}
+	return nil
+}
+
+func (r *Relay) sourceState(host, endpoint string) *sourceDeliveryState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	state := r.sources[host]
+	if state == nil || state.endpoint != endpoint {
+		// Volatile rows read from one endpoint are not reinterpreted as another
+		// endpoint's stream. Their durable cursor was never advanced, so returning
+		// to the old endpoint reads them again.
+		state = &sourceDeliveryState{endpoint: endpoint}
+		r.sources[host] = state
+	}
+	return state
+}
+
+func (r *Relay) pendingLen(state *sourceDeliveryState) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(state.pending)
+}
+
+func (r *Relay) setPending(state *sourceDeliveryState, rows []Row) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	state.pending = make([]pendingDeliveryRow, 0, len(rows))
+	for _, row := range rows {
+		state.pending = append(state.pending, pendingDeliveryRow{row: row, firstSeenAt: now})
+	}
+}
+
+func (r *Relay) frontPending(state *sourceDeliveryState) (pendingDeliveryRow, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(state.pending) == 0 {
+		return pendingDeliveryRow{}, false
+	}
+	return state.pending[0], true
+}
+
+func (r *Relay) updateFrontPending(state *sourceDeliveryState, row pendingDeliveryRow) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(state.pending) != 0 {
+		state.pending[0] = row
+	}
+}
+
+func (r *Relay) popPending(state *sourceDeliveryState) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(state.pending) != 0 {
+		state.pending = state.pending[1:]
+	}
+}
+
+func (r *Relay) sourcePossibleLoss(state *sourceDeliveryState) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return state.possibleLoss
+}
+
+func (r *Relay) markSourcePossibleLoss(state *sourceDeliveryState) {
+	r.mu.Lock()
+	state.possibleLoss = true
+	r.mu.Unlock()
+}
+
+func (r *Relay) pollHost(ctx context.Context, host string) error {
 	sourceRouting := r.routing()
 	client := sourceRouting.Clients[host]
 	if client == nil {
-		return false, nil
+		return nil
 	}
 	endpoint, known := routingEndpoint(host, sourceRouting.Endpoints)
 	if !known {
-		return false, nil
+		return nil
 	}
 	cursor, _, cursorChanged := r.endpointCursor(host, endpoint)
-	client, release, err := leaseMessages(client)
+	if cursorChanged {
+		if err := r.persistCursors(); err != nil {
+			return err
+		}
+	}
+	state := r.sourceState(host, endpoint)
+	if r.sourcePossibleLoss(state) {
+		return errRelayPossibleLoss
+	}
+	if r.pendingLen(state) == 0 {
+		if err := r.fillPending(ctx, host, endpoint, client, cursor, state); err != nil {
+			return err
+		}
+	}
+	return r.processPending(ctx, host, endpoint, client, state)
+}
+
+func (r *Relay) fillPending(
+	ctx context.Context, host, endpoint string, client MessageClient, cursor string, state *sourceDeliveryState,
+) error {
+	leased, release, err := leaseMessages(client)
 	if err != nil {
-		return cursorChanged, err
+		return err
 	}
 	defer release()
-
-	limit := r.limit
+	pageSize := r.pollPageSize
 	if !r.endpointBackfilled(host, endpoint) {
-		limit = r.backfillLimit
+		pageSize = r.backfillSize
 	}
-	sinceCtx, cancel := context.WithTimeout(ctx, r.opTimeout)
-	rows, err := client.Since(sinceCtx, r.team, cursor, limit)
-	cancel()
+	rows, err := r.rowsAfterCursor(ctx, leased, cursor, pageSize)
 	if err != nil {
 		if errors.Is(err, ErrMessagesUnavailable) {
-			return cursorChanged, nil
+			return nil
 		}
-		return cursorChanged, fmt.Errorf("since: %w", err)
+		if errors.Is(err, errRelayPossibleLoss) {
+			r.markSourcePossibleLoss(state)
+			log.Printf("agent board relay: host %q endpoint cursor cannot be found; possible loss", host)
+		}
+		return err
 	}
-	// Admit all involved destinations before consuming ledger entries, moving the
-	// cursor, or consuming this endpoint's first-read backfill. A paused destination
-	// leaves the source batch retryable with the same BackfillLimit window.
-	routing := r.routing()
-	leased, releaseDestinations, err := r.leaseDestinationClients(host, rows, routing, client)
-	if err != nil {
-		return cursorChanged, err
-	}
-	defer releaseDestinations()
 	r.markEndpointBackfilled(host, endpoint)
-	routing.Clients = leased
-	failedDestinations := make(map[string]bool)
-	for _, row := range rows {
-		r.processRowUsing(ctx, host, row, routing, failedDestinations)
-	}
-
-	newCursor := lastRowID(rows, cursor)
-	if newCursor == cursor {
-		return cursorChanged, nil
-	}
-	if r.advanceEndpointCursor(host, endpoint, newCursor) {
-		cursorChanged = true
-	}
-	return cursorChanged, nil
+	r.setPending(state, rows)
+	return nil
 }
 
-// leaseDestinationClients admits every destination needed by rows before any
-// row is consumed. The returned release function owns every successful lease;
-// if admission fails partway, leases already taken are released before the
-// error reaches the caller.
-func (r *Relay) leaseDestinationClients(
-	host string, rows []Row, routing Routing, source MessageClient,
-) (map[string]MessageClient, func(), error) {
-	leased := map[string]MessageClient{host: source}
-	releases := []func(){}
-	releaseAll := func() {
-		for i := len(releases) - 1; i >= 0; i-- {
-			releases[i]()
+func (r *Relay) messagePage(ctx context.Context, client MessageClient, beforeID string, limit int) ([]Row, error) {
+	pageCtx, cancel := context.WithTimeout(ctx, r.opTimeout)
+	defer cancel()
+	rows, err := client.MessagesBefore(pageCtx, r.team, beforeID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read messages before %q: %w", beforeID, err)
+	}
+	return rows, nil
+}
+
+// rowsAfterCursor reads backwards by page until it finds cursor. The page size
+// bounds one SSH read, never the amount of backlog that may be delivered.
+func (r *Relay) rowsAfterCursor(ctx context.Context, client MessageClient, cursor string, pageSize int) ([]Row, error) {
+	if pageSize <= 0 {
+		return nil, errors.New("agent board relay: page size must be positive")
+	}
+	page, err := r.messagePage(ctx, client, "", pageSize)
+	if err != nil {
+		return nil, fmt.Errorf("read newest message page: %w", err)
+	}
+	if len(page) == 0 {
+		if cursor == "" {
+			return nil, nil
+		}
+		return nil, errRelayPossibleLoss
+	}
+	pages := [][]Row{page}
+	if cursor == "" {
+		for len(page) == pageSize {
+			older, err := r.olderPageWithSize(ctx, client, page, pageSize)
+			if err != nil {
+				return nil, err
+			}
+			if len(older) == 0 {
+				break
+			}
+			pages = append(pages, older)
+			page = older
+			if len(page) < pageSize {
+				break
+			}
+		}
+		return flattenPages(pages, len(pages)-1, 0), nil
+	}
+	for {
+		if at := lastIDIndex(page, cursor); at >= 0 {
+			return flattenPages(pages, len(pages)-1, at+1), nil
+		}
+		if len(page) < pageSize {
+			return nil, errRelayPossibleLoss
+		}
+		older, err := r.olderPageWithSize(ctx, client, page, pageSize)
+		if err != nil {
+			return nil, err
+		}
+		if len(older) == 0 {
+			return nil, errRelayPossibleLoss
+		}
+		pages = append(pages, older)
+		page = older
+	}
+}
+
+func (r *Relay) olderPageWithSize(ctx context.Context, client MessageClient, page []Row, pageSize int) ([]Row, error) {
+	anchor := page[0].ID
+	if anchor == "" {
+		return nil, errors.New("agent board relay: cannot paginate before a row with an empty id")
+	}
+	older, err := r.messagePage(ctx, client, anchor, pageSize)
+	if err != nil {
+		return nil, fmt.Errorf("read older message page before %q: %w", anchor, err)
+	}
+	if len(older) != 0 && older[0].ID == anchor {
+		return nil, errors.New("agent board relay: message pagination made no backward progress")
+	}
+	return older, nil
+}
+
+func lastIDIndex(rows []Row, id string) int {
+	for i := len(rows) - 1; i >= 0; i-- {
+		if rows[i].ID == id {
+			return i
 		}
 	}
-	for _, row := range rows {
-		target, ok := resolveRecipient(row.To, routing)
-		dest := target.Host
-		if !ok || row.From == SystemID || !r.senderEligibleUsing(host, row, routing) ||
-			dest == "" || (dest == host && !strings.Contains(row.To, "@")) ||
-			leased[dest] != nil || routing.Clients[dest] == nil {
+	return -1
+}
 
+func flattenPages(pages [][]Row, oldestIndex, start int) []Row {
+	var out []Row
+	out = append(out, pages[oldestIndex][start:]...)
+	for i := oldestIndex - 1; i >= 0; i-- {
+		out = append(out, pages[i]...)
+	}
+	return out
+}
+
+func (r *Relay) processPending(
+	ctx context.Context, sourceHost, endpoint string, sourceClient MessageClient, state *sourceDeliveryState,
+) error {
+	rosters := map[deliveryRosterKey]deliveryRosterEntry{}
+	for {
+		pending, ok := r.frontPending(state)
+		if !ok {
+			return nil
+		}
+		if pending.cursorAdvanced {
+			r.popPending(state)
 			continue
 		}
-		client, release, err := leaseMessages(routing.Clients[dest])
-		if err != nil {
-			releaseAll()
-			return nil, nil, err
+		pending, complete, err := r.processDeliveryRow(ctx, sourceHost, sourceClient, pending, r.routing(), rosters)
+		if !complete {
+			r.updateFrontPending(state, pending)
+			return err
 		}
-		releases = append(releases, release)
-		leased[dest] = client
-	}
-	return leased, releaseAll, nil
-}
-
-// lastRowID returns the cursor to store after a poll: the id of the LAST
-// row the transport returned, which is the newest one, since the response is
-// ordered by a transport-native counter. IDs are opaque: the relay never parses
-// or compares them. An empty
-// response leaves the previous cursor in place.
-func lastRowID(rows []Row, prev string) string {
-	if len(rows) == 0 {
-		return prev
-	}
-	return rows[len(rows)-1].ID
-}
-
-// processRow routes one accepted original. Qualified senders are copies (or
-// forgeries), so they are never relayed again.
-func (r *Relay) processRow(ctx context.Context, sourceHost string, row Row) {
-	r.processRowUsing(ctx, sourceHost, row, r.routing(), nil)
-}
-
-func (r *Relay) processRowUsing(
-	ctx context.Context, sourceHost string, row Row, routing Routing, failedDestinations map[string]bool,
-) {
-	target, ok := resolveRecipient(row.To, routing)
-	if !ok || !r.validFromUsing(sourceHost, row, routing) {
-		log.Printf("agent board relay: dropping invalid row from host %q: from %q to %q", sourceHost, row.From, row.To)
-		return
-	}
-
-	row.Host = sourceHost
-	if row.To == SystemID {
-		return
-	}
-	if row.From == SystemID {
-		// A ledger match is an already delivered system send, not a relay request.
-		return
-	}
-
-	if target.Host == "" {
-		// Ordinary unqualified names are local to agmsg; never search other hosts.
-		return
-	}
-	qualified := strings.Contains(row.To, "@")
-	if !qualified && target.Host == sourceHost {
-		return
-	}
-	from := (Identity{Name: row.From, Host: sourceHost}).String()
-
-	client := routing.Clients[target.Host]
-	if client == nil {
-		log.Printf("agent board relay: no client for host %q while relaying to pane %q", target.Host, row.To)
-		return
-	}
-	if failedDestinations[target.Host] {
-		return
-	}
-	sendCtx, cancel := context.WithTimeout(ctx, r.opTimeout)
-	defer cancel()
-	if err := client.Send(sendCtx, row.Team, from, target.Name, row.Body); err != nil {
-		log.Printf("agent board relay: relaying to host %q failed: %v", target.Host, err)
-		if failedDestinations != nil && errors.Is(err, context.DeadlineExceeded) {
-			failedDestinations[target.Host] = true
+		r.advanceEndpointCursor(sourceHost, endpoint, pending.row.ID)
+		pending.cursorAdvanced = true
+		r.updateFrontPending(state, pending)
+		if err := r.persistCursors(); err != nil {
+			return err
 		}
+		r.popPending(state)
 	}
 }
 
-// resolveRecipient preserves unqualified pane routing for compatibility. A
-// qualified address needs only a configured host, never a pane or roster entry.
-func resolveRecipient(raw string, routing Routing) (Identity, bool) {
-	id, err := ParseIdentity(raw)
+type deliveryTarget struct {
+	identity   Identity
+	reason     string
+	targetHost string
+	deliver    bool
+	incorrect  bool
+	notify     bool
+}
+
+func resolveDeliveryTarget(sourceHost string, row Row, routing Routing) deliveryTarget {
+	id, err := ParseIdentity(row.To)
 	if err != nil {
-		return Identity{}, false
+		return deliveryTarget{incorrect: true, reason: fmt.Sprintf("invalid recipient address %q", row.To)}
 	}
 	if id.Host != "" {
-		return id, routing.Clients[id.Host] != nil
+		if routing.Clients[id.Host] == nil {
+			return deliveryTarget{
+				identity: id, incorrect: true, notify: true,
+				reason: fmt.Sprintf("unknown host %q", id.Host), targetHost: id.Host,
+			}
+		}
+		return deliveryTarget{identity: id, deliver: true, targetHost: id.Host}
 	}
 	id.Host = routing.PaneHosts[id.Name]
-	return id, true
+	if id.Host == "" || (id.Host == sourceHost && !strings.Contains(row.To, "@")) {
+		return deliveryTarget{identity: id}
+	}
+	return deliveryTarget{identity: id, deliver: true, targetHost: id.Host}
+}
+
+type deliveryRosterKey struct {
+	host string
+	team string
+}
+
+type deliveryRosterEntry struct {
+	members []string
+	listed  bool
+}
+
+func (r *Relay) processDeliveryRow(
+	ctx context.Context, sourceHost string, sourceClient MessageClient, pending pendingDeliveryRow, routing Routing,
+	rosters map[deliveryRosterKey]deliveryRosterEntry,
+) (pendingDeliveryRow, bool, error) {
+	row := pending.row
+	if !r.validFromUsing(sourceHost, row, routing) {
+		log.Printf("agent board relay: dropping invalid row from host %q: from %q to %q", sourceHost, row.From, row.To)
+		return pending, true, nil
+	}
+	row.Host = sourceHost
+	if row.To == SystemID || row.From == SystemID {
+		return pending, true, nil
+	}
+	target := resolveDeliveryTarget(sourceHost, row, routing)
+	pending.targetHost = target.targetHost
+	if !target.deliver {
+		if target.incorrect {
+			return r.completeIncorrectDelivery(ctx, sourceHost, sourceClient, pending, target.reason, target.notify)
+		}
+		return pending, true, nil
+	}
+	if _, known := routingEndpoint(target.targetHost, routing.Endpoints); !known {
+		return r.noteDeliveryFailure(ctx, sourceClient, pending,
+			fmt.Errorf("destination host %q has no confirmed endpoint", target.targetHost))
+	}
+	client := routing.Clients[target.targetHost]
+	if client == nil {
+		return r.completeIncorrectDelivery(ctx, sourceHost, sourceClient, pending,
+			fmt.Sprintf("unknown host %q", target.targetHost), true)
+	}
+	attempt := r.writeDeliveryAttempt(ctx, sourceHost, client, target, row, rosters)
+	if attempt.incorrectRecipient != "" {
+		return r.completeIncorrectDelivery(ctx, sourceHost, sourceClient, pending, attempt.incorrectRecipient, true)
+	}
+	if errors.Is(attempt.err, ErrUnsupportedMessage) {
+		log.Printf("agent board relay: dropping unsupported row from host %q: %v", sourceHost, attempt.err)
+		return pending, true, nil
+	}
+	if attempt.err != nil {
+		log.Printf("agent board relay: relaying to host %q failed: %v", target.targetHost, attempt.err)
+		return r.noteDeliveryFailure(ctx, sourceClient, pending,
+			fmt.Errorf("write destination host %q: %w", target.targetHost, attempt.err))
+	}
+	return pending, true, nil
+}
+
+type deliveryAttemptResult struct {
+	err                error
+	incorrectRecipient string
+}
+
+// writeDeliveryAttempt ends before failure notifications so a notice written
+// back to the source never nests inside a still-held destination lease.
+func (r *Relay) writeDeliveryAttempt(
+	ctx context.Context, sourceHost string, client MessageClient, target deliveryTarget, row Row,
+	rosters map[deliveryRosterKey]deliveryRosterEntry,
+) deliveryAttemptResult {
+	leased, release, err := leaseMessages(client)
+	if err != nil {
+		return deliveryAttemptResult{err: err}
+	}
+	defer release()
+	rosterKey := deliveryRosterKey{host: target.targetHost, team: row.Team}
+	roster, err := r.destinationRoster(ctx, leased, rosterKey, rosters)
+	if err != nil {
+		return deliveryAttemptResult{err: fmt.Errorf("read destination roster: %w", err)}
+	}
+	if roster.listed && !slices.Contains(roster.members, target.identity.Name) {
+		return deliveryAttemptResult{
+			incorrectRecipient: fmt.Sprintf("unknown recipient %q on host %q", target.identity.Name, target.targetHost),
+		}
+	}
+	from := (Identity{Name: row.From, Host: sourceHost}).String()
+	sendCtx, cancel := context.WithTimeout(ctx, r.opTimeout)
+	err = leased.Send(sendCtx, row.Team, from, target.identity.Name, row.Body)
+	cancel()
+	return deliveryAttemptResult{err: err}
+}
+
+func (r *Relay) destinationRoster(
+	ctx context.Context, leased MessageClient, key deliveryRosterKey,
+	rosters map[deliveryRosterKey]deliveryRosterEntry,
+) (deliveryRosterEntry, error) {
+	if roster, cached := rosters[key]; cached {
+		return roster, nil
+	}
+	roster := deliveryRosterEntry{}
+	if lister, ok := leased.(MessageMemberLister); ok {
+		membersCtx, cancel := context.WithTimeout(ctx, r.opTimeout)
+		members, err := lister.Members(membersCtx, key.team)
+		cancel()
+		if err != nil {
+			return deliveryRosterEntry{}, fmt.Errorf("list destination members: %w", err)
+		}
+		roster.members = members
+		roster.listed = true
+	}
+	rosters[key] = roster
+	return roster, nil
+}
+
+func (r *Relay) completeIncorrectDelivery(
+	ctx context.Context, sourceHost string, sourceClient MessageClient, pending pendingDeliveryRow,
+	reason string, notify bool,
+) (pendingDeliveryRow, bool, error) {
+	log.Printf("agent board relay: message to pane %q from host %q was not delivered: %s",
+		pending.row.To, sourceHost, reason)
+	if !notify {
+		return pending, true, nil
+	}
+	body := fmt.Sprintf("panemux relay: message to %q was not delivered: %s", pending.row.To, reason)
+	if err := r.sendDeliveryNotice(ctx, sourceClient, pending.row.Team, pending.row.From, body); err != nil {
+		return pending, false, fmt.Errorf("write non-delivery notice: %w", err)
+	}
+	return pending, true, nil
+}
+
+func (r *Relay) noteDeliveryFailure(
+	ctx context.Context, sourceClient MessageClient, pending pendingDeliveryRow, cause error,
+) (pendingDeliveryRow, bool, error) {
+	now := r.now()
+	if pending.failedSince.IsZero() {
+		pending.failedSince = now
+	}
+	elapsed := now.Sub(pending.failedSince)
+	if elapsed >= deliveryGiveUpAfter {
+		body := fmt.Sprintf("panemux relay: message to %q was not delivered after 24 hours; giving up", pending.row.To)
+		if err := r.sendDeliveryNotice(ctx, sourceClient, pending.row.Team, pending.row.From, body); err != nil {
+			return pending, false, fmt.Errorf("write final non-delivery notice: %w", err)
+		}
+		return pending, true, nil
+	}
+	if elapsed >= deliveryWarningAfter && !pending.warningSent {
+		body := fmt.Sprintf("panemux relay: message to %q is still undelivered after 10 minutes; retrying", pending.row.To)
+		if err := r.sendDeliveryNotice(ctx, sourceClient, pending.row.Team, pending.row.From, body); err == nil {
+			pending.warningSent = true
+		} else {
+			log.Printf("agent board relay: writing delivery warning failed: %v", err)
+		}
+	}
+	return pending, false, cause
+}
+
+func (r *Relay) sendDeliveryNotice(ctx context.Context, source MessageClient, team, to, body string) error {
+	leased, release, err := leaseMessages(source)
+	if err != nil {
+		return err
+	}
+	defer release()
+	noticeCtx, cancel := context.WithTimeout(ctx, r.opTimeout)
+	defer cancel()
+	r.ledger.Record(source.HostID(), team, to, body)
+	if err := leased.Send(noticeCtx, team, SystemID, to, body); err != nil {
+		r.ledger.Forget(source.HostID(), team, to, body)
+		return fmt.Errorf("send system notice: %w", err)
+	}
+	return nil
 }
 
 func (r *Relay) validFromUsing(sourceHost string, row Row, routing Routing) bool {
@@ -539,8 +904,8 @@ func (r *Relay) validFromUsing(sourceHost string, row Row, routing Routing) bool
 	return true
 }
 
-// senderEligibleUsing is side-effect free so lease admission cannot consume a
-// system send's ledger entry before the batch is admitted.
+// senderEligibleUsing is side-effect free so destination admission cannot
+// consume a system send's ledger entry before the row is written.
 func (r *Relay) senderEligibleUsing(sourceHost string, row Row, routing Routing) bool {
 	id, err := ParseIdentity(row.From)
 	if row.Team != r.team || err != nil || id.Host != "" {
@@ -553,9 +918,43 @@ func (r *Relay) senderEligibleUsing(sourceHost string, row Row, routing Routing)
 	return !known || owner == sourceHost
 }
 
-// Run polls every interval until ctx is canceled, running one immediate
-// Poll first so the cold-start backfill happens as soon as possible rather
-// than waiting a full interval.
+// DeliveryStatus returns a snapshot of the in-memory retry queues. The duration
+// uses the same injected clock as delivery failure notifications.
+func (r *Relay) DeliveryStatus() DeliveryStatus {
+	routing := r.routing()
+	now := r.now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	result := DeliveryStatus{ByDestination: map[string]DestinationDeliveryStatus{}}
+	for _, state := range r.sources {
+		result.PossibleLoss = result.PossibleLoss || state.possibleLoss
+		for _, pending := range state.pending {
+			destination := pending.targetHost
+			if destination == "" {
+				target := resolveDeliveryTarget("", pending.row, routing)
+				destination = target.targetHost
+			}
+			if destination == "" {
+				continue
+			}
+			status := result.ByDestination[destination]
+			status.Pending++
+			since := pending.failedSince
+			if since.IsZero() {
+				since = pending.firstSeenAt
+			}
+			if !since.IsZero() {
+				status.OldestPendingFor = max(status.OldestPendingFor, now.Sub(since))
+			}
+			result.ByDestination[destination] = status
+		}
+	}
+	return result
+}
+
+// Run polls every interval until ctx is canceled, running one immediate Poll
+// first. The loop is synchronous: time.Ticker already drops receiver-late
+// ticks, so a slow or blocked pass cannot accumulate poll goroutines.
 func (r *Relay) Run(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -565,15 +964,13 @@ func (r *Relay) Run(ctx context.Context, interval time.Duration) {
 // runLoop is Run's actual loop, factored out so tests can drive it with an
 // injected tick channel instead of real time.
 func (r *Relay) runLoop(ctx context.Context, tick <-chan time.Time) {
-	var polls sync.WaitGroup
-	defer polls.Wait()
-	polls.Go(func() { _ = r.Poll(ctx) })
+	_ = r.Poll(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick:
-			polls.Go(func() { _ = r.Poll(ctx) })
+			_ = r.Poll(ctx)
 		}
 	}
 }

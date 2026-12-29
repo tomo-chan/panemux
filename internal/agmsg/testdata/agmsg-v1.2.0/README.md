@@ -48,8 +48,11 @@ capture is what surfaced it.
 Note also that all four rows here were written in the same millisecond and
 so share the `01a02760-c340` prefix, differing only in random bits: their
 lexicographic order is **not** the order `api.sh` returned them in. That is
-why panemux now treats the id as an opaque token and anchors its cursor on
-the response's own order — see `filterRowsAfter` in `../../agmsg_parse.go`.
+why panemux's compatibility `Since` read treats the id as an opaque token and
+anchors its cursor on the response's own order — see `filterRowsAfter` in
+`../../agmsg_parse.go`. The relay itself now paginates backward with
+`MessagesBefore` and reports a cursor absent from source history as possible
+loss rather than re-delivering this window.
 
 ## Files
 

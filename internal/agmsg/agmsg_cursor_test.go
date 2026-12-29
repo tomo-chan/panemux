@@ -81,11 +81,12 @@ func filterRowsAfterCases() []filterRowsAfterCase {
 			want:    nil,
 		},
 		{
-			// The cursor scrolled out of the poll window (more than --limit
-			// new rows, or the store was reset). agmsg has no forward "since"
-			// primitive to resolve this with, so the window is re-delivered
-			// rather than silently skipped. It self-corrects on the next poll.
-			name:    "cursor absent from the window re-delivers it",
+			// The cursor is absent from this response window (more than --limit
+			// new rows, or the store was reset). Since keeps its compatibility
+			// contract and re-delivers the window rather than silently skipping it.
+			// The relay does not use that recovery policy: it paginates backward
+			// with MessagesBefore and reports an absent cursor as possible loss.
+			name:    "cursor absent from the response re-delivers the compatibility window",
 			rows:    uuidRows,
 			afterID: unknownCursorID,
 			want:    uuidIDs,
@@ -124,7 +125,7 @@ func filterRowsAfterCases() []filterRowsAfterCase {
 }
 
 // unknownCursorID is a well-formed id that appears in no response — the
-// shape a cursor takes once it has scrolled out of the poll window.
+// shape a cursor takes once it is absent from the limited response window.
 const unknownCursorID = "01a02760-0000-7000-8000-000000000000"
 
 func TestFilterRowsAfter_OpaqueIDs(t *testing.T) {

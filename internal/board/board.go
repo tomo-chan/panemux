@@ -23,6 +23,11 @@ const SystemID = "_system"
 // treat it as a transport failure that needs retry noise.
 var ErrMessagesUnavailable = errors.New("message transport unavailable")
 
+// ErrUnsupportedMessage means the transport can never write this message as
+// given (for example a body containing NUL). Unlike reachability errors it is
+// permanent, so the relay must not retry the same bytes forever.
+var ErrUnsupportedMessage = errors.New("unsupported message")
+
 // Row is a single host message transported on one host.
 type Row struct {
 	At   time.Time
@@ -35,13 +40,22 @@ type Row struct {
 }
 
 // MessageClient is the message transport required by the relay. IDs are opaque,
-// host-local cursors; implementations return rows in source order after afterID.
-// A missing cursor may replay the bounded window. Since reports an expected
-// unavailable transport with ErrMessagesUnavailable rather than as an empty
-// successful read. Sends support identities that are not members of the
-// destination host's roster.
+// host-local cursors. MessagesBefore returns one newest-first-selection page in
+// source order: the newest rows before beforeID, or the newest page when beforeID
+// is empty. It is a page primitive, not a loss boundary; relay pagination decides
+// how far back to read. Since is the transport's compatibility newest-window read
+// for non-relay callers. Both report an expected unavailable transport with
+// ErrMessagesUnavailable rather than as an empty successful read.
 type MessageClient interface {
 	HostID() string
 	Send(ctx context.Context, team, from, to, body string) error
 	Since(ctx context.Context, team, afterID string, limit int) ([]Row, error)
+	MessagesBefore(ctx context.Context, team, beforeID string, limit int) ([]Row, error)
+}
+
+// MessageMemberLister is the optional roster read a transport can expose. The
+// relay uses it to distinguish an incorrect recipient name from an unreachable
+// destination; transports without it keep the pre-roster-check behavior.
+type MessageMemberLister interface {
+	Members(ctx context.Context, team string) ([]string, error)
 }

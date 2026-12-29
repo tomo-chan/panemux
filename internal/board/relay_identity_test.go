@@ -43,7 +43,10 @@ func TestRelay_IdentityRoutes(t *testing.T) {
 				if h == tc.dest {
 					require.Equal(t, []sentMessage{{"panemux", tc.sendFrom, tc.sendTo, row.Body}}, c.sendCalls)
 					// Observe the copy on its destination; it must never be relayed again.
-					r.processRow(context.Background(), h, Row{Team: row.Team, From: tc.sendFrom, To: tc.sendTo, Body: row.Body})
+					c.sinceRows = append(c.sinceRows, Row{
+						ID: "copy", Team: row.Team, From: tc.sendFrom, To: tc.sendTo, Body: row.Body,
+					})
+					require.NoError(t, r.Poll(context.Background()))
 					assert.Len(t, c.sendCalls, 1)
 				} else {
 					assert.Empty(t, c.sendCalls)
@@ -67,8 +70,14 @@ func TestRelay_IdentityRejection(t *testing.T) {
 			hosts["local"].sinceRows = []Row{{ID: "1", Team: tc.team, From: tc.from, To: tc.to,
 				Body: `{"kind":"board_status","state":"working"}`}}
 			require.NoError(t, r.Poll(context.Background()))
-			for _, h := range hosts {
-				assert.Empty(t, h.sendCalls)
+			for h, c := range hosts {
+				if tc.to == "x@ssh:unknown" && h == "local" {
+					require.Len(t, c.sendCalls, 1, "an unknown host must produce an immediate non-delivery notice")
+					assert.Equal(t, SystemID, c.sendCalls[0].From)
+					assert.Equal(t, tc.from, c.sendCalls[0].To)
+					continue
+				}
+				assert.Empty(t, c.sendCalls)
 			}
 			assert.Equal(t, "1", testRelayCursor(r, "local"), "rejected rows still advance the cursor")
 		})
@@ -78,11 +87,15 @@ func TestRelay_IdentityRejection(t *testing.T) {
 func TestRelay_PaneFreeSenderToLegacyPaneDoesNotDuplicateDelivery(t *testing.T) {
 	r, hosts := identityRelay()
 	ctx := context.Background()
-	r.processRow(ctx, "local", Row{Team: "panemux", From: "worker", To: "pane-b", Body: "hi"})
+	hosts["local"].sinceRows = []Row{{ID: "1", Team: "panemux", From: "worker", To: "pane-b", Body: "hi"}}
+	require.NoError(t, r.Poll(ctx))
 	require.Equal(t, []sentMessage{{"panemux", "worker@local", "pane-b", "hi"}}, hosts["ssh:build"].sendCalls)
-	r.processRow(ctx, "ssh:build", Row{Team: "panemux", From: "worker@local", To: "pane-b", Body: "hi"})
+	hosts["ssh:build"].sinceRows = []Row{{ID: "2", Team: "panemux", From: "worker@local", To: "pane-b", Body: "hi"}}
+	require.NoError(t, r.Poll(ctx))
 	assert.Len(t, hosts["ssh:build"].sendCalls, 1, "the forwarded copy must not be delivered again")
-	r.processRow(ctx, "ssh:build", Row{Team: "panemux", From: "pane-b", To: "worker@local", Body: "reply"})
+	hosts["ssh:build"].sinceRows = append(hosts["ssh:build"].sinceRows,
+		Row{ID: "3", Team: "panemux", From: "pane-b", To: "worker@local", Body: "reply"})
+	require.NoError(t, r.Poll(ctx))
 	require.Equal(t, []sentMessage{{"panemux", "pane-b@ssh:build", "worker", "reply"}}, hosts["local"].sendCalls)
 }
 
@@ -110,7 +123,7 @@ func TestRelayDelayedPaneCopySurvivesRoutingChanges(t *testing.T) {
 					panes := map[string]string{"pane-a": "local", "pane-b": "ssh:build"}
 					cfg := RelayConfig{Team: "panemux", Clients: r.clients, CurrentRouting: func() Routing {
 						return Routing{PaneHosts: panes, Clients: r.clients}
-					}, Limit: 100, BackfillLimit: 1000}
+					}, PollPageSize: 100, BackfillPageSize: 1000}
 					r = NewRelay(cfg)
 					hosts["local"].sinceRows = []Row{{ID: "original", Team: "panemux", From: "pane-a", To: "pane-b", Body: "pending"}}
 					hosts["ssh:build"].sinceErr = errors.New("disconnected")

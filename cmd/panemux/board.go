@@ -17,8 +17,8 @@ import (
 
 const (
 	defaultBoardPollInterval     = 5 * time.Second
-	defaultBoardPollLimit        = 200
-	defaultBoardBackfillLimit    = 1000
+	defaultBoardPollPageSize     = 200
+	defaultBoardBackfillPageSize = 1000
 	defaultBoardAbsentRetryAfter = agmsg.DefaultAbsentRetryAfter
 )
 
@@ -43,7 +43,9 @@ func setupBoard(
 	routing := newBoardRouting(readConfig, execution, tools)
 	relay := board.NewRelay(board.RelayConfig{
 		Team: cfg.AgentBoard.Team, CurrentRouting: routing, PaneHosts: paneHosts,
-		Limit: defaultBoardPollLimit, BackfillLimit: defaultBoardBackfillLimit, PersistCursors: persistBoardCursors,
+		PollPageSize:     defaultBoardPollPageSize,
+		BackfillPageSize: defaultBoardBackfillPageSize,
+		PersistCursors:   persistBoardCursors,
 	})
 	if path, err := board.DefaultCursorFilePath(); err == nil {
 		if entries, err := board.LoadCursorFile(path); err == nil {

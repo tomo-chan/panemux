@@ -7,8 +7,8 @@ description: "UI-less ownership boundaries, lifecycle, addressing, forwarding, c
 # Cross-Host Messaging Relay
 
 Agent Board's remaining backend is a UI-less cross-host messaging relay. It moves agmsg messages
-between the panemux host and configured SSH hosts. It has no panel, REST read model, in-memory
-message cache, status projection, pane process watcher, or task-observation consumer. The only
+between the panemux host and configured SSH hosts. It has no panel, REST read model, message cache
+for UI/status projection, pane process watcher, or task-observation consumer. The only
 browser-facing feature in this area is the host menu's agmsg Install / Update operation, which uses
 `internal/agmsg`'s host tool rather than the relay.
 
@@ -46,8 +46,9 @@ every configured host can appear in a `BoardID`. Panemux never installs or runs 
 Only `internal/agmsg` invokes agmsg scripts; `internal/board` sees the narrow `MessageClient` port.
 Panemux never reads or modifies agmsg's database or team files.
 
-- **Panemux owns**: configuration, host polling, cross-host routing, sender validation, the own-send
-  ledger, relay cursor persistence, and the single agmsg script adapter.
+- **Panemux owns**: configuration, host polling, cross-host routing, delivery retry and failure
+  notices, sender validation, the own-send ledger, relay cursor persistence, and the single agmsg
+  script adapter.
 - **agmsg owns**: team membership, identities, durable message storage, delivery, and script
   behavior.
 - **State & persistence**: the relay is transport-only. It keeps no second message store and does
@@ -114,8 +115,9 @@ agmsg is host-local. The relay polls `local` and each `ssh:<ssh_connections key>
 - **Routing**:
   - Unqualified ordinary recipients stay local on the source host.
   - Qualified recipients forward to the target host with `to=<name>` and
-    `from=<original name>@<source BoardID>` (even when targeting the source host), requiring neither
-    a pane nor a roster entry.
+    `from=<original name>@<source BoardID>` (even when targeting the source host). Before writing,
+    the relay reads the destination agmsg roster when the transport exposes it; a recipient absent
+    from that roster is an incorrect destination rather than a message to retry.
   - Compatibility: an unqualified recipient matching a configured pane on another host forwards
     there with `from=<original name>@<source BoardID>`; receivers reply to that qualified sender so
     copy rejection survives pane removal or movement without a forwarding ledger.
@@ -127,10 +129,68 @@ agmsg is host-local. The relay polls `local` and each `ssh:<ssh_connections key>
 - **`_system` own-send ledger**: `from == "_system"` requires consuming one entry from the
   short-lived multiset ledger keyed by `(destination host, team, unqualified recipient, body hash)`
   (preserving identical repeated sends; failed sends cancel one entry; unmatched or expired rows are
-  rejected). The relay currently exposes no panemux-originated send operation, so the ledger has no
-  production producer. When one is added, it must validate all recipients before sending any and
-  record destination-visible unqualified recipients in the ledger immediately before each send
-  attempt. A ledger-matched own send is terminal and is never re-forwarded.
+  rejected). Relay delivery notices are the current producer: their recipient is the already
+  syntax-validated original sender, and the notice's destination-visible unqualified recipient is
+  recorded immediately before each source-host send attempt; a failed write forgets that entry.
+  Any future producer must validate all recipients before sending any and use the same
+  record-before-send/forget-on-failure order. A ledger-matched own send is terminal and is never
+  re-forwarded.
+
+## Acknowledged delivery, retry, and failure notices
+
+The relay treats delivery as acknowledged transport, not fire-and-forget forwarding:
+
+- agmsg has no forward `after-id` read. Each source poll therefore reads newest-first-selected pages
+  with `api.sh get teams <team> messages --limit N --before-id <id>`, walking backward until it finds
+  the opaque cursor. `defaultBoardPollPageSize` (200) and `defaultBoardBackfillPageSize` (1000) are
+  page sizes only; they are not a number of rows the relay may discard. Pagination exists to bound
+  one SSH/script round trip, not to bound recovery. The measured production shape motivating this
+  design was one team with 365 messages over 9.5 days, at most 18 messages in one hour, and a
+  largest body of 584 bytes, so count limits were never a performance requirement.
+- Rows read from one source endpoint form an in-memory retry queue. Because agmsg gives the source
+  one opaque receive position rather than per-row acknowledgments, the relay processes that queue in
+  source order. This is stricter than the required per-sender ordering, but it prevents a later row
+  whose cursor cannot yet be acknowledged from overtaking a failed earlier row and then duplicating
+  after a restart.
+- A row's cursor advances only after the destination write succeeds (or the row becomes terminally
+  complete as described below). The cursor write is attempted before the next row is sent. If the
+  write fails, the already delivered row stays acknowledged in memory but is not sent again; the
+  first operation of every later poll is another cursor-write attempt. New reads and deliveries wait
+  until that write succeeds.
+- agmsg `send.sh` has no idempotency key, and the destination read API exposes no sender-connection
+  plus source-message-ID deduplication key. The residual duplication window is therefore exactly a
+  crash or process loss after a successful destination write and before the cursor write reaches
+  disk. In that case the restarted relay can deliver that one row again; rows after it remain
+  single-copy because the send/persist step is row-at-a-time.
+- An incorrect destination is terminal. Unknown hosts and recipient names absent from the
+  destination roster produce an immediate non-delivery notice to the original sender on the source
+  host, after which the row is complete. Malformed or security-rejected addresses are dropped
+  without a notice. The notice is plain text from `_system`, for example
+  `panemux relay: message to "orch@ssh:missing" was not delivered: unknown host "ssh:missing"`.
+  It deliberately does not quote the original body.
+- A reachable-looking but failing destination is retried. After ten continuous minutes of failure
+  the relay writes one plain-text `_system` notice of the form
+  `panemux relay: message to "<recipient>" is still undelivered after 10 minutes; retrying`.
+  After 24 hours it writes
+  `panemux relay: message to "<recipient>" was not delivered after 24 hours; giving up`
+  and completes the row. Failure age and the warning-sent bit are in-memory retry state: a panemux
+  restart rereads the unacknowledged row from its cursor and starts that timing again, which can
+  repeat the ten-minute notice across a restart. Because rows are processed one at a time in source
+  order, a row waiting behind a failed earlier row has not failed yet itself; its own failure timing
+  starts when it reaches the front and its destination write is attempted.
+- `_system` notices are terminal relay rows and are never forwarded, preventing notification loops.
+- If backward pagination reaches the oldest available source row without finding the persisted
+  cursor, the relay does not skip forward or treat the newest page as a cold start. It marks the
+  source as possible loss, logs it, stops polling that source, and exposes the flag through
+  `Relay.DeliveryStatus`.
+- `Relay.DeliveryStatus` is the small in-process status port for this stage. It reports, per
+  destination host, the number of undelivered in-memory rows and the oldest such row's age, plus the
+  source-level possible-loss flag. It is intentionally not an HTTP API; `/api/diagnostics` belongs
+  to the later diagnostics stage that will consume it.
+- A body agmsg cannot represent unchanged (currently NUL, `U+0000`) can never be retried into the
+  destination successfully. The relay logs the rejection and completes that row without altering or
+  forwarding it. Such a row should not occur through agmsg's own validated send path; this rule keeps
+  a corrupted or foreign store row from blocking every row behind it forever.
 
 ## Plugin send and reply contract
 
@@ -155,14 +215,15 @@ attribution is not same-user authentication: any same-user process on `H` can im
 
 ## Polling, startup backfill, and connection handling
 
-- Hosts within a relay poll run concurrently, retaining per-host operation deadlines and the shared
-  command connection's session semaphore. Each tick starts only hosts whose previous pass finished,
-  so a slow host never delays another host's next cycle. Errors are joined in stable host order and
-  cursor persistence is coordinated once per pass after the host reads.
-- Each poll reads a bounded newest window, selects rows after its opaque cursor, validates them,
-  forwards eligible rows, and advances the source cursor even after a forwarding failure. The cursor
-  file is written atomically when at least one cursor changed. If that write fails, the unacknowledged
-  state is retried on every later poll, including a poll with no rows, until persistence succeeds.
+- Hosts within one relay pass run concurrently, retaining per-host operation deadlines and the
+  shared command connection's session semaphore. A pass is synchronous: the relay never starts a
+  second pass while one is still running. With `time.Ticker`, ticks that arrive during a slow pass
+  collapse into at most one pending tick instead of parking one poll goroutine per tick. Errors are
+  joined in stable host order.
+- A source is not re-read while rows already read from it are waiting for a stopped or paused
+  destination. The retained in-memory batch is retried when the destination accepts work again;
+  this closes the former sliding-window loss without repeatedly charging the source for the same
+  backlog.
 - A cursor belongs to the confirmed destination endpoint, not merely to the `ssh_connections` key.
   For an SSH host that identity is the SHA256 fingerprint of the verified target host key plus the
   login user whose agmsg store the connection reads; for the panemux host it is the fixed local
@@ -176,25 +237,17 @@ attribution is not same-user authentication: any same-user process on `H` can im
 - Cursors are retained per endpoint identity, at most eight per host/team. Returning to an endpoint
   resumes its own cursor instead of replaying rows already read there. Eviction is first-in
   first-out rather than least-recently-used so ordinary reads do not become cursor-file writes just
-  to refresh ordering. The first read from each endpoint uses the larger backfill window, including a
-  replacement endpoint or one whose cursor was evicted. That first-read state is consumed only after
-  the read's destination batch is admitted; a paused destination leaves the retry in the backfill
-  window rather than narrowing it to the steady-state limit. Cursor entries written before endpoint
-  tracking have no stored identity: the first confirmed endpoint for that host adopts the legacy
-  cursor exactly once, and that ownership change is persisted even when the poll returns no rows.
-  A failed ownership write remains dirty and is retried on every later poll.
-- After one destination times out, remaining rows for it in that source pass skip sending while
-  their cursor still advances; other destinations continue. Managed tool-update pauses are different:
-  destination leases are admitted before ledger or cursor mutation, so a paused destination leaves
-  the source batch retryable.
-- A larger bounded backfill per host/team re-reads recent rows on the first admitted read from
-  each confirmed endpoint. Confirmed agmsg absence is an unavailable transport, not a successful
-  empty read, so manual installation after absence still receives that first-read backfill. Rows
-  outside the backfill window are not recovered. Because the relay keeps no history projection,
-  this backfill exists only to transport still-unseen rows according to the persisted cursors.
+  to refresh ordering. The first read from each endpoint uses the larger backfill page size,
+  including a replacement endpoint or one whose cursor was evicted. Cursor entries written before
+  endpoint tracking have no stored identity: the first confirmed endpoint for that host adopts the
+  legacy cursor exactly once, and that ownership change is persisted even when the poll returns no
+  rows. A failed ownership write remains dirty and is retried on every later poll.
+- Confirmed agmsg absence is an unavailable transport, not a successful empty read, so manual
+  installation after absence still receives the endpoint's first-read backward pagination. Because
+  pages are walked back to the cursor, no rows are intentionally dropped for exceeding a page.
 - SSH dials for polling and sending start in the background (returning connecting state rather than
   consuming the pass timeout). Repeated identical poll errors log only on each host's failure-state
-  transitions, even when concurrent ticks skip that host while it is still polling.
+  transitions.
 
 ## Known limitations
 
@@ -205,17 +258,23 @@ attribution is not same-user authentication: any same-user process on `H` can im
   `~/.ssh/config`-only panes are excluded unless listed in `ssh_connections`; editing
   `~/.ssh/config` externally does not retarget an established shared command connection, so the new
   resolution is used only after that connection drops or is forgotten/reconnected, or after restart.
-- **Delivery guarantees**: cross-host forwarding is best-effort (failed sends advance the cursor and
-  never retry); a crash between forward and cursor persist can duplicate; bursts exceeding the poll
-  window drop oldest overflow rows; there are no message claim/lease semantics; same-user
-  impersonation is possible on a host; panemux is always in the data path (no peer-to-peer host
-  connections). Endpoint identity follows SSH's host-key model: rotating a host key makes the
-  endpoint new even if its agmsg store survived, so the bounded backfill can duplicate rows there;
-  more than eight newer endpoint identities can also evict an older cursor and replay that
-  endpoint's backfill window. The tradeoff is deliberate because reusing host-local opaque IDs
-  across the wrong store can instead skip messages permanently.
+- **Delivery guarantees**: cross-host forwarding is acknowledged and retried, but it is not
+  exactly-once. agmsg has no idempotency key or destination-side source-message deduplication key,
+  so a crash between a successful destination write and its cursor write can duplicate that one row.
+  Failure timing and warning state are in memory and restart with panemux. There are no message
+  claim/lease semantics in agmsg itself; same-user impersonation is possible on a host; panemux is
+  always in the data path (no peer-to-peer host connections). Endpoint identity follows SSH's
+  host-key model: rotating a host key makes the endpoint new even if its agmsg store survived, so
+  the first read there can duplicate rows already delivered from the same surviving store; more than
+  eight newer endpoint identities can also evict an older cursor and replay that endpoint's backlog.
+  The tradeoff is deliberate because reusing host-local opaque IDs across the wrong store can
+  instead skip messages permanently. A cursor that disappears from its source history is possible
+  loss and stops that source until the operator repairs the cursor/store state; panemux does not
+  silently choose a new position. Repairing the cursor file or store requires a panemux restart
+  before that source is read again.
 - **External dependency**: NUL-containing bodies (`U+0000`) are rejected by panemux's shell-variable
-  wrapper before execution (never silently altered). Pinned agmsg v1.7.1
+  wrapper before execution (never silently altered); in the relay they are terminal corrupted rows
+  rather than retrievable transport failures. Pinned agmsg v1.7.1
   (`f5898f49eb3d3c079c446dab4bca715b832da313`) and panemux's
   command-substitution wrapper normalize trailing newlines. agmsg promises compatibility only for
   its read API, not write scripts; untested versions warn and continue.

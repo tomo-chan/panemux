@@ -8,14 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func rowsWithIDs(ids ...string) []Row {
-	rows := make([]Row, 0, len(ids))
-	for _, id := range ids {
-		rows = append(rows, Row{ID: id, Host: "local"})
-	}
-	return rows
-}
-
 // uuidRelayRow is one pane-a → pane-b row, the shape the relay tests drive
 // across hosts.
 func uuidRelayRow(id, body string) Row {
@@ -32,49 +24,6 @@ var uuidIDs = []string{
 	"01a02760-c340-7ae0-81eb-31430e02886a",
 	"01a02760-c340-711a-8382-1825710d6878",
 	"01a02760-c340-72ff-839b-0498652568bb",
-}
-
-func TestLastRowID_OpaqueIDs(t *testing.T) {
-	tests := []struct {
-		name string
-		prev string
-		want string
-		rows []Row
-	}{
-		{
-			name: "empty poll keeps the previous cursor",
-			rows: nil,
-			prev: uuidIDs[3],
-			want: uuidIDs[3],
-		},
-		{
-			// The newest row is the LAST one api.sh returned, regardless of
-			// how its id compares — here the last id is lexicographically the
-			// smallest of the three.
-			name: "newest row is the last one returned",
-			rows: rowsWithIDs(uuidIDs[0], uuidIDs[1], uuidIDs[2]),
-			prev: "",
-			want: uuidIDs[2],
-		},
-		{
-			name: "legacy integer ids advance to the last row too",
-			rows: rowsWithIDs("8", "9", "10"),
-			prev: "7",
-			want: "10",
-		},
-		{
-			name: "first poll from an empty cursor advances",
-			rows: rowsWithIDs("1"),
-			prev: "",
-			want: "1",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, lastRowID(tt.rows, tt.prev))
-		})
-	}
 }
 
 // TestRelayPollAdvancesCursorAcrossUUIDRows is the end-to-end shape of the
@@ -99,13 +48,11 @@ func TestRelayPollAdvancesCursorAcrossUUIDRows(t *testing.T) {
 	assert.Len(t, hostB.sendCalls, 2, "second poll must relay nothing: the cursor advanced past both rows")
 }
 
-// TestRelayPollCursorOutsideWindowSelfCorrects pins the bounded shape of the
-// truncation case: a cursor that scrolled out of the poll window costs one
-// replay of that window, not a permanent loop. This is the cursor tradeoff
-// documented in docs/backend/agent-board/relay.md; failed forwards are not retried.
-//
-//efficacy:exempt documentation-only terminology update; implementation behavior is unchanged
-func TestRelayPollCursorOutsideWindowSelfCorrects(t *testing.T) {
+// TestRelayPollCursorMissingFromHistoryStopsAsPossibleLoss pins the opaque-ID
+// shape of cursor loss: even when the missing token does not sort like an
+// integer, backward pagination reaches the oldest available row without
+// finding it. The relay must stop instead of guessing a new position.
+func TestRelayPollCursorMissingFromHistoryStopsAsPossibleLoss(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "host-a", sinceRows: []Row{
 		uuidRelayRow(uuidIDs[2], "one"),
 		uuidRelayRow(uuidIDs[3], "two"),
@@ -114,13 +61,9 @@ func TestRelayPollCursorOutsideWindowSelfCorrects(t *testing.T) {
 	r := newTestRelay(
 		map[string]MessageClient{"host-a": hostA, "host-b": hostB},
 		map[string]string{"pane-a": "host-a", "pane-b": "host-b"})
-	// A cursor from before a burst larger than one poll's --limit: message transport
-	// can no longer show panemux where it left off.
 	r.LoadCursors([]CursorEntry{{Host: "host-a", Team: "panemux", Cursor: "missing-cursor"}})
 
-	require.NoError(t, r.Poll(context.Background()))
-	require.Len(t, hostB.sendCalls, 2, "an unresolvable cursor re-delivers the window rather than skipping it")
-
-	require.NoError(t, r.Poll(context.Background()))
-	assert.Len(t, hostB.sendCalls, 2, "and the next poll is quiet: the cursor now anchors inside the window")
+	require.ErrorContains(t, r.Poll(context.Background()), "possible loss")
+	assert.Empty(t, hostB.sendCalls, "an unresolvable cursor must not be skipped or replayed as if it were a cold start")
+	assert.True(t, r.DeliveryStatus().PossibleLoss)
 }

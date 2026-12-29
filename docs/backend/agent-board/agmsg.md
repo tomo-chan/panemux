@@ -29,12 +29,14 @@ files:
 
 - **Incremental reads**: `api.sh` returns JSONL oldest-first without consuming messages, using
   opaque equality-only IDs. Because agmsg offers backward pagination (`--before-id`) without a
-  forward `after` cursor, each relay poll reads the newest bounded window and selects rows after its
-  cursor. A missing cursor treats the whole window as new (possible replay); bursts exceeding the
-  limit drop oldest overflow rows.
+  forward `after` cursor, the relay walks newest-first-selected pages backward until it finds its
+  cursor. A limit is one page's size, not a number of backlog rows that may be discarded. A cursor
+  absent after the walk is possible loss rather than permission to replay or skip the newest window.
 - **Board writes**: every write uses `send.sh --force` because `_system` and remote names are not
-  local roster members. Because `--force` makes `from` forgeable, relay sender validation and the
-  own-send ledger remain mandatory ([Sender validation](relay.md#addresses-forwarding-and-sender-validation)).
+  local roster members. `--force` bypasses recipient membership validation too, so the relay reads
+  the destination roster itself before classifying a recipient as deliverable. Because `--force`
+  makes `from` forgeable, relay sender validation and the own-send ledger remain mandatory
+  ([Sender validation](relay.md#addresses-forwarding-and-sender-validation)).
 - **Discovery and fixed path**: detected at `~/.agents/skills/agmsg/scripts/api.sh` (expanded
   against local or remote user home; public path override removed; `npx`/`npm` bootstrap never
   used). Remote SSH exec channels start a non-login, non-interactive shell whose `PATH` often omits
@@ -66,10 +68,10 @@ and agmsg routes share this layer):
   prerequisites and installing.
 - During a pause, new consumer calls and overlapping writes fail immediately with an updating error
   (`502`), while status checks return `200` / `unknown` without invoking the tool; other tools and
-  hosts remain unaffected.
+  hosts remain unaffected. A paused relay destination leaves its already read source rows queued in
+  memory without cursor mutation or repeated source reads.
 - Failed prerequisites report every failed name and reason (dependencies are never installed
-  automatically). Relay holds leases for source and destination batches before consuming ledger
-  entries or moving cursors (a paused destination keeps the batch retryable).
+  automatically).
 - Success, failure, and cancellation all lift the pause; installer attempts invalidate discovery
   caches so successful Install takes effect on the next poll without restarting panemux.
 
@@ -127,8 +129,8 @@ private storage):
   sends never rename caller panes or leave a durable skip mark blocking the sender's next enabled
   action while keeping `HOME`, `PATH`, and agmsg storage settings intact. Review new drivers when
   bumping the pinned version.
-- **Body contract**: NUL (`U+0000`) rejected before execution (no silent alteration; relay logs and
-  keeps the original under its best-effort cursor). Option-like text (`--force`, `--body`,
+- **Body contract**: NUL (`U+0000`) rejected before execution (no silent alteration; relay logs the
+  terminal corrupted row and never sends altered text). Option-like text (`--force`, `--body`,
   `--body-file`, `--`, `--help`), shell syntax,
   Unicode, and embedded newlines pass as stdin via `--body - --force`
   (`TestAgmsgContract_OptionLikeBodiesRoundTrip`). Trailing newlines follow pinned upstream

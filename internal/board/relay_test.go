@@ -19,13 +19,19 @@ type sentMessage struct{ Team, From, To, Body string }
 // fakeMessageClient is safe for concurrent use: the runLoop tests drive it
 // from a background goroutine while the test goroutine polls its recorded
 // calls, so every field access goes through mu.
+type beforeCall struct {
+	beforeID string
+	limit    int
+}
+
 type fakeMessageClient struct {
 	sinceErr    error
 	sendErr     error
 	hostID      string
 	sinceRows   []Row
-	sinceLimits []int
+	readLimits  []int
 	sinceAfter  []string
+	beforeCalls []beforeCall
 	sendCalls   []sentMessage
 	mu          sync.Mutex
 }
@@ -35,12 +41,44 @@ func (f *fakeMessageClient) HostID() string { return f.hostID }
 func (f *fakeMessageClient) Since(_ context.Context, _, afterID string, limit int) ([]Row, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.sinceLimits = append(f.sinceLimits, limit)
+	f.readLimits = append(f.readLimits, limit)
 	f.sinceAfter = append(f.sinceAfter, afterID)
 	if f.sinceErr != nil {
 		return nil, f.sinceErr
 	}
 	return fakeRowsAfter(f.sinceRows, afterID), nil
+}
+
+func (f *fakeMessageClient) MessagesBefore(_ context.Context, _, beforeID string, limit int) ([]Row, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.readLimits = append(f.readLimits, limit)
+	f.beforeCalls = append(f.beforeCalls, beforeCall{beforeID: beforeID, limit: limit})
+	if f.sinceErr != nil {
+		return nil, f.sinceErr
+	}
+	return fakeRowsBefore(f.sinceRows, beforeID, limit), nil
+}
+
+func fakeRowsBefore(rows []Row, beforeID string, limit int) []Row {
+	end := len(rows)
+	if beforeID != "" {
+		anchor := -1
+		for i, row := range rows {
+			if row.ID == beforeID {
+				anchor = i
+			}
+		}
+		if anchor < 0 {
+			return nil
+		}
+		end = anchor
+	}
+	start := end - limit
+	if start < 0 {
+		start = 0
+	}
+	return append([]Row(nil), rows[start:end]...)
 }
 
 func (f *fakeMessageClient) Send(_ context.Context, team, from, to, body string) error {
@@ -50,16 +88,16 @@ func (f *fakeMessageClient) Send(_ context.Context, team, from, to, body string)
 	return f.sendErr
 }
 
-func (f *fakeMessageClient) sinceCallCount() int {
+func (f *fakeMessageClient) readCallCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.sinceLimits)
+	return len(f.readLimits)
 }
 
 func newTestRelay(clients map[string]MessageClient, paneHosts map[string]string) *Relay {
 	return NewRelay(RelayConfig{
 		Team: "panemux", Clients: clients, PaneHosts: paneHosts,
-		Limit: 100, BackfillLimit: 1000,
+		PollPageSize: 100, BackfillPageSize: 1000,
 	})
 }
 
@@ -95,7 +133,7 @@ func TestRelay_Poll_AlreadyCanceledContext_ReturnsErrorImmediately(t *testing.T)
 
 	err := r.Poll(ctx)
 	require.Error(t, err)
-	assert.Empty(t, hostA.sinceLimits, "no client call should happen once ctx is already canceled")
+	assert.Empty(t, hostA.readLimits, "no client call should happen once ctx is already canceled")
 }
 
 func TestRelay_Poll_ToKnownPaneDifferentHost_RelaysAndAppendsOnce(t *testing.T) {
@@ -153,16 +191,16 @@ func TestRelay_Poll_ClientSinceError_LoggedAndDoesNotStopOtherHosts(t *testing.T
 	assert.Equal(t, "ok", hostC.sendCalls[0].Body)
 }
 
-func TestRelay_Poll_ColdStartUsesBackfillLimit_SubsequentUseSteadyStateLimit(t *testing.T) {
+func TestRelay_Poll_ColdStartUsesBackfillPageSize_SubsequentUseSteadyStatePageSize(t *testing.T) {
 	hostA := &fakeMessageClient{hostID: "host-a"}
 	r := newTestRelay(map[string]MessageClient{"host-a": hostA}, nil)
 
 	require.NoError(t, r.Poll(context.Background()))
 	require.NoError(t, r.Poll(context.Background()))
 
-	require.Len(t, hostA.sinceLimits, 2)
-	assert.Equal(t, 1000, hostA.sinceLimits[0])
-	assert.Equal(t, 100, hostA.sinceLimits[1])
+	require.Len(t, hostA.readLimits, 2)
+	assert.Equal(t, 1000, hostA.readLimits[0])
+	assert.Equal(t, 100, hostA.readLimits[1])
 }
 
 func TestRelay_CursorPersistence_AcrossSimulatedRestart(t *testing.T) {
@@ -195,7 +233,7 @@ func TestRelay_CursorPersistence_AcrossSimulatedRestart(t *testing.T) {
 
 func endpointTrackedRelay(source MessageClient, endpoint *string, persist func([]CursorEntry) error) *Relay {
 	return NewRelay(RelayConfig{
-		Team: "panemux", Limit: 100, BackfillLimit: 1000,
+		Team: "panemux", PollPageSize: 100, BackfillPageSize: 1000,
 		CurrentRouting: func() Routing {
 			return Routing{
 				Clients:   map[string]MessageClient{"ssh:dev": source},
@@ -227,15 +265,15 @@ func TestRelayEndpointRoundTripRetainsPerEndpointCursors(t *testing.T) {
 	endpoint = "endpoint-a"
 	require.NoError(t, r.Poll(context.Background()))
 
-	require.Equal(t, []string{"", "", "a1"}, source.sinceAfter,
-		"returning to endpoint A must resume at endpoint A's own cursor")
+	assert.Equal(t, []int{1000, 1000, 100}, source.readLimits,
+		"returning to endpoint A must resume as a warm endpoint rather than paying another cold backfill")
 	assert.ElementsMatch(t, []CursorEntry{
 		{Host: "ssh:dev", Team: "panemux", Cursor: "a2", Endpoint: "endpoint-a"},
 		{Host: "ssh:dev", Team: "panemux", Cursor: "b1", Endpoint: "endpoint-b"},
 	}, r.Cursors())
 }
 
-func TestRelayEndpointFirstReadUsesBackfillLimit(t *testing.T) {
+func TestRelayEndpointFirstReadUsesBackfillPageSize(t *testing.T) {
 	source := &fakeMessageClient{hostID: "ssh:dev"}
 	endpoint := "endpoint-a"
 	r := endpointTrackedRelay(source, &endpoint, nil)
@@ -246,7 +284,7 @@ func TestRelayEndpointFirstReadUsesBackfillLimit(t *testing.T) {
 	require.NoError(t, r.Poll(context.Background()))
 	require.NoError(t, r.Poll(context.Background()))
 
-	assert.Equal(t, []int{1000, 100, 1000, 100}, source.sinceLimits,
+	assert.Equal(t, []int{1000, 100, 1000, 100}, source.readLimits,
 		"the first successful read from each endpoint is a cold-start backfill, then steady-state polling resumes")
 }
 
@@ -260,7 +298,7 @@ func TestRelayUnavailableTransportDoesNotConsumeEndpointBackfill(t *testing.T) {
 	require.NoError(t, r.Poll(context.Background()))
 	require.NoError(t, r.Poll(context.Background()))
 
-	assert.Equal(t, []int{1000, 1000, 100}, source.sinceLimits,
+	assert.Equal(t, []int{1000, 1000, 100}, source.readLimits,
 		"an unavailable transport is not a successful empty read and must leave the first read cold")
 }
 
@@ -288,12 +326,15 @@ func TestRelayEndpointCursorEvictionResetsBackfillState(t *testing.T) {
 		want = append(want, 1000, 100)
 	}
 	want = append(want, 1000)
-	assert.Equal(t, want, source.sinceLimits,
-		"an endpoint whose cursor state was evicted is cold again and must use the backfill window")
+	assert.Equal(t, want, source.readLimits,
+		"an endpoint whose cursor state was evicted is cold again and must use the backfill page")
 }
 
 func TestRelayCursorPersistenceFailureRetriesOnQuietPolls(t *testing.T) {
-	source := &fakeMessageClient{hostID: "ssh:dev"}
+	source := &fakeMessageClient{
+		hostID:    "ssh:dev",
+		sinceRows: []Row{{ID: "legacy", Team: "panemux", From: "worker", To: "worker"}},
+	}
 	endpoint := "endpoint-a"
 	persistCalls := 0
 	r := endpointTrackedRelay(source, &endpoint, func(entries []CursorEntry) error {
@@ -315,7 +356,10 @@ func TestRelayCursorPersistenceFailureRetriesOnQuietPolls(t *testing.T) {
 }
 
 func TestRelayEndpointLegacyCursorMigrationWaitsForIdentityAndPersistsImmediately(t *testing.T) {
-	source := &fakeMessageClient{hostID: "ssh:dev"}
+	source := &fakeMessageClient{
+		hostID:    "ssh:dev",
+		sinceRows: []Row{{ID: "legacy", Team: "panemux", From: "worker", To: "worker"}},
+	}
 	endpoint := ""
 	var snapshots [][]CursorEntry
 	r := endpointTrackedRelay(source, &endpoint, func(entries []CursorEntry) error {
@@ -325,23 +369,24 @@ func TestRelayEndpointLegacyCursorMigrationWaitsForIdentityAndPersistsImmediatel
 	r.LoadCursors([]CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy"}})
 
 	require.NoError(t, r.Poll(context.Background()))
-	assert.Zero(t, source.sinceCallCount(), "an endpointless client must not be polled before its SSH identity is known")
+	assert.Zero(t, source.readCallCount(), "an endpointless client must not be polled before its SSH identity is known")
 	assert.Empty(t, snapshots, "an unconfirmed endpoint must not adopt the legacy cursor")
 	assert.Equal(t, []CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy"}}, r.Cursors())
 
 	endpoint = "endpoint-a"
 	require.NoError(t, r.Poll(context.Background()))
-	require.Len(t, snapshots, 1, "adoption is durable even when the first confirmed poll returns no rows")
+	require.Len(t, snapshots, 1, "adoption is durable even when the first confirmed poll finds no rows after the cursor")
 	assert.Equal(t,
 		[]CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy", Endpoint: "endpoint-a"}},
 		snapshots[0])
-	require.Equal(t, []string{"legacy"}, source.sinceAfter)
+	require.Equal(t, []int{1000}, source.readLimits,
+		"the confirmed endpoint's first read is a backward-paginated cold backfill")
 
 	endpoint = "endpoint-b"
 	require.NoError(t, r.Poll(context.Background()))
-	assert.Equal(t, []string{"legacy", ""}, source.sinceAfter,
-		"a replacement endpoint must never reinterpret the already migrated legacy cursor")
-	assert.Len(t, snapshots, 1, "a quiet replacement poll has no new cursor state to persist")
+	assert.Equal(t, []int{1000, 1000}, source.readLimits,
+		"a replacement endpoint has its own cold read and must never reinterpret the already migrated legacy cursor")
+	assert.Len(t, snapshots, 2, "the replacement endpoint persists its own independently cold cursor")
 }
 
 func TestRelayEndpointCursorHistoryIsBoundedFIFO(t *testing.T) {
@@ -392,8 +437,8 @@ func TestRelay_Poll_PersistCursorsCalledWithSnapshot(t *testing.T) {
 	var captured []CursorEntry
 	r := NewRelay(RelayConfig{
 		Team: "panemux", Clients: map[string]MessageClient{"host-a": hostA},
-		PaneHosts: map[string]string{"pane-a": "host-a", "pane-b": "host-a"},
-		Limit:     100, BackfillLimit: 1000,
+		PaneHosts:    map[string]string{"pane-a": "host-a", "pane-b": "host-a"},
+		PollPageSize: 100, BackfillPageSize: 1000,
 		PersistCursors: func(entries []CursorEntry) error { captured = entries; return nil },
 	})
 
@@ -413,7 +458,7 @@ func TestRelay_Poll_NoNewRows_PersistCursorsNotCalled(t *testing.T) {
 	persistCalls := 0
 	r := NewRelay(RelayConfig{
 		Team: "panemux", Clients: map[string]MessageClient{"host-a": hostA},
-		Limit: 100, BackfillLimit: 1000,
+		PollPageSize: 100, BackfillPageSize: 1000,
 		PersistCursors: func([]CursorEntry) error { persistCalls++; return nil },
 	})
 
@@ -430,8 +475,8 @@ func TestRelay_Poll_NewRowThenSteadyState_PersistCursorsCalledOnceThenNotAgain(t
 	persistCalls := 0
 	r := NewRelay(RelayConfig{
 		Team: "panemux", Clients: map[string]MessageClient{"host-a": hostA},
-		PaneHosts: map[string]string{"pane-a": "host-a", "pane-b": "host-a"},
-		Limit:     100, BackfillLimit: 1000,
+		PaneHosts:    map[string]string{"pane-a": "host-a", "pane-b": "host-a"},
+		PollPageSize: 100, BackfillPageSize: 1000,
 		PersistCursors: func([]CursorEntry) error { persistCalls++; return nil },
 	})
 
@@ -452,8 +497,8 @@ func TestRelay_Poll_HostOperationTimeout_DoesNotBlockOtherHosts(t *testing.T) {
 	r := NewRelay(RelayConfig{
 		Team:             "panemux",
 		Clients:          map[string]MessageClient{"host-a": blocked, "host-b": hostB},
-		Limit:            100,
-		BackfillLimit:    1000,
+		PollPageSize:     100,
+		BackfillPageSize: 1000,
 		OperationTimeout: 50 * time.Millisecond,
 	})
 
@@ -466,7 +511,7 @@ func TestRelay_Poll_HostOperationTimeout_DoesNotBlockOtherHosts(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Poll did not return within the per-host timeout budget; a stuck host is blocking the whole pass")
 	}
-	assert.Equal(t, 1, hostB.sinceCallCount(), "host-b must still be polled despite host-a being stuck")
+	assert.Equal(t, 1, hostB.readCallCount(), "host-b must still be polled despite host-a being stuck")
 }
 
 // TestRelay_OperationTimeout_UnsetOrNegative_FallsBackToTheDefault pins the
@@ -501,8 +546,8 @@ func TestRelay_OperationTimeout_UnsetOrNegative_FallsBackToTheDefault(t *testing
 				Team:             "panemux",
 				Clients:          map[string]MessageClient{"host-a": host},
 				PaneHosts:        map[string]string{"pane-a": "host-a", "pane-b": "host-a"},
-				Limit:            100,
-				BackfillLimit:    1000,
+				PollPageSize:     100,
+				BackfillPageSize: 1000,
 				OperationTimeout: tt.configured,
 			})
 
@@ -538,6 +583,15 @@ func (d *deadlineCheckingMessageClient) Since(ctx context.Context, _, afterID st
 		return nil, err
 	}
 	return fakeRowsAfter(d.rows, afterID), nil
+}
+
+func (d *deadlineCheckingMessageClient) MessagesBefore(
+	ctx context.Context, _, beforeID string, limit int,
+) ([]Row, error) {
+	if err := d.record(ctx); err != nil {
+		return nil, err
+	}
+	return fakeRowsBefore(d.rows, beforeID, limit), nil
 }
 
 func (d *deadlineCheckingMessageClient) Send(ctx context.Context, _, _, _, _ string) error {
@@ -581,6 +635,11 @@ func (b *blockingMessageClient) Since(ctx context.Context, _, _ string, _ int) (
 	return nil, fmt.Errorf("blockingMessageClient: %w", ctx.Err())
 }
 
+func (b *blockingMessageClient) MessagesBefore(ctx context.Context, _, _ string, _ int) ([]Row, error) {
+	<-ctx.Done()
+	return nil, fmt.Errorf("blockingMessageClient: %w", ctx.Err())
+}
+
 func (b *blockingMessageClient) Send(ctx context.Context, _, _, _, _ string) error {
 	<-ctx.Done()
 	return fmt.Errorf("blockingMessageClient: %w", ctx.Err())
@@ -599,11 +658,11 @@ func TestRelay_RunLoop_PollsImmediatelyThenOnEachTick(t *testing.T) {
 	}()
 
 	// Immediate poll on entry.
-	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 1 }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return hostA.readCallCount() == 1 }, time.Second, time.Millisecond)
 	requireRelayHostIdle(t, r, hostA.HostID())
 
 	tick <- time.Now()
-	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 2 }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return hostA.readCallCount() == 2 }, time.Second, time.Millisecond)
 	requireRelayHostIdle(t, r, hostA.HostID())
 
 	cancel()
@@ -626,17 +685,17 @@ func TestRelay_RunLoop_PollErrorDoesNotStopFutureTicks(t *testing.T) {
 		close(done)
 	}()
 
-	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 1 }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return hostA.readCallCount() == 1 }, time.Second, time.Millisecond)
 	requireRelayHostIdle(t, r, hostA.HostID())
 	tick <- time.Now()
-	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 2 }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return hostA.readCallCount() == 2 }, time.Second, time.Millisecond)
 	requireRelayHostIdle(t, r, hostA.HostID())
 
 	hostA.mu.Lock()
 	hostA.sinceErr = nil
 	hostA.mu.Unlock()
 	tick <- time.Now()
-	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 3 }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return hostA.readCallCount() == 3 }, time.Second, time.Millisecond)
 
 	cancel()
 	select {
@@ -660,7 +719,7 @@ func TestPollLogsOnlyWhenFailureStateChanges(t *testing.T) {
 	require.Equal(t, 2, strings.Count(logs.String(), "poll error:"))
 }
 
-func TestConcurrentPollTicksLogPersistentHostFailureOnce(t *testing.T) {
+func TestSerializedPollPassesLogPersistentHostFailureOnce(t *testing.T) {
 	logs := captureBoardLog(t)
 	dead := &blockingMessageClient{hostID: "ssh:host-a"}
 	healthy := &fakeMessageClient{hostID: "ssh:host-b"}
@@ -677,10 +736,7 @@ func TestConcurrentPollTicksLogPersistentHostFailureOnce(t *testing.T) {
 		if round > 0 {
 			tick <- time.Now()
 		}
-		require.Eventually(t, func() bool { return healthy.sinceCallCount() >= round*2+1 }, time.Second, time.Millisecond)
-		// Another tick polls the healthy host while the dead host is still busy.
-		tick <- time.Now()
-		require.Eventually(t, func() bool { return healthy.sinceCallCount() >= round*2+2 }, time.Second, time.Millisecond)
+		require.Eventually(t, func() bool { return healthy.readCallCount() >= round+1 }, time.Second, time.Millisecond)
 		require.Eventually(t, func() bool {
 			relay.mu.Lock()
 			defer relay.mu.Unlock()
@@ -716,18 +772,23 @@ func TestRelayUsesLiveRoutingForSenderAndDestination(t *testing.T) {
 		},
 	})
 	row := Row{Host: "host-a", Team: "team", From: "added", To: "peer@ssh:host-b", Body: "hello"}
-	relay.processRow(context.Background(), "host-a", row)
+	pollRow := func(id string) {
+		row.ID = id
+		source.sinceRows = append(source.sinceRows, row)
+		require.NoError(t, relay.Poll(context.Background()))
+	}
+	pollRow("1")
 	require.Len(t, dest.sendCalls, 1, "an unregistered sender is valid")
 
 	panes = map[string]string{"added": "host-a"}
-	relay.processRow(context.Background(), "host-a", row)
+	pollRow("2")
 	require.Len(t, dest.sendCalls, 2, "a sender registered on the source host remains valid")
 
 	panes = map[string]string{"added": "ssh:host-b"}
-	relay.processRow(context.Background(), "host-a", row)
+	pollRow("3")
 	require.Len(t, dest.sendCalls, 2, "moving a pane revokes its old host")
 	panes = map[string]string{}
-	relay.processRow(context.Background(), "host-a", row)
+	pollRow("4")
 	require.Len(t, dest.sendCalls, 3, "unregistered names are valid again after pane removal")
 }
 
@@ -742,11 +803,11 @@ func TestRelaySkipsAHostRemovedBetweenRoutingSnapshots(t *testing.T) {
 		return Routing{}
 	}})
 	require.NoError(t, relay.Poll(context.Background()))
-	require.Zero(t, client.sinceCallCount())
+	require.Zero(t, client.readCallCount())
 	require.Empty(t, relay.Cursors())
 }
 
-func TestRelaySkipsTimedOutDestinationForRemainingRows(t *testing.T) {
+func TestRelayTimedOutDestinationBlocksLaterRowsFromTheSameSender(t *testing.T) {
 	source := &fakeMessageClient{hostID: "ssh:host-a"}
 	for i := range 5 {
 		source.sinceRows = append(source.sinceRows, Row{
@@ -760,32 +821,51 @@ func TestRelaySkipsTimedOutDestinationForRemainingRows(t *testing.T) {
 			"ssh:host-a": source, "ssh:host-b": healthy, "ssh:host-c": &blockingMessageClient{hostID: "ssh:host-c"},
 		}})
 	started := time.Now()
-	_ = r.Poll(context.Background())
+	err := r.Poll(context.Background())
+	require.ErrorContains(t, err, "context deadline exceeded")
 	assert.Less(t, time.Since(started), 200*time.Millisecond,
-		"one destination must consume at most one timeout per source pass")
-	require.Len(t, healthy.sendCalls, 1)
-	assert.Contains(t, r.Cursors(), CursorEntry{Host: "ssh:host-a", Team: "panemux", Cursor: "last"})
+		"the blocked row must consume only the bounded destination operation timeout")
+	assert.Empty(t, healthy.sendCalls,
+		"a later row from the same sender must not overtake the failed row")
+	assert.Empty(t, r.Cursors(), "the failed row must not acknowledge a receive position")
 }
 
-func TestRelayRunLoopPollsHealthyHostAgainWhileOtherHostIsBlocked(t *testing.T) {
+func TestRelayRunLoopCoalescesTicksWhileAPollIsBusy(t *testing.T) {
 	healthy := &fakeMessageClient{hostID: "ssh:host-b"}
-	r := newTestRelay(map[string]MessageClient{
-		"ssh:host-a": &blockingMessageClient{hostID: "ssh:host-a"}, "ssh:host-b": healthy,
-	}, nil)
+	r := NewRelay(RelayConfig{
+		Team: "panemux", OperationTimeout: 50 * time.Millisecond,
+		Clients: map[string]MessageClient{
+			"ssh:host-a": &blockingMessageClient{hostID: "ssh:host-a"}, "ssh:host-b": healthy,
+		},
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	tick := make(chan time.Time, 1)
 	done := make(chan struct{})
 	go func() { r.runLoop(ctx, tick); close(done) }()
 	defer func() { cancel(); <-done }()
-	require.Eventually(t, func() bool { return healthy.sinceCallCount() == 1 }, time.Second, time.Millisecond)
+
+	require.Eventually(t, func() bool { return healthy.readCallCount() == 1 }, time.Second, time.Millisecond)
+	// A time.Ticker channel has capacity one. While the synchronous pass is
+	// still busy, a second pending tick is dropped rather than becoming a
+	// third overlapping or queued pass.
 	tick <- time.Now()
-	require.Eventually(t, func() bool { return healthy.sinceCallCount() == 2 }, time.Second, time.Millisecond)
+	select {
+	case tick <- time.Now():
+		t.Fatal("the test tick channel must model time.Ticker's single pending tick")
+	default:
+	}
+	require.Eventually(t, func() bool { return healthy.readCallCount() == 2 }, time.Second, time.Millisecond)
+	assert.Never(t, func() bool { return healthy.readCallCount() > 2 }, 150*time.Millisecond, 10*time.Millisecond,
+		"ticks that arrive during one busy pass must coalesce into at most one later pass")
 }
 
 func TestRelayPersistedEndpointMatchKeepsCursor(t *testing.T) {
-	source := &fakeMessageClient{hostID: "ssh:dev"}
+	source := &fakeMessageClient{
+		hostID:    "ssh:dev",
+		sinceRows: []Row{{ID: "legacy", Team: "panemux", From: "worker", To: "worker"}},
+	}
 	r := NewRelay(RelayConfig{
-		Team: "panemux", Limit: 100, BackfillLimit: 1000,
+		Team: "panemux", PollPageSize: 100, BackfillPageSize: 1000,
 		CurrentRouting: func() Routing {
 			return Routing{
 				Clients:   map[string]MessageClient{"ssh:dev": source},
@@ -799,6 +879,7 @@ func TestRelayPersistedEndpointMatchKeepsCursor(t *testing.T) {
 	require.Equal(t,
 		[]CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy", Endpoint: "endpoint-a"}},
 		r.Cursors())
-	require.Len(t, source.sinceAfter, 1)
-	assert.Equal(t, "legacy", source.sinceAfter[0])
+	require.Len(t, source.beforeCalls, 1)
+	assert.Equal(t, beforeCall{beforeID: "", limit: 1000}, source.beforeCalls[0],
+		"the first page is enough when the persisted cursor is present in that page")
 }

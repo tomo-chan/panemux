@@ -42,6 +42,12 @@ type leasedClient struct{ *Client }
 func (c leasedClient) Since(ctx context.Context, team, after string, limit int) ([]board.Row, error) {
 	return c.since(ctx, team, after, limit)
 }
+func (c leasedClient) MessagesBefore(ctx context.Context, team, beforeID string, limit int) ([]board.Row, error) {
+	return c.messagesBefore(ctx, team, beforeID, limit)
+}
+func (c leasedClient) Members(ctx context.Context, team string) ([]string, error) {
+	return c.members(ctx, team)
+}
 func (c leasedClient) Send(ctx context.Context, team, from, to, body string) error {
 	return c.send(ctx, team, from, to, body)
 }
@@ -52,6 +58,22 @@ func (c *Client) Since(ctx context.Context, team, after string, limit int) ([]bo
 	}
 	defer release()
 	return c.since(ctx, team, after, limit)
+}
+func (c *Client) MessagesBefore(ctx context.Context, team, beforeID string, limit int) ([]board.Row, error) {
+	release, err := c.begin()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return c.messagesBefore(ctx, team, beforeID, limit)
+}
+func (c *Client) Members(ctx context.Context, team string) ([]string, error) {
+	release, err := c.begin()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return c.members(ctx, team)
 }
 func (c *Client) Send(ctx context.Context, team, from, to, body string) error {
 	release, err := c.begin()

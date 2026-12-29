@@ -15,6 +15,16 @@ import (
 	"panemux/internal/hostexec"
 )
 
+const e2eFixtureMembers = `{"name":"pane-a","types":[],"project":null}
+{"name":"pane-b","types":[],"project":null}
+{"name":"board-worker","types":[],"project":null}
+{"name":"board-main","types":[],"project":null}
+{"name":"local-worker","types":[],"project":null}
+{"name":"remote-worker","types":[],"project":null}
+{"name":"orch","types":[],"project":null}
+{"name":"worker","types":[],"project":null}
+`
+
 func e2eFixtureClient(t *testing.T) (*agmsg.Client, string) {
 	t.Helper()
 	root := t.TempDir()
@@ -27,6 +37,7 @@ func e2eFixtureClient(t *testing.T) (*agmsg.Client, string) {
 		require.NoError(t, os.WriteFile(filepath.Join(scripts, name), source, 0700))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "next_id"), []byte("1000\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "members.jsonl"), []byte(e2eFixtureMembers), 0600))
 	pool := hostexec.New(hostexec.Options{})
 	t.Cleanup(pool.Close)
 	return agmsg.NewClient(agmsg.ClientConfig{HostID: "local", Path: root, Runner: host.Bind(pool, host.Local)}), root
@@ -119,19 +130,27 @@ func TestRelayNULBodyRejectionIsNotForwarded(t *testing.T) {
 		return []byte(`{"type":"message_sent","id":"1","team":"panemux",` +
 			`"from":"worker","to":"orch@ssh:build","body":"before\u0000after"}`), nil
 	})
-	calls := 0
-	dest := hostRunnerFunc(func(context.Context, string, ...string) ([]byte, error) {
-		calls++
+	sendCalls := 0
+	dest := hostRunnerFunc(func(_ context.Context, script string, args ...string) ([]byte, error) {
+		if strings.HasSuffix(script, "send.sh") {
+			sendCalls++
+			return nil, nil
+		}
+		for _, arg := range args {
+			if arg == "members" {
+				return []byte(`{"name":"orch","types":[],"project":null}` + "\n"), nil
+			}
+		}
 		return nil, nil
 	})
-	relay := board.NewRelay(board.RelayConfig{Team: "panemux", Limit: 100, BackfillLimit: 1000,
+	relay := board.NewRelay(board.RelayConfig{Team: "panemux", PollPageSize: 100, BackfillPageSize: 1000,
 		Clients: map[string]board.MessageClient{
 			"local":     agmsg.NewRemoteAgmsgClient("local", "/opt/agmsg", source),
 			"ssh:build": agmsg.NewRemoteAgmsgClient("ssh:build", "/opt/agmsg", dest),
 		}})
 	require.NoError(t, relay.Poll(context.Background()))
 	require.Contains(t, logs.String(), "NUL")
-	require.Equal(t, 1, calls, "destination is read but must never receive a send")
+	require.Zero(t, sendCalls, "destination is read but must never receive a send")
 }
 
 func TestPaneRelaySSHKeySendAndReply(t *testing.T) {
@@ -145,7 +164,7 @@ func TestPaneRelaySSHKeySendAndReply(t *testing.T) {
 			local := agmsg.NewRemoteAgmsgClient("local", localRoot, runner)
 			remoteID := host.Host(key).BoardID()
 			remote := agmsg.NewRemoteAgmsgClient(remoteID, remoteRoot, runner)
-			relay := board.NewRelay(board.RelayConfig{Team: "panemux-e2e", Limit: 100, BackfillLimit: 1000,
+			relay := board.NewRelay(board.RelayConfig{Team: "panemux-e2e", PollPageSize: 100, BackfillPageSize: 1000,
 				Clients:   map[string]board.MessageClient{"local": local, remoteID: remote},
 				PaneHosts: map[string]string{"pane-a": "local", "pane-b": remoteID}})
 			ctx := context.Background()
