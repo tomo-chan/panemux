@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"panemux/internal/agent"
 	"panemux/internal/app"
 	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/homedir"
 	"panemux/internal/hostexec"
 	"panemux/internal/ports"
 	"panemux/internal/session"
@@ -26,6 +28,17 @@ const serveCommand = "__serve"
 
 var startAgent = Start
 var stopAgent = Stop
+
+func boardWriteStatePath() (string, error) {
+	home, err := homedir.Dir()
+	if err != nil {
+		return "", fmt.Errorf("agent state home directory: %w", err)
+	}
+	if !filepath.IsAbs(home) {
+		return "", errors.New("agent state home directory must be absolute")
+	}
+	return filepath.Join(home, ".local", "state", "panemux", "agent", "board-writes.json"), nil
+}
 
 // RunCommand executes the agent CLI and returns its process exit status.
 func RunCommand(version string) int {
@@ -136,7 +149,7 @@ func runCommand(version string) error {
 			return serviceErr
 		}
 		defer service.Close()
-		writer := newDefaultBoardWriteHandler()
+		writer := newDefaultBoardWriteHandler(boardWriteStatePath)
 		err = ServeLocal(ctx, NewServer(ServerOptions{Collect: observeApplication(service), Write: writer.Write}))
 	default:
 		return errors.New("unknown agent operation")

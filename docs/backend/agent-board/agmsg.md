@@ -43,8 +43,9 @@ script locally. Neither side reads agmsg's database or team files:
   host itself execute this script directly. Writes to SSH destinations are not executed through an
   SSH `send.sh` call: the transport sends panemux-agent protocol v3's acknowledged `write` request,
   whose ID is `{source endpoint, team, source row ID}`, and the agent validates the same identifier
-  and body rules before invoking `send.sh` locally. The agent's persistent intent and completion
-  record suppress retried duplicates ([acknowledged delivery](relay.md#acknowledged-delivery-retry-and-failure-notices)).
+  and body rules before invoking `send.sh` locally. The agent's durable intent and completion
+  record suppress retried duplicates, including after runtime-state loss
+  ([acknowledged delivery](relay.md#acknowledged-delivery-retry-and-failure-notices)).
 - **Discovery and fixed path**: detected at `~/.agents/skills/agmsg/scripts/api.sh` (expanded
   against local or remote user home; public path override removed; `npx`/`npm` bootstrap never
   used). Remote SSH exec channels start a non-login, non-interactive shell whose `PATH` often omits

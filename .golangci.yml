@@ -231,9 +231,10 @@ linters:
             - panemux/internal/hosttools
             - panemux/internal/ports
         # cli.go is panemux-agent's composition root: it assembles the local
-        # observation application with hostlink and session validation before
-        # serving the hostagent protocol. Keeping that composition in this one
-        # file lets the rest of internal/hostagent stay runtime machinery.
+        # observation application with hostlink and session validation, and resolves
+        # the home-backed write-state location before serving the hostagent protocol.
+        # Keeping that composition in this one file lets the rest of internal/hostagent
+        # stay runtime machinery.
         hostagent-composition:
           files:
             - "**/internal/hostagent/cli.go"
@@ -244,6 +245,7 @@ linters:
             - panemux/internal/agent
             - panemux/internal/app
             - panemux/internal/domain
+            - panemux/internal/homedir
             - panemux/internal/hostexec
             - panemux/internal/ports
             - panemux/internal/session

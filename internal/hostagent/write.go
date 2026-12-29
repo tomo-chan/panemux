@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -381,28 +380,21 @@ func parseBoardWriteHistoryRows(data []byte) []boardWriteHistoryRow {
 // defaultBoardWriteHandler constructs the production write store lazily so a
 // corrupt write-side state file does not prevent observation-only startup.
 type defaultBoardWriteHandler struct {
-	store *boardWriteStore
-	err   error
-	mu    sync.Mutex
+	statePath func() (string, error)
+	store     *boardWriteStore
+	err       error
+	mu        sync.Mutex
 }
 
-func newDefaultBoardWriteHandler() *defaultBoardWriteHandler {
-	return &defaultBoardWriteHandler{}
-}
-
-func boardWriteStatePath() (string, error) {
-	socket, err := SocketPath()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(filepath.Dir(socket), "board-writes.json"), nil
+func newDefaultBoardWriteHandler(statePath func() (string, error)) *defaultBoardWriteHandler {
+	return &defaultBoardWriteHandler{statePath: statePath}
 }
 
 func (h *defaultBoardWriteHandler) Write(ctx context.Context, write WriteRequest) error {
 	h.mu.Lock()
 	if h.store == nil && h.err == nil {
 		var path string
-		path, h.err = boardWriteStatePath()
+		path, h.err = h.statePath()
 		if h.err == nil {
 			h.store, h.err = newBoardWriteStore(path, localBoardWriteExecutor{})
 		}

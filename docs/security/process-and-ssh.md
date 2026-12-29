@@ -183,7 +183,8 @@ The optional resident daemon is user-owned and exposes only observation, ping, g
 Agent Board's fixed `write` operation on a private Unix socket. The write operation carries a
 validated write ID and message tuple as JSON data; it does not accept scripts, arbitrary exec
 requests, TCP listeners or terminal input. Its durable write-intent/completion file is a mode-0600
-regular file beside the socket. The SSH client uses only `CommandConn` direct-streamlocal channels;
+regular file in `~/.local/state/panemux/agent/`, deliberately outside runtime socket state. The SSH
+client uses only `CommandConn` direct-streamlocal channels;
 disabled streamlocal forwarding, channel/RPC timeout or incompatible protocol uses the hardened
 exec collector. Application ping and write replies have their own deadlines; SSH transport activity
 is not RPC liveness.

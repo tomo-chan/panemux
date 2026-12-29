@@ -186,8 +186,10 @@ The relay treats delivery as acknowledged transport, not fire-and-forget forward
   after that point, a retry first scans destination history backward in pages of 200 rows to the
   baseline captured before the original send. An exact `team/from/to/body` match newer than that
   baseline is treated as the already committed write; otherwise the agent sends once and then
-  persists the completed record. State lives in a private (`0600`) `board-writes.json` beside the
-  agent socket.
+  persists the completed record. State lives in a private (`0600`) `board-writes.json` under
+  `~/.local/state/panemux/agent/`, not beside the runtime socket: runtime state may disappear across
+  a reboot or full logout/login cycle, while this record is the evidence that suppresses a retried
+  duplicate after exactly those events. The socket itself remains in runtime state.
 - This crash verification is limited by agmsg's public schema: it has no idempotency key, so an
   exact tuple is the strongest evidence available. In panemux production only the relay constructs
   the qualified sender form `alice@hostA`, and one agent serializes its writes. The collision

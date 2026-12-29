@@ -89,7 +89,8 @@ transport packages in non-test Go files:
   `internal/hostagent/cli.go` is panemux-agent's composition root. Runtime files may use only
   domain/registry vocabulary, host execution machinery, low-level file helpers, and the shared
   agmsg write validation needed by the fixed write sink; `cli.go` alone may assemble the task
-  application, hostlink adapter, session validation, and ports needed to serve observations.
+  application, hostlink adapter, session validation, ports, and home-state resolution needed to
+  serve observations and acknowledged writes.
 - `internal/board`, `internal/agmsg`, and `internal/agmsgwrite` are the UI-less cross-host
   messaging component. Production files there may use only host connectivity (`internal/host`,
   `internal/hostexec`, `internal/hosttools`), low-level path/file helpers (`internal/fileops`,

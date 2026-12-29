@@ -70,10 +70,12 @@ contract: the same team/from/to grammar, a NUL-free body, matching ID/write team
 control-free source endpoint and row ID, and the fixed opaque-length bound. Its write sink is a
 hardcoded `/bin/sh -c` literal using positional parameters for team/from/to and stdin for the body,
 with the same fixed environment and login-shell PATH rule as other agmsg invocations. The intent
-and completion record live in a mode-0600 file beside the validated private agent socket. A missing
-agent is an incorrect destination and produces immediate non-delivery; an installed but unreachable
-agent is a transient transport failure. The socket still gives no authority beyond the host user's
-existing ability to write to that user's agmsg store.
+and completion record live in a mode-0600 file at `~/.local/state/panemux/agent/board-writes.json`,
+resolved through `internal/homedir` and written atomically through `internal/fileops`; unlike the
+validated private agent socket, that record must survive reboots and full logout/login cycles.
+A missing agent is an incorrect destination and produces immediate non-delivery; an installed but
+unreachable agent is a transient transport failure. The socket still gives no authority beyond the
+host user's existing ability to write to that user's agmsg store.
 
 
 ## agmsg acquisition and installation

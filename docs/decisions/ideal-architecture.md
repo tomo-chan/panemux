@@ -1459,6 +1459,13 @@ ordering decisions unchanged.
   agent path. It uses synthetic source stream `relay-notice:<source endpoint>` and row IDs prefixed
   with `incorrect`, `warning`, or `final`, so retrying a notice is idempotent without letting the
   warning consume the final notice's write ID.
+- **Write dedupe state is durable user state, not runtime state.** `XDG_RUNTIME_DIR` is correct for
+  the rendezvous socket but explicitly may not survive a reboot or full logout/login cycle. The
+  intent/completion record therefore lives at `~/.local/state/panemux/agent/board-writes.json`, the
+  same home-relative state convention panemux already uses for small user-owned operational records.
+  `internal/homedir` remains the testable home seam and `internal/fileops` keeps the mode-0600 write
+  atomic. Cache locations were rejected because operators and system cleaners may delete them without
+  considering the data lost.
 - **Retry metadata is durable and roster answers are endpoint-scoped.** Failure start time and the
   warning-sent bit persist beside the endpoint cursor so restart does not restart the ten-minute or
   24-hour clock. Destination roster cache entries key by confirmed endpoint identity, so replacing
