@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -216,4 +217,148 @@ func TestClientWriteSurfacesAgentError(t *testing.T) {
 	defer client.Close()
 	err := client.Write(context.Background(), "remote", validBoardWriteRequest())
 	require.ErrorContains(t, err, "write failed")
+}
+
+func TestClientWriteFailureBranches(t *testing.T) {
+	t.Run("closed client", func(t *testing.T) {
+		client := NewClient(fixedStartTool(), nil)
+		client.Close()
+		require.ErrorContains(t, client.Write(context.Background(), "remote", validBoardWriteRequest()), "closed")
+	})
+
+	t.Run("invalid greeting", func(t *testing.T) {
+		client := NewClient(fixedStartTool(), func(context.Context, host.Host, string) (net.Conn, error) {
+			return faultConn{Reader: strings.NewReader("{\"protocol\":3,\"op\":\"pong\"}\n")}, nil
+		})
+		defer client.Close()
+		require.ErrorContains(t, client.Write(context.Background(), "remote", validBoardWriteRequest()),
+			"invalid agent greeting")
+	})
+
+	t.Run("request write failure", func(t *testing.T) {
+		client := NewClient(fixedStartTool(), func(context.Context, host.Host, string) (net.Conn, error) {
+			return faultConn{Reader: strings.NewReader("{\"protocol\":3,\"op\":\"hello\"}\n"),
+				writeErr: io.ErrClosedPipe}, nil
+		})
+		defer client.Close()
+		err := client.Write(context.Background(), "remote", validBoardWriteRequest())
+		require.ErrorIs(t, err, io.ErrClosedPipe)
+		require.ErrorContains(t, err, "send agent write")
+	})
+
+	t.Run("result EOF", func(t *testing.T) {
+		client := NewClient(fixedStartTool(), func(context.Context, host.Host, string) (net.Conn, error) {
+			return faultConn{Reader: strings.NewReader("{\"protocol\":3,\"op\":\"hello\"}\n")}, nil
+		})
+		defer client.Close()
+		require.ErrorContains(t, client.Write(context.Background(), "remote", validBoardWriteRequest()),
+			"read agent write result")
+	})
+
+	t.Run("unexpected result", func(t *testing.T) {
+		client := NewClient(fixedStartTool(), func(context.Context, host.Host, string) (net.Conn, error) {
+			return faultConn{Reader: strings.NewReader("{\"protocol\":3,\"op\":\"hello\"}\n" +
+				"{\"protocol\":3,\"op\":\"pong\",\"id\":1}\n")}, nil
+		})
+		defer client.Close()
+		require.ErrorContains(t, client.Write(context.Background(), "remote", validBoardWriteRequest()),
+			"unexpected agent message")
+	})
+}
+
+func newWritePipeClient(agent func(net.Conn)) (*Client, net.Conn) {
+	local, remote := net.Pipe()
+	go agent(remote)
+	return NewClient(fixedStartTool(), func(context.Context, host.Host, string) (net.Conn, error) {
+		return local, nil
+	}), remote
+}
+
+func awaitWriteResult(t *testing.T, done <-chan error, what string) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(time.Second):
+		t.Fatalf("canceled %s did not finish", what)
+		return nil
+	}
+}
+
+func TestClientWriteCancelWhileWaitingForGreeting(t *testing.T) {
+	var remote net.Conn
+	dialed := make(chan struct{})
+	client := NewClient(fixedStartTool(), func(context.Context, host.Host, string) (net.Conn, error) {
+		local, peer := net.Pipe()
+		remote = peer
+		close(dialed)
+		return local, nil
+	})
+	defer client.Close()
+	defer func() {
+		if remote != nil {
+			_ = remote.Close()
+		}
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- client.Write(ctx, "remote", validBoardWriteRequest()) }()
+	select {
+	case <-dialed:
+	case <-time.After(time.Second):
+		t.Fatal("client did not dial the agent")
+	}
+	cancel()
+	require.ErrorIs(t, awaitWriteResult(t, done, "greeting wait"), context.Canceled)
+}
+
+func TestClientWriteCancelWhileWritingRequest(t *testing.T) {
+	greetingRead := make(chan struct{})
+	client, remote := newWritePipeClient(func(conn net.Conn) {
+		if err := json.NewEncoder(conn).Encode(Message{Op: opHello, Protocol: Protocol}); err == nil {
+			close(greetingRead)
+		}
+	})
+	defer client.Close()
+	defer remote.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- client.Write(ctx, "remote", validBoardWriteRequest()) }()
+	select {
+	case <-greetingRead:
+	case <-time.After(time.Second):
+		t.Fatal("client did not read the agent greeting")
+	}
+	cancel()
+	err := awaitWriteResult(t, done, "request write")
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "send agent write")
+}
+
+func TestClientWriteCancelWhileReadingResult(t *testing.T) {
+	requestRead := make(chan struct{})
+	client, remote := newWritePipeClient(func(conn net.Conn) {
+		enc, dec := json.NewEncoder(conn), json.NewDecoder(conn)
+		if enc.Encode(Message{Op: opHello, Protocol: Protocol}) != nil {
+			return
+		}
+		var req Request
+		if dec.Decode(&req) == nil {
+			close(requestRead)
+		}
+	})
+	defer client.Close()
+	defer remote.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- client.Write(ctx, "remote", validBoardWriteRequest()) }()
+	select {
+	case <-requestRead:
+	case <-time.After(time.Second):
+		t.Fatal("agent did not read the write request")
+	}
+	cancel()
+	err := awaitWriteResult(t, done, "result read")
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "read agent write result")
 }

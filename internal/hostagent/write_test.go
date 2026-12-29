@@ -15,14 +15,18 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"panemux/internal/cachedir"
+	"panemux/internal/fileops"
 )
 
 type fakeBoardWriteExecutor struct { //nolint:govet // fieldalignment: test fake fields are grouped by use
-	sendErr error
-	rows    []boardWriteHistoryRow
-	sends   []boardWriteHistoryRow
-	onSend  func()
-	mu      sync.Mutex
+	sendErr     error
+	messagesErr error
+	rows        []boardWriteHistoryRow
+	sends       []boardWriteHistoryRow
+	beforeIDs   []string
+	onSend      func()
+	mu          sync.Mutex
 }
 
 func (f *fakeBoardWriteExecutor) Send(_ context.Context, team, from, to, body string) error {
@@ -40,6 +44,10 @@ func (f *fakeBoardWriteExecutor) Messages(
 ) ([]boardWriteHistoryRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.messagesErr != nil {
+		return nil, f.messagesErr
+	}
+	f.beforeIDs = append(f.beforeIDs, beforeID)
 	rows := append([]boardWriteHistoryRow(nil), f.rows...)
 	end := len(rows)
 	if beforeID != "" {
@@ -243,19 +251,21 @@ func TestBoardWriteCrashVerificationPaginatesBackToBaseline(t *testing.T) {
 	require.Error(t, store.Write(context.Background(), write))
 	require.Equal(t, 1, executor.sendCount())
 
+	executor.rows = append(executor.rows, boardWriteHistoryRow{
+		ID: "written", Team: write.Team, From: write.From, To: write.To, Body: write.Body,
+	})
 	for i := 1; i <= 260; i++ {
 		executor.rows = append(executor.rows, boardWriteHistoryRow{
 			ID: fmt.Sprintf("row-%03d", i), Team: "panemux", From: "someone", To: "orch", Body: "noise",
 		})
 	}
-	executor.rows = append(executor.rows, boardWriteHistoryRow{
-		ID: "written", Team: write.Team, From: write.From, To: write.To, Body: write.Body,
-	})
 	restarted, err := newBoardWriteStore(path, executor)
 	require.NoError(t, err)
 	require.NoError(t, restarted.Write(context.Background(), write))
 	assert.Equal(t, 1, executor.sendCount(),
 		"verification must scan older pages instead of missing the write outside one newest window")
+	require.Equal(t, []string{"", "", "row-061"}, executor.beforeIDs,
+		"the second verification page must be anchored on the oldest row of the newest page")
 }
 
 func TestBoardWriteRequestsAreSerialized(t *testing.T) {
@@ -317,4 +327,232 @@ func TestBoardWriteRejectsOversizedOpaqueValues(t *testing.T) {
 	write.ID.RowID = strings.Repeat("x", maxBoardWriteOpaqueLength+1)
 	require.Error(t, store.Write(context.Background(), write))
 	assert.Zero(t, executor.sendCount())
+}
+
+func TestBoardWriteStateLoadFailures(t *testing.T) {
+	dir := t.TempDir()
+	_, err := loadBoardWriteState(dir)
+	require.ErrorContains(t, err, "read board write state")
+
+	corrupt := filepath.Join(dir, "corrupt.json")
+	require.NoError(t, os.WriteFile(corrupt, []byte("{"), 0600))
+	_, err = loadBoardWriteState(corrupt)
+	require.ErrorContains(t, err, "parse board write state")
+	_, err = newBoardWriteStore(corrupt, &fakeBoardWriteExecutor{})
+	require.ErrorContains(t, err, "parse board write state")
+
+	nullSources := filepath.Join(dir, "null-sources.json")
+	require.NoError(t, os.WriteFile(nullSources, []byte(`{"sources":null}`), 0600))
+	state, err := loadBoardWriteState(nullSources)
+	require.NoError(t, err)
+	require.NotNil(t, state.Sources)
+}
+
+func TestBoardWriteBaselineReadFailure(t *testing.T) {
+	executor := &fakeBoardWriteExecutor{messagesErr: errors.New("history unavailable")}
+	store, err := newBoardWriteStore(filepath.Join(t.TempDir(), "writes.json"), executor)
+	require.NoError(t, err)
+	err = store.Write(context.Background(), validBoardWriteRequest())
+	require.ErrorContains(t, err, "read board write baseline")
+	assert.Zero(t, executor.sendCount())
+}
+
+func TestBoardWriteIntentPersistenceFailure(t *testing.T) {
+	fileops.SetOpsForTest(t, (&fileops.Spy{WriteErr: errors.New("disk full")}).Ops())
+	executor := &fakeBoardWriteExecutor{}
+	store, err := newBoardWriteStore(filepath.Join(t.TempDir(), "writes.json"), executor)
+	require.NoError(t, err)
+	err = store.Write(context.Background(), validBoardWriteRequest())
+	require.ErrorContains(t, err, "record board write intent")
+	assert.Zero(t, executor.sendCount(), "an intent that never reached disk must not be sent")
+}
+
+func unresolvedBoardWriteStore(t *testing.T, executor *fakeBoardWriteExecutor) (*boardWriteStore, WriteRequest) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "writes.json")
+	originalSendErr := executor.sendErr
+	executor.sendErr = errors.New("response lost")
+	store, err := newBoardWriteStore(path, executor)
+	require.NoError(t, err)
+	write := validBoardWriteRequest()
+	require.Error(t, store.Write(context.Background(), write))
+	require.Equal(t, 1, executor.sendCount())
+	executor.sendErr = originalSendErr
+	return store, write
+}
+
+func boardWriteNoiseRows(count int, firstID string) []boardWriteHistoryRow {
+	rows := make([]boardWriteHistoryRow, 0, count)
+	for i := 0; i < count; i++ {
+		id := fmt.Sprintf("noise-%03d", i)
+		if i == 0 && firstID != "generated" {
+			id = firstID
+		}
+		rows = append(rows, boardWriteHistoryRow{
+			ID: id, Team: "panemux", From: "someone", To: "orch", Body: "noise",
+		})
+	}
+	return rows
+}
+
+func TestBoardWriteCompletionPersistenceFailureRestoresIntent(t *testing.T) {
+	spy := &fileops.Spy{}
+	fileops.SetOpsForTest(t, spy.Ops())
+	executor := &fakeBoardWriteExecutor{}
+	executor.onSend = func() { spy.WriteErr = errors.New("disk full") }
+	store, err := newBoardWriteStore(filepath.Join(t.TempDir(), "writes.json"), executor)
+	require.NoError(t, err)
+	err = store.Write(context.Background(), validBoardWriteRequest())
+	require.ErrorContains(t, err, "record completed board write")
+	store.mu.Lock()
+	source := store.state.Sources["endpoint-a"]["panemux"]
+	require.NotNil(t, source.Intent)
+	assert.Nil(t, source.Written, "a completion that never reached disk must leave the intent unresolved")
+	store.mu.Unlock()
+}
+
+func TestBoardWriteVerificationFailureBranches(t *testing.T) {
+	t.Run("history read", func(t *testing.T) {
+		executor := &fakeBoardWriteExecutor{rows: []boardWriteHistoryRow{{ID: "baseline", Team: "panemux"}}}
+		store, write := unresolvedBoardWriteStore(t, executor)
+		executor.messagesErr = errors.New("history unavailable")
+		err := store.Write(context.Background(), write)
+		require.ErrorContains(t, err, "read board write history for verification")
+	})
+
+	t.Run("retry send failure", func(t *testing.T) {
+		executor := &fakeBoardWriteExecutor{rows: []boardWriteHistoryRow{{ID: "baseline", Team: "panemux"}}}
+		store, write := unresolvedBoardWriteStore(t, executor)
+		executor.sendErr = errors.New("send still failing")
+		err := store.Write(context.Background(), write)
+		require.ErrorContains(t, err, "send board write through agmsg")
+		assert.Equal(t, 2, executor.sendCount())
+	})
+
+	t.Run("empty history without baseline is not written", func(t *testing.T) {
+		executor := &fakeBoardWriteExecutor{}
+		store, write := unresolvedBoardWriteStore(t, executor)
+		require.NoError(t, store.Write(context.Background(), write))
+		assert.Equal(t, 2, executor.sendCount(), "the unresolved write is absent and must be retried")
+	})
+
+	t.Run("baseline absent from partial history", func(t *testing.T) {
+		executor := &fakeBoardWriteExecutor{rows: []boardWriteHistoryRow{{ID: "baseline", Team: "panemux"}}}
+		store, write := unresolvedBoardWriteStore(t, executor)
+		executor.rows = boardWriteNoiseRows(3, "generated")
+		err := store.Write(context.Background(), write)
+		require.ErrorContains(t, err, "baseline is absent")
+	})
+
+	t.Run("partial history without baseline is not written", func(t *testing.T) {
+		executor := &fakeBoardWriteExecutor{}
+		store, write := unresolvedBoardWriteStore(t, executor)
+		executor.rows = boardWriteNoiseRows(3, "generated")
+		require.NoError(t, store.Write(context.Background(), write))
+		assert.Equal(t, 2, executor.sendCount(), "with no baseline the whole history is available to scan")
+	})
+
+	t.Run("baseline absent before an empty older page", func(t *testing.T) {
+		executor := &fakeBoardWriteExecutor{rows: []boardWriteHistoryRow{{ID: "baseline", Team: "panemux"}}}
+		store, write := unresolvedBoardWriteStore(t, executor)
+		executor.rows = boardWriteNoiseRows(boardWritePageSize, "generated")
+		err := store.Write(context.Background(), write)
+		require.ErrorContains(t, err, "baseline is absent")
+	})
+
+	t.Run("pagination must make backward progress", func(t *testing.T) {
+		executor := &fakeBoardWriteExecutor{rows: []boardWriteHistoryRow{{ID: "baseline", Team: "panemux"}}}
+		store, write := unresolvedBoardWriteStore(t, executor)
+		executor.rows = boardWriteNoiseRows(boardWritePageSize, "")
+		err := store.Write(context.Background(), write)
+		require.ErrorContains(t, err, "pagination made no backward progress")
+	})
+}
+
+func installBoardWriteAgmsgFixture(t *testing.T, scripts map[string]string) {
+	t.Helper()
+	home := t.TempDir()
+	dir := filepath.Join(home, ".agents", "skills", "agmsg", "scripts")
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	for name, body := range scripts {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(body), 0600))
+		require.NoError(t, os.Chmod(path, 0700))
+	}
+	t.Setenv("HOME", home)
+}
+
+func TestLocalBoardWriteExecutorSendValidationAndResults(t *testing.T) {
+	executor := localBoardWriteExecutor{}
+	require.Error(t, executor.Send(context.Background(), "bad/team", "worker", "orch", "payload"))
+	require.Error(t, executor.Send(context.Background(), "panemux", "worker", "orch", "bad\x00body"))
+
+	capture := filepath.Join(t.TempDir(), "captured-body")
+	t.Setenv("PANEMUX_TEST_CAPTURE", capture)
+	installBoardWriteAgmsgFixture(t, map[string]string{
+		"send.sh": "#!/bin/sh\ncat > \"$PANEMUX_TEST_CAPTURE\"\n",
+	})
+	require.NoError(t, executor.Send(context.Background(), "panemux", "worker", "orch", "payload"))
+	body, err := os.ReadFile(capture)
+	require.NoError(t, err)
+	assert.Equal(t, "payload", string(body))
+
+	installBoardWriteAgmsgFixture(t, map[string]string{
+		"send.sh": "#!/bin/sh\necho send problem >&2\nexit 7\n",
+	})
+	err = executor.Send(context.Background(), "panemux", "worker", "orch", "payload")
+	require.ErrorContains(t, err, "send problem")
+}
+
+func TestLocalBoardWriteExecutorMessagesValidationAndResults(t *testing.T) {
+	executor := localBoardWriteExecutor{}
+	_, err := executor.Messages(context.Background(), "bad/team", "", 10)
+	require.Error(t, err)
+
+	installBoardWriteAgmsgFixture(t, map[string]string{
+		"api.sh": `#!/bin/sh
+printf '%s\n' \
+  '{"type":"message_sent","id":"m2","team":"panemux","from":"worker","to":"orch","body":"payload"}' \
+  '' 'not json' '{"type":"other","id":"ignored"}'
+`,
+	})
+	rows, err := executor.Messages(context.Background(), "panemux", "", 10)
+	require.NoError(t, err)
+	require.Equal(t,
+		[]boardWriteHistoryRow{{ID: "m2", Team: "panemux", From: "worker", To: "orch", Body: "payload"}}, rows)
+
+	installBoardWriteAgmsgFixture(t, map[string]string{
+		"api.sh": "#!/bin/sh\necho history problem >&2\nexit 8\n",
+	})
+	_, err = executor.Messages(context.Background(), "panemux", "", 10)
+	require.ErrorContains(t, err, "history problem")
+}
+
+func TestBoardWriteStatePathAndDefaultHandlerFailures(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "relative")
+	_, err := boardWriteStatePath()
+	require.ErrorContains(t, err, "absolute")
+
+	t.Run("state path unavailable", func(t *testing.T) {
+		t.Setenv("XDG_RUNTIME_DIR", "")
+		cachedir.SetFailingForTest(t, errors.New("no cache"))
+		_, err := boardWriteStatePath()
+		require.ErrorContains(t, err, "agent cache directory")
+		handler := newDefaultBoardWriteHandler()
+		first := handler.Write(context.Background(), validBoardWriteRequest())
+		second := handler.Write(context.Background(), validBoardWriteRequest())
+		require.Error(t, first)
+		require.Equal(t, first, second, "the construction failure is cached instead of retried for every write")
+	})
+
+	t.Run("write reaches the durable store", func(t *testing.T) {
+		t.Setenv("XDG_RUNTIME_DIR", "")
+		t.Setenv("HOME", t.TempDir())
+		cachedir.SetForTest(t, filepath.Join(t.TempDir(), "cache"))
+		path, err := boardWriteStatePath()
+		require.NoError(t, err)
+		require.Equal(t, "board-writes.json", filepath.Base(path))
+		handler := newDefaultBoardWriteHandler()
+		require.Error(t, handler.Write(context.Background(), validBoardWriteRequest()))
+	})
 }

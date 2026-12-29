@@ -3,6 +3,7 @@ package hostagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"strings"
@@ -78,7 +79,7 @@ func TestRequestCancellationAndServerWriteFailures(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("request admission ignored cancellation")
 	}
-	for _, op := range []string{opPing, opSubscribe} {
+	for _, op := range []string{opPing, opSubscribe, opWrite} {
 		t.Run(op, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -151,4 +152,21 @@ func TestNewSubscriberReceivesCachedObservationWithoutCollectingAgain(t *testing
 		t.Fatal("new subscriber did not immediately receive the cached observation")
 	}
 	require.EqualValues(t, 1, calls.Load(), "cached delivery must not start another collection")
+}
+
+func TestServerWriteResultValidationAndHandlerFailures(t *testing.T) {
+	write := validBoardWriteRequest()
+	server := NewServer(ServerOptions{})
+	missing := server.writeResult(context.Background(), Request{ID: 9})
+	require.Equal(t, opWriteResult, missing.Op)
+	require.Equal(t, uint64(9), missing.ID)
+	require.Equal(t, "missing board write", missing.Error)
+
+	unavailable := server.writeResult(context.Background(), Request{ID: 10, Write: &write})
+	require.Equal(t, "board writes are unavailable", unavailable.Error)
+
+	writeErr := errors.New("durable write failed")
+	server = NewServer(ServerOptions{Write: func(context.Context, WriteRequest) error { return writeErr }})
+	failed := server.writeResult(context.Background(), Request{ID: 11, Write: &write})
+	require.Equal(t, writeErr.Error(), failed.Error)
 }

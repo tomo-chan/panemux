@@ -172,6 +172,7 @@ func (s *boardWriteStore) sourceLocked(write WriteRequest) *boardWriteSourceStat
 
 func (s *boardWriteStore) saveLocked() error {
 	data, err := json.Marshal(s.state)
+	//coverage:exempt json.Marshal cannot fail for this state tree of strings, booleans, and nested maps
 	if err != nil {
 		return fmt.Errorf("encode board write state: %w", err)
 	}

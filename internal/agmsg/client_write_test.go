@@ -34,21 +34,56 @@ func TestClientWriteMessageUsesInjectedAgentWriter(t *testing.T) {
 }
 
 func TestClientWriteMessageValidationPrecedesAgentWriter(t *testing.T) {
-	called := false
+	for _, test := range []struct {
+		mutate func(*board.MessageWrite)
+		name   string
+	}{
+		{name: "id team mismatch", mutate: func(write *board.MessageWrite) { write.ID.Team = "other" }},
+		{name: "invalid team", mutate: func(write *board.MessageWrite) {
+			write.ID.Team = "bad/team"
+			write.Team = "bad/team"
+		}},
+		{name: "unsupported body", mutate: func(write *board.MessageWrite) { write.Body = "bad\x00body" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			called := false
+			client := agmsg.NewClient(agmsg.ClientConfig{
+				HostID: "ssh:build",
+				WriteAgent: func(context.Context, board.MessageWrite) error {
+					called = true
+					return nil
+				},
+			})
+			write := board.MessageWrite{
+				ID:   board.MessageWriteID{SourceEndpoint: "endpoint-a", Team: "panemux", RowID: "row-1"},
+				Team: "panemux", From: "worker@local", To: "orch", Body: "payload",
+			}
+			test.mutate(&write)
+
+			require.Error(t, client.WriteMessage(context.Background(), write))
+			assert.False(t, called)
+		})
+	}
+}
+
+func TestClientWriteMessageReportsAdmissionFailure(t *testing.T) {
+	admissionErr := assert.AnError
 	client := agmsg.NewClient(agmsg.ClientConfig{
 		HostID: "ssh:build",
+		BeginCall: func() (func(), error) {
+			return nil, admissionErr
+		},
 		WriteAgent: func(context.Context, board.MessageWrite) error {
-			called = true
+			t.Fatal("admission failure must not reach the agent writer")
 			return nil
 		},
 	})
 	write := board.MessageWrite{
 		ID:   board.MessageWriteID{SourceEndpoint: "endpoint-a", Team: "panemux", RowID: "row-1"},
-		Team: "panemux", From: "worker@local", To: "orch", Body: "bad\x00body",
+		Team: "panemux", From: "worker@local", To: "orch", Body: "payload",
 	}
 
-	require.ErrorIs(t, client.WriteMessage(context.Background(), write), board.ErrUnsupportedMessage)
-	assert.False(t, called)
+	require.ErrorIs(t, client.WriteMessage(context.Background(), write), admissionErr)
 }
 
 func TestClientWriteMessageOnSSHHostWithoutAgentWriterDoesNotUseDirectSSH(t *testing.T) {

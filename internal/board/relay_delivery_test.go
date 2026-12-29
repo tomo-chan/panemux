@@ -516,3 +516,64 @@ func ExampleDeliveryStatus() {
 	)
 	// Output: 2 5m0s false
 }
+
+func TestRelayLoadCursorsKeepsMetadataOnlyEndpointCursorEmpty(t *testing.T) {
+	failedSince := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	r := NewRelay(RelayConfig{Team: "panemux"})
+	r.LoadCursors([]CursorEntry{{
+		Host: "local", Team: "panemux", Endpoint: "endpoint-a", FailureRowID: "row-1",
+		FailedSince: failedSince, WarningSent: true,
+	}})
+
+	cursor, hasCursor, changed := r.endpointCursor("local", "endpoint-a")
+	assert.False(t, changed)
+	assert.False(t, hasCursor, "a metadata-only persisted entry must not become an empty cursor")
+	assert.Empty(t, cursor)
+	entries := r.Cursors()
+	require.Len(t, entries, 1)
+	assert.Equal(t, "row-1", entries[0].FailureRowID)
+	assert.True(t, entries[0].WarningSent)
+}
+
+func TestRelayAdvanceEndpointCursorClearsMatchingFailureMetadata(t *testing.T) {
+	failedSince := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	r := NewRelay(RelayConfig{Team: "panemux"})
+	r.endpointCursor("local", "endpoint-a")
+	r.setEndpointFailure("local", "endpoint-a", "row-1", failedSince, true)
+
+	require.True(t, r.advanceEndpointCursor("local", "endpoint-a", "row-1"))
+	entries := r.Cursors()
+	require.Len(t, entries, 1)
+	assert.Equal(t, "row-1", entries[0].Cursor)
+	assert.Empty(t, entries[0].FailureRowID, "delivering the failed head row clears its retry metadata")
+	assert.True(t, entries[0].FailedSince.IsZero())
+	assert.False(t, entries[0].WarningSent)
+}
+
+func TestRelaySetEndpointFailureDoesNotRewriteUnchangedMetadata(t *testing.T) {
+	failedSince := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	r := NewRelay(RelayConfig{Team: "panemux"})
+	r.endpointCursor("local", "endpoint-a")
+	r.setEndpointFailure("local", "endpoint-a", "row-1", failedSince, true)
+	version := r.cursorVersion
+
+	r.setEndpointFailure("local", "endpoint-a", "row-1", failedSince, true)
+	assert.Equal(t, version, r.cursorVersion, "unchanged retry metadata must not dirty the cursor snapshot")
+}
+
+func TestRelayDeliveryFailureReportsMetadataPersistenceFailure(t *testing.T) {
+	persistErr := errors.New("cursor disk full")
+	clock := newRelayManualClock()
+	r := NewRelay(RelayConfig{
+		Team: "panemux", Now: clock.Now,
+		PersistCursors: func([]CursorEntry) error { return persistErr },
+	})
+	r.endpointCursor("local", "endpoint-a")
+	pending := pendingDeliveryRow{row: relayDeliveryRow("1", "stuck"), targetHost: "ssh:build"}
+
+	_, completed, err := r.noteDeliveryFailure(
+		context.Background(), &fakeMessageClient{hostID: "local"}, "local", "endpoint-a", pending, errors.New("unreachable"),
+	)
+	require.ErrorIs(t, err, persistErr)
+	assert.False(t, completed)
+}

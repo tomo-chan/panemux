@@ -169,3 +169,36 @@ func TestWriteHostAgentUsesAgentToolAdmission(t *testing.T) {
 		t.Fatal("write did not reach the host agent")
 	}
 }
+
+func TestWriteHostAgentFailureBranches(t *testing.T) {
+	write := hostagent.WriteRequest{
+		ID:   hostagent.WriteID{SourceEndpoint: "endpoint-a", Team: "panemux", RowID: "row-1"},
+		Team: "panemux", From: "worker@local", To: "orch", Body: "payload",
+	}
+
+	t.Run("admission failure", func(t *testing.T) {
+		h := &Handler{}
+		h.hostTools = hosttools.New(hosttools.Options{Hosts: func() []string { return nil },
+			Tools: map[hosttools.ID]hosttools.Tool{}})
+		defer h.hostTools.Close()
+		require.ErrorContains(t, h.WriteHostAgent(context.Background(), "remote", write), "admit host agent call")
+	})
+
+	t.Run("agent write failure", func(t *testing.T) {
+		tool := hostagent.NewTool(agentInputFunc(func(context.Context, host.Host, string, io.Reader,
+			...string) ([]byte, error) {
+			return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
+		}), hostagent.Source{})
+		h := &Handler{}
+		h.hostTools = hosttools.New(hosttools.Options{Hosts: func() []string { return []string{"remote"} },
+			Tools: map[hosttools.ID]hosttools.Tool{hosttools.AgentTool: tool}})
+		defer h.hostTools.Close()
+		h.hostAgent = hostagent.NewClient(tool, func(context.Context, host.Host, string) (net.Conn, error) {
+			return nil, io.ErrClosedPipe
+		})
+		defer h.hostAgent.Close()
+		err := h.WriteHostAgent(context.Background(), "remote", write)
+		require.ErrorIs(t, err, io.ErrClosedPipe)
+		require.ErrorContains(t, err, "write host agent")
+	})
+}
