@@ -53,6 +53,22 @@ func TestE2EAgmsgFixtureStdinBodiesRoundTrip(t *testing.T) {
 	}
 }
 
+func TestE2EAgmsgFixtureMessagesHonorsLimitWithNewestRows(t *testing.T) {
+	client, root := e2eFixtureClient(t)
+	for _, body := range []string{"oldest", "middle", "newest"} {
+		//nolint:gosec // repository fixture in a test-owned installation
+		out, err := exec.Command("sh", filepath.Join(root, "scripts", "send.sh"),
+			"panemux-e2e", "board-worker", "board-worker", body, "--force").CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+
+	rows, err := client.Since(context.Background(), "panemux-e2e", "", 2)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Equal(t, "middle", rows[0].Body)
+	require.Equal(t, "newest", rows[1].Body)
+}
+
 //efficacy:exempt Pins existing positional fixture seeding used by E2E and screenshots; unchanged behavior.
 func TestE2EAgmsgFixturePositionalSeedingStillWorks(t *testing.T) {
 	client, root := e2eFixtureClient(t)

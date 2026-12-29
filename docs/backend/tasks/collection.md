@@ -48,7 +48,10 @@ A task is one coding-agent session:
 - Each SSH host shares **one** command connection between task observation, messaging, and host tools (using the same
   dialer as panes: `ProxyJump`, `ProxyCommand`, `known_hosts`), never shared with panes; each
   operation runs on its own exec channel so cancellation is isolated.
-- Connections failing in use drop and redial on the next collection; failed dials back off for
+- Connections resolve `ssh_connections` and `~/.ssh/config` when dialed. Editing `~/.ssh/config`
+  externally does not invalidate an established shared command connection; the new resolution is used
+  when that connection is redialed after dropping in use, explicit forget/reconnect, or restart.
+  Connections failing in use drop and redial on the next collection; failed dials back off for
   `60 s` (skipped by `POST /api/tasks/hosts/{name}/reconnect`, which also discards an in-flight
   dial).
 - A dial still running after `15 s` reports `connecting` while continuing in the background. A

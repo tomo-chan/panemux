@@ -79,6 +79,14 @@ does not inherit editor stdout/stderr or wait for editor lifetime.
 
 ## SSH execution
 
+### Relay endpoint identity
+
+Agent Board may use an SSH endpoint identity only after the ordinary `known_hosts` host-key
+callback has accepted the final target's key. The observer must not replace, weaken, or bypass that
+verification. ProxyJump hop keys authenticate their own connections but never identify the final
+endpoint; cursor-owning relay execution is bound to the endpoint identity of the connection it
+confirmed, so a replacement pooled connection is rejected rather than reused under the old cursor.
+
 ### Remote path arguments (SSH working directory)
 
 User-supplied SSH `cwd` values reaching `cd <cwd> && exec $SHELL` must pass `validRemotePath`

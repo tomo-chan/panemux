@@ -25,6 +25,7 @@ type fakeMessageClient struct {
 	hostID      string
 	sinceRows   []Row
 	sinceLimits []int
+	sinceAfter  []string
 	sendCalls   []sentMessage
 	mu          sync.Mutex
 }
@@ -35,6 +36,7 @@ func (f *fakeMessageClient) Since(_ context.Context, _, afterID string, limit in
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sinceLimits = append(f.sinceLimits, limit)
+	f.sinceAfter = append(f.sinceAfter, afterID)
 	if f.sinceErr != nil {
 		return nil, f.sinceErr
 	}
@@ -59,6 +61,24 @@ func newTestRelay(clients map[string]MessageClient, paneHosts map[string]string)
 		Team: "panemux", Clients: clients, PaneHosts: paneHosts,
 		Limit: 100, BackfillLimit: 1000,
 	})
+}
+
+func requireRelayHostIdle(t *testing.T, relay *Relay, host string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		relay.mu.Lock()
+		defer relay.mu.Unlock()
+		return !relay.polling[host]
+	}, time.Second, time.Millisecond)
+}
+
+func testRelayCursor(r *Relay, host string) string {
+	for _, entry := range r.Cursors() {
+		if entry.Host == host {
+			return entry.Cursor
+		}
+	}
+	return ""
 }
 
 func TestRelay_Poll_NoKnownHosts_NoOp(t *testing.T) {
@@ -173,6 +193,176 @@ func TestRelay_CursorPersistence_AcrossSimulatedRestart(t *testing.T) {
 	assert.Equal(t, "two", dest.sendCalls[1].Body)
 }
 
+func endpointTrackedRelay(source MessageClient, endpoint *string, persist func([]CursorEntry) error) *Relay {
+	return NewRelay(RelayConfig{
+		Team: "panemux", Limit: 100, BackfillLimit: 1000,
+		CurrentRouting: func() Routing {
+			return Routing{
+				Clients:   map[string]MessageClient{"ssh:dev": source},
+				Endpoints: map[string]string{"ssh:dev": *endpoint},
+			}
+		},
+		PersistCursors: persist,
+	})
+}
+
+func TestRelayEndpointRoundTripRetainsPerEndpointCursors(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev", sinceRows: []Row{
+		{ID: "a1", Team: "panemux", From: "worker", To: "local-row", Body: "one"},
+	}}
+	endpoint := "endpoint-a"
+	r := endpointTrackedRelay(source, &endpoint, nil)
+
+	require.NoError(t, r.Poll(context.Background()))
+	source.sinceRows = []Row{{ID: "b1", Team: "panemux", From: "worker", To: "local-row", Body: "two"}}
+	endpoint = "endpoint-b"
+	require.NoError(t, r.Poll(context.Background()))
+	require.Contains(t, r.Cursors(), CursorEntry{Host: "ssh:dev", Team: "panemux", Cursor: "a1", Endpoint: "endpoint-a"},
+		"moving to endpoint B must retain endpoint A's receive position")
+
+	source.sinceRows = []Row{
+		{ID: "a1", Team: "panemux", From: "worker", To: "local-row", Body: "one"},
+		{ID: "a2", Team: "panemux", From: "worker", To: "local-row", Body: "three"},
+	}
+	endpoint = "endpoint-a"
+	require.NoError(t, r.Poll(context.Background()))
+
+	require.Equal(t, []string{"", "", "a1"}, source.sinceAfter,
+		"returning to endpoint A must resume at endpoint A's own cursor")
+	assert.ElementsMatch(t, []CursorEntry{
+		{Host: "ssh:dev", Team: "panemux", Cursor: "a2", Endpoint: "endpoint-a"},
+		{Host: "ssh:dev", Team: "panemux", Cursor: "b1", Endpoint: "endpoint-b"},
+	}, r.Cursors())
+}
+
+func TestRelayEndpointFirstReadUsesBackfillLimit(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev"}
+	endpoint := "endpoint-a"
+	r := endpointTrackedRelay(source, &endpoint, nil)
+
+	require.NoError(t, r.Poll(context.Background()))
+	require.NoError(t, r.Poll(context.Background()))
+	endpoint = "endpoint-b"
+	require.NoError(t, r.Poll(context.Background()))
+	require.NoError(t, r.Poll(context.Background()))
+
+	assert.Equal(t, []int{1000, 100, 1000, 100}, source.sinceLimits,
+		"the first successful read from each endpoint is a cold-start backfill, then steady-state polling resumes")
+}
+
+func TestRelayUnavailableTransportDoesNotConsumeEndpointBackfill(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev", sinceErr: ErrMessagesUnavailable}
+	endpoint := "endpoint-a"
+	r := endpointTrackedRelay(source, &endpoint, nil)
+
+	require.NoError(t, r.Poll(context.Background()), "confirmed transport absence is a skipped source, not relay noise")
+	source.sinceErr = nil
+	require.NoError(t, r.Poll(context.Background()))
+	require.NoError(t, r.Poll(context.Background()))
+
+	assert.Equal(t, []int{1000, 1000, 100}, source.sinceLimits,
+		"an unavailable transport is not a successful empty read and must leave the first read cold")
+}
+
+func TestCursorBookSameCursorRewriteIsNotAStateChange(t *testing.T) {
+	book := newCursorBook()
+	require.True(t, book.set("endpoint-a", "cursor-a"))
+	require.False(t, book.set("endpoint-a", "cursor-a"), "rewriting the same cursor is not a state change")
+}
+
+func TestRelayEndpointCursorEvictionResetsBackfillState(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev"}
+	endpoint := ""
+	r := endpointTrackedRelay(source, &endpoint, nil)
+
+	for i := range 9 {
+		endpoint = fmt.Sprintf("endpoint-%d", i)
+		require.NoError(t, r.Poll(context.Background()))
+		require.NoError(t, r.Poll(context.Background()))
+	}
+	endpoint = "endpoint-0"
+	require.NoError(t, r.Poll(context.Background()))
+
+	want := []int{}
+	for range 9 {
+		want = append(want, 1000, 100)
+	}
+	want = append(want, 1000)
+	assert.Equal(t, want, source.sinceLimits,
+		"an endpoint whose cursor state was evicted is cold again and must use the backfill window")
+}
+
+func TestRelayCursorPersistenceFailureRetriesOnQuietPolls(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev"}
+	endpoint := "endpoint-a"
+	persistCalls := 0
+	r := endpointTrackedRelay(source, &endpoint, func(entries []CursorEntry) error {
+		persistCalls++
+		if persistCalls == 1 {
+			return errors.New("disk full")
+		}
+		return nil
+	})
+	r.LoadCursors([]CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy"}})
+
+	require.ErrorContains(t, r.Poll(context.Background()), "persisting relay cursors")
+	require.Equal(t, 1, persistCalls)
+
+	require.NoError(t, r.Poll(context.Background()), "the quiet retry must persist the already adopted legacy cursor")
+	require.Equal(t, 2, persistCalls)
+	require.NoError(t, r.Poll(context.Background()))
+	assert.Equal(t, 2, persistCalls, "once acknowledged, a quiet poll must not keep writing the cursor file")
+}
+
+func TestRelayEndpointLegacyCursorMigrationWaitsForIdentityAndPersistsImmediately(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev"}
+	endpoint := ""
+	var snapshots [][]CursorEntry
+	r := endpointTrackedRelay(source, &endpoint, func(entries []CursorEntry) error {
+		snapshots = append(snapshots, entries)
+		return nil
+	})
+	r.LoadCursors([]CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy"}})
+
+	require.NoError(t, r.Poll(context.Background()))
+	assert.Zero(t, source.sinceCallCount(), "an endpointless client must not be polled before its SSH identity is known")
+	assert.Empty(t, snapshots, "an unconfirmed endpoint must not adopt the legacy cursor")
+	assert.Equal(t, []CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy"}}, r.Cursors())
+
+	endpoint = "endpoint-a"
+	require.NoError(t, r.Poll(context.Background()))
+	require.Len(t, snapshots, 1, "adoption is durable even when the first confirmed poll returns no rows")
+	assert.Equal(t,
+		[]CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy", Endpoint: "endpoint-a"}},
+		snapshots[0])
+	require.Equal(t, []string{"legacy"}, source.sinceAfter)
+
+	endpoint = "endpoint-b"
+	require.NoError(t, r.Poll(context.Background()))
+	assert.Equal(t, []string{"legacy", ""}, source.sinceAfter,
+		"a replacement endpoint must never reinterpret the already migrated legacy cursor")
+	assert.Len(t, snapshots, 1, "a quiet replacement poll has no new cursor state to persist")
+}
+
+func TestRelayEndpointCursorHistoryIsBoundedFIFO(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev"}
+	endpoint := ""
+	r := endpointTrackedRelay(source, &endpoint, nil)
+	for i := range 9 {
+		endpoint = fmt.Sprintf("endpoint-%d", i)
+		source.sinceRows = []Row{{ID: fmt.Sprintf("cursor-%d", i), Team: "panemux", From: "worker", To: "local-row"}}
+		require.NoError(t, r.Poll(context.Background()))
+	}
+
+	want := make([]CursorEntry, 0, 8)
+	for i := 1; i < 9; i++ {
+		want = append(want, CursorEntry{
+			Host: "ssh:dev", Team: "panemux", Cursor: fmt.Sprintf("cursor-%d", i), Endpoint: fmt.Sprintf("endpoint-%d", i),
+		})
+	}
+	assert.Equal(t, want, r.Cursors(), "retain the eight newest endpoint cursors and evict the oldest first")
+}
+
 //efficacy:exempt test-only rename to match the documented guarantee; implementation behavior is unchanged
 func TestRelay_CursorPersistence_SuccessfulForwardCanDuplicateBeforePersist(t *testing.T) {
 	// Simulates a crash between relaying and persisting the cursor: the
@@ -204,7 +394,7 @@ func TestRelay_Poll_PersistCursorsCalledWithSnapshot(t *testing.T) {
 		Team: "panemux", Clients: map[string]MessageClient{"host-a": hostA},
 		PaneHosts: map[string]string{"pane-a": "host-a", "pane-b": "host-a"},
 		Limit:     100, BackfillLimit: 1000,
-		PersistCursors: func(entries []CursorEntry) { captured = entries },
+		PersistCursors: func(entries []CursorEntry) error { captured = entries; return nil },
 	})
 
 	require.NoError(t, r.Poll(context.Background()))
@@ -224,7 +414,7 @@ func TestRelay_Poll_NoNewRows_PersistCursorsNotCalled(t *testing.T) {
 	r := NewRelay(RelayConfig{
 		Team: "panemux", Clients: map[string]MessageClient{"host-a": hostA},
 		Limit: 100, BackfillLimit: 1000,
-		PersistCursors: func([]CursorEntry) { persistCalls++ },
+		PersistCursors: func([]CursorEntry) error { persistCalls++; return nil },
 	})
 
 	require.NoError(t, r.Poll(context.Background()))
@@ -242,7 +432,7 @@ func TestRelay_Poll_NewRowThenSteadyState_PersistCursorsCalledOnceThenNotAgain(t
 		Team: "panemux", Clients: map[string]MessageClient{"host-a": hostA},
 		PaneHosts: map[string]string{"pane-a": "host-a", "pane-b": "host-a"},
 		Limit:     100, BackfillLimit: 1000,
-		PersistCursors: func([]CursorEntry) { persistCalls++ },
+		PersistCursors: func([]CursorEntry) error { persistCalls++; return nil },
 	})
 
 	require.NoError(t, r.Poll(context.Background())) // sees row 5, cursor advances
@@ -410,9 +600,11 @@ func TestRelay_RunLoop_PollsImmediatelyThenOnEachTick(t *testing.T) {
 
 	// Immediate poll on entry.
 	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 1 }, time.Second, time.Millisecond)
+	requireRelayHostIdle(t, r, hostA.HostID())
 
 	tick <- time.Now()
 	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 2 }, time.Second, time.Millisecond)
+	requireRelayHostIdle(t, r, hostA.HostID())
 
 	cancel()
 	select {
@@ -435,8 +627,10 @@ func TestRelay_RunLoop_PollErrorDoesNotStopFutureTicks(t *testing.T) {
 	}()
 
 	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 1 }, time.Second, time.Millisecond)
+	requireRelayHostIdle(t, r, hostA.HostID())
 	tick <- time.Now()
 	require.Eventually(t, func() bool { return hostA.sinceCallCount() == 2 }, time.Second, time.Millisecond)
+	requireRelayHostIdle(t, r, hostA.HostID())
 
 	hostA.mu.Lock()
 	hostA.sinceErr = nil
@@ -586,4 +780,25 @@ func TestRelayRunLoopPollsHealthyHostAgainWhileOtherHostIsBlocked(t *testing.T) 
 	require.Eventually(t, func() bool { return healthy.sinceCallCount() == 1 }, time.Second, time.Millisecond)
 	tick <- time.Now()
 	require.Eventually(t, func() bool { return healthy.sinceCallCount() == 2 }, time.Second, time.Millisecond)
+}
+
+func TestRelayPersistedEndpointMatchKeepsCursor(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev"}
+	r := NewRelay(RelayConfig{
+		Team: "panemux", Limit: 100, BackfillLimit: 1000,
+		CurrentRouting: func() Routing {
+			return Routing{
+				Clients:   map[string]MessageClient{"ssh:dev": source},
+				Endpoints: map[string]string{"ssh:dev": "endpoint-a"},
+			}
+		},
+	})
+	r.LoadCursors([]CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy", Endpoint: "endpoint-a"}})
+
+	require.NoError(t, r.Poll(context.Background()))
+	require.Equal(t,
+		[]CursorEntry{{Host: "ssh:dev", Team: "panemux", Cursor: "legacy", Endpoint: "endpoint-a"}},
+		r.Cursors())
+	require.Len(t, source.sinceAfter, 1)
+	assert.Equal(t, "legacy", source.sinceAfter[0])
 }

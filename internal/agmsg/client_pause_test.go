@@ -3,6 +3,7 @@ package agmsg
 import (
 	"context"
 	"github.com/stretchr/testify/require"
+	"panemux/internal/board"
 	"panemux/internal/host"
 	"panemux/internal/hosttools"
 	"testing"
@@ -19,7 +20,7 @@ func TestClientPauseRefusesEveryOperationAndInvalidatesAbsence(t *testing.T) {
 		Revision:  func() uint64 { return revision },
 	})
 	_, err := c.Since(context.Background(), "team", "", 5)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, board.ErrMessagesUnavailable)
 	require.True(t, c.absent)
 	resume, err := gate.Pause(context.Background(), hosttools.AgmsgTool, host.Local)
 	require.NoError(t, err)
@@ -42,6 +43,7 @@ func TestAdmittedBoardOperationsDrainWithoutNestedAdmission(t *testing.T) {
 		Runner:    &fakeVersionExecutor{out: []byte("no")},
 		BeginCall: func() (func(), error) { return gate.Begin(hosttools.AgmsgTool, host.Local) }})
 	c.absent = true
+	c.absentRetryAt = time.Now().Add(time.Minute)
 	messages, release, err := c.LeaseMessages()
 	require.NoError(t, err)
 	paused := make(chan func(), 1)
@@ -56,7 +58,7 @@ func TestAdmittedBoardOperationsDrainWithoutNestedAdmission(t *testing.T) {
 	_, _, err = c.LeaseMessages()
 	require.ErrorIs(t, err, hosttools.ErrUpdating)
 	rows, err := messages.Since(context.Background(), "team", "", 10)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, board.ErrMessagesUnavailable)
 	require.Empty(t, rows)
 	err = messages.Send(context.Background(), "team", "from", "to", "body")
 	require.ErrorContains(t, err, "not installed")
@@ -72,4 +74,11 @@ func TestAdmittedBoardOperationsDrainWithoutNestedAdmission(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("update did not drain")
 	}
+}
+
+func TestClientDefaultsUseTheDocumentedRetryPolicy(t *testing.T) {
+	client := NewClient(ClientConfig{HostID: "local"})
+	require.Equal(t, DefaultPath, client.path)
+	require.NotNil(t, client.now)
+	require.Equal(t, DefaultAbsentRetryAfter, client.absentRetryAfter)
 }

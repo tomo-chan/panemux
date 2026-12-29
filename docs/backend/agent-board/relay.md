@@ -52,7 +52,8 @@ Panemux never reads or modifies agmsg's database or team files.
   behavior.
 - **State & persistence**: the relay is transport-only. It keeps no second message store and does
   not interpret message bodies. Panemux persists only local private (`0600`) operational metadata —
-  one opaque relay cursor per host/team in `~/.config/panemux/board-relay-cursor.json`.
+  a bounded history of opaque relay cursors and their destination identities per host/team in
+  `~/.config/panemux/board-relay-cursor.json`.
 - **Package layout**: `internal/board` contains the relay, routing types, cursor file, identity
   validation, and own-send ledger. `internal/agmsg` contains the script client, paths, versions,
   parsing, installation/update tool, and compatibility fixtures.
@@ -90,8 +91,10 @@ agent_board:
   lifetime. Messaging does not start task observation: task/event observation starts only for its
   own stream or REST consumers.
 - Clients are lazy. A missing or offline host is retried through the shared execution pool on later
-  polls, and confirmed agmsg absence is cached only until a managed installer changes the host tool
-  revision.
+  polls. Confirmed agmsg absence is retried at most once per minute, so an operator-installed
+  copy is discovered without restarting panemux while absence retries cost at most one probe per
+  host per minute (the relay itself polls every five seconds). A managed installer still
+  invalidates that cache immediately through the host tool revision.
 - An SSH pane participates in legacy bare-pane recipient routing only when its `connection` exactly
   matches an `ssh_connections` key; a `~/.ssh/config`-only pane warns at startup and is excluded.
   Every configured pane ID is eligible while the instance-wide board is enabled; there is no process
@@ -155,17 +158,40 @@ attribution is not same-user authentication: any same-user process on `H` can im
 - Hosts within a relay poll run concurrently, retaining per-host operation deadlines and the shared
   command connection's session semaphore. Each tick starts only hosts whose previous pass finished,
   so a slow host never delays another host's next cycle. Errors are joined in stable host order and
-  changed cursors are persisted once per pass.
+  cursor persistence is coordinated once per pass after the host reads.
 - Each poll reads a bounded newest window, selects rows after its opaque cursor, validates them,
   forwards eligible rows, and advances the source cursor even after a forwarding failure. The cursor
-  file is written atomically only when at least one cursor changed.
+  file is written atomically when at least one cursor changed. If that write fails, the unacknowledged
+  state is retried on every later poll, including a poll with no rows, until persistence succeeds.
+- A cursor belongs to the confirmed destination endpoint, not merely to the `ssh_connections` key.
+  For an SSH host that identity is the SHA256 fingerprint of the verified target host key plus the
+  login user whose agmsg store the connection reads; for the panemux host it is the fixed local
+  identity. The fingerprint is observed only after normal `known_hosts` verification succeeds.
+  ProxyJump host keys, credentials, key files, known-hosts files, network addresses, and proxy
+  routes do not form the identity. Relay routing does not track `~/.ssh/config` revisions or use a
+  shallow hostname/user/port tuple to retire a live pooled connection. Resolution belongs to dialing:
+  an established shared connection keeps the endpoint it was dialed to even if the file is edited
+  externally, while a dropped, forgotten, reconnected, or restarted connection resolves the file anew.
+  Until an SSH handshake confirms the endpoint, that host is not polled and no legacy cursor is migrated.
+- Cursors are retained per endpoint identity, at most eight per host/team. Returning to an endpoint
+  resumes its own cursor instead of replaying rows already read there. Eviction is first-in
+  first-out rather than least-recently-used so ordinary reads do not become cursor-file writes just
+  to refresh ordering. The first read from each endpoint uses the larger backfill window, including a
+  replacement endpoint or one whose cursor was evicted. That first-read state is consumed only after
+  the read's destination batch is admitted; a paused destination leaves the retry in the backfill
+  window rather than narrowing it to the steady-state limit. Cursor entries written before endpoint
+  tracking have no stored identity: the first confirmed endpoint for that host adopts the legacy
+  cursor exactly once, and that ownership change is persisted even when the poll returns no rows.
+  A failed ownership write remains dirty and is retried on every later poll.
 - After one destination times out, remaining rows for it in that source pass skip sending while
   their cursor still advances; other destinations continue. Managed tool-update pauses are different:
   destination leases are admitted before ledger or cursor mutation, so a paused destination leaves
   the source batch retryable.
-- On startup, a larger bounded backfill per host/team re-reads recent rows. Rows outside the
-  backfill window are not recovered. Because the relay keeps no history projection, this backfill
-  exists only to transport still-unseen rows according to the persisted cursors.
+- A larger bounded backfill per host/team re-reads recent rows on the first admitted read from
+  each confirmed endpoint. Confirmed agmsg absence is an unavailable transport, not a successful
+  empty read, so manual installation after absence still receives that first-read backfill. Rows
+  outside the backfill window are not recovered. Because the relay keeps no history projection,
+  this backfill exists only to transport still-unseen rows according to the persisted cursors.
 - SSH dials for polling and sending start in the background (returning connecting state rather than
   consuming the pass timeout). Repeated identical poll errors log only on each host's failure-state
   transitions, even when concurrent ticks skip that host while it is still polling.
@@ -173,15 +199,21 @@ attribution is not same-user authentication: any same-user process on `H` can im
 ## Known limitations
 
 - **Availability & recovery**: failed SSH dials back off `60 s` (in-use drops redial immediately;
-  host-menu Reconnect clears cooldown); confirmed missing agmsg is cached as absent until a managed
-  installer attempt; updates pause only panemux calls (restart agents after Install/Update; failed
-  installers may need manual recovery); `~/.ssh/config`-only panes are excluded unless listed in
-  `ssh_connections`.
+  host-menu Reconnect clears cooldown); confirmed missing agmsg is retried at most once per minute
+  per host and immediately after a managed installer attempt; updates pause only panemux calls
+  (restart agents after Install/Update; failed installers may need manual recovery);
+  `~/.ssh/config`-only panes are excluded unless listed in `ssh_connections`; editing
+  `~/.ssh/config` externally does not retarget an established shared command connection, so the new
+  resolution is used only after that connection drops or is forgotten/reconnected, or after restart.
 - **Delivery guarantees**: cross-host forwarding is best-effort (failed sends advance the cursor and
   never retry); a crash between forward and cursor persist can duplicate; bursts exceeding the poll
   window drop oldest overflow rows; there are no message claim/lease semantics; same-user
   impersonation is possible on a host; panemux is always in the data path (no peer-to-peer host
-  connections).
+  connections). Endpoint identity follows SSH's host-key model: rotating a host key makes the
+  endpoint new even if its agmsg store survived, so the bounded backfill can duplicate rows there;
+  more than eight newer endpoint identities can also evict an older cursor and replay that
+  endpoint's backfill window. The tradeoff is deliberate because reusing host-local opaque IDs
+  across the wrong store can instead skip messages permanently.
 - **External dependency**: NUL-containing bodies (`U+0000`) are rejected by panemux's shell-variable
   wrapper before execution (never silently altered). Pinned agmsg v1.7.1
   (`f5898f49eb3d3c079c446dab4bca715b832da313`) and panemux's

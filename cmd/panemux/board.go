@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"log"
 	"panemux/internal/agmsg"
 	"panemux/internal/board"
@@ -14,10 +16,15 @@ import (
 )
 
 const (
-	defaultBoardPollInterval  = 5 * time.Second
-	defaultBoardPollLimit     = 200
-	defaultBoardBackfillLimit = 1000
+	defaultBoardPollInterval     = 5 * time.Second
+	defaultBoardPollLimit        = 200
+	defaultBoardBackfillLimit    = 1000
+	defaultBoardAbsentRetryAfter = agmsg.DefaultAbsentRetryAfter
 )
+
+// boardAbsentRetryAfter is a variable so production-composition tests can use
+// a short rediscovery delay without changing the production default.
+var boardAbsentRetryAfter = defaultBoardAbsentRetryAfter
 
 // setupBoard composes the cross-host messaging relay. A client is retained
 // even when its host cannot be reached at startup; polling retries through the pool.
@@ -67,14 +74,41 @@ func configuredBoardPanes(cfg *config.Config, warn bool) map[string]string {
 	return paneHosts
 }
 
+type boardClientState struct {
+	client   *agmsg.Client
+	endpoint string
+}
+
+// boardEndpointExecutor binds cursor-carrying relay traffic to the endpoint
+// identity that routing used for the client. If the pool swaps in a replacement
+// connection after routing but before execution, the command is rejected rather
+// than letting the old endpoint's cursor read or advance on the new host.
+type boardEndpointExecutor struct {
+	pool     *hostexec.Pool
+	endpoint string
+	waitDial bool
+}
+
+func (e boardEndpointExecutor) Run(
+	ctx context.Context, target host.Host, script string, args ...string,
+) ([]byte, error) {
+	if e.waitDial {
+		return e.pool.RunEndpoint(ctx, target, e.endpoint, script, args...) //nolint:wrapcheck // preserve execution errors
+	}
+	return e.pool.RunEndpointWithoutDialWait( //nolint:wrapcheck // preserve execution errors
+		ctx, target, e.endpoint, script, args...)
+}
+
 // Live routing is scheduled only for boards enabled at startup.
 func newBoardRouting(
 	readConfig func(func(*config.Config)), execution *hostexec.Pool, tools *hosttools.Service,
 ) func() board.Routing {
 	var clientsMu sync.Mutex
-	clients := map[host.Host]*agmsg.Client{}
+	clients := map[host.Host]boardClientState{}
 	return func() board.Routing {
-		result := board.Routing{PaneHosts: map[string]string{}, Clients: map[string]board.MessageClient{}}
+		result := board.Routing{
+			PaneHosts: map[string]string{}, Clients: map[string]board.MessageClient{}, Endpoints: map[string]string{},
+		}
 		targets := []host.Host{}
 		readConfig(func(current *config.Config) {
 			targets = append(targets, host.Local)
@@ -86,17 +120,37 @@ func newBoardRouting(
 		clientsMu.Lock()
 		defer clientsMu.Unlock()
 		for _, target := range targets {
-			if clients[target] == nil {
+			endpoint := "local"
+			if target != host.Local {
+				endpoint = ""
+				if identity, confirmed := execution.EndpointIdentity(string(target)); confirmed {
+					endpoint = identity
+				} else {
+					execution.EnsureConnect(string(target))
+				}
+			}
+			result.Endpoints[target.BoardID()] = endpoint
+			state := clients[target]
+			if state.client == nil || (endpoint != "" && state.endpoint != endpoint) {
 				var begin func() (func(), error)
 				var revision func() uint64
 				if tools != nil {
 					begin = func() (func(), error) { return tools.BeginCall(hosttools.AgmsgTool, target) }
 					revision = func() uint64 { return tools.Revision(hosttools.AgmsgTool, target) }
 				}
-				clients[target] = agmsg.NewClient(agmsg.ClientConfig{HostID: target.BoardID(), BeginCall: begin, Revision: revision,
-					Runner: host.Bind(execution.WithoutDialWait(), target), SendRunner: host.Bind(execution, target)})
+				pollExecutor := host.Executor(execution.WithoutDialWait())
+				sendExecutor := host.Executor(execution)
+				if target != host.Local && endpoint != "" {
+					pollExecutor = boardEndpointExecutor{pool: execution, endpoint: endpoint}
+					sendExecutor = boardEndpointExecutor{pool: execution, endpoint: endpoint, waitDial: true}
+				}
+				state = boardClientState{endpoint: endpoint, client: agmsg.NewClient(agmsg.ClientConfig{
+					HostID: target.BoardID(), BeginCall: begin, Revision: revision, AbsentRetryAfter: boardAbsentRetryAfter,
+					Runner: host.Bind(pollExecutor, target), SendRunner: host.Bind(sendExecutor, target),
+				})}
+				clients[target] = state
 			}
-			result.Clients[target.BoardID()] = clients[target]
+			result.Clients[target.BoardID()] = state.client
 		}
 		return result
 	}
@@ -109,13 +163,15 @@ func boardHostForPane(cfg *config.Config, pane *config.PaneConfig) (host.Host, b
 	}
 	return host.Local, true
 }
-func persistBoardCursors(entries []board.CursorEntry) {
+func persistBoardCursors(entries []board.CursorEntry) error {
 	path, err := board.DefaultCursorFilePath()
 	if err != nil {
 		log.Printf("Warning: agent board: resolving relay cursor file path: %v", err)
-		return
+		return fmt.Errorf("resolving relay cursor file path: %w", err)
 	}
 	if err := board.SaveCursorFile(path, entries); err != nil {
 		log.Printf("Warning: agent board: persisting relay cursor: %v", err)
+		return fmt.Errorf("saving relay cursor file: %w", err)
 	}
+	return nil
 }

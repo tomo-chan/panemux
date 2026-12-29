@@ -11,11 +11,29 @@
 # script boundary — exec, argv construction, JSONL parsing, cursor filtering,
 # and the relay — is the real implementation, not a stub.
 #
-# The verb/limit arguments are deliberately ignored: the store is seeded and
-# written only by this harness, and always stays far below any limit the
-# relay asks for.
+# The verb arguments are deliberately ignored: the store is seeded and
+# written only by this harness. --limit is not ignored, because relay
+# regression tests use it to distinguish cold-start backfills from steady-state
+# windows; like agmsg's real messages verb, it returns the newest matching rows.
 set -eu
+
+limit=
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = --limit ]; then
+        shift
+        limit="${1:-}"
+    fi
+    shift || true
+done
+case $limit in
+    "") ;;
+    *[!0-9]*|0*) exit 2 ;;
+esac
 
 STORE="$(dirname "$0")/../messages.jsonl"
 [ -f "$STORE" ] || exit 0
-cat "$STORE"
+if [ -n "$limit" ]; then
+    tail -n "$limit" "$STORE"
+else
+    cat "$STORE"
+fi

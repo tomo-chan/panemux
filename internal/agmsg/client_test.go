@@ -7,8 +7,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"log"
 	"panemux/internal/agmsg"
+	"panemux/internal/board"
 	"panemux/internal/hostexec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -42,6 +44,19 @@ func requireBoardCallScript(t *testing.T, script string, args []string) {
 		require.True(t, strings.HasSuffix(script, `exec "$@"`))
 	} else {
 		require.Equal(t, `exec "$@"`, script)
+	}
+}
+
+func requireHostAgmsgSinceOutcome(t *testing.T, c *agmsg.Client, failure string, first bool) {
+	t.Helper()
+	_, err := c.Since(context.Background(), "panemux", "", 10)
+	switch {
+	case failure == "absent":
+		require.ErrorIs(t, err, board.ErrMessagesUnavailable)
+	case first && (failure == "home" || failure == "presence"):
+		require.Error(t, err)
+	default:
+		require.NoError(t, err)
 	}
 }
 
@@ -83,15 +98,9 @@ func TestHostAgmsgClientRetriesProbesAndSends(t *testing.T) {
 				}
 			})
 			c := agmsg.NewClient(agmsg.ClientConfig{HostID: "ssh:dev", Path: "~/agmsg", Runner: runner})
-			_, err := c.Since(context.Background(), "panemux", "", 10)
-			if failure == "home" || failure == "presence" {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
-			_, err = c.Since(context.Background(), "panemux", "", 10)
-			require.NoError(t, err)
-			err = c.Send(context.Background(), "panemux", "pane-a", "pane-b", "hello; $(false)")
+			requireHostAgmsgSinceOutcome(t, c, failure, true)
+			requireHostAgmsgSinceOutcome(t, c, failure, false)
+			err := c.Send(context.Background(), "panemux", "pane-a", "pane-b", "hello; $(false)")
 			if failure == "absent" {
 				require.ErrorContains(t, err, "not installed")
 				require.Contains(t, logs.String(), "no agmsg installation")
@@ -245,4 +254,207 @@ func TestConcurrentHostDiscoveryPublishesOneVersionWarning(t *testing.T) {
 	}
 	warning := agmsg.VersionMismatchWarning("ssh:dev", "0.0.1")
 	require.Equal(t, 1, strings.Count(logs.String(), warning))
+}
+
+type manualClock struct {
+	current time.Time
+	mu      sync.Mutex
+}
+
+func newManualClock() *manualClock {
+	return &manualClock{current: time.Unix(1_767_000_000, 0)}
+}
+func (c *manualClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.current
+}
+func (c *manualClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.current = c.current.Add(d)
+	c.mu.Unlock()
+}
+
+func TestConfirmedAbsenceRetriesAfterInterval(t *testing.T) {
+	logs := captureBoardLog(t)
+	clock := newManualClock()
+	present := false
+	probes, reads := 0, 0
+	runner := hostRunnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "board-agmsg-presence"):
+			probes++
+			if present {
+				return []byte(testProbePrefix + "yes"), nil
+			}
+			return []byte(testProbePrefix + "no"), nil
+		case strings.Contains(joined, "board-agmsg-version"):
+			return []byte(testProbePrefix + agmsg.TestedAgmsgVersion), nil
+		case strings.Contains(joined, "--limit"):
+			reads++
+			return []byte("[]"), nil
+		default:
+			return nil, nil
+		}
+	})
+	client := agmsg.NewClient(agmsg.ClientConfig{
+		HostID: "ssh:dev", Path: "/opt/agmsg", Runner: runner,
+		Now: clock.Now, AbsentRetryAfter: time.Minute,
+	})
+
+	rows, err := client.Since(context.Background(), "panemux", "", 10)
+	require.ErrorIs(t, err, board.ErrMessagesUnavailable)
+	require.Empty(t, rows)
+	require.Equal(t, 1, probes)
+
+	clock.Advance(59 * time.Second)
+	_, err = client.Since(context.Background(), "panemux", "", 10)
+	require.ErrorIs(t, err, board.ErrMessagesUnavailable)
+	require.Equal(t, 1, probes, "absence must not be reprobed on every relay poll")
+
+	clock.Advance(time.Second)
+	_, err = client.Since(context.Background(), "panemux", "", 10)
+	require.ErrorIs(t, err, board.ErrMessagesUnavailable)
+	require.Equal(t, 2, probes, "absence should be retried at the configured interval")
+	require.Equal(t, 1, strings.Count(logs.String(), "no agmsg installation"),
+		"a still-absent retry must not repeat the warning every minute")
+	require.Zero(t, reads)
+
+	present = true
+	clock.Advance(time.Minute)
+	_, err = client.Since(context.Background(), "panemux", "", 10)
+	require.NoError(t, err)
+	require.Equal(t, 3, probes)
+	require.Equal(t, 1, reads)
+
+	clock.Advance(time.Hour)
+	_, err = client.Since(context.Background(), "panemux", "", 10)
+	require.NoError(t, err)
+	require.Equal(t, 3, probes, "a present installation is not rediscovered repeatedly")
+	require.Equal(t, 2, reads)
+}
+
+func TestConfirmedAbsenceRetryFailureDoesNotHotLoop(t *testing.T) {
+	for _, stage := range []string{"home", "presence"} {
+		t.Run(stage, func(t *testing.T) {
+			clock := newManualClock()
+			present, failRetry := false, false
+			probeCommands := 0
+			runner := hostRunnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				joined := strings.Join(args, " ")
+				switch {
+				case strings.Contains(joined, "board-agmsg-presence"):
+					probeCommands++
+					if failRetry && stage == "presence" {
+						return nil, errors.New("offline")
+					}
+					if present {
+						return []byte(testProbePrefix + "yes"), nil
+					}
+					return []byte(testProbePrefix + "no"), nil
+				case strings.Contains(joined, "board-agmsg-version"):
+					return []byte(testProbePrefix + agmsg.TestedAgmsgVersion), nil
+				case strings.Contains(joined, "printf"):
+					probeCommands++
+					if failRetry && stage == "home" {
+						return nil, errors.New("offline")
+					}
+					return []byte(testProbePrefix + "/remote/home/demo"), nil
+				default:
+					return []byte("[]"), nil
+				}
+			})
+			client := agmsg.NewClient(agmsg.ClientConfig{
+				HostID: "ssh:dev", Path: "~/agmsg", Runner: runner,
+				Now: clock.Now, AbsentRetryAfter: time.Minute,
+			})
+
+			_, err := client.Since(context.Background(), "panemux", "", 10)
+			require.ErrorIs(t, err, board.ErrMessagesUnavailable)
+			clock.Advance(time.Minute)
+			failRetry = true
+			beforeRetry := probeCommands
+			_, err = client.Since(context.Background(), "panemux", "", 10)
+			require.Error(t, err)
+			expectedCommands := beforeRetry + 1
+			if stage == "presence" {
+				expectedCommands++
+			}
+			require.Equal(t, expectedCommands, probeCommands)
+
+			_, err = client.Since(context.Background(), "panemux", "", 10)
+			require.ErrorIs(t, err, board.ErrMessagesUnavailable)
+			require.Equal(t, expectedCommands, probeCommands, "a failed retry must wait for the next interval")
+
+			failRetry = false
+			present = true
+			clock.Advance(time.Minute)
+			_, err = client.Since(context.Background(), "panemux", "", 10)
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestConcurrentConfirmedAbsenceRetryProbesOnce(t *testing.T) {
+	clock := newManualClock()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var mu sync.Mutex
+	var enteredOnce sync.Once
+	probes := 0
+	runner := hostRunnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "board-agmsg-presence"):
+			mu.Lock()
+			probes++
+			count := probes
+			mu.Unlock()
+			if count == 1 {
+				return []byte(testProbePrefix + "no"), nil
+			}
+			enteredOnce.Do(func() { close(entered) })
+			<-release
+			return []byte(testProbePrefix + "yes"), nil
+		case strings.Contains(joined, "board-agmsg-version"):
+			return []byte(testProbePrefix + agmsg.TestedAgmsgVersion), nil
+		default:
+			return []byte("[]"), nil
+		}
+	})
+	client := agmsg.NewClient(agmsg.ClientConfig{
+		HostID: "ssh:dev", Path: "/opt/agmsg", Runner: runner,
+		Now: clock.Now, AbsentRetryAfter: time.Minute,
+	})
+	_, err := client.Since(context.Background(), "panemux", "", 10)
+	require.ErrorIs(t, err, board.ErrMessagesUnavailable)
+
+	clock.Advance(time.Minute)
+	first := make(chan error, 1)
+	go func() {
+		_, err := client.Since(context.Background(), "panemux", "", 10)
+		first <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("due absence retry did not start")
+	}
+	second := make(chan error, 1)
+	go func() {
+		_, err := client.Since(context.Background(), "panemux", "", 10)
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		require.ErrorIs(t, err, board.ErrMessagesUnavailable)
+	case <-time.After(100 * time.Millisecond):
+		close(release)
+		t.Fatal("concurrent poll waited for the in-flight absence retry")
+	}
+	close(release)
+	require.NoError(t, <-first)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, 2, probes, "concurrent due retries should share one probe")
 }

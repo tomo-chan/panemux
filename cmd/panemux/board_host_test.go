@@ -61,6 +61,7 @@ func (c *boardCommandConn) Run(_ context.Context, cmd string, in io.Reader) ([]b
 }
 func (*boardCommandConn) Ping(context.Context) error { return nil }
 func (*boardCommandConn) Close() error               { return nil }
+func (*boardCommandConn) EndpointIdentity() string   { return "sshkey:demo@board-test" }
 func (*boardCommandConn) InspectGitContext(context.Context, string) (session.GitContext, error) {
 	return session.GitContext{}, nil
 }
@@ -191,11 +192,30 @@ func TestBoardPendingDialDoesNotDelayHealthyHost(t *testing.T) {
 	for range 2 {
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		started := time.Now()
-		require.Error(t, relay.Poll(ctx))
+		require.NoError(t, relay.Poll(ctx), "an unconfirmed endpoint is skipped rather than polled")
 		cancel()
 		require.Less(t, time.Since(started), 250*time.Millisecond, "a pending dial must not consume the poll deadline")
 	}
 	require.Equal(t, 2, live.reads)
+}
+
+func TestBoardEndpointExecutorUsesTheWaitingEndpointLane(t *testing.T) {
+	conn := &boardCommandConn{}
+	pool := hostexec.New(hostexec.Options{Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (hostexec.Conn, error) { return conn, nil }})
+	defer pool.Close()
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+
+	executor := boardEndpointExecutor{pool: pool, endpoint: conn.EndpointIdentity(), waitDial: true}
+	_, err = executor.Run(context.Background(), "dev", "script", "--limit")
+	require.NoError(t, err)
+	require.Equal(t, 1, conn.reads)
+
+	mismatched := boardEndpointExecutor{pool: pool, endpoint: "sshkey:demo@elsewhere", waitDial: true}
+	_, err = mismatched.Run(context.Background(), "dev", "script", "--limit")
+	require.ErrorIs(t, err, hostexec.ErrEndpointMismatch)
+	require.Equal(t, 1, conn.reads, "a replacement endpoint must not execute under the prior endpoint's cursor")
 }
 
 func TestTaskServiceBorrowsSharedExecutionLifetime(t *testing.T) {

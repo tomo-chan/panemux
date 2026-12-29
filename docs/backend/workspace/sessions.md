@@ -126,7 +126,10 @@ Panes may reference non-wildcard `Host` aliases from `~/.ssh/config` directly (`
 `Host *.example.com` are skipped), reading `HostName` (defaults to alias), `User`, `Port` (default
 `22`), `IdentityFile` (`~/` expanded at session creation), `ProxyJump` (single alias only—no
 `user@host`, comma list, or `none`; cycles refused as `proxy jump cycle: a -> b -> a`), and
-`ProxyCommand`. Matching `ssh_connections` fields override `Host` block fields one by one.
+`ProxyCommand`. Matching `ssh_connections` fields override `Host` block fields one by one. These
+settings are resolved when a connection is dialed; editing the file externally does not retarget an
+established shared command connection, while explicit host edits, forget/reconnect, connection loss,
+and restart lead to a fresh resolution.
 
 ### Authentication and SSH pane fields
 

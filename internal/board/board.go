@@ -5,6 +5,7 @@ package board
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -15,6 +16,12 @@ import (
 // (see its own reservedSystemID); the two are kept in sync by convention since
 // internal/board must not import internal/config.
 const SystemID = "_system"
+
+// ErrMessagesUnavailable means the transport itself is currently unavailable
+// in an expected way (for example agmsg is confirmed absent). It is not a
+// successful empty read: callers must not consume cold-start/backfill state or
+// treat it as a transport failure that needs retry noise.
+var ErrMessagesUnavailable = errors.New("message transport unavailable")
 
 // Row is a single host message transported on one host.
 type Row struct {
@@ -29,8 +36,10 @@ type Row struct {
 
 // MessageClient is the message transport required by the relay. IDs are opaque,
 // host-local cursors; implementations return rows in source order after afterID.
-// A missing cursor may replay the bounded window. Sends support identities that
-// are not members of the destination host's roster.
+// A missing cursor may replay the bounded window. Since reports an expected
+// unavailable transport with ErrMessagesUnavailable rather than as an empty
+// successful read. Sends support identities that are not members of the
+// destination host's roster.
 type MessageClient interface {
 	HostID() string
 	Send(ctx context.Context, team, from, to, body string) error
