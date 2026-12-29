@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -457,28 +458,41 @@ func TestRelayDeliveryRosterCacheFollowsConfirmedDestinationEndpoint(t *testing.
 	oldDest := &memberListingClient{fakeMessageClient: &fakeMessageClient{hostID: "ssh:build"}, members: []string{"first"}}
 	newDest := &memberListingClient{fakeMessageClient: &fakeMessageClient{hostID: "ssh:build"}, members: []string{"orch"}}
 
-	routing := Routing{
-		Clients:   map[string]MessageClient{"local": source, "ssh:build": oldDest},
-		Endpoints: map[string]string{"local": "local-endpoint", "ssh:build": "endpoint-a"},
-		PaneHosts: map[string]string{},
+	var routingMu sync.Mutex
+	clients := map[string]MessageClient{"local": source, "ssh:build": oldDest}
+	endpoints := map[string]string{"local": "local-endpoint", "ssh:build": "endpoint-a"}
+	paneHosts := map[string]string{}
+	snapshotRouting := func() Routing {
+		routingMu.Lock()
+		defer routingMu.Unlock()
+		return Routing{
+			Clients:   maps.Clone(clients),
+			Endpoints: maps.Clone(endpoints),
+			PaneHosts: maps.Clone(paneHosts),
+		}
 	}
 	swapped := false
 	oldWithHook := &sendSwapClient{memberListingClient: oldDest, onSend: func() {
+		routingMu.Lock()
+		defer routingMu.Unlock()
 		if swapped {
 			return
 		}
 		swapped = true
-		routing.Clients["ssh:build"] = newDest
-		routing.Endpoints["ssh:build"] = "endpoint-b"
+		clients["ssh:build"] = newDest
+		endpoints["ssh:build"] = "endpoint-b"
 	}}
-	routing.Clients["ssh:build"] = oldWithHook
+	clients["ssh:build"] = oldWithHook
 	r := NewRelay(RelayConfig{
 		Team: "panemux", PollPageSize: 2, BackfillPageSize: 2, Now: clock.Now,
-		CurrentRouting: func() Routing { return routing },
+		CurrentRouting: snapshotRouting,
 	})
 
 	require.NoError(t, r.Poll(context.Background()))
-	require.True(t, swapped, "the test must replace the confirmed endpoint while the batch drains")
+	routingMu.Lock()
+	wasSwapped := swapped
+	routingMu.Unlock()
+	require.True(t, wasSwapped, "the test must replace the confirmed endpoint while the batch drains")
 	assert.Equal(t, 1, newDest.memberCallCount(),
 		"the replacement endpoint's roster must be read instead of reusing endpoint A's")
 	require.Len(t, newDest.sendCalls, 1, "orch exists on the replacement endpoint and must be delivered there")
