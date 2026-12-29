@@ -63,18 +63,25 @@ Direct agmsg reads, roster lookups, local writes, probes, and installers must sa
 - Leave SQL escaping solely to agmsg; expand `~/` in `~/.agents/skills/agmsg` before shell quoting.
 
 Production writes whose destination is an SSH host do not invoke `send.sh` through SSH. They use
-panemux-agent protocol v3's fixed `write` operation over the agent's private socket channel. JSON
+panemux-agent protocol v3's fixed `write` operation over the agent's private socket channel. The
+confirmed destination endpoint identity travels with the mutation; agent startup/input execution and
+the direct-streamlocal dial must use a connection selected for that same identity. A missing identity
+or a mismatched replacement connection fails the write before command or request bytes reach it. JSON
 carries the write ID and message tuple as data; no request selects shell text, a script path, or an
-executable. The agent must validate before execution, using the shared `internal/agmsgwrite`
-contract: the same team/from/to grammar, a NUL-free body, matching ID/write teams, nonempty
-control-free source endpoint and row ID, and the fixed opaque-length bound. Its write sink is a
-hardcoded `/bin/sh -c` literal using positional parameters for team/from/to and stdin for the body,
-with the same fixed environment and login-shell PATH rule as other agmsg invocations. The intent
-and completion record live in a mode-0600 file at `~/.local/state/panemux/agent/board-writes.json`,
-resolved through `internal/homedir` and written atomically through `internal/fileops`; unlike the
-validated private agent socket, that record must survive reboots and full logout/login cycles.
-A missing agent is an incorrect destination and produces immediate non-delivery; an installed but
-unreachable agent is a transient transport failure. The socket still gives no authority beyond the
+executable. The agent must validate before reading a baseline, recording an intent, or executing a
+script, using the shared `internal/agmsgwrite` contract: the same team/from/to grammar, a NUL-free
+body, matching ID/write teams, nonempty control-free source endpoint and row ID, and the fixed
+opaque-length bound. Its write sink is a hardcoded `/bin/sh -c` literal using positional parameters
+for team/from/to and stdin for the body, with the same fixed environment and login-shell PATH rule as
+other agmsg invocations; the agent resolves an absolute home through `internal/homedir` and passes it
+explicitly as `HOME` to those script children. The intent and completion record live in a mode-0600
+file at `$XDG_STATE_HOME/panemux/agent/board-writes.json`, falling back to
+`~/.local/state/panemux/agent/board-writes.json` when `XDG_STATE_HOME` is unset; relative state or
+home directories are invalid. The fallback home is resolved through `internal/homedir` and the file is
+written atomically through `internal/fileops`. Unlike the validated private agent socket, that record
+must survive reboots and full logout/login cycles; unlike cache state, it is not disposable cleanup
+data. A missing agent is an incorrect destination and produces immediate non-delivery; an installed
+but unreachable agent is a transient transport failure. The socket still gives no authority beyond the
 host user's existing ability to write to that user's agmsg store.
 
 

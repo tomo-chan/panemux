@@ -59,7 +59,8 @@ never reads or modifies agmsg's database or team files.
   not interpret message bodies. Panemux persists only local private (`0600`) operational metadata —
   a bounded history of opaque relay cursors and their destination identities per host/team in
   `~/.config/panemux/board-relay-cursor.json`. The only destination-side panemux state is the
-  agent's private write deduplication file described below.
+  agent's private write deduplication file described below, stored in durable user state rather
+  than runtime or cache state.
 - **Package layout**: `internal/board` contains the relay, routing types, cursor file, identity
   validation, and own-send ledger. `internal/agmsg` contains the script client, paths, versions,
   parsing, installation/update tool, compatibility fixtures, and the transport-side write port.
@@ -174,7 +175,12 @@ The relay treats delivery as acknowledged transport, not fire-and-forget forward
   The agmsg client calls the destination's resident panemux-agent with protocol v3's `write`
   operation. The request carries a write ID — `{source endpoint, team, source row ID}` — plus the
   destination write tuple `team/from/to/body`. The endpoint and row ID are opaque equality-only
-  values. Writes addressed to the panemux host itself remain direct local agmsg writes.
+  values. Routing uses the destination endpoint identity confirmed by the SSH handshake: the same
+  opaque identity selects the roster cache entry and travels with the mutation through agent startup
+  and the direct-streamlocal dial. If no endpoint is confirmed, or the pooled connection selected
+  for execution is a replacement with another identity, the write fails before command or request
+  bytes reach that connection and remains retryable. Writes addressed to the panemux host itself
+  remain direct local agmsg writes.
 - The agent state needed for deduplication is exactly one newest completed write plus at most one
   unresolved intent per `(source endpoint, team)`, not a fixed-size ID cache. The relay processes
   one source endpoint/team in order; after a write is acknowledged it marks that row's receive
@@ -187,9 +193,12 @@ The relay treats delivery as acknowledged transport, not fire-and-forget forward
   baseline captured before the original send. An exact `team/from/to/body` match newer than that
   baseline is treated as the already committed write; otherwise the agent sends once and then
   persists the completed record. State lives in a private (`0600`) `board-writes.json` under
-  `~/.local/state/panemux/agent/`, not beside the runtime socket: runtime state may disappear across
-  a reboot or full logout/login cycle, while this record is the evidence that suppresses a retried
-  duplicate after exactly those events. The socket itself remains in runtime state.
+  `$XDG_STATE_HOME/panemux/agent/`, or under `~/.local/state/panemux/agent/` when `XDG_STATE_HOME`
+  is unset; a relative state or home directory is rejected. This is deliberately neither beside the
+  runtime socket nor in cache state. Runtime state may disappear across a reboot or full logout/login
+  cycle, and operators or system cleaners may delete cache directories without treating their contents
+  as data loss, while this record is the evidence that suppresses a retried duplicate after exactly
+  those events. The socket itself remains in runtime state.
 - This crash verification is limited by agmsg's public schema: it has no idempotency key, so an
   exact tuple is the strongest evidence available. In panemux production only the relay constructs
   the qualified sender form `alice@hostA`, and one agent serializes its writes. The collision
@@ -230,8 +239,10 @@ The relay treats delivery as acknowledged transport, not fire-and-forget forward
   to the later diagnostics stage that will consume it.
 - A body agmsg cannot represent unchanged (currently NUL, `U+0000`) can never be retried into the
   destination successfully. The relay logs the rejection and completes that row without altering or
-  forwarding it. Such a row should not occur through agmsg's own validated send path; this rule keeps
-  a corrupted or foreign store row from blocking every row behind it forever.
+  forwarding it. The destination agent applies the same validation before reading a baseline,
+  recording an intent, or invoking `api.sh`/`send.sh`, so a NUL body cannot reach those scripts through
+  the acknowledged write path. Such a row should not occur through agmsg's own validated send path;
+  this rule keeps a corrupted or foreign store row from blocking every row behind it forever.
 
 ## Plugin send and reply contract
 

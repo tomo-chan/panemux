@@ -127,7 +127,11 @@ Tests must protect these observable contracts rather than internal structure:
   expiry/rollback; NUL-body rejection before host execution; E2E fixture stdin/positional body parity.
 - **Execution and security**: Shell-safe remote args on reads/writes; arbitrary body round-trip;
   `--force` writes compensated by sender validation; non-loopback requires explicit token;
-  every `/api` and `/ws` route token-gated except the one-time login-code exchange.
+  every `/api` and `/ws` route token-gated except the one-time login-code exchange. Agent-write tests
+  install synthetic agmsg scripts under a synthetic home before invoking the executor and substitute
+  `internal/homedir`; the production executor passes that seam-resolved home explicitly as the child
+  `HOME`, so the exercised write path does not fall back to the operator's real home or agmsg
+  installation.
 - **Lifecycle and dependencies**: No Board path ever calls `Session.Write`; home-path expansion
   before commands; missing installs are cached only until a managed tool revision change; legacy mode
   is validated, warned once, ignored, and omitted on save; an enabled relay runs for the server

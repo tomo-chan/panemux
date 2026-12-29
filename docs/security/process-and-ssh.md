@@ -86,6 +86,11 @@ callback has accepted the final target's key. The observer must not replace, wea
 verification. ProxyJump hop keys authenticate their own connections but never identify the final
 endpoint; cursor-owning relay execution is bound to the endpoint identity of the connection it
 confirmed, so a replacement pooled connection is rejected rather than reused under the old cursor.
+The same binding applies to agent-assisted board writes: the confirmed identity travels with the
+mutation, agent startup/input execution uses the endpoint-bound host-input lane, and the
+direct-streamlocal channel is dialed on a connection selected for that identity. A mismatched
+replacement is rejected before shell command bytes or a streamlocal channel can be used for the write;
+an unconfirmed endpoint remains retryable rather than falling back to unbound execution.
 
 ### Remote path arguments (SSH working directory)
 
@@ -182,8 +187,13 @@ provenance.
 The optional resident daemon is user-owned and exposes only observation, ping, graceful stop, and
 Agent Board's fixed `write` operation on a private Unix socket. The write operation carries a
 validated write ID and message tuple as JSON data; it does not accept scripts, arbitrary exec
-requests, TCP listeners or terminal input. Its durable write-intent/completion file is a mode-0600
-regular file in `~/.local/state/panemux/agent/`, deliberately outside runtime socket state. The SSH
+requests, TCP listeners or terminal input. Validation completes before baseline/history reads, intent
+persistence, or agmsg script execution, so a NUL body never reaches those scripts. Its durable
+write-intent/completion file is a mode-0600 regular file at
+`$XDG_STATE_HOME/panemux/agent/board-writes.json`, or at the corresponding
+`~/.local/state/panemux/agent/` path when `XDG_STATE_HOME` is unset; relative state or home
+directories fail closed. It is deliberately outside runtime socket state and outside cache state,
+because the record must survive reboots, full logout/login cycles, and cache cleanup. The SSH
 client uses only `CommandConn` direct-streamlocal channels;
 disabled streamlocal forwarding, channel/RPC timeout or incompatible protocol uses the hardened
 exec collector. Application ping and write replies have their own deadlines; SSH transport activity

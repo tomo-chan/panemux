@@ -1434,6 +1434,13 @@ ordering decisions unchanged.
   opaque equality-only values, so the design does not use numeric ordering or a "this ID or lower"
   comparison. Source endpoints are already distinct when SSH host-key/user identity changes, which
   prevents one endpoint's IDs from being interpreted in another store.
+- **Destination mutations are bound to the confirmed endpoint.** An `ssh_connections` key is only the
+  current route, not proof of which agmsg store a pooled connection reaches. The roster-confirmed
+  endpoint identity therefore travels with the write through agent startup/input execution and the
+  direct-streamlocal dial. If the pool selects a replacement connection with another identity, the
+  write is rejected before command or request bytes reach it and remains retryable. This rejects the
+  cheaper alias-only binding because it could apply one endpoint's cursor, roster answer, or write to
+  another store after repointing.
 - **The dedupe bound comes from acknowledgment ordering, not a guessed cache size.** The relay is
   head-of-line for one source endpoint/team. After a write is acknowledged it marks the row's
   receive position advanced in memory and persists that position before popping the row or starting
@@ -1461,11 +1468,12 @@ ordering decisions unchanged.
   warning consume the final notice's write ID.
 - **Write dedupe state is durable user state, not runtime state.** `XDG_RUNTIME_DIR` is correct for
   the rendezvous socket but explicitly may not survive a reboot or full logout/login cycle. The
-  intent/completion record therefore lives at `~/.local/state/panemux/agent/board-writes.json`, the
-  same home-relative state convention panemux already uses for small user-owned operational records.
-  `internal/homedir` remains the testable home seam and `internal/fileops` keeps the mode-0600 write
-  atomic. Cache locations were rejected because operators and system cleaners may delete them without
-  considering the data lost.
+  intent/completion record therefore lives at `$XDG_STATE_HOME/panemux/agent/board-writes.json`,
+  falling back to `~/.local/state/panemux/agent/board-writes.json` when `XDG_STATE_HOME` is unset and
+  rejecting relative state/home directories. `internal/homedir` remains the testable home seam and
+  `internal/fileops` keeps the mode-0600 write atomic. Cache locations were rejected because operators
+  and system cleaners may delete them without considering the data lost; that deletion would erase the
+  only evidence preventing a duplicate retry.
 - **Retry metadata is durable and roster answers are endpoint-scoped.** Failure start time and the
   warning-sent bit persist beside the endpoint cursor so restart does not restart the ten-minute or
   24-hour clock. Destination roster cache entries key by confirmed endpoint identity, so replacing

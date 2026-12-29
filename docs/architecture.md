@@ -142,8 +142,9 @@ transport packages in non-test Go files:
 - The task event stream's last observation, `epoch`, `seq` and unsigned wait IDs are in memory and
   last until the server restarts. Which waits a tab has already notified is in that tab's
   session storage; the server keeps no per-viewer state.
-- Agent Board keeps no message-history or status projection. Its relay cursors and the task
-  dashboard's done and label records and summaries use dedicated persisted files.
+- Agent Board keeps no message-history or status projection. Its relay cursors and each remote
+  panemux-agent's write deduplication record use dedicated persisted files, as do the task
+  dashboard's done and label records and summaries.
 - Host tool management owns Codex hook settings in `~/.config/panemux/codex-hook.json` and the
   per-process automatic-update outcomes. It shares the handler-owned execution pool and closes
   its background checks before that pool closes. Task collection reports success through a generic
