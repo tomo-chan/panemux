@@ -77,6 +77,18 @@ func TestToolStartEndpointFailsClosedWithoutScopedInput(t *testing.T) {
 	require.ErrorContains(t, err, "endpoint-scoped host input")
 }
 
+func TestToolStartEndpointRequiresAConfirmedEndpointForARemoteHost(t *testing.T) {
+	started := false
+	tool := NewTool(inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
+		started = true
+		return nil, errors.New("agent startup must not run")
+	}), Source{})
+
+	_, err := tool.startEndpoint(context.Background(), "remote", "")
+	require.ErrorContains(t, err, "confirmed endpoint is required for an endpoint-bound agent write")
+	require.False(t, started, "an unbound remote startup must be rejected before host input execution")
+}
+
 func TestToolPreservesExitErrorAndDiagnostics(t *testing.T) {
 	exit := errors.New("exit status 23")
 	tool := NewTool(inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {

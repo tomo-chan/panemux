@@ -585,6 +585,13 @@ func TestLocalBoardWriteExecutorHomeFailures(t *testing.T) {
 			"agent agmsg home directory")
 	})
 
+	t.Run("messages home unavailable", func(t *testing.T) {
+		homedir.SetFailingForTest(t, errors.New("no home"))
+		executor := localBoardWriteExecutor{home: boardWriteHome}
+		_, err := executor.Messages(context.Background(), "panemux", "", 10)
+		require.ErrorContains(t, err, "agent agmsg home directory")
+	})
+
 	t.Run("home relative", func(t *testing.T) {
 		homedir.SetForTest(t, "relative-home")
 		executor := localBoardWriteExecutor{home: boardWriteHome}

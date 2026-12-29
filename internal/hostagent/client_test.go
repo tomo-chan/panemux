@@ -203,6 +203,20 @@ func TestClientWriteValidatesBeforeDialing(t *testing.T) {
 	require.False(t, called, "invalid input must be rejected before opening an agent channel")
 }
 
+func TestClientWriteRequiresAConfirmedEndpointForARemoteHost(t *testing.T) {
+	started := false
+	tool := NewTool(inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
+		started = true
+		return nil, errors.New("agent startup must not run")
+	}), Source{})
+	client := NewClient(tool, nil)
+	defer client.Close()
+
+	err := client.Write(context.Background(), "remote", "", validBoardWriteRequest())
+	require.ErrorContains(t, err, "confirmed destination endpoint is required for an agent write")
+	require.False(t, started, "an unbound remote write must be rejected before agent startup")
+}
+
 func TestClientWriteSurfacesAgentError(t *testing.T) {
 	client := NewClient(fixedStartTool(), func(context.Context, host.Host, string, string) (net.Conn, error) {
 		local, remote := net.Pipe()

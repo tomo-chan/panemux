@@ -364,6 +364,17 @@ func poolTestContext(t *testing.T) context.Context {
 	return ctx
 }
 
+func TestConnectEndpointSurfacesConnectFailure(t *testing.T) {
+	dialErr := errors.New("offline")
+	p := New(Options{Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (Conn, error) { return nil, dialErr }})
+	defer p.Close()
+
+	conn, err := p.ConnectEndpoint(poolTestContext(t), "dev", "endpoint-a")
+	require.ErrorIs(t, err, dialErr)
+	require.Nil(t, conn)
+}
+
 func TestConnectWithoutDialerReportsFailure(t *testing.T) {
 	p := New(Options{Hosts: func() []string { return []string{"dev"} }})
 	defer p.Close()

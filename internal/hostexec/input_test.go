@@ -66,6 +66,16 @@ func TestRunInputEndpointRejectsAConnectionIdentityMismatchBeforeCommandBytes(t 
 	require.Equal(t, []string{"payload"}, conn.scripts)
 }
 
+func TestRunInputEndpointLocalUsesTheFixedLocalLane(t *testing.T) {
+	homedir.SetForTest(t, t.TempDir())
+	p := New(Options{})
+	defer p.Close()
+
+	out, err := p.RunInputEndpoint(poolTestContext(t), host.Local, "unused-endpoint", "printf local-endpoint", nil)
+	require.NoError(t, err)
+	require.Equal(t, "local-endpoint", string(out))
+}
+
 func TestRunInputCancellationKillsDescendants(t *testing.T) {
 	homedir.SetForTest(t, t.TempDir())
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
