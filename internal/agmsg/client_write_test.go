@@ -51,7 +51,25 @@ func TestClientWriteMessageValidationPrecedesAgentWriter(t *testing.T) {
 	assert.False(t, called)
 }
 
-func TestClientWriteMessageWithoutAgentWriterKeepsDirectTransport(t *testing.T) {
+func TestClientWriteMessageOnSSHHostWithoutAgentWriterDoesNotUseDirectSSH(t *testing.T) {
+	client := agmsg.NewClient(agmsg.ClientConfig{
+		HostID: "ssh:build",
+		Runner: hostRunnerFunc(func(context.Context, string, ...string) ([]byte, error) {
+			t.Fatal("a relay host must not fall back to invoking send.sh through SSH without panemux-agent")
+			return nil, nil
+		}),
+	})
+	write := board.MessageWrite{
+		ID:   board.MessageWriteID{SourceEndpoint: "endpoint-a", Team: "panemux", RowID: "row-1"},
+		Team: "panemux", From: "worker@local", To: "orch", Body: "payload",
+	}
+
+	err := client.WriteMessage(context.Background(), write)
+	require.ErrorIs(t, err, board.ErrMessageWriterMissing)
+	require.ErrorContains(t, err, "no host-agent writer")
+}
+
+func TestClientWriteMessageOnLocalHostWithoutAgentWriterKeepsDirectTransport(t *testing.T) {
 	sends := 0
 	runner := hostRunnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")

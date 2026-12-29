@@ -238,6 +238,10 @@ func validateWriteMessage(write board.MessageWrite) error {
 
 func (c *Client) writeMessage(ctx context.Context, write board.MessageWrite) error {
 	if c.writeAgent == nil {
+		if c.id != host.Local.BoardID() {
+			return fmt.Errorf(
+				"agmsg: no host-agent writer configured for remote host %q: %w", c.id, board.ErrMessageWriterMissing)
+		}
 		return c.send(ctx, write.Team, write.From, write.To, write.Body)
 	}
 	if err := validateWriteMessage(write); err != nil {
