@@ -82,7 +82,7 @@ func TestFailedStopKeepsEnablementAndEnableDoesNotAcquire(t *testing.T) {
 		if script == stopScript {
 			return nil, failure
 		}
-		return []byte("::panemux-agent\n{\"version\":\"dev\",\"protocol\":2}\n"), nil
+		return []byte("::panemux-agent\n{\"version\":\"dev\",\"protocol\":3}\n"), nil
 	}), Source{Fetch: func(context.Context, string) ([]byte, error) {
 		t.Fatal("enable acquired a release")
 		return nil, nil
@@ -105,7 +105,7 @@ func TestRecoveryReplacesUncooperativeBinaryAndRetiresFailedTransfer(t *testing.
 	defer pool.Close()
 	tool := NewTool(pool, scriptRelease(t, `#!/bin/sh
 if [ "$1" = stop ]; then echo stuck >&2; exit 23; fi
-echo '{"version":"1.2.3","protocol":2}'
+echo '{"version":"1.2.3","protocol":3}'
 `))
 	_, err := tool.Install(context.Background(), host.Local)
 	require.NoError(t, err)

@@ -135,12 +135,20 @@ linters:
             - panemux/internal/host
             - panemux/internal/hostexec
             - panemux/internal/hosttools
+        agmsgwrite:
+          files:
+            - "**/internal/agmsgwrite/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - panemux/internal/board
         agmsg:
           files:
             - "**/internal/agmsg/**"
             - "!$test"
           allow:
             - $gostd
+            - panemux/internal/agmsgwrite
             - panemux/internal/board
             - panemux/internal/cachedir
             - panemux/internal/fileops
@@ -214,8 +222,10 @@ linters:
           allow:
             - $gostd
             - panemux/internal/agent
+            - panemux/internal/agmsgwrite
             - panemux/internal/cachedir
             - panemux/internal/domain
+            - panemux/internal/fileops
             - panemux/internal/host
             - panemux/internal/hostexec
             - panemux/internal/hosttools

@@ -22,7 +22,7 @@ func TestCheckRecoversAnExternallyInstalledAgent(t *testing.T) {
 			tool := NewTool(inputFunc(func(_ context.Context, _ host.Host, script string, _ io.Reader,
 				_ ...string) ([]byte, error) {
 				if script == checkScript {
-					return []byte("::panemux-agent\n{\"version\":\"" + version + "\",\"protocol\":2}"), nil
+					return []byte("::panemux-agent\n{\"version\":\"" + version + "\",\"protocol\":3}"), nil
 				}
 				starts++
 				return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil

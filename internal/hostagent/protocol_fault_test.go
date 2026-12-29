@@ -71,7 +71,7 @@ func TestAgentMalformedMessagesAndTransportErrors(t *testing.T) {
 		require.Error(t, err)
 	}
 	_, err := newStream(context.Background(),
-		faultConn{Reader: strings.NewReader("{\"protocol\":2,\"op\":\"wrong\"}\n")}, "", false)
+		faultConn{Reader: strings.NewReader("{\"protocol\":3,\"op\":\"wrong\"}\n")}, "", false)
 	require.ErrorContains(t, err, "greeting")
 	conn := faultConn{Reader: strings.NewReader(""), writeErr: io.ErrClosedPipe}
 	channel := &stream{conn: conn, changed: make(chan struct{})}
@@ -79,7 +79,7 @@ func TestAgentMalformedMessagesAndTransportErrors(t *testing.T) {
 	require.ErrorIs(t, err, io.ErrClosedPipe)
 	require.ErrorIs(t, writeMessage(conn, Message{}), io.ErrClosedPipe)
 	for _, test := range []struct{ name, input string }{
-		{"unexpected", "{\"protocol\":2,\"op\":\"invalid\"}\n"},
+		{"unexpected", "{\"protocol\":3,\"op\":\"invalid\"}\n"},
 		{"disconnected", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {

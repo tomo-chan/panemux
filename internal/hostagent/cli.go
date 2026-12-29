@@ -136,7 +136,8 @@ func runCommand(version string) error {
 			return serviceErr
 		}
 		defer service.Close()
-		err = ServeLocal(ctx, NewServer(ServerOptions{Collect: observeApplication(service)}))
+		writer := newDefaultBoardWriteHandler()
+		err = ServeLocal(ctx, NewServer(ServerOptions{Collect: observeApplication(service), Write: writer.Write}))
 	default:
 		return errors.New("unknown agent operation")
 	}

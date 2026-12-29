@@ -14,7 +14,7 @@ import (
 	domainagent "panemux/internal/domain/agent"
 )
 
-const Protocol = 2
+const Protocol = 3
 const RPCTimeout = 5 * time.Second
 const maxMessage = 16 << 20
 const (
@@ -26,10 +26,11 @@ const (
 )
 
 type Request struct {
-	Op   string `json:"op"`
-	Host string `json:"host,omitempty"`
-	ID   uint64 `json:"id,omitempty"`
-	Full bool   `json:"full,omitempty"`
+	Write *WriteRequest `json:"write,omitempty"`
+	Op    string        `json:"op"`
+	Host  string        `json:"host,omitempty"`
+	ID    uint64        `json:"id,omitempty"`
+	Full  bool          `json:"full,omitempty"`
 }
 
 // Message wraps the existing task structures, preserving their internal-only metadata.
@@ -39,6 +40,7 @@ type Message struct {
 	UnreadableNames []string                              `json:"unreadable_names,omitempty"`
 	Availability    map[agent.ID]domainagent.Availability `json:"availability,omitempty"`
 	Op              string                                `json:"op"`
+	Error           string                                `json:"error,omitempty"`
 	Host            domainagent.HostResult                `json:"host"`
 	Tasks           []domainagent.Task                    `json:"tasks,omitempty"`
 	BoardAgents     []domainagent.BoardAgent              `json:"board_agents,omitempty"`
@@ -49,6 +51,7 @@ type Message struct {
 
 type ServerOptions struct {
 	Collect     func(context.Context, bool) domainagent.Observation
+	Write       func(context.Context, WriteRequest) error
 	Interval    time.Duration
 	IdleTimeout time.Duration
 }
@@ -204,7 +207,7 @@ func readRequests(ctx context.Context, conn net.Conn) <-chan Request {
 	go func() {
 		defer close(requests)
 		scanner := bufio.NewScanner(conn)
-		scanner.Buffer(make([]byte, 4096), 4096)
+		scanner.Buffer(make([]byte, 4096), maxMessage)
 		for scanner.Scan() {
 			var req Request
 			if json.Unmarshal(scanner.Bytes(), &req) != nil {
@@ -220,9 +223,8 @@ func readRequests(ctx context.Context, conn net.Conn) <-chan Request {
 	return requests
 }
 
-func (s *Server) serveClient(ctx context.Context, conn net.Conn, stop context.CancelFunc) {
-	serverCtx := ctx
-	ctx, cancel := context.WithCancel(ctx)
+func (s *Server) serveClient(serverCtx context.Context, conn net.Conn, stop context.CancelFunc) {
+	ctx, cancel := context.WithCancel(serverCtx)
 	defer cancel()
 	done := make(chan struct{})
 	defer close(done)
@@ -262,6 +264,10 @@ func (s *Server) serveClient(ctx context.Context, conn net.Conn, stop context.Ca
 				if writeMessage(conn, Message{Op: opPong, ID: req.ID, ObservedAt: observedAt}) != nil {
 					return
 				}
+			case opWrite:
+				if writeMessage(conn, s.writeResult(serverCtx, req)) != nil {
+					return
+				}
 			case stopCommand:
 				_ = writeMessage(conn, Message{Op: "stopped", ID: req.ID})
 				stop()
@@ -278,6 +284,25 @@ func (s *Server) serveClient(ctx context.Context, conn net.Conn, stop context.Ca
 			observedAt = observation.CollectedAt()
 		}
 	}
+}
+
+func (s *Server) writeResult(ctx context.Context, req Request) Message {
+	result := Message{Op: opWriteResult, ID: req.ID}
+	if req.Write == nil {
+		result.Error = "missing board write"
+		return result
+	}
+	if s.opts.Write == nil {
+		result.Error = "board writes are unavailable"
+		return result
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, 2*RPCTimeout)
+	err := s.opts.Write(writeCtx, *req.Write)
+	cancel()
+	if err != nil {
+		result.Error = err.Error()
+	}
+	return result
 }
 
 func observationMessage(observation domainagent.Observation, host string) Message {
