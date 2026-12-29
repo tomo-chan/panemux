@@ -305,7 +305,9 @@ func (s *boardWriteStore) verifyIntentWrittenLocked(ctx context.Context, intent 
 // host where this agent resides. The shell executable is a hardcoded system
 // literal; team/from/to are validated positional parameters and the body is
 // stdin data, never script text or an option-bearing argument.
-type localBoardWriteExecutor struct{}
+type localBoardWriteExecutor struct {
+	home func() (string, error)
+}
 
 const localBoardSendScript = agmsgwrite.Environment +
 	`exec "$HOME/.agents/skills/agmsg/scripts/send.sh" "$1" "$2" "$3" --body - --force`
@@ -315,16 +317,21 @@ else
   exec "$HOME/.agents/skills/agmsg/scripts/api.sh" get teams "$1" messages --limit "$2"
 fi`
 
-func (localBoardWriteExecutor) Send(ctx context.Context, team, from, to, body string) error {
+func (e localBoardWriteExecutor) Send(ctx context.Context, team, from, to, body string) error {
 	if err := agmsgwrite.ValidateIdentifiers(team, from, to); err != nil {
 		return err //nolint:wrapcheck // transparent shared validation contract
 	}
 	if err := agmsgwrite.ValidateMessageBody(body); err != nil {
 		return err //nolint:wrapcheck // transparent shared validation contract
 	}
+	home, err := e.home()
+	if err != nil {
+		return err
+	}
 	//nolint:gosec,lll // literal shell plus validated positional data; body stays on stdin
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", localBoardSendScript, "panemux-agent-write",
 		team, from, to)
+	cmd.Env = append(os.Environ(), "HOME="+home)
 	cmd.Stdin = strings.NewReader(body)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -334,15 +341,20 @@ func (localBoardWriteExecutor) Send(ctx context.Context, team, from, to, body st
 	return nil
 }
 
-func (localBoardWriteExecutor) Messages(
+func (e localBoardWriteExecutor) Messages(
 	ctx context.Context, team, beforeID string, limit int,
 ) ([]boardWriteHistoryRow, error) {
 	if err := agmsgwrite.ValidateIdentifier("team", team); err != nil {
 		return nil, err //nolint:wrapcheck // transparent shared validation contract
 	}
+	home, err := e.home()
+	if err != nil {
+		return nil, err
+	}
 	//nolint:gosec,lll // literal shell plus validated positional data
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", localBoardMessagesScript, "panemux-agent-read",
 		team, strconv.Itoa(limit), beforeID)
+	cmd.Env = append(os.Environ(), "HOME="+home)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -381,13 +393,14 @@ func parseBoardWriteHistoryRows(data []byte) []boardWriteHistoryRow {
 // corrupt write-side state file does not prevent observation-only startup.
 type defaultBoardWriteHandler struct {
 	statePath func() (string, error)
+	home      func() (string, error)
 	store     *boardWriteStore
 	err       error
 	mu        sync.Mutex
 }
 
-func newDefaultBoardWriteHandler(statePath func() (string, error)) *defaultBoardWriteHandler {
-	return &defaultBoardWriteHandler{statePath: statePath}
+func newDefaultBoardWriteHandler(statePath, home func() (string, error)) *defaultBoardWriteHandler {
+	return &defaultBoardWriteHandler{statePath: statePath, home: home}
 }
 
 func (h *defaultBoardWriteHandler) Write(ctx context.Context, write WriteRequest) error {
@@ -396,7 +409,7 @@ func (h *defaultBoardWriteHandler) Write(ctx context.Context, write WriteRequest
 		var path string
 		path, h.err = h.statePath()
 		if h.err == nil {
-			h.store, h.err = newBoardWriteStore(path, localBoardWriteExecutor{})
+			h.store, h.err = newBoardWriteStore(path, localBoardWriteExecutor{home: h.home})
 		}
 	}
 	store, err := h.store, h.err

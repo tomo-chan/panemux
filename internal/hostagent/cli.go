@@ -29,15 +29,30 @@ const serveCommand = "__serve"
 var startAgent = Start
 var stopAgent = Stop
 
-func boardWriteStatePath() (string, error) {
+func boardWriteHome() (string, error) {
 	home, err := homedir.Dir()
 	if err != nil {
-		return "", fmt.Errorf("agent state home directory: %w", err)
+		return "", fmt.Errorf("agent agmsg home directory: %w", err)
 	}
 	if !filepath.IsAbs(home) {
+		return "", errors.New("agent agmsg home directory must be absolute")
+	}
+	return home, nil
+}
+
+func boardWriteStatePath() (string, error) {
+	base := os.Getenv("XDG_STATE_HOME")
+	if base == "" {
+		home, err := homedir.Dir()
+		if err != nil {
+			return "", fmt.Errorf("agent state home directory: %w", err)
+		}
+		base = filepath.Join(home, ".local", "state")
+	}
+	if !filepath.IsAbs(base) {
 		return "", errors.New("agent state home directory must be absolute")
 	}
-	return filepath.Join(home, ".local", "state", "panemux", "agent", "board-writes.json"), nil
+	return filepath.Join(base, "panemux", "agent", "board-writes.json"), nil
 }
 
 // RunCommand executes the agent CLI and returns its process exit status.
@@ -149,7 +164,7 @@ func runCommand(version string) error {
 			return serviceErr
 		}
 		defer service.Close()
-		writer := newDefaultBoardWriteHandler(boardWriteStatePath)
+		writer := newDefaultBoardWriteHandler(boardWriteStatePath, boardWriteHome)
 		err = ServeLocal(ctx, NewServer(ServerOptions{Collect: observeApplication(service), Write: writer.Write}))
 	default:
 		return errors.New("unknown agent operation")

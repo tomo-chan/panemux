@@ -21,6 +21,7 @@ func TestAgmsgContract_BoardSendDoesNotSuppressLaterRename(t *testing.T) {
 	}
 	home := t.TempDir()
 	homedir.SetForTest(t, home)
+	t.Setenv("HOME", home)
 	fake := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(fake, "scripts", "lib"), 0700))
 	for _, file := range []string{"type-registry", "terminal-registry", "role-session", "team-status",

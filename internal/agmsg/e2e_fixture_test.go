@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"panemux/internal/agmsg"
 	"panemux/internal/board"
+	"panemux/internal/homedir"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
 )
@@ -27,6 +28,9 @@ const e2eFixtureMembers = `{"name":"pane-a","types":[],"project":null}
 
 func e2eFixtureClient(t *testing.T) (*agmsg.Client, string) {
 	t.Helper()
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	t.Setenv("HOME", home)
 	root := t.TempDir()
 	scripts := filepath.Join(root, "scripts")
 	require.NoError(t, os.Mkdir(scripts, 0700))

@@ -38,6 +38,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"panemux/internal/board"
+	"panemux/internal/homedir"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
 )
@@ -69,6 +70,13 @@ const watchSettle = 3 * time.Second
 // when the variable is unset or the tools agmsg needs are missing.
 func contractInstall(t *testing.T) string {
 	t.Helper()
+
+	// The copied install is isolated, but upstream scripts are still free to
+	// consult HOME for their own user-level settings. Give every invocation a
+	// test-owned home before any script can run.
+	home := t.TempDir()
+	homedir.SetForTest(t, home)
+	t.Setenv("HOME", home)
 
 	src := strings.TrimSpace(os.Getenv(agmsgPathEnv))
 	if src == "" {

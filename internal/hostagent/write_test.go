@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"panemux/internal/cachedir"
 	"panemux/internal/fileops"
 	"panemux/internal/homedir"
 )
@@ -203,6 +204,7 @@ func TestBoardWriteStateSurvivesRuntimeDirectoryReplacement(t *testing.T) {
 	runtimeDir := t.TempDir()
 	home := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	t.Setenv("XDG_STATE_HOME", "")
 	homedir.SetForTest(t, home)
 	path, err := boardWriteStatePath()
 	require.NoError(t, err)
@@ -227,6 +229,45 @@ func TestBoardWriteStateSurvivesRuntimeDirectoryReplacement(t *testing.T) {
 	assert.Equal(t, 1, executor.sendCount(),
 		"losing the runtime directory must not lose the durable write-intent record")
 	assert.Equal(t, filepath.Join(home, ".local", "state", "panemux", "agent", "board-writes.json"), restartedPath)
+}
+
+func TestBoardWriteStateSurvivesCacheDirectoryReplacement(t *testing.T) {
+	cacheDir := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", "")
+	cachedir.SetForTest(t, cacheDir)
+	homedir.SetForTest(t, home)
+	path, err := boardWriteStatePath()
+	require.NoError(t, err)
+
+	write := validBoardWriteRequest()
+	executor := &fakeBoardWriteExecutor{sendErr: errors.New("response lost after commit")}
+	store, err := newBoardWriteStore(path, executor)
+	require.NoError(t, err)
+	require.Error(t, store.Write(context.Background(), write))
+	require.Equal(t, 1, executor.sendCount())
+	executor.rows = append(executor.rows, boardWriteHistoryRow{
+		ID: "committed", Team: write.Team, From: write.From, To: write.To, Body: write.Body,
+	})
+	executor.sendErr = nil
+
+	require.NoError(t, os.RemoveAll(cacheDir), "synthetic cache state is disposable test data")
+	restarted, err := newBoardWriteStore(path, executor)
+	require.NoError(t, err)
+	require.NoError(t, restarted.Write(context.Background(), write))
+	assert.Equal(t, 1, executor.sendCount(),
+		"deleting the user cache must not lose the durable write-intent record")
+}
+
+func TestBoardWriteStatePathUsesXDGStateHome(t *testing.T) {
+	home := t.TempDir()
+	stateHome := t.TempDir()
+	homedir.SetForTest(t, home)
+	t.Setenv("XDG_STATE_HOME", stateHome)
+
+	path, err := boardWriteStatePath()
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(stateHome, "panemux", "agent", "board-writes.json"), path)
 }
 
 func TestBoardWriteCrashAfterWriteVerifiesBeforeRetrying(t *testing.T) {
@@ -509,19 +550,21 @@ func installBoardWriteAgmsgFixture(t *testing.T, scripts map[string]string) {
 		require.NoError(t, os.WriteFile(path, []byte(body), 0600))
 		require.NoError(t, os.Chmod(path, 0700))
 	}
+	homedir.SetForTest(t, home)
 	t.Setenv("HOME", home)
 }
 
 func TestLocalBoardWriteExecutorSendValidationAndResults(t *testing.T) {
-	executor := localBoardWriteExecutor{}
-	require.Error(t, executor.Send(context.Background(), "bad/team", "worker", "orch", "payload"))
-	require.Error(t, executor.Send(context.Background(), "panemux", "worker", "orch", "bad\x00body"))
-
 	capture := filepath.Join(t.TempDir(), "captured-body")
 	t.Setenv("PANEMUX_TEST_CAPTURE", capture)
 	installBoardWriteAgmsgFixture(t, map[string]string{
 		"send.sh": "#!/bin/sh\ncat > \"$PANEMUX_TEST_CAPTURE\"\n",
 	})
+	executor := localBoardWriteExecutor{home: boardWriteHome}
+	require.Error(t, executor.Send(context.Background(), "bad/team", "worker", "orch", "payload"))
+	require.Error(t, executor.Send(context.Background(), "panemux", "worker", "orch", "bad\x00body"))
+	assert.NoFileExists(t, capture, "invalid input must never execute even the synthetic send.sh")
+
 	require.NoError(t, executor.Send(context.Background(), "panemux", "worker", "orch", "payload"))
 	body, err := os.ReadFile(capture)
 	require.NoError(t, err)
@@ -534,11 +577,38 @@ func TestLocalBoardWriteExecutorSendValidationAndResults(t *testing.T) {
 	require.ErrorContains(t, err, "send problem")
 }
 
-func TestLocalBoardWriteExecutorMessagesValidationAndResults(t *testing.T) {
-	executor := localBoardWriteExecutor{}
-	_, err := executor.Messages(context.Background(), "bad/team", "", 10)
-	require.Error(t, err)
+func TestLocalBoardWriteExecutorHomeFailures(t *testing.T) {
+	t.Run("home unavailable", func(t *testing.T) {
+		homedir.SetFailingForTest(t, errors.New("no home"))
+		executor := localBoardWriteExecutor{home: boardWriteHome}
+		require.ErrorContains(t, executor.Send(context.Background(), "panemux", "worker", "orch", "payload"),
+			"agent agmsg home directory")
+	})
 
+	t.Run("home relative", func(t *testing.T) {
+		homedir.SetForTest(t, "relative-home")
+		executor := localBoardWriteExecutor{home: boardWriteHome}
+		require.ErrorContains(t, executor.Send(context.Background(), "panemux", "worker", "orch", "payload"),
+			"absolute")
+	})
+}
+
+func TestLocalBoardWriteExecutorUsesTheHomeDirectorySeam(t *testing.T) {
+	capture := filepath.Join(t.TempDir(), "captured-body")
+	t.Setenv("PANEMUX_TEST_CAPTURE", capture)
+	installBoardWriteAgmsgFixture(t, map[string]string{
+		"send.sh": "#!/bin/sh\ncat > \"$PANEMUX_TEST_CAPTURE\"\n",
+	})
+	t.Setenv("HOME", t.TempDir())
+
+	executor := localBoardWriteExecutor{home: boardWriteHome}
+	require.NoError(t, executor.Send(context.Background(), "panemux", "worker", "orch", "payload"))
+	body, err := os.ReadFile(capture)
+	require.NoError(t, err)
+	assert.Equal(t, "payload", string(body))
+}
+
+func TestLocalBoardWriteExecutorMessagesValidationAndResults(t *testing.T) {
 	installBoardWriteAgmsgFixture(t, map[string]string{
 		"api.sh": `#!/bin/sh
 printf '%s\n' \
@@ -546,6 +616,10 @@ printf '%s\n' \
   '' 'not json' '{"type":"other","id":"ignored"}'
 `,
 	})
+	executor := localBoardWriteExecutor{home: boardWriteHome}
+	_, err := executor.Messages(context.Background(), "bad/team", "", 10)
+	require.Error(t, err)
+
 	rows, err := executor.Messages(context.Background(), "panemux", "", 10)
 	require.NoError(t, err)
 	require.Equal(t,
@@ -560,30 +634,40 @@ printf '%s\n' \
 
 func TestBoardWriteStatePathAndDefaultHandlerFailures(t *testing.T) {
 	t.Run("state path requires an absolute home", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", "")
 		homedir.SetForTest(t, "relative-home")
 		_, err := boardWriteStatePath()
 		require.ErrorContains(t, err, "absolute")
 	})
 
 	t.Run("state path unavailable", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", "")
 		homedir.SetFailingForTest(t, errors.New("no home"))
 		_, err := boardWriteStatePath()
 		require.ErrorContains(t, err, "agent state home directory")
-		handler := newDefaultBoardWriteHandler(boardWriteStatePath)
+		handler := newDefaultBoardWriteHandler(boardWriteStatePath, boardWriteHome)
 		first := handler.Write(context.Background(), validBoardWriteRequest())
 		second := handler.Write(context.Background(), validBoardWriteRequest())
 		require.Error(t, first)
 		require.Equal(t, first, second, "the construction failure is cached instead of retried for every write")
 	})
 
+	t.Run("relative XDG state home is rejected", func(t *testing.T) {
+		homedir.SetForTest(t, t.TempDir())
+		t.Setenv("XDG_STATE_HOME", "relative-state")
+		_, err := boardWriteStatePath()
+		require.ErrorContains(t, err, "absolute")
+	})
+
 	t.Run("write reaches the durable store", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", "")
 		home := t.TempDir()
 		homedir.SetForTest(t, home)
 		t.Setenv("HOME", home)
 		path, err := boardWriteStatePath()
 		require.NoError(t, err)
 		require.Equal(t, "board-writes.json", filepath.Base(path))
-		handler := newDefaultBoardWriteHandler(boardWriteStatePath)
+		handler := newDefaultBoardWriteHandler(boardWriteStatePath, boardWriteHome)
 		require.Error(t, handler.Write(context.Background(), validBoardWriteRequest()))
 	})
 }

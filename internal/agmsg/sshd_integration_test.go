@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"panemux/internal/board"
+	"panemux/internal/homedir"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
@@ -186,6 +187,7 @@ func TestSSHDRelayDeliversAcrossHostsWithoutDuplicates(t *testing.T) {
 	remoteID := host.Host("remote").BoardID()
 	remoteClient := NewRemoteAgmsgClient(remoteID, resolvedPath, boundRemote)
 
+	homedir.SetForTest(t, t.TempDir())
 	localPool := hostexec.New(hostexec.Options{})
 	t.Cleanup(localPool.Close)
 	localClient := NewRemoteAgmsgClient(host.Local.BoardID(), writeSSHDRelayFixture(t), host.Bind(localPool, host.Local))
