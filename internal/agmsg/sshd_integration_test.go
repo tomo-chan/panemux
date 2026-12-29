@@ -100,7 +100,13 @@ mkdir -p "$HOME/.agents/skills/agmsg/scripts"
 cat > "$HOME/.agents/skills/agmsg/scripts/api.sh" <<'PANEMUX_API'
 #!/bin/sh
 set -eu
-STORE="$(dirname "$0")/../messages.jsonl"
+ROOT="$(dirname "$0")/.."
+if [ "${4:-}" = members ]; then
+    [ -f "$ROOT/members.jsonl" ] || exit 0
+    cat "$ROOT/members.jsonl"
+    exit 0
+fi
+STORE="$ROOT/messages.jsonl"
 [ -f "$STORE" ] || exit 0
 cat "$STORE"
 PANEMUX_API
@@ -130,6 +136,7 @@ printf '{"type":"message_sent","id":"%s","team":"%s","from":"%s","to":"%s","body
 PANEMUX_SEND
 chmod +x "$HOME/.agents/skills/agmsg/scripts/api.sh" "$HOME/.agents/skills/agmsg/scripts/send.sh"
 printf '1000\n' > "$HOME/.agents/skills/agmsg/next_id"
+printf '%s\n' '{"name":"remote-worker","types":[],"project":null}' > "$HOME/.agents/skills/agmsg/members.jsonl"
 printf '%s\n' '` + TestedAgmsgVersion + `' > "$HOME/.agents/skills/agmsg/VERSION"
 printf 'owned\n' > "$HOME/.agents/skills/agmsg/.agmsg"
 `
