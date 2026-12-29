@@ -78,7 +78,7 @@ func TestRelayDeliveryFailedSendDoesNotAdvanceCursorAndRetriesSameRow(t *testing
 	r := newDeliveryRelay(clock, map[string]MessageClient{"local": source, "ssh:build": dest}, nil)
 
 	require.ErrorContains(t, r.Poll(context.Background()), "ssh unavailable")
-	assert.Empty(t, r.Cursors(), "a row whose destination write failed must not advance the source cursor")
+	assert.Empty(t, testRelayCursor(r, "local"), "a row whose destination write failed must not advance the source cursor")
 	require.Len(t, dest.sendCalls, 1)
 
 	dest.sendErr = nil
@@ -256,7 +256,7 @@ func TestRelayDeliveryRosterReadFailureIsUnreachableNotAnUnknownName(t *testing.
 
 	require.ErrorContains(t, r.Poll(context.Background()), "read destination roster")
 	assert.Empty(t, source.sendCalls, "an unreadable roster must not be treated as proof that the recipient is unknown")
-	assert.Empty(t, r.Cursors(), "the row remains retryable while the destination cannot answer")
+	assert.Empty(t, testRelayCursor(r, "local"), "the row remains retryable while the destination cannot answer")
 
 	dest.membersErr = nil
 	dest.members = []string{"orch"}
@@ -396,6 +396,113 @@ func TestRelayDeliveryNotificationBodyStaysPlainAndDoesNotQuoteOriginal(t *testi
 	assert.NotContains(t, source.sendCalls[0].Body, "secret original body")
 	assert.True(t, strings.HasPrefix(source.sendCalls[0].Body, "panemux relay:"),
 		"the notice shape should be plain text in agmsg's existing style")
+}
+
+func TestRelayDeliveryRestartPreservesFailureTimingAndWarningBit(t *testing.T) {
+	clock := newRelayManualClock()
+	source := &fakeMessageClient{hostID: "local", sinceRows: []Row{relayDeliveryRow("1", "stuck")}}
+	dest := &fakeMessageClient{hostID: "ssh:build", sendErr: errors.New("unreachable")}
+	clients := map[string]MessageClient{"local": source, "ssh:build": dest}
+	var persisted []CursorEntry
+	persist := func(entries []CursorEntry) error {
+		persisted = append([]CursorEntry(nil), entries...)
+		return nil
+	}
+	first := newDeliveryRelay(clock, clients, persist)
+
+	require.Error(t, first.Poll(context.Background()))
+	clock.Advance(deliveryWarningAfter)
+	require.Error(t, first.Poll(context.Background()))
+	require.Len(t, source.sendCalls, 1, "the first relay writes the one-shot ten-minute warning")
+	require.NotEmpty(t, persisted, "failure timing must reach the same durable snapshot as the cursor state")
+
+	clock.Advance(23*time.Hour - deliveryWarningAfter)
+	restarted := newDeliveryRelay(clock, clients, persist)
+	restarted.LoadCursors(persisted)
+	require.Error(t, restarted.Poll(context.Background()))
+	assert.Len(t, source.sendCalls, 1, "a restart must not reset and repeat the one-shot warning")
+
+	clock.Advance(59 * time.Minute)
+	require.Error(t, restarted.Poll(context.Background()),
+		"23:59 after the original failure is still before the 24-hour give-up")
+	assert.Len(t, source.sendCalls, 1)
+
+	clock.Advance(time.Minute)
+	require.NoError(t, restarted.Poll(context.Background()),
+		"completion happens 24h after the original failure, not 24h after restart")
+	require.Len(t, source.sendCalls, 2)
+	assert.Contains(t, source.sendCalls[1].Body, "giving up")
+	assert.Equal(t, "1", testRelayCursor(restarted, "local"))
+}
+
+type sendSwapClient struct {
+	*memberListingClient
+	onSend func()
+}
+
+func (c *sendSwapClient) Send(ctx context.Context, team, from, to, body string) error {
+	err := c.memberListingClient.Send(ctx, team, from, to, body)
+	if c.onSend != nil {
+		c.onSend()
+	}
+	return err
+}
+
+func TestRelayDeliveryRosterCacheFollowsConfirmedDestinationEndpoint(t *testing.T) {
+	clock := newRelayManualClock()
+	firstRow := relayDeliveryRow("1", "first")
+	firstRow.To = "first@ssh:build"
+	secondRow := relayDeliveryRow("2", "second")
+	source := &fakeMessageClient{hostID: "local", sinceRows: []Row{firstRow, secondRow}}
+	oldDest := &memberListingClient{fakeMessageClient: &fakeMessageClient{hostID: "ssh:build"}, members: []string{"first"}}
+	newDest := &memberListingClient{fakeMessageClient: &fakeMessageClient{hostID: "ssh:build"}, members: []string{"orch"}}
+
+	routing := Routing{
+		Clients:   map[string]MessageClient{"local": source, "ssh:build": oldDest},
+		Endpoints: map[string]string{"local": "local-endpoint", "ssh:build": "endpoint-a"},
+		PaneHosts: map[string]string{},
+	}
+	swapped := false
+	oldWithHook := &sendSwapClient{memberListingClient: oldDest, onSend: func() {
+		if swapped {
+			return
+		}
+		swapped = true
+		routing.Clients["ssh:build"] = newDest
+		routing.Endpoints["ssh:build"] = "endpoint-b"
+	}}
+	routing.Clients["ssh:build"] = oldWithHook
+	r := NewRelay(RelayConfig{
+		Team: "panemux", PollPageSize: 2, BackfillPageSize: 2, Now: clock.Now,
+		CurrentRouting: func() Routing { return routing },
+	})
+
+	require.NoError(t, r.Poll(context.Background()))
+	require.True(t, swapped, "the test must replace the confirmed endpoint while the batch drains")
+	assert.Equal(t, 1, newDest.memberCallCount(),
+		"the replacement endpoint's roster must be read instead of reusing endpoint A's")
+	require.Len(t, newDest.sendCalls, 1, "orch exists on the replacement endpoint and must be delivered there")
+	assert.Equal(t, "second", newDest.sendCalls[0].Body)
+	assert.Empty(t, source.sendCalls, "a deliverable recipient must not receive an unknown-recipient bounce")
+}
+
+func TestRelayDeliveryStatusUsesRealSourceHostForQueuedRows(t *testing.T) {
+	clock := newRelayManualClock()
+	first := relayDeliveryRow("1", "stuck")
+	second := relayDeliveryRow("2", "local work")
+	second.To = "localjob"
+	source := &fakeMessageClient{hostID: "local", sinceRows: []Row{first, second}}
+	dest := &fakeMessageClient{hostID: "ssh:build", sendErr: errors.New("unreachable")}
+	r := NewRelay(RelayConfig{
+		Team: "panemux", Clients: map[string]MessageClient{"local": source, "ssh:build": dest},
+		PaneHosts: map[string]string{"localjob": "local"}, PollPageSize: 2, BackfillPageSize: 2, Now: clock.Now,
+	})
+
+	require.Error(t, r.Poll(context.Background()))
+	status := r.DeliveryStatus()
+	assert.NotContains(t, status.ByDestination, "local",
+		"a queued row already local to its source host is not relay delivery to local")
+	assert.Equal(t, 1, status.ByDestination["ssh:build"].Pending)
 }
 
 func ExampleDeliveryStatus() {

@@ -34,7 +34,7 @@ func TestRelayPausedDestinationPreservesSourceCursor(t *testing.T) {
 	r := newTestRelay(map[string]MessageClient{"a": source, "b": dest},
 		map[string]string{"a-pane": "a", "b-pane": "b"})
 	require.ErrorContains(t, r.Poll(context.Background()), "updating")
-	require.Empty(t, r.Cursors())
+	require.Empty(t, testRelayCursor(r, "a"))
 	require.Empty(t, dest.sendCalls)
 	require.Zero(t, source.leases)
 	dest.paused = false
@@ -67,7 +67,7 @@ func TestRelayPausedFirstBackfillIsRetainedWithoutReread(t *testing.T) {
 	})
 
 	require.ErrorContains(t, r.Poll(context.Background()), "updating")
-	require.Empty(t, r.Cursors(), "a batch whose destination is not admitted must remain retryable")
+	require.Empty(t, testRelayCursor(r, "ssh:source"), "a batch whose destination is not admitted must remain retryable")
 	require.Empty(t, dest.sendCalls)
 	assert.Equal(t, []int{1000}, source.readLimits)
 

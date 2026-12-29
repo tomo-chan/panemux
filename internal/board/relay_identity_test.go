@@ -107,7 +107,7 @@ func TestRelay_QualifiedDestinationPausePreservesSourceBatch(t *testing.T) {
 	r := newTestRelay(map[string]MessageClient{"local": source, "ssh:build": dest}, nil)
 	require.ErrorContains(t, r.Poll(context.Background()), "updating")
 	assert.Empty(t, dest.sendCalls)
-	assert.Empty(t, r.Cursors())
+	assert.Empty(t, testRelayCursor(r, "local"))
 	dest.paused = false
 	require.NoError(t, r.Poll(context.Background()))
 	assert.Len(t, dest.sendCalls, 1)

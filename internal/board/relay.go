@@ -65,9 +65,12 @@ const maxEndpointCursorsPerHost = 8
 // evicted together so a returning endpoint cannot look already backfilled
 // after its cursor was forgotten.
 type endpointCursorState struct {
-	cursor     string
-	hasCursor  bool
-	backfilled bool
+	failedSince  time.Time
+	cursor       string
+	failureRowID string
+	hasCursor    bool
+	backfilled   bool
+	warningSent  bool
 }
 
 // cursorBook owns every endpoint cursor known for one source host/team,
@@ -147,9 +150,14 @@ func (b *cursorBook) entries(host, team string) []CursorEntry {
 		entries = append(entries, CursorEntry{Host: host, Team: team, Cursor: b.legacyCursor})
 	}
 	for _, endpoint := range b.order {
-		if state, exists := b.byEndpoint[endpoint]; exists && state.hasCursor {
-			entries = append(entries, CursorEntry{Host: host, Team: team, Cursor: state.cursor, Endpoint: endpoint})
+		state, exists := b.byEndpoint[endpoint]
+		if !exists || (!state.hasCursor && state.failureRowID == "") {
+			continue
 		}
+		entries = append(entries, CursorEntry{
+			Host: host, Team: team, Cursor: state.cursor, Endpoint: endpoint,
+			FailureRowID: state.failureRowID, FailedSince: state.failedSince, WarningSent: state.warningSent,
+		})
 	}
 	return entries
 }
@@ -230,11 +238,21 @@ func (r *Relay) LoadCursors(entries []CursorEntry) {
 			book = newCursorBook()
 			r.cursors[e.Host] = book
 		}
-		if e.Endpoint == "" {
+		if e.Endpoint == "" && e.FailureRowID == "" {
 			book.legacyCursor = e.Cursor
 			book.hasLegacy = true
 		} else {
-			book.set(e.Endpoint, e.Cursor)
+			book.ensure(e.Endpoint)
+			if e.Cursor != "" {
+				book.set(e.Endpoint, e.Cursor)
+			}
+			if e.FailureRowID != "" {
+				state := book.byEndpoint[e.Endpoint]
+				state.failureRowID = e.FailureRowID
+				state.failedSince = e.FailedSince
+				state.warningSent = e.WarningSent
+				book.byEndpoint[e.Endpoint] = state
+			}
 		}
 		//mutation:exempt[INCREMENT_DECREMENT] equivalent: generation equality ignores the direction of change
 		r.cursorVersion++
@@ -298,12 +316,57 @@ func (r *Relay) endpointCursor(host, endpoint string) (cursor string, hasCursor 
 func (r *Relay) advanceEndpointCursor(host, endpoint, cursor string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	changed := r.cursors[host].set(endpoint, cursor)
+	book := r.cursors[host]
+	changed := book.set(endpoint, cursor)
+	state := book.byEndpoint[endpoint]
+	if state.failureRowID == cursor && state.failureRowID != "" {
+		state.failureRowID = ""
+		state.failedSince = time.Time{}
+		state.warningSent = false
+		book.byEndpoint[endpoint] = state
+		changed = true
+	}
 	if changed {
 		//mutation:exempt[INCREMENT_DECREMENT] equivalent: generation equality ignores the direction of change
 		r.cursorVersion++
 	}
 	return changed
+}
+
+// setEndpointFailure records the head row's retry timing in the same snapshot
+// generation as the endpoint cursor. Returning whether it changed lets the
+// caller avoid a cursor-file write for every repeated transport failure.
+func (r *Relay) setEndpointFailure(host, endpoint, rowID string, failedSince time.Time, warningSent bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	book := r.cursors[host]
+	book.ensure(endpoint)
+	state := book.byEndpoint[endpoint]
+	if state.failureRowID == rowID && state.failedSince.Equal(failedSince) && state.warningSent == warningSent {
+		return
+	}
+	state.failureRowID = rowID
+	state.failedSince = failedSince
+	state.warningSent = warningSent
+	book.byEndpoint[endpoint] = state
+	//mutation:exempt[INCREMENT_DECREMENT] equivalent: generation equality ignores the direction of change
+	r.cursorVersion++
+}
+
+// applyEndpointFailure restores retry timing only when the head row after a
+// restart is the same row that was failing when the snapshot was written.
+func (r *Relay) applyEndpointFailure(host, endpoint string, delivery *sourceDeliveryState) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(delivery.pending) == 0 {
+		return
+	}
+	state := r.cursors[host].byEndpoint[endpoint]
+	if state.failureRowID == "" || state.failureRowID != delivery.pending[0].row.ID {
+		return
+	}
+	delivery.pending[0].failedSince = state.failedSince
+	delivery.pending[0].warningSent = state.warningSent
 }
 
 func (r *Relay) endpointBackfilled(host, endpoint string) bool {
@@ -569,6 +632,7 @@ func (r *Relay) fillPending(
 	}
 	r.markEndpointBackfilled(host, endpoint)
 	r.setPending(state, rows)
+	r.applyEndpointFailure(host, endpoint, state)
 	return nil
 }
 
@@ -681,7 +745,7 @@ func (r *Relay) processPending(
 			r.popPending(state)
 			continue
 		}
-		pending, complete, err := r.processDeliveryRow(ctx, sourceHost, sourceClient, pending, r.routing(), rosters)
+		pending, complete, err := r.processDeliveryRow(ctx, sourceHost, endpoint, sourceClient, pending, r.routing(), rosters)
 		if !complete {
 			r.updateFrontPending(state, pending)
 			return err
@@ -727,8 +791,9 @@ func resolveDeliveryTarget(sourceHost string, row Row, routing Routing) delivery
 }
 
 type deliveryRosterKey struct {
-	host string
-	team string
+	host     string
+	endpoint string
+	team     string
 }
 
 type deliveryRosterEntry struct {
@@ -737,8 +802,8 @@ type deliveryRosterEntry struct {
 }
 
 func (r *Relay) processDeliveryRow(
-	ctx context.Context, sourceHost string, sourceClient MessageClient, pending pendingDeliveryRow, routing Routing,
-	rosters map[deliveryRosterKey]deliveryRosterEntry,
+	ctx context.Context, sourceHost, sourceEndpoint string, sourceClient MessageClient,
+	pending pendingDeliveryRow, routing Routing, rosters map[deliveryRosterKey]deliveryRosterEntry,
 ) (pendingDeliveryRow, bool, error) {
 	row := pending.row
 	if !r.validFromUsing(sourceHost, row, routing) {
@@ -757,8 +822,9 @@ func (r *Relay) processDeliveryRow(
 		}
 		return pending, true, nil
 	}
-	if _, known := routingEndpoint(target.targetHost, routing.Endpoints); !known {
-		return r.noteDeliveryFailure(ctx, sourceClient, pending,
+	targetEndpoint, known := routingEndpoint(target.targetHost, routing.Endpoints)
+	if !known {
+		return r.noteDeliveryFailure(ctx, sourceClient, sourceHost, sourceEndpoint, pending,
 			fmt.Errorf("destination host %q has no confirmed endpoint", target.targetHost))
 	}
 	client := routing.Clients[target.targetHost]
@@ -766,7 +832,7 @@ func (r *Relay) processDeliveryRow(
 		return r.completeIncorrectDelivery(ctx, sourceHost, sourceClient, pending,
 			fmt.Sprintf("unknown host %q", target.targetHost), true)
 	}
-	attempt := r.writeDeliveryAttempt(ctx, sourceHost, client, target, row, rosters)
+	attempt := r.writeDeliveryAttempt(ctx, sourceHost, client, targetEndpoint, target, row, rosters)
 	if attempt.incorrectRecipient != "" {
 		return r.completeIncorrectDelivery(ctx, sourceHost, sourceClient, pending, attempt.incorrectRecipient, true)
 	}
@@ -776,7 +842,7 @@ func (r *Relay) processDeliveryRow(
 	}
 	if attempt.err != nil {
 		log.Printf("agent board relay: relaying to host %q failed: %v", target.targetHost, attempt.err)
-		return r.noteDeliveryFailure(ctx, sourceClient, pending,
+		return r.noteDeliveryFailure(ctx, sourceClient, sourceHost, sourceEndpoint, pending,
 			fmt.Errorf("write destination host %q: %w", target.targetHost, attempt.err))
 	}
 	return pending, true, nil
@@ -790,7 +856,7 @@ type deliveryAttemptResult struct {
 // writeDeliveryAttempt ends before failure notifications so a notice written
 // back to the source never nests inside a still-held destination lease.
 func (r *Relay) writeDeliveryAttempt(
-	ctx context.Context, sourceHost string, client MessageClient, target deliveryTarget, row Row,
+	ctx context.Context, sourceHost string, client MessageClient, targetEndpoint string, target deliveryTarget, row Row,
 	rosters map[deliveryRosterKey]deliveryRosterEntry,
 ) deliveryAttemptResult {
 	leased, release, err := leaseMessages(client)
@@ -798,7 +864,7 @@ func (r *Relay) writeDeliveryAttempt(
 		return deliveryAttemptResult{err: err}
 	}
 	defer release()
-	rosterKey := deliveryRosterKey{host: target.targetHost, team: row.Team}
+	rosterKey := deliveryRosterKey{host: target.targetHost, endpoint: targetEndpoint, team: row.Team}
 	roster, err := r.destinationRoster(ctx, leased, rosterKey, rosters)
 	if err != nil {
 		return deliveryAttemptResult{err: fmt.Errorf("read destination roster: %w", err)}
@@ -854,11 +920,14 @@ func (r *Relay) completeIncorrectDelivery(
 }
 
 func (r *Relay) noteDeliveryFailure(
-	ctx context.Context, sourceClient MessageClient, pending pendingDeliveryRow, cause error,
+	ctx context.Context, sourceClient MessageClient, sourceHost, sourceEndpoint string,
+	pending pendingDeliveryRow, cause error,
 ) (pendingDeliveryRow, bool, error) {
 	now := r.now()
+	metadataChanged := false
 	if pending.failedSince.IsZero() {
 		pending.failedSince = now
+		metadataChanged = true
 	}
 	elapsed := now.Sub(pending.failedSince)
 	if elapsed >= deliveryGiveUpAfter {
@@ -872,8 +941,15 @@ func (r *Relay) noteDeliveryFailure(
 		body := fmt.Sprintf("panemux relay: message to %q is still undelivered after 10 minutes; retrying", pending.row.To)
 		if err := r.sendDeliveryNotice(ctx, sourceClient, pending.row.Team, pending.row.From, body); err == nil {
 			pending.warningSent = true
+			metadataChanged = true
 		} else {
 			log.Printf("agent board relay: writing delivery warning failed: %v", err)
+		}
+	}
+	if metadataChanged {
+		r.setEndpointFailure(sourceHost, sourceEndpoint, pending.row.ID, pending.failedSince, pending.warningSent)
+		if err := r.persistCursors(); err != nil {
+			return pending, false, err
 		}
 	}
 	return pending, false, cause
@@ -927,12 +1003,12 @@ func (r *Relay) DeliveryStatus() DeliveryStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	result := DeliveryStatus{ByDestination: map[string]DestinationDeliveryStatus{}}
-	for _, state := range r.sources {
+	for sourceHost, state := range r.sources {
 		result.PossibleLoss = result.PossibleLoss || state.possibleLoss
 		for _, pending := range state.pending {
 			destination := pending.targetHost
 			if destination == "" {
-				target := resolveDeliveryTarget("", pending.row, routing)
+				target := resolveDeliveryTarget(sourceHost, pending.row, routing)
 				destination = target.targetHost
 			}
 			if destination == "" {

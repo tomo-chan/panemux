@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"panemux/internal/fileops"
 	"panemux/internal/homedir"
@@ -20,13 +21,20 @@ const cursorFileMode os.FileMode = 0600
 // and endpoint identities aren't constrained enough to guarantee any chosen
 // delimiter is collision-free.
 type CursorEntry struct {
-	Host   string
-	Team   string
-	Cursor string
+	FailedSince time.Time `json:",omitzero"`
+	Host        string
+	Team        string
+	Cursor      string
 	// Endpoint is the opaque destination identity the cursor belongs to.
 	// Empty entries written before endpoint tracking stay unowned until that
 	// host first confirms an endpoint, then migrate to it exactly once.
 	Endpoint string `json:",omitempty"`
+	// FailureRowID, FailedSince, and WarningSent persist the head row's retry
+	// timing beside the cursor. FailureRowID is empty when no row is failing.
+	// A metadata-only endpoint entry has an empty Cursor and must not become a
+	// cursor when loaded.
+	FailureRowID string `json:",omitempty"`
+	WarningSent  bool   `json:",omitempty"`
 }
 
 // LoadCursorFile reads previously persisted cursor entries. A missing file

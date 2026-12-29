@@ -827,7 +827,7 @@ func TestRelayTimedOutDestinationBlocksLaterRowsFromTheSameSender(t *testing.T) 
 		"the blocked row must consume only the bounded destination operation timeout")
 	assert.Empty(t, healthy.sendCalls,
 		"a later row from the same sender must not overtake the failed row")
-	assert.Empty(t, r.Cursors(), "the failed row must not acknowledge a receive position")
+	assert.Empty(t, testRelayCursor(r, "ssh:host-a"), "the failed row must not acknowledge a receive position")
 }
 
 func TestRelayRunLoopCoalescesTicksWhileAPollIsBusy(t *testing.T) {
