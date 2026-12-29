@@ -196,7 +196,7 @@ type clientLane struct {
 
 type Client struct {
 	tool   *Tool
-	dial   func(context.Context, host.Host, string) (net.Conn, error)
+	dial   func(context.Context, host.Host, string, string) (net.Conn, error)
 	lanes  map[clientKey]*clientLane
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -204,7 +204,7 @@ type Client struct {
 	closed bool
 }
 
-func NewClient(tool *Tool, dial func(context.Context, host.Host, string) (net.Conn, error)) *Client {
+func NewClient(tool *Tool, dial func(context.Context, host.Host, string, string) (net.Conn, error)) *Client {
 	ctx, cancel := context.WithCancel(context.Background())
 	client := &Client{tool: tool, dial: dial, lanes: map[clientKey]*clientLane{},
 		cancel: cancel, done: make(chan struct{})}
@@ -294,8 +294,18 @@ func adjustObservationClock(msg *Message, offset time.Duration) {
 }
 
 func (c *Client) dialAgent(ctx context.Context, h host.Host) (net.Conn, error) {
+	return c.dialAgentEndpoint(ctx, h, "")
+}
+
+func (c *Client) dialAgentEndpoint(ctx context.Context, h host.Host, endpoint string) (net.Conn, error) {
 	startCtx, cancelStart := context.WithTimeout(ctx, connectionTimeout)
-	path, err := c.tool.start(startCtx, h)
+	var path string
+	var err error
+	if endpoint == "" {
+		path, err = c.tool.start(startCtx, h)
+	} else {
+		path, err = c.tool.startEndpoint(startCtx, h, endpoint)
+	}
 	cancelStart()
 	if err != nil {
 		return nil, err
@@ -305,7 +315,7 @@ func (c *Client) dialAgent(ctx context.Context, h host.Host) (net.Conn, error) {
 	if h == host.Local {
 		conn, err = dialLocal(dialCtx, path)
 	} else if c.dial != nil {
-		conn, err = c.dial(dialCtx, h, path)
+		conn, err = c.dial(dialCtx, h, path, endpoint)
 	} else {
 		err = errors.New("SSH streamlocal unavailable")
 	}
@@ -335,8 +345,18 @@ func (c *Client) observe(ctx context.Context, lane *clientLane, h host.Host, ful
 // Write sends one board write over a short-lived agent connection. Unlike the
 // observation lanes this RPC is not cached: its result is the durable agent-side
 // write acknowledgment itself, and the server serializes duplicate suppression.
-func (c *Client) Write(ctx context.Context, name string, write WriteRequest) error {
+func validateEndpointBoundWrite(name, endpoint string, write WriteRequest) error {
 	if err := validateBoardWrite(write); err != nil {
+		return err
+	}
+	if host.Host(name) != host.Local && endpoint == "" {
+		return errors.New("confirmed destination endpoint is required for an agent write")
+	}
+	return nil
+}
+
+func (c *Client) Write(ctx context.Context, name, endpoint string, write WriteRequest) error {
+	if err := validateEndpointBoundWrite(name, endpoint, write); err != nil {
 		return err
 	}
 	c.mu.Lock()
@@ -345,7 +365,7 @@ func (c *Client) Write(ctx context.Context, name string, write WriteRequest) err
 	if closed {
 		return errors.New("agent client is closed")
 	}
-	conn, err := c.dialAgent(ctx, host.Host(name))
+	conn, err := c.dialAgentEndpoint(ctx, host.Host(name), endpoint)
 	if err != nil {
 		return err
 	}

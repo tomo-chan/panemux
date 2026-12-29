@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"panemux/internal/app"
@@ -25,6 +26,11 @@ func (f agentInputFunc) RunInput(ctx context.Context, h host.Host, s string, r i
 	return f(ctx, h, s, r, args...)
 }
 
+func (f agentInputFunc) RunInputEndpoint(ctx context.Context, h host.Host, _ string, s string, r io.Reader,
+	args ...string) ([]byte, error) {
+	return f(ctx, h, s, r, args...)
+}
+
 type acceptingAgentConn struct {
 	peer net.Conn
 	stubTaskConn
@@ -36,21 +42,112 @@ func (c *acceptingAgentConn) DialUnix(context.Context, string) (net.Conn, error)
 	return local, nil
 }
 
+type endpointAgentConn struct { //nolint:govet // fieldalignment: test fake fields are grouped by use
+	stubTaskConn
+	writes   chan hostagent.WriteRequest
+	identity string
+	mu       sync.Mutex
+	runs     int
+	dials    int
+}
+
+func newEndpointAgentConn(identity string, writes chan hostagent.WriteRequest) *endpointAgentConn {
+	return &endpointAgentConn{identity: identity, writes: writes}
+}
+
+func (c *endpointAgentConn) EndpointIdentity() string { return c.identity }
+
+func (c *endpointAgentConn) Run(context.Context, string, io.Reader) ([]byte, error) {
+	c.mu.Lock()
+	c.runs++
+	c.mu.Unlock()
+	return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
+}
+
+func (c *endpointAgentConn) DialUnix(context.Context, string) (net.Conn, error) {
+	c.mu.Lock()
+	c.dials++
+	c.mu.Unlock()
+	local, peer := net.Pipe()
+	go func() {
+		defer peer.Close()
+		enc, dec := json.NewEncoder(peer), json.NewDecoder(peer)
+		if enc.Encode(hostagent.Message{Op: "hello", Protocol: hostagent.Protocol}) != nil {
+			return
+		}
+		var req hostagent.Request
+		if dec.Decode(&req) == nil && req.Write != nil {
+			c.writes <- *req.Write
+			_ = enc.Encode(hostagent.Message{Op: "write_result", Protocol: hostagent.Protocol, ID: req.ID})
+		}
+	}()
+	return local, nil
+}
+
+func (c *endpointAgentConn) counts() (int, int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.runs, c.dials
+}
+
+func TestWriteHostAgentRejectsEndpointReplacementBeforeWriteBytes(t *testing.T) {
+	writes := make(chan hostagent.WriteRequest, 1)
+	endpointA := newEndpointAgentConn("endpoint-a", writes)
+	endpointB := newEndpointAgentConn("endpoint-b", writes)
+	endpoints := []*endpointAgentConn{endpointA, endpointB}
+	dials := 0
+	pool := hostexec.New(hostexec.Options{Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (hostexec.Conn, error) {
+			conn := endpoints[dials]
+			dials++
+			return conn, nil
+		}})
+	defer pool.Close()
+	tool := hostagent.NewTool(pool, hostagent.Source{})
+	h := &Handler{execution: pool}
+	h.hostAgent = hostagent.NewClient(tool, h.dialHostAgent)
+	defer h.hostAgent.Close()
+	h.hostTools = hosttools.New(hosttools.Options{Hosts: func() []string { return []string{"dev"} },
+		Tools: map[hosttools.ID]hosttools.Tool{hosttools.AgentTool: tool}})
+	defer h.hostTools.Close()
+	write := hostagent.WriteRequest{
+		ID:   hostagent.WriteID{SourceEndpoint: "endpoint-source", Team: "panemux", RowID: "row-1"},
+		Team: "panemux", From: "worker@local", To: "orch", Body: "payload",
+	}
+
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	require.NoError(t, h.WriteHostAgent(context.Background(), "dev", "endpoint-a", write))
+	require.Equal(t, write, <-writes)
+	runs, unixDials := endpointA.counts()
+	require.Equal(t, 1, runs)
+	require.Equal(t, 1, unixDials)
+
+	pool.Forget("dev")
+	_, err = pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	err = h.WriteHostAgent(context.Background(), "dev", "endpoint-a", write)
+	require.ErrorIs(t, err, hostexec.ErrEndpointMismatch)
+	runs, unixDials = endpointB.counts()
+	require.Zero(t, runs, "the replacement endpoint must not receive the agent startup probe")
+	require.Zero(t, unixDials, "the replacement endpoint must not receive a streamlocal write channel")
+}
+
 func TestAgentDialAndObservationPorts(t *testing.T) {
 	pool := hostexec.New(hostexec.Options{Hosts: func() []string { return []string{"remote"} },
 		Dial: func(string) (hostexec.Conn, error) { return &stubTaskConn{}, nil }})
 	defer pool.Close()
 	h := &Handler{execution: pool}
-	_, err := h.dialHostAgent(context.Background(), "absent", "/runtime/demo/agent.sock")
+	_, err := h.dialHostAgent(context.Background(), "absent", "/runtime/demo/agent.sock", "")
 	require.Error(t, err)
-	_, err = h.dialHostAgent(context.Background(), "remote", "/runtime/demo/agent.sock")
+	_, err = h.dialHostAgent(context.Background(), "remote", "/runtime/demo/agent.sock", "")
 	require.ErrorContains(t, err, "unavailable")
 	good := &acceptingAgentConn{}
 	other := hostexec.New(hostexec.Options{Hosts: func() []string { return []string{"remote"} },
 		Dial: func(string) (hostexec.Conn, error) { return good, nil }})
 	defer other.Close()
 	h.execution = other
-	stream, err := h.dialHostAgent(context.Background(), "remote", "/runtime/demo/agent.sock")
+	stream, err := h.dialHostAgent(context.Background(), "remote", "/runtime/demo/agent.sock", "")
 	require.NoError(t, err)
 	require.NoError(t, stream.Close())
 	require.NoError(t, good.peer.Close())
@@ -61,7 +158,7 @@ func TestAgentDialAndObservationPorts(t *testing.T) {
 	h.hostTools = hosttools.New(hosttools.Options{Hosts: func() []string { return []string{"remote"} },
 		Tools: map[hosttools.ID]hosttools.Tool{hosttools.AgentTool: tool}})
 	defer h.hostTools.Close()
-	h.hostAgent = hostagent.NewClient(tool, func(context.Context, host.Host, string) (net.Conn, error) {
+	h.hostAgent = hostagent.NewClient(tool, func(context.Context, host.Host, string, string) (net.Conn, error) {
 		local, peer := net.Pipe()
 		go respondToAgent(peer)
 		return local, nil
@@ -140,7 +237,7 @@ func TestWriteHostAgentUsesAgentToolAdmission(t *testing.T) {
 		Tools: map[hosttools.ID]hosttools.Tool{hosttools.AgentTool: tool}})
 	defer h.hostTools.Close()
 	writes := make(chan hostagent.WriteRequest, 1)
-	h.hostAgent = hostagent.NewClient(tool, func(context.Context, host.Host, string) (net.Conn, error) {
+	h.hostAgent = hostagent.NewClient(tool, func(context.Context, host.Host, string, string) (net.Conn, error) {
 		local, peer := net.Pipe()
 		go func() {
 			defer peer.Close()
@@ -160,7 +257,7 @@ func TestWriteHostAgentUsesAgentToolAdmission(t *testing.T) {
 		Team: "panemux", From: "worker@local", To: "orch", Body: "payload",
 	}
 
-	require.NoError(t, h.WriteHostAgent(context.Background(), "remote", write))
+	require.NoError(t, h.WriteHostAgent(context.Background(), "remote", "endpoint-a", write))
 	require.Equal(t, 1, starts)
 	select {
 	case got := <-writes:
@@ -181,7 +278,8 @@ func TestWriteHostAgentFailureBranches(t *testing.T) {
 		h.hostTools = hosttools.New(hosttools.Options{Hosts: func() []string { return nil },
 			Tools: map[hosttools.ID]hosttools.Tool{}})
 		defer h.hostTools.Close()
-		require.ErrorContains(t, h.WriteHostAgent(context.Background(), "remote", write), "admit host agent call")
+		require.ErrorContains(t, h.WriteHostAgent(context.Background(), "remote", "endpoint-a", write),
+			"admit host agent call")
 	})
 
 	t.Run("agent write failure", func(t *testing.T) {
@@ -193,11 +291,11 @@ func TestWriteHostAgentFailureBranches(t *testing.T) {
 		h.hostTools = hosttools.New(hosttools.Options{Hosts: func() []string { return []string{"remote"} },
 			Tools: map[hosttools.ID]hosttools.Tool{hosttools.AgentTool: tool}})
 		defer h.hostTools.Close()
-		h.hostAgent = hostagent.NewClient(tool, func(context.Context, host.Host, string) (net.Conn, error) {
+		h.hostAgent = hostagent.NewClient(tool, func(context.Context, host.Host, string, string) (net.Conn, error) {
 			return nil, io.ErrClosedPipe
 		})
 		defer h.hostAgent.Close()
-		err := h.WriteHostAgent(context.Background(), "remote", write)
+		err := h.WriteHostAgent(context.Background(), "remote", "endpoint-a", write)
 		require.ErrorIs(t, err, io.ErrClosedPipe)
 		require.ErrorContains(t, err, "write host agent")
 	})

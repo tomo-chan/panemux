@@ -20,6 +20,63 @@ func (f inputFunc) RunInput(
 	return f(ctx, h, script, input, args...)
 }
 
+func (f inputFunc) RunInputEndpoint(
+	ctx context.Context, h host.Host, _, script string, input io.Reader, args ...string,
+) ([]byte, error) {
+	return f(ctx, h, script, input, args...)
+}
+
+type endpointAwareInput struct {
+	inputFunc
+	endpointInput func(context.Context, host.Host, string, string, io.Reader, ...string) ([]byte, error)
+}
+
+func (e endpointAwareInput) RunInputEndpoint(
+	ctx context.Context, h host.Host, endpoint, script string, input io.Reader, args ...string,
+) ([]byte, error) {
+	return e.endpointInput(ctx, h, endpoint, script, input, args...)
+}
+
+type unscopedInputFunc func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error)
+
+func (f unscopedInputFunc) RunInput(
+	ctx context.Context, h host.Host, script string, input io.Reader, args ...string,
+) ([]byte, error) {
+	return f(ctx, h, script, input, args...)
+}
+
+func TestToolStartEndpointUsesEndpointScopedInput(t *testing.T) {
+	var gotEndpoint string
+	input := endpointAwareInput{
+		inputFunc: inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
+			return nil, errors.New("unscoped input must not start an endpoint-bound write")
+		}),
+		endpointInput: func(_ context.Context, _ host.Host, endpoint, _ string, _ io.Reader,
+			_ ...string) ([]byte, error) {
+			gotEndpoint = endpoint
+			return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
+		},
+	}
+	tool := NewTool(input, Source{})
+
+	path, err := tool.startEndpoint(context.Background(), "remote", "endpoint-a")
+
+	require.NoError(t, err)
+	require.Equal(t, "/runtime/demo/agent.sock", path)
+	require.Equal(t, "endpoint-a", gotEndpoint)
+}
+
+func TestToolStartEndpointFailsClosedWithoutScopedInput(t *testing.T) {
+	tool := NewTool(unscopedInputFunc(func(context.Context, host.Host, string, io.Reader,
+		...string) ([]byte, error) {
+		return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
+	}), Source{})
+
+	_, err := tool.startEndpoint(context.Background(), "remote", "endpoint-a")
+
+	require.ErrorContains(t, err, "endpoint-scoped host input")
+}
+
 func TestToolPreservesExitErrorAndDiagnostics(t *testing.T) {
 	exit := errors.New("exit status 23")
 	tool := NewTool(inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {

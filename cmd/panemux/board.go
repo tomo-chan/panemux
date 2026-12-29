@@ -37,7 +37,7 @@ func setupBoard(
 	return setupBoardWithAgentWriter(cfg, execution, tools, nil, readers...)
 }
 
-type hostAgentWriteFunc func(context.Context, string, hostagent.WriteRequest) error
+type hostAgentWriteFunc func(context.Context, string, string, hostagent.WriteRequest) error
 
 func setupBoardWithAgentWriter(
 	cfg *config.Config, execution *hostexec.Pool, tools *hosttools.Service, writeAgent hostAgentWriteFunc,
@@ -112,12 +112,14 @@ func (e boardEndpointExecutor) Run(
 		ctx, target, e.endpoint, script, args...)
 }
 
-func boardAgentWriter(target host.Host, writeAgent hostAgentWriteFunc) func(context.Context, board.MessageWrite) error {
+func boardAgentWriter(
+	target host.Host, endpoint string, writeAgent hostAgentWriteFunc,
+) func(context.Context, board.MessageWrite) error {
 	if target == host.Local || writeAgent == nil {
 		return nil
 	}
 	return func(ctx context.Context, message board.MessageWrite) error {
-		err := writeAgent(ctx, string(target), hostagent.WriteRequest{
+		err := writeAgent(ctx, string(target), endpoint, hostagent.WriteRequest{
 			ID: hostagent.WriteID{
 				SourceEndpoint: message.ID.SourceEndpoint,
 				Team:           message.ID.Team,
@@ -181,7 +183,7 @@ func newBoardRouting(
 				state = boardClientState{endpoint: endpoint, client: agmsg.NewClient(agmsg.ClientConfig{
 					HostID: target.BoardID(), BeginCall: begin, Revision: revision, AbsentRetryAfter: boardAbsentRetryAfter,
 					Runner: host.Bind(pollExecutor, target), SendRunner: host.Bind(sendExecutor, target),
-					WriteAgent: boardAgentWriter(target, writeAgent),
+					WriteAgent: boardAgentWriter(target, endpoint, writeAgent),
 				})}
 				clients[target] = state
 			}

@@ -57,7 +57,7 @@ func delayedObservationClient(t *testing.T, release <-chan struct{}) (*Client, *
 		}
 		return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}\n"), nil
 	}), Source{})
-	client := NewClient(tool, func(ctx context.Context, _ host.Host, _ string) (net.Conn, error) {
+	client := NewClient(tool, func(ctx context.Context, _ host.Host, _ string, _ string) (net.Conn, error) {
 		deadline, _ := ctx.Deadline()
 		if time.Until(deadline) > time.Second {
 			require.Greater(t, time.Until(deadline), 14*time.Second)

@@ -30,6 +30,29 @@ func (s *Pool) RunInput(
 	if err != nil {
 		return nil, err
 	}
+	return s.runInputOnConn(ctx, h, conn, script, input, args...)
+}
+
+// RunInputEndpoint is RunInput bound to the handshake-confirmed endpoint. The
+// endpoint is checked before the fixed startup/input command is written, so a
+// replacement pooled connection cannot receive a mutation probe for the old
+// endpoint. The local lane has no SSH endpoint replacement and remains fixed.
+func (s *Pool) RunInputEndpoint(
+	ctx context.Context, h host.Host, endpoint, script string, input io.Reader, args ...string,
+) ([]byte, error) {
+	if h == host.Local {
+		return runLocalInput(ctx, script, input, args...)
+	}
+	conn, err := s.ConnectEndpoint(ctx, string(h), endpoint)
+	if err != nil {
+		return nil, err
+	}
+	return s.runInputOnConn(ctx, h, conn, script, input, args...)
+}
+
+func (s *Pool) runInputOnConn(
+	ctx context.Context, h host.Host, conn Conn, script string, input io.Reader, args ...string,
+) ([]byte, error) {
 	// Conn.Run captures stdout. Merge stderr in the fixed wrapper so installer
 	// diagnostics survive nonzero exits, without changing ordinary read calls.
 	operands := append([]string{"exec 2>&1\n" + script}, args...)

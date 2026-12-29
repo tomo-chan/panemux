@@ -27,7 +27,7 @@ func TestAgentDialTimeoutDiscardsTransportBeforeExecFallback(t *testing.T) {
 	_, err := pool.Connect(context.Background(), "remote")
 	require.NoError(t, err)
 	h := &Handler{execution: pool}
-	_, err = h.dialHostAgent(context.Background(), host.Host("remote"), "/runtime/demo/agent.sock")
+	_, err = h.dialHostAgent(context.Background(), host.Host("remote"), "/runtime/demo/agent.sock", "")
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Nil(t, pool.Current("remote"))
 }

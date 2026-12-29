@@ -11,11 +11,18 @@ import (
 	"panemux/internal/app"
 	"panemux/internal/host"
 	"panemux/internal/hostagent"
+	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
 )
 
-func (h *Handler) dialHostAgent(ctx context.Context, target host.Host, path string) (net.Conn, error) {
-	conn, err := h.execution.Connect(ctx, string(target))
+func (h *Handler) dialHostAgent(ctx context.Context, target host.Host, path, endpoint string) (net.Conn, error) {
+	var conn hostexec.Conn
+	var err error
+	if endpoint == "" {
+		conn, err = h.execution.Connect(ctx, string(target))
+	} else {
+		conn, err = h.execution.ConnectEndpoint(ctx, string(target), endpoint)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("host agent connection: %w", err)
 	}
@@ -62,13 +69,13 @@ func (h *Handler) observeHostAgent(
 // resident agent. It is exported for the entry point's board composition and
 // uses the same tool admission lane as observation so updates cannot replace
 // the agent mid-write.
-func (h *Handler) WriteHostAgent(ctx context.Context, name string, write hostagent.WriteRequest) error {
+func (h *Handler) WriteHostAgent(ctx context.Context, name, endpoint string, write hostagent.WriteRequest) error {
 	release, err := h.hostTools.BeginCall(hosttools.AgentTool, host.Host(name))
 	if err != nil {
 		return fmt.Errorf("admit host agent call: %w", err)
 	}
 	defer release()
-	if err := h.hostAgent.Write(ctx, name, write); err != nil {
+	if err := h.hostAgent.Write(ctx, name, endpoint, write); err != nil {
 		return fmt.Errorf("write host agent: %w", err)
 	}
 	return nil

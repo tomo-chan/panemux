@@ -115,6 +115,24 @@ func (t *Tool) run(ctx context.Context, h host.Host, script string, input io.Rea
 	return out, nil
 }
 
+type endpointInputExecutor interface {
+	RunInputEndpoint(context.Context, host.Host, string, string, io.Reader, ...string) ([]byte, error)
+}
+
+func (t *Tool) runEndpoint(
+	ctx context.Context, h host.Host, endpoint, script string, input io.Reader,
+) ([]byte, error) {
+	endpointInput, ok := t.input.(endpointInputExecutor)
+	if !ok {
+		return nil, errors.New("endpoint-scoped host input unavailable")
+	}
+	out, err := endpointInput.RunInputEndpoint(ctx, h, endpoint, script, input)
+	if err != nil {
+		return nil, fmt.Errorf("panemux-agent operation: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return out, nil
+}
+
 func marked(out []byte) []byte {
 	_, data, found := bytes.Cut(out, []byte("::panemux-agent\n"))
 	if !found {
@@ -270,6 +288,17 @@ func (t *Tool) stopOrRemove(ctx context.Context, h host.Host, script string) err
 }
 
 func (t *Tool) start(ctx context.Context, h host.Host) (string, error) {
+	return t.startWithEndpoint(ctx, h, "")
+}
+
+func (t *Tool) startEndpoint(ctx context.Context, h host.Host, endpoint string) (string, error) {
+	if endpoint == "" && h != host.Local {
+		return "", errors.New("confirmed endpoint is required for an endpoint-bound agent write")
+	}
+	return t.startWithEndpoint(ctx, h, endpoint)
+}
+
+func (t *Tool) startWithEndpoint(ctx context.Context, h host.Host, endpoint string) (string, error) {
 	t.mu.Lock()
 	if t.startLocks[h] == nil {
 		t.startLocks[h] = make(chan struct{}, 1)
@@ -291,7 +320,13 @@ func (t *Tool) start(ctx context.Context, h host.Host) (string, error) {
 	if missing {
 		return "", ErrMissing
 	}
-	out, err := t.run(ctx, h, startScript, nil)
+	var out []byte
+	var err error
+	if endpoint == "" {
+		out, err = t.run(ctx, h, startScript, nil)
+	} else {
+		out, err = t.runEndpoint(ctx, h, endpoint, startScript, nil)
+	}
 	if err != nil {
 		return "", err
 	}

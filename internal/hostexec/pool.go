@@ -295,6 +295,22 @@ func (s *Pool) ValidateHost(name string) error {
 func (s *Pool) Connect(ctx context.Context, name string) (Conn, error) {
 	return s.connect(ctx, name, true)
 }
+
+// ConnectEndpoint returns the connection selected for name only when its
+// handshake-confirmed identity is endpoint. As with RunEndpoint, a matching
+// connection remains valid for the caller even if the pool cache is replaced
+// afterward; a mismatch is rejected before the caller can write request bytes.
+func (s *Pool) ConnectEndpoint(ctx context.Context, name, endpoint string) (Conn, error) {
+	conn, err := s.connect(ctx, name, true)
+	if err != nil {
+		return nil, err
+	}
+	actual, confirmed := endpointIdentityOf(conn)
+	if !confirmed || actual != endpoint {
+		return nil, fmt.Errorf("%w: %q", ErrEndpointMismatch, name)
+	}
+	return conn, nil
+}
 func (s *Pool) connect(ctx context.Context, name string, wait bool) (Conn, error) {
 	if !s.known(name) {
 		return nil, fmt.Errorf("%w: %q", ErrUnknownHost, name)

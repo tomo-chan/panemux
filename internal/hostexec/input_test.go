@@ -47,6 +47,25 @@ func TestRunInputRemoteSupportsNonPOSIXLoginShells(t *testing.T) {
 	}
 }
 
+func TestRunInputEndpointRejectsAConnectionIdentityMismatchBeforeCommandBytes(t *testing.T) {
+	conn := &endpointTestConn{testConn: &testConn{}, identity: "endpoint-a"}
+	p := New(Options{Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (Conn, error) { return conn, nil }})
+	defer p.Close()
+	_, err := p.Connect(poolTestContext(t), "dev")
+	require.NoError(t, err)
+
+	_, err = p.RunInputEndpoint(poolTestContext(t), host.Host("dev"), "endpoint-b", "script", nil)
+	require.ErrorIs(t, err, ErrEndpointMismatch)
+	require.Empty(t, conn.commands, "a mismatched replacement connection must not execute host-agent startup")
+
+	out, err := p.RunInputEndpoint(
+		poolTestContext(t), host.Host("dev"), "endpoint-a", "script", strings.NewReader("payload"))
+	require.NoError(t, err)
+	require.Equal(t, "ok", string(out))
+	require.Equal(t, []string{"payload"}, conn.scripts)
+}
+
 func TestRunInputCancellationKillsDescendants(t *testing.T) {
 	homedir.SetForTest(t, t.TempDir())
 	pidFile := filepath.Join(t.TempDir(), "child.pid")

@@ -26,12 +26,12 @@ func TestClientReportsUnavailableChannelsAndCollectionErrors(t *testing.T) {
 	for _, mode := range []string{"no-dialer", "dial-error", "protocol", "broken-stream", "collection-error"} {
 		t.Run(mode, func(t *testing.T) {
 			tool := fixedStartTool()
-			var dial func(context.Context, host.Host, string) (net.Conn, error)
+			var dial func(context.Context, host.Host, string, string) (net.Conn, error)
 			if mode == "dial-error" {
-				dial = func(context.Context, host.Host, string) (net.Conn, error) { return nil, io.ErrClosedPipe }
+				dial = func(context.Context, host.Host, string, string) (net.Conn, error) { return nil, io.ErrClosedPipe }
 			}
 			if mode == "protocol" {
-				dial = func(context.Context, host.Host, string) (net.Conn, error) {
+				dial = func(context.Context, host.Host, string, string) (net.Conn, error) {
 					local, remote := net.Pipe()
 					go func() {
 						defer remote.Close()
