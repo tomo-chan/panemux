@@ -159,6 +159,15 @@ func TestDevelopmentBuildFailuresPreserveDiagnostics(t *testing.T) {
 			module, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 			require.NoError(t, err)
 			require.NoError(t, fixture.WriteFile("go.mod", module, 0600))
+			require.NoError(t, fixture.MkdirAll("bin", 0700))
+			require.NoError(t, fixture.WriteFile("bin/go", []byte(`#!/bin/sh
+if [ "${PANEMUX_TEST_FAKE_GO_MODE:-fail}" = succeed ]; then
+  exit 0
+fi
+echo synthetic build diagnostic >&2
+exit 23
+`), 0700))
+			t.Setenv("PATH", filepath.Join(root, "bin"))
 			source := Source{Version: "dev", DevRoot: root}
 			failure := errors.New("build filesystem failed")
 			switch stage {
@@ -177,6 +186,7 @@ func TestDevelopmentBuildFailuresPreserveDiagnostics(t *testing.T) {
 					return file, nil
 				}
 			case "read":
+				t.Setenv("PANEMUX_TEST_FAKE_GO_MODE", "succeed")
 				require.NoError(t, fixture.MkdirAll("cmd/panemux-agent", 0700))
 				require.NoError(t, fixture.WriteFile("cmd/panemux-agent/main.go", []byte("package main\nfunc main(){}\n"), 0600))
 				original := system.readFile
