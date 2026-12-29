@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"panemux/internal/board"
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
 )
@@ -115,4 +116,104 @@ func TestClientFallsBackWithoutRepeatedStart(t *testing.T) {
 		require.Error(t, err)
 	}
 	require.Equal(t, 1, calls)
+}
+
+func TestClientWriteRoundTrip(t *testing.T) {
+	requests := make(chan Request, 1)
+	client := NewClient(fixedStartTool(), func(context.Context, host.Host, string) (net.Conn, error) {
+		local, remote := net.Pipe()
+		go func() {
+			defer remote.Close()
+			enc, dec := json.NewEncoder(remote), json.NewDecoder(remote)
+			_ = enc.Encode(Message{Op: opHello, Protocol: Protocol})
+			var req Request
+			if dec.Decode(&req) == nil {
+				requests <- req
+				_ = enc.Encode(Message{Op: opWriteResult, Protocol: Protocol, ID: req.ID})
+			}
+		}()
+		return local, nil
+	})
+	defer client.Close()
+
+	write := validBoardWriteRequest()
+	require.NoError(t, client.Write(context.Background(), "remote", write))
+	select {
+	case req := <-requests:
+		require.Equal(t, opWrite, req.Op)
+		require.NotZero(t, req.ID)
+		require.NotNil(t, req.Write)
+		require.Equal(t, write, *req.Write)
+	case <-time.After(time.Second):
+		t.Fatal("write request did not reach the agent")
+	}
+}
+
+func TestClientWriteErrorKindsStayDistinguishable(t *testing.T) {
+	t.Run("missing agent", func(t *testing.T) {
+		tool := NewTool(inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
+			return []byte("::panemux-agent\n{\"missing\":true}"), nil
+		}), Source{})
+		client := NewClient(tool, func(context.Context, host.Host, string) (net.Conn, error) {
+			t.Fatal("a missing agent must not be dialed")
+			return nil, nil
+		})
+		defer client.Close()
+		require.ErrorIs(t, client.Write(context.Background(), "remote", validBoardWriteRequest()), ErrMissing)
+	})
+
+	t.Run("dial failure is not missing", func(t *testing.T) {
+		client := NewClient(fixedStartTool(), func(context.Context, host.Host, string) (net.Conn, error) {
+			return nil, io.ErrClosedPipe
+		})
+		defer client.Close()
+		err := client.Write(context.Background(), "remote", validBoardWriteRequest())
+		require.ErrorIs(t, err, io.ErrClosedPipe)
+		require.NotErrorIs(t, err, ErrMissing)
+	})
+
+	t.Run("protocol mismatch", func(t *testing.T) {
+		client := NewClient(fixedStartTool(), func(context.Context, host.Host, string) (net.Conn, error) {
+			local, remote := net.Pipe()
+			go func() {
+				defer remote.Close()
+				_ = json.NewEncoder(remote).Encode(Message{Op: opHello, Protocol: Protocol + 1})
+			}()
+			return local, nil
+		})
+		defer client.Close()
+		require.ErrorIs(t, client.Write(context.Background(), "remote", validBoardWriteRequest()), ErrProtocol)
+	})
+}
+
+func TestClientWriteValidatesBeforeDialing(t *testing.T) {
+	called := false
+	client := NewClient(fixedStartTool(), func(context.Context, host.Host, string) (net.Conn, error) {
+		called = true
+		return nil, io.ErrClosedPipe
+	})
+	defer client.Close()
+	write := validBoardWriteRequest()
+	write.Body = "bad\x00body"
+	require.ErrorIs(t, client.Write(context.Background(), "remote", write), board.ErrUnsupportedMessage)
+	require.False(t, called, "invalid input must be rejected before opening an agent channel")
+}
+
+func TestClientWriteSurfacesAgentError(t *testing.T) {
+	client := NewClient(fixedStartTool(), func(context.Context, host.Host, string) (net.Conn, error) {
+		local, remote := net.Pipe()
+		go func() {
+			defer remote.Close()
+			enc, dec := json.NewEncoder(remote), json.NewDecoder(remote)
+			_ = enc.Encode(Message{Op: opHello, Protocol: Protocol})
+			var req Request
+			if dec.Decode(&req) == nil {
+				_ = enc.Encode(Message{Op: opWriteResult, Protocol: Protocol, ID: req.ID, Error: "write failed"})
+			}
+		}()
+		return local, nil
+	})
+	defer client.Close()
+	err := client.Write(context.Background(), "remote", validBoardWriteRequest())
+	require.ErrorContains(t, err, "write failed")
 }

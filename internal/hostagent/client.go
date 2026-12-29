@@ -293,26 +293,34 @@ func adjustObservationClock(msg *Message, offset time.Duration) {
 	msg.Host.CollectedAt = &at
 }
 
+func (c *Client) dialAgent(ctx context.Context, h host.Host) (net.Conn, error) {
+	startCtx, cancelStart := context.WithTimeout(ctx, connectionTimeout)
+	path, err := c.tool.start(startCtx, h)
+	cancelStart()
+	if err != nil {
+		return nil, err
+	}
+	dialCtx, cancelDial := context.WithTimeout(ctx, connectionTimeout)
+	var conn net.Conn
+	if h == host.Local {
+		conn, err = dialLocal(dialCtx, path)
+	} else if c.dial != nil {
+		conn, err = c.dial(dialCtx, h, path)
+	} else {
+		err = errors.New("SSH streamlocal unavailable")
+	}
+	cancelDial()
+	if err != nil {
+		return nil, fmt.Errorf("agent streamlocal: %w", err)
+	}
+	return conn, nil
+}
+
 func (c *Client) observe(ctx context.Context, lane *clientLane, h host.Host, full bool) (Message, error) {
 	if lane.stream == nil {
-		startCtx, cancelStart := context.WithTimeout(ctx, connectionTimeout)
-		path, err := c.tool.start(startCtx, h)
-		cancelStart()
+		conn, err := c.dialAgent(ctx, h)
 		if err != nil {
 			return Message{}, err
-		}
-		dialCtx, cancelDial := context.WithTimeout(ctx, connectionTimeout)
-		var conn net.Conn
-		if h == host.Local {
-			conn, err = dialLocal(dialCtx, path)
-		} else if c.dial != nil {
-			conn, err = c.dial(dialCtx, h, path)
-		} else {
-			err = errors.New("SSH streamlocal unavailable")
-		}
-		cancelDial()
-		if err != nil {
-			return Message{}, fmt.Errorf("agent streamlocal: %w", err)
 		}
 		helloCtx, cancelHello := context.WithTimeout(ctx, RPCTimeout)
 		lane.stream, err = newStream(helloCtx, conn, string(h), full)
@@ -322,6 +330,63 @@ func (c *Client) observe(ctx context.Context, lane *clientLane, h host.Host, ful
 		}
 	}
 	return lane.stream.observe(ctx)
+}
+
+// Write sends one board write over a short-lived agent connection. Unlike the
+// observation lanes this RPC is not cached: its result is the durable agent-side
+// write acknowledgment itself, and the server serializes duplicate suppression.
+func (c *Client) Write(ctx context.Context, name string, write WriteRequest) error {
+	if err := validateBoardWrite(write); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	closed := c.closed
+	c.mu.Unlock()
+	if closed {
+		return errors.New("agent client is closed")
+	}
+	conn, err := c.dialAgent(ctx, host.Host(name))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	writeCtx, cancel := context.WithTimeout(ctx, connectionTimeout)
+	defer cancel()
+	abort := context.AfterFunc(writeCtx, func() { _ = conn.Close() })
+	defer abort()
+	scanner := bufio.NewScanner(conn)
+	scanner.Buffer(make([]byte, 4096), maxMessage)
+	hello, err := scanMessage(scanner)
+	if err == nil && hello.Op != opHello {
+		err = errors.New("invalid agent greeting")
+	}
+	if err != nil {
+		if writeCtx.Err() != nil {
+			return fmt.Errorf("agent write greeting: %w", writeCtx.Err())
+		}
+		return fmt.Errorf("agent write greeting: %w", err)
+	}
+	const writeRequestID = 1
+	if writeErr := json.NewEncoder(conn).Encode(Request{Op: opWrite, ID: writeRequestID, Write: &write}); writeErr != nil {
+		if writeCtx.Err() != nil {
+			return fmt.Errorf("send agent write: %w", writeCtx.Err())
+		}
+		return fmt.Errorf("send agent write: %w", writeErr)
+	}
+	msg, err := scanMessage(scanner)
+	if err != nil {
+		if writeCtx.Err() != nil {
+			return fmt.Errorf("read agent write result: %w", writeCtx.Err())
+		}
+		return fmt.Errorf("read agent write result: %w", err)
+	}
+	if msg.Op != opWriteResult || msg.ID != writeRequestID {
+		return errors.New("unexpected agent message while waiting for write result")
+	}
+	if msg.Error != "" {
+		return fmt.Errorf("agent board write: %s", msg.Error)
+	}
+	return nil
 }
 
 func (c *Client) Forget(h host.Host) {
