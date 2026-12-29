@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -121,6 +122,35 @@ func TestAgmsgClientsRejectNULBeforeExecution(t *testing.T) {
 				err := client.Send(context.Background(), "panemux", "worker", "orch@ssh:build", body)
 				require.ErrorContains(t, err, "NUL")
 				require.Zero(t, calls, "unsupported bytes must fail before discovery or send execution")
+			})
+		}
+	}
+}
+
+func TestAgmsgClientsRejectCanonicalEmptyBeforeExecution(t *testing.T) {
+	for _, body := range []string{"", "\n", "\n\n"} {
+		for _, mode := range []string{"remote", "lazy", "leased"} {
+			t.Run(mode+"/"+strconv.Quote(body), func(t *testing.T) {
+				calls := 0
+				runner := hostRunnerFunc(func(context.Context, string, ...string) ([]byte, error) {
+					calls++
+					return nil, nil
+				})
+				var client board.MessageClient = agmsg.NewRemoteAgmsgClient("local", "/opt/agmsg", runner)
+				if mode != "remote" {
+					lazy := agmsg.NewClient(agmsg.ClientConfig{HostID: "local", Path: "/opt/agmsg", Runner: runner})
+					client = lazy
+					if mode == "leased" {
+						leased, release, err := lazy.LeaseMessages()
+						require.NoError(t, err)
+						defer release()
+						client = leased
+					}
+				}
+				err := client.Send(context.Background(), "panemux", "worker", "orch@ssh:build", body)
+				require.ErrorIs(t, err, board.ErrUnsupportedMessage)
+				require.ErrorContains(t, err, "empty after trailing newline normalization")
+				require.Zero(t, calls, "canonical-empty bodies must fail before discovery or send execution")
 			})
 		}
 	}

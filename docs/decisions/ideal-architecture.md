@@ -1451,9 +1451,12 @@ ordering decisions unchanged.
 - **Crash recovery records intent before commitment.** The agent captures the newest destination row
   as a baseline, persists the intent, then invokes agmsg. A retry after a lost response scans public
   destination history backward in pages of 200 rows to that baseline. An exact
-  `team/from/to/body` match is treated as the committed write; otherwise the agent sends. Completion
-  is persisted before success is returned. If completion persistence itself fails, the unresolved
-  intent remains and the next retry verifies again.
+  `team/from/to/body` match is treated as the committed write; otherwise the agent sends. The recorded
+  and compared body is the transport's canonical form — every trailing LF removed, with CR, trailing
+  spaces, leading LF, and embedded LF unchanged — because comparing the pre-normalization input would
+  duplicate an ordinary committed body ending in a newline. Completion is persisted before success is
+  returned. If completion persistence itself fails, the unresolved intent remains and the next retry
+  verifies again.
 - **The exact-tuple limitation is narrow but real.** agmsg exposes no idempotency key, so exact
   tuple equality cannot distinguish the original write from an identical independent write. Production
   panemux qualifies forwarded senders as `alice@hostA` only in the relay, and one agent serializes

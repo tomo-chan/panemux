@@ -192,7 +192,11 @@ The relay treats delivery as acknowledged transport, not fire-and-forget forward
   after that point, a retry first scans destination history backward in pages of 200 rows to the
   baseline captured before the original send. An exact `team/from/to/body` match newer than that
   baseline is treated as the already committed write; otherwise the agent sends once and then
-  persists the completed record. State lives in a private (`0600`) `board-writes.json` under
+  persists the completed record. The body in the intent, completed record, send, and history
+  comparison is the canonical transport form: every trailing LF is removed, matching pinned
+  `send.sh --body -`, while CR, trailing spaces, leading LF, and embedded LF remain unchanged.
+  State written before this rule is canonicalized when loaded. State lives in a private (`0600`)
+  `board-writes.json` under
   `$XDG_STATE_HOME/panemux/agent/`, or under `~/.local/state/panemux/agent/` when `XDG_STATE_HOME`
   is unset; a relative state or home directory is rejected. This is deliberately neither beside the
   runtime socket nor in cache state. Runtime state may disappear across a reboot or full logout/login
@@ -237,12 +241,13 @@ The relay treats delivery as acknowledged transport, not fire-and-forget forward
   destination host, the number of undelivered in-memory rows and the oldest such row's age, plus the
   source-level possible-loss flag. It is intentionally not an HTTP API; `/api/diagnostics` belongs
   to the later diagnostics stage that will consume it.
-- A body agmsg cannot represent unchanged (currently NUL, `U+0000`) can never be retried into the
-  destination successfully. The relay logs the rejection and completes that row without altering or
-  forwarding it. The destination agent applies the same validation before reading a baseline,
-  recording an intent, or invoking `api.sh`/`send.sh`, so a NUL body cannot reach those scripts through
-  the acknowledged write path. Such a row should not occur through agmsg's own validated send path;
-  this rule keeps a corrupted or foreign store row from blocking every row behind it forever.
+- A body agmsg cannot accept (currently one containing NUL, `U+0000`, or one empty after
+  trailing-LF normalization) can never be retried into the destination successfully. The relay logs
+  the rejection and completes that row without altering or forwarding it. The destination agent
+  applies the same validation before reading a baseline, recording an intent, or invoking
+  `api.sh`/`send.sh`, so such a body cannot reach those scripts through the acknowledged write path.
+  These rows should not occur through agmsg's own validated send path; this rule keeps a corrupted or
+  foreign store row from blocking every row behind it forever.
 
 ## Plugin send and reply contract
 
@@ -326,9 +331,10 @@ attribution is not same-user authentication: any same-user process on `H` can im
   loss and stops that source until the operator repairs the cursor/store state; panemux does not
   silently choose a new position. Repairing the cursor file or store requires a panemux restart
   before that source is read again.
-- **External dependency**: NUL-containing bodies (`U+0000`) are rejected by panemux's shell-variable
-  wrapper before execution (never silently altered); in the relay they are terminal corrupted rows
-  rather than retrievable transport failures. Pinned agmsg v1.7.1
-  (`f5898f49eb3d3c079c446dab4bca715b832da313`) and panemux's
-  command-substitution wrapper normalize trailing newlines. agmsg promises compatibility only for
-  its read API, not write scripts; untested versions warn and continue.
+- **External dependency**: NUL-containing bodies (`U+0000`) and bodies empty after trailing-LF
+  normalization are rejected before execution (never silently altered); in the relay they are terminal
+  corrupted rows rather than retrievable transport failures. Pinned agmsg v1.10.0
+  (`834dfe8e48d2b03d683be5b61dee78cb4f9903fc`) removes every trailing LF from stdin/file bodies while
+  preserving CR, trailing spaces, leading LF, and embedded LF; panemux records and verifies
+  acknowledged writes in that same canonical form. agmsg promises compatibility only for its read API,
+  not write scripts; untested versions warn and continue.

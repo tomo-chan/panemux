@@ -96,6 +96,19 @@ func loadBoardWriteState(path string) (boardWriteState, error) {
 	if state.Sources == nil {
 		state.Sources = map[string]map[string]*boardWriteSourceState{}
 	}
+	for _, byTeam := range state.Sources {
+		for _, source := range byTeam {
+			if source == nil {
+				continue
+			}
+			if source.Written != nil {
+				source.Written.Body = agmsgwrite.CanonicalMessageBody(source.Written.Body)
+			}
+			if source.Intent != nil {
+				source.Intent.Body = agmsgwrite.CanonicalMessageBody(source.Intent.Body)
+			}
+		}
+	}
 	return state, nil
 }
 
@@ -187,6 +200,7 @@ func (s *boardWriteStore) Write(ctx context.Context, write WriteRequest) error {
 	if err := validateBoardWrite(write); err != nil {
 		return err
 	}
+	write.Body = agmsgwrite.CanonicalMessageBody(write.Body)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	source := s.sourceLocked(write)

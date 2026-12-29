@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"panemux/internal/agmsg"
+	"panemux/internal/agmsgwrite"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -212,6 +213,16 @@ func runScriptAs(t *testing.T, scripts string, agentPID int, name string, args .
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s %v failed: %s", name, args, out)
 	return string(out)
+}
+
+func runScriptWithStdin(t *testing.T, scripts, name, stdin string, args ...string) (string, error) {
+	t.Helper()
+
+	cmd := exec.Command(filepath.Join(scripts, name), args...) //nolint:gosec // fixed script name, test-local paths
+	cmd.Env = agmsgEnv(os.Getpid())
+	cmd.Stdin = strings.NewReader(stdin)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
 
 // watchDelivery sends the given messages, then runs watch.sh for one session
@@ -411,6 +422,12 @@ func TestAgmsgContract_JoinUsesThePaneIDVerbatim(t *testing.T) {
 // throwaway copy of a real install with a team already joined.
 func contractClient(t *testing.T, team string) (board.MessageClient, string) {
 	t.Helper()
+	client, _, project := contractClientWithRoot(t, team)
+	return client, project
+}
+
+func contractClientWithRoot(t *testing.T, team string) (board.MessageClient, string, string) {
+	t.Helper()
 
 	root := contractInstall(t)
 	scripts := filepath.Join(root, "scripts")
@@ -421,7 +438,7 @@ func contractClient(t *testing.T, team string) (board.MessageClient, string) {
 
 	pool := hostexec.New(hostexec.Options{})
 	t.Cleanup(pool.Close)
-	return agmsg.NewRemoteAgmsgClient(host.Local.BoardID(), root, host.Bind(pool, host.Local)), project
+	return agmsg.NewRemoteAgmsgClient(host.Local.BoardID(), root, host.Bind(pool, host.Local)), root, project
 }
 
 func contractCtx(t *testing.T) context.Context {
@@ -655,13 +672,41 @@ func TestAgmsgContract_InstalledVersionDoesNotFalselyWarn(t *testing.T) {
 
 //efficacy:exempt documents the pinned upstream transport's existing trailing-newline normalization
 func TestAgmsgContract_TrailingNewlinesAreNormalized(t *testing.T) {
-	client, _ := contractClient(t, "contract")
+	client, root, _ := contractClientWithRoot(t, "contract")
+	scripts := filepath.Join(root, "scripts")
 	ctx := contractCtx(t)
-	require.NoError(t, client.Send(ctx, "contract", "pane-a", "pane-b", "first\n世界\n\n"))
-	rows, err := client.Since(ctx, "contract", "", 100)
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	assert.Equal(t, "first\n世界", rows[0].Body)
+	for _, test := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "multiple trailing LF", input: "payload\n\n", want: "payload"},
+		{name: "CR before trailing LF", input: "payload\r\n", want: "payload\r"},
+		{name: "leading LF", input: "\npayload\n", want: "\npayload"},
+		{name: "embedded LF", input: "first\nsecond\n", want: "first\nsecond"},
+		{name: "trailing spaces preserved", input: "payload  \n", want: "payload  "},
+		{name: "unicode", input: "first\n世界\n\n", want: "first\n世界"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			out, err := runScriptWithStdin(t, scripts, "send.sh", test.input,
+				"contract", "pane-a", "pane-b", "--body", "-", "--force")
+			require.NoError(t, err, "send.sh failed: %s", out)
+
+			rows, err := client.Since(ctx, "contract", "", 100)
+			require.NoError(t, err)
+			require.NotEmpty(t, rows)
+			assert.Equal(t, test.want, rows[len(rows)-1].Body)
+			assert.Equal(t, agmsgwrite.CanonicalMessageBody(test.input), rows[len(rows)-1].Body,
+				"the pinned transport must store the same canonical form panemux uses for write verification")
+		})
+	}
+
+	for _, input := range []string{"", "\n\n"} {
+		out, err := runScriptWithStdin(t, scripts, "send.sh", input,
+			"contract", "pane-a", "pane-b", "--body", "-", "--force")
+		require.Error(t, err, "canonical-empty input %q must not produce a stored message", input)
+		assert.Contains(t, out, "the message body is empty")
+	}
 }
 
 func TestAgmsgContract_OptionLikeBodiesRoundTrip(t *testing.T) {

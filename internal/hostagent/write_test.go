@@ -137,6 +137,8 @@ func TestBoardWriteValidationRunsBeforeExecution(t *testing.T) {
 		{name: "from invalid", mutate: func(w *WriteRequest) { w.From = "bad from" }},
 		{name: "to invalid", mutate: func(w *WriteRequest) { w.To = "bad/to" }},
 		{name: "body NUL", mutate: func(w *WriteRequest) { w.Body = "bad\x00body" }},
+		{name: "body empty", mutate: func(w *WriteRequest) { w.Body = "" }},
+		{name: "body only trailing newlines", mutate: func(w *WriteRequest) { w.Body = "\n\n" }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			executor := &fakeBoardWriteExecutor{}
@@ -148,6 +150,59 @@ func TestBoardWriteValidationRunsBeforeExecution(t *testing.T) {
 			assert.Zero(t, executor.sendCount(), "invalid input must be rejected before send.sh can run")
 		})
 	}
+}
+
+func TestBoardWriteTrailingNewlinesUseCanonicalBodyAcrossRetry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "writes.json")
+	write := validBoardWriteRequest()
+	write.Body = "payload\n\n"
+	executor := &fakeBoardWriteExecutor{sendErr: errors.New("response lost after remote write")}
+	store, err := newBoardWriteStore(path, executor)
+	require.NoError(t, err)
+
+	require.Error(t, store.Write(context.Background(), write))
+	require.Equal(t, 1, executor.sendCount())
+	executor.mu.Lock()
+	sends := append([]boardWriteHistoryRow(nil), executor.sends...)
+	executor.mu.Unlock()
+	require.Len(t, sends, 1)
+	assert.Equal(t, "payload", sends[0].Body, "send.sh must receive the canonical body")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var persisted boardWriteState
+	require.NoError(t, json.Unmarshal(data, &persisted),
+		"inspect the durable bytes directly: loadBoardWriteState intentionally canonicalizes legacy state")
+	source := persisted.Sources["endpoint-a"]["panemux"]
+	require.NotNil(t, source.Intent)
+	assert.Equal(t, "payload", source.Intent.Body,
+		"the durable intent must use the body form agmsg stores, not the pre-normalization input")
+
+	executor.rows = append(executor.rows, boardWriteHistoryRow{
+		ID: "written", Team: write.Team, From: write.From, To: write.To, Body: "payload",
+	})
+	executor.sendErr = nil
+	restarted, err := newBoardWriteStore(path, executor)
+	require.NoError(t, err)
+	require.NoError(t, restarted.Write(context.Background(), write))
+	assert.Equal(t, 1, executor.sendCount(),
+		"the canonical stored row must acknowledge the retried write instead of duplicating it")
+}
+
+func TestBoardWriteStateLoadCanonicalizesLegacyBodies(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "writes.json")
+	legacy := `{"sources":{"endpoint-a":{"panemux":{` +
+		`"written":{"row_id":"row-1","team":"panemux","from":"worker@local","to":"orch","body":"payload\n\n"},` +
+		`"intent":{"row_id":"row-2","team":"panemux","from":"worker@local","to":"orch",` +
+		`"body":"pending\n","baseline_id":"baseline"}}}}}`
+	require.NoError(t, os.WriteFile(path, []byte(legacy), 0600))
+
+	state, err := loadBoardWriteState(path)
+	require.NoError(t, err)
+	source := state.Sources["endpoint-a"]["panemux"]
+	require.NotNil(t, source.Written)
+	require.NotNil(t, source.Intent)
+	assert.Equal(t, "payload", source.Written.Body)
+	assert.Equal(t, "pending", source.Intent.Body)
 }
 
 func TestBoardWriteSuppressesDuplicateAcrossRestartAndKeepsOnlyHeadRow(t *testing.T) {
@@ -417,6 +472,12 @@ func TestBoardWriteStateLoadFailures(t *testing.T) {
 	state, err := loadBoardWriteState(nullSources)
 	require.NoError(t, err)
 	require.NotNil(t, state.Sources)
+
+	nullSource := filepath.Join(dir, "null-source.json")
+	require.NoError(t, os.WriteFile(nullSource, []byte(`{"sources":{"endpoint-a":{"panemux":null}}}`), 0600))
+	state, err = loadBoardWriteState(nullSource)
+	require.NoError(t, err)
+	require.Contains(t, state.Sources["endpoint-a"], "panemux")
 }
 
 func TestBoardWriteBaselineReadFailure(t *testing.T) {
@@ -563,6 +624,8 @@ func TestLocalBoardWriteExecutorSendValidationAndResults(t *testing.T) {
 	executor := localBoardWriteExecutor{home: boardWriteHome}
 	require.Error(t, executor.Send(context.Background(), "bad/team", "worker", "orch", "payload"))
 	require.Error(t, executor.Send(context.Background(), "panemux", "worker", "orch", "bad\x00body"))
+	require.Error(t, executor.Send(context.Background(), "panemux", "worker", "orch", ""))
+	require.Error(t, executor.Send(context.Background(), "panemux", "worker", "orch", "\n\n"))
 	assert.NoFileExists(t, capture, "invalid input must never execute even the synthetic send.sh")
 
 	require.NoError(t, executor.Send(context.Background(), "panemux", "worker", "orch", "payload"))

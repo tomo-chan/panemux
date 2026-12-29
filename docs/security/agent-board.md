@@ -46,8 +46,8 @@ Direct agmsg reads, roster lookups, local writes, probes, and installers must sa
 - `team` matches `[A-Za-z0-9_.-]+`; `from`/`to` match that name optionally followed by `@local` or
   `@ssh:<key>` (rejecting qualified `_system`, whitespace, control chars, extra separators, and
   shell syntax).
-- Reject NUL-containing message bodies before host discovery or send execution (preserving
-  own-send ledger hashes).
+- Reject NUL-containing message bodies, and bodies empty after trailing-LF normalization, before
+  host discovery or send execution (preserving own-send ledger hashes).
 - For a direct remote write compatibility path, base64-encode bodies, validate the encoded alphabet,
   decode via a fixed wrapper using positional parameters, and pipe to `send.sh --body -` on stdin
   (never as an option-bearing argument). *(Unverified CodeQL caveat: allowlist-before-exec is
@@ -70,8 +70,10 @@ or a mismatched replacement connection fails the write before command or request
 carries the write ID and message tuple as data; no request selects shell text, a script path, or an
 executable. The agent must validate before reading a baseline, recording an intent, or executing a
 script, using the shared `internal/agmsgwrite` contract: the same team/from/to grammar, a NUL-free
-body, matching ID/write teams, nonempty control-free source endpoint and row ID, and the fixed
-opaque-length bound. Its write sink is a hardcoded `/bin/sh -c` literal using positional parameters
+body that is nonempty after trailing-LF normalization, matching ID/write teams, nonempty control-free
+source endpoint and row ID, and the fixed opaque-length bound. The intent, completion record, send,
+and history comparison all use that canonical normalized body form. Its write sink is a hardcoded
+`/bin/sh -c` literal using positional parameters
 for team/from/to and stdin for the body, with the same fixed environment and login-shell PATH rule as
 other agmsg invocations; the agent resolves an absolute home through `internal/homedir` and passes it
 explicitly as `HOME` to those script children. The intent and completion record live in a mode-0600

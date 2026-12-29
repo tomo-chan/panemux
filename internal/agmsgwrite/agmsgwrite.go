@@ -58,11 +58,23 @@ func ValidateIdentifier(label, value string) error {
 	return nil
 }
 
+// CanonicalMessageBody is the body form the pinned agmsg stdin and file
+// interfaces store: every trailing LF is removed, while CR, spaces, leading
+// LF, and embedded LF remain unchanged.
+func CanonicalMessageBody(body string) string {
+	return strings.TrimRight(body, "\n")
+}
+
 // ValidateMessageBody rejects bytes the shell-variable based public wrapper
 // cannot represent unchanged. NUL rejection must happen before execution.
+// A body that is empty after agmsg's trailing-LF normalization is terminal
+// for the same reason: send.sh refuses it rather than storing a message.
 func ValidateMessageBody(body string) error {
 	if strings.IndexByte(body, 0) >= 0 {
 		return fmt.Errorf("%w: agmsg message body contains unsupported NUL byte", board.ErrUnsupportedMessage)
+	}
+	if CanonicalMessageBody(body) == "" {
+		return fmt.Errorf("%w: agmsg message body is empty after trailing newline normalization", board.ErrUnsupportedMessage)
 	}
 	return nil
 }

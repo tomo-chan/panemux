@@ -141,12 +141,14 @@ private storage):
   sends never rename caller panes or leave a durable skip mark blocking the sender's next enabled
   action while keeping `HOME`, `PATH`, and agmsg storage settings intact. Review new drivers when
   bumping the pinned version.
-- **Body contract**: NUL (`U+0000`) rejected before execution (no silent alteration; relay logs the
-  terminal corrupted row and never sends altered text). Option-like text (`--force`, `--body`,
-  `--body-file`, `--`, `--help`), shell syntax,
+- **Body contract**: NUL (`U+0000`) is rejected before execution (no silent alteration; relay logs
+  the terminal corrupted row and never sends altered text), as is a body empty after transport
+  normalization. Option-like text (`--force`, `--body`, `--body-file`, `--`, `--help`), shell syntax,
   Unicode, and embedded newlines pass as stdin via `--body - --force`
-  (`TestAgmsgContract_OptionLikeBodiesRoundTrip`). Trailing newlines follow pinned upstream
-  normalization (`TestAgmsgContract_TrailingNewlinesAreNormalized`).
+  (`TestAgmsgContract_OptionLikeBodiesRoundTrip`). The pinned stdin/file transport stores the
+  canonical body form produced by removing every trailing LF; CR, trailing spaces, leading LF, and
+  embedded LF are preserved (`TestAgmsgContract_TrailingNewlinesAreNormalized`). panemux uses that
+  same canonical form for acknowledged-write intent and verification.
 - **Behavioral assertions**: join assigns requested identity; `--force` preserves qualified names
   (`@`, `:`, `.`) and data bodies; self-naming stays disabled without suppressing future enabled
   renames; reads preserve source order with opaque IDs and never mark consumed; identity claims and
