@@ -7,8 +7,9 @@ description: "Official agmsg workflow integration, host tool coordination, manua
 # agmsg Integration, Host Tools, and Compatibility Contract
 
 `internal/agmsg` implements `internal/board`'s messaging port and the host tool used for
-manual/automatic installation. `internal/hosttools` coordinates updates for both agmsg and the Codex
-permission hook. Security rules live in
+manual/automatic installation. `internal/agmsgwrite` owns the fixed script environment and input
+validation shared by that adapter and panemux-agent. `internal/hosttools` coordinates updates for
+both agmsg and the Codex permission hook. Security rules live in
 [Agent Board security](../../security/agent-board.md#agmsg-acquisition-and-installation); pin-bump
 maintenance lives in [agmsg maintenance](../../engineering/agmsg-maintenance.md).
 
@@ -17,8 +18,10 @@ maintenance lives in [agmsg maintenance](../../engineering/agmsg-maintenance.md)
 Joining, identity selection, and delivery setup belong to
 [agmsg's official workflow](https://github.com/fujibee/agmsg) (SessionStart/SessionEnd hooks,
 `/agmsg join` / `actas`, `spawn.sh`); panemux does not invoke `join.sh`, choose names, or install
-a sender wrapper. Panemux calls only agmsg's public scripts and never reads its database or team
-files:
+a sender wrapper. Panemux calls only agmsg's public scripts. Reads and roster lookups run through
+the shared host execution port; a local destination write runs directly on the relay host, while an
+SSH destination write is passed to that host's panemux-agent and the agent invokes the same public
+script locally. Neither side reads agmsg's database or team files:
 
 | Operation | Script contract |
 |---|---|
@@ -32,11 +35,16 @@ files:
   forward `after` cursor, the relay walks newest-first-selected pages backward until it finds its
   cursor. A limit is one page's size, not a number of backlog rows that may be discarded. A cursor
   absent after the walk is possible loss rather than permission to replay or skip the newest window.
-- **Board writes**: every write uses `send.sh --force` because `_system` and remote names are not
-  local roster members. `--force` bypasses recipient membership validation too, so the relay reads
+- **Board writes**: every agmsg write uses `send.sh --force` because `_system` and remote names are
+  not local roster members. `--force` bypasses recipient membership validation too, so the relay reads
   the destination roster itself before classifying a recipient as deliverable. Because `--force`
   makes `from` forgeable, relay sender validation and the own-send ledger remain mandatory
-  ([Sender validation](relay.md#addresses-forwarding-and-sender-validation)).
+  ([Sender validation](relay.md#addresses-forwarding-and-sender-validation)). Writes to the relay
+  host itself execute this script directly. Writes to SSH destinations are not executed through an
+  SSH `send.sh` call: the transport sends panemux-agent protocol v3's acknowledged `write` request,
+  whose ID is `{source endpoint, team, source row ID}`, and the agent validates the same identifier
+  and body rules before invoking `send.sh` locally. The agent's persistent intent and completion
+  record suppress retried duplicates ([acknowledged delivery](relay.md#acknowledged-delivery-retry-and-failure-notices)).
 - **Discovery and fixed path**: detected at `~/.agents/skills/agmsg/scripts/api.sh` (expanded
   against local or remote user home; public path override removed; `npx`/`npm` bootstrap never
   used). Remote SSH exec channels start a non-login, non-interactive shell whose `PATH` often omits
@@ -188,4 +196,4 @@ no private store reads). CI runs Tier 2 on PRs touching `internal/agmsg/`, `scri
 `Makefile`, or the workflow against `agmsg.TestedAgmsgCommit`, and daily against latest release
 (proposing a pin bump PR on success; see
 [agmsg maintenance](../../engineering/agmsg-maintenance.md#bumping-the-pinned-agmsg-version)).
-`internal/agmsg` is included in the Go coverage gate.
+`internal/agmsg` and `internal/agmsgwrite` are included in the Go coverage and mutation gates.

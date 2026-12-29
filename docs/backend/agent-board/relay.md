@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: "Cross-Host Messaging Relay"
-description: "UI-less ownership boundaries, lifecycle, addressing, forwarding, cursors, own-send ledger, and limitations of the agmsg relay."
+description: "UI-less ownership boundaries, lifecycle, addressing, forwarding, acknowledged writes, cursors, own-send ledger, and limitations of the agmsg relay."
 ---
 
 # Cross-Host Messaging Relay
@@ -34,43 +34,54 @@ flowchart TB
 
     Relay --> Cursors
     Relay -->|MessageClient port| Adapter["internal/agmsg client"]
-    Adapter --> LocalAgmsg
-    Adapter -->|shared host execution port| RemoteAgmsg
-    Agent --> RemoteAgmsg
+    Adapter -->|reads, rosters, and local writes| LocalAgmsg
+    Adapter -->|reads and rosters over shared host execution| RemoteAgmsg
+    Adapter -->|acknowledged write request| Agent
+    Agent -->|validated local send.sh write| RemoteAgmsg
 ```
 
 Panemux runs on one host and reaches itself plus every `ssh_connections` key through the shared host
 execution port, including hosts with no panes. It enforces the
 [shared connection-key rule](../workspace/sessions.md#defining-connections-in-ssh_connections) so
-every configured host can appear in a `BoardID`. Panemux never installs or runs itself remotely.
-Only `internal/agmsg` invokes agmsg scripts; `internal/board` sees the narrow `MessageClient` port.
-Panemux never reads or modifies agmsg's database or team files.
+every configured host can appear in a `BoardID`. The panemux server is never installed or run
+remotely; panemux-agent is a separate resident binary. On the relay host only `internal/agmsg`
+composes direct agmsg script invocations; on a remote destination panemux-agent invokes the local
+scripts for acknowledged writes. `internal/board` sees the narrow `MessageClient` port. Panemux
+never reads or modifies agmsg's database or team files.
 
 - **Panemux owns**: configuration, host polling, cross-host routing, delivery retry and failure
   notices, sender validation, the own-send ledger, relay cursor persistence, and the single agmsg
   script adapter.
 - **agmsg owns**: team membership, identities, durable message storage, delivery, and script
-  behavior.
+  behavior. The resident **panemux-agent** owns the remote destination's write serialization and
+  deduplication state; it does not take over team membership or message storage.
 - **State & persistence**: the relay is transport-only. It keeps no second message store and does
   not interpret message bodies. Panemux persists only local private (`0600`) operational metadata —
   a bounded history of opaque relay cursors and their destination identities per host/team in
-  `~/.config/panemux/board-relay-cursor.json`.
+  `~/.config/panemux/board-relay-cursor.json`. The only destination-side panemux state is the
+  agent's private write deduplication file described below.
 - **Package layout**: `internal/board` contains the relay, routing types, cursor file, identity
   validation, and own-send ledger. `internal/agmsg` contains the script client, paths, versions,
-  parsing, installation/update tool, and compatibility fixtures.
-- **Dependency boundary**: production code in `internal/board` and `internal/agmsg` may depend only
-  on the host-connectivity layer (`internal/host`, `internal/hostexec`, `internal/hosttools`), the
-  low-level path/file helpers (`internal/fileops`, `internal/homedir`, `internal/cachedir`), the Go
-  standard library, and — for `internal/agmsg` only — `internal/board`. `.golangci.yml`'s depguard
-  rules enforce that boundary; the throwaway-module fixtures in
-  `scripts/depguard_architecture_test.sh` prove those rules reject violations.
+  parsing, installation/update tool, compatibility fixtures, and the transport-side write port.
+  `internal/agmsgwrite` contains only the fixed script environment and validation shared by the SSH
+  adapter and panemux-agent. The agent's write store and protocol handler remain in
+  `internal/hostagent`.
+- **Dependency boundary**: production code in `internal/board`, `internal/agmsg`, and
+  `internal/agmsgwrite` may depend only on the host-connectivity layer (`internal/host`,
+  `internal/hostexec`, `internal/hosttools`), the low-level path/file helpers (`internal/fileops`,
+  `internal/homedir`, `internal/cachedir`), the Go standard library, and — for `internal/agmsg` and
+  `internal/agmsgwrite` only — `internal/board`. In particular, `internal/board` and
+  `internal/agmsg` do not import `internal/hostagent`; the entry point injects the host-agent write
+  function into the agmsg client. `.golangci.yml`'s depguard rules enforce that boundary; the
+  throwaway-module fixtures in `scripts/depguard_architecture_test.sh` prove those rules reject
+  violations.
 
 | Resource | Panemux host | SSH-reached host |
 |---|---:|---:|
 | panemux server and browser API | yes | never |
 | relay cursor file | yes | never |
 | agmsg | optional | installed separately by operator |
-| agent process | optional | yes |
+| agent process | unused for direct local writes | required for acknowledged remote writes |
 
 ## Lifecycle and configuration
 
@@ -117,7 +128,9 @@ agmsg is host-local. The relay polls `local` and each `ssh:<ssh_connections key>
   - Qualified recipients forward to the target host with `to=<name>` and
     `from=<original name>@<source BoardID>` (even when targeting the source host). Before writing,
     the relay reads the destination agmsg roster when the transport exposes it; a recipient absent
-    from that roster is an incorrect destination rather than a message to retry.
+    from that roster is an incorrect destination rather than a message to retry. Roster cache
+    entries are scoped to the confirmed destination endpoint, so replacing the SSH endpoint cannot
+    reuse the old store's membership answer.
   - Compatibility: an unqualified recipient matching a configured pane on another host forwards
     there with `from=<original name>@<source BoardID>`; receivers reply to that qualified sender so
     copy rejection survives pane removal or movement without a forwarding ledger.
@@ -157,14 +170,40 @@ The relay treats delivery as acknowledged transport, not fire-and-forget forward
   write fails, the already delivered row stays acknowledged in memory but is not sent again; the
   first operation of every later poll is another cursor-write attempt. New reads and deliveries wait
   until that write succeeds.
-- agmsg `send.sh` has no idempotency key, and the destination read API exposes no sender-connection
-  plus source-message-ID deduplication key. The residual duplication window is therefore exactly a
-  crash or process loss after a successful destination write and before the cursor write reaches
-  disk. In that case the restarted relay can deliver that one row again; rows after it remain
-  single-copy because the send/persist step is row-at-a-time.
-- An incorrect destination is terminal. Unknown hosts and recipient names absent from the
-  destination roster produce an immediate non-delivery notice to the original sender on the source
-  host, after which the row is complete. Malformed or security-rejected addresses are dropped
+- Production writes to SSH destinations do not execute `send.sh` through SSH from the relay host.
+  The agmsg client calls the destination's resident panemux-agent with protocol v3's `write`
+  operation. The request carries a write ID — `{source endpoint, team, source row ID}` — plus the
+  destination write tuple `team/from/to/body`. The endpoint and row ID are opaque equality-only
+  values. Writes addressed to the panemux host itself remain direct local agmsg writes.
+- The agent state needed for deduplication is exactly one newest completed write plus at most one
+  unresolved intent per `(source endpoint, team)`, not a fixed-size ID cache. The relay processes
+  one source endpoint/team in order; after a write is acknowledged it marks that row's receive
+  position advanced in memory and persists that position before popping the row or starting the
+  next one. If panemux restarts, only the head row can be replayed, so the newest completed record
+  is enough to acknowledge that replay; while a write response is uncertain, the single unresolved
+  intent is enough because the relay cannot start a second row for the same stream.
+- The agent persists the intent before invoking agmsg. If the agent or relay loses the response
+  after that point, a retry first scans destination history backward in pages of 200 rows to the
+  baseline captured before the original send. An exact `team/from/to/body` match newer than that
+  baseline is treated as the already committed write; otherwise the agent sends once and then
+  persists the completed record. State lives in a private (`0600`) `board-writes.json` beside the
+  agent socket.
+- This crash verification is limited by agmsg's public schema: it has no idempotency key, so an
+  exact tuple is the strongest evidence available. In panemux production only the relay constructs
+  the qualified sender form `alice@hostA`, and one agent serializes its writes. The collision
+  therefore requires another independent writer — for example a second panemux relay pointed at the
+  same destination — concurrently writing the same team, qualified sender, recipient, and body
+  while the first write is unresolved. That collision can be mistaken for the original committed
+  write. Independent same-user writers remain outside panemux's authentication boundary.
+- Delivery notices written back to a remote source host use the same agent write path. They form a
+  synthetic source stream `relay-notice:<source endpoint>`; row IDs are `incorrect:<row>`,
+  `warning:<row>`, or `final:<row>`, so retrying one notice is idempotent while the warning and
+  final notices for one row cannot deduplicate each other.
+- An incorrect destination is terminal. Unknown hosts, recipient names absent from the destination
+  roster, and SSH destinations with no panemux-agent produce an immediate non-delivery notice to
+  the original sender on the source host, after which the row is complete; the agent-missing notice
+  names that reason. A host whose agent exists but cannot be reached remains a retryable transport
+  failure under the timing rules below. Malformed or security-rejected addresses are dropped
   without a notice. The notice is plain text from `_system`, for example
   `panemux relay: message to "orch@ssh:missing" was not delivered: unknown host "ssh:missing"`.
   It deliberately does not quote the original body.
@@ -173,9 +212,9 @@ The relay treats delivery as acknowledged transport, not fire-and-forget forward
   `panemux relay: message to "<recipient>" is still undelivered after 10 minutes; retrying`.
   After 24 hours it writes
   `panemux relay: message to "<recipient>" was not delivered after 24 hours; giving up`
-  and completes the row. Failure age and the warning-sent bit are in-memory retry state: a panemux
-  restart rereads the unacknowledged row from its cursor and starts that timing again, which can
-  repeat the ten-minute notice across a restart. Because rows are processed one at a time in source
+  and completes the row. Failure age and the warning-sent bit are persisted beside the endpoint's
+  cursor state, so a panemux restart continues the original ten-minute/24-hour timing instead of
+  resetting or repeating the one-shot warning. Because rows are processed one at a time in source
   order, a row waiting behind a failed earlier row has not failed yet itself; its own failure timing
   starts when it reaches the front and its destination write is attempted.
 - `_system` notices are terminal relay rows and are never forwarded, preventing notification loops.
@@ -258,12 +297,14 @@ attribution is not same-user authentication: any same-user process on `H` can im
   `~/.ssh/config`-only panes are excluded unless listed in `ssh_connections`; editing
   `~/.ssh/config` externally does not retarget an established shared command connection, so the new
   resolution is used only after that connection drops or is forgotten/reconnected, or after restart.
-- **Delivery guarantees**: cross-host forwarding is acknowledged and retried, but it is not
-  exactly-once. agmsg has no idempotency key or destination-side source-message deduplication key,
-  so a crash between a successful destination write and its cursor write can duplicate that one row.
-  Failure timing and warning state are in memory and restart with panemux. There are no message
-  claim/lease semantics in agmsg itself; same-user impersonation is possible on a host; panemux is
-  always in the data path (no peer-to-peer host connections). Endpoint identity follows SSH's
+- **Delivery guarantees**: cross-host forwarding is acknowledged and retried. SSH destinations
+  require panemux-agent; with it, replay after an uncertain or crashed write is suppressed by the
+  durable write ID/intent mechanism above. It is still not a distributed exactly-once proof: the
+  exact-tuple collision described there can hide a write when an independent writer uses the same
+  qualified sender tuple concurrently, and direct writes to the panemux host itself do not have an
+  agent-side idempotency record. There are no message claim/lease semantics in agmsg itself;
+  same-user impersonation is possible on a host; panemux is always in the data path (no
+  peer-to-peer host connections). Endpoint identity follows SSH's
   host-key model: rotating a host key makes the endpoint new even if its agmsg store survived, so
   the first read there can duplicate rows already delivered from the same surviving store; more than
   eight newer endpoint identities can also evict an older cursor and replay that endpoint's backlog.

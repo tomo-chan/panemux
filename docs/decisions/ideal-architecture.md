@@ -1414,3 +1414,53 @@ cursor write could park another poll goroutine on every tick.
   bit are in-memory retry state, so a restart can repeat the ten-minute notice even though the row
   itself is not lost. A row queued behind a failed earlier row has not been attempted, so its own
   failure timer starts when it reaches the front.
+
+## Agent-assisted idempotent relay writes (2026-12-29)
+
+The PR #672 review follow-up supersedes the previous decision's in-memory failure-timing and
+"deduplication remains impossible" conclusions. It keeps the acknowledged cursor and head-of-line
+ordering decisions unchanged.
+
+- **Remote writes move into the destination agent.** A direct SSH `send.sh` execution cannot tell
+  whether an error happened before or after agmsg committed the row. Production writes to SSH
+  destinations therefore use panemux-agent protocol v3's fixed `write` operation; writes addressed
+  to the relay host itself remain direct local writes. A destination with no panemux-agent is an
+  incorrect destination and receives an immediate non-delivery notice. This deliberately refuses
+  cross-host delivery to that deployment shape rather than silently keeping the old ambiguous write
+  path. An installed but unreachable agent is different: it remains retryable under the ten-minute
+  warning and 24-hour final-notice policy.
+- **The write ID names the source stream position.** It is `{source endpoint, team, source row ID}`;
+  the request separately carries the destination `team/from/to/body` tuple. agmsg row IDs are
+  opaque equality-only values, so the design does not use numeric ordering or a "this ID or lower"
+  comparison. Source endpoints are already distinct when SSH host-key/user identity changes, which
+  prevents one endpoint's IDs from being interpreted in another store.
+- **The dedupe bound comes from acknowledgment ordering, not a guessed cache size.** The relay is
+  head-of-line for one source endpoint/team. After a write is acknowledged it marks the row's
+  receive position advanced in memory and persists that position before popping the row or starting
+  the next row. A restart can therefore replay only the head row, and an uncertain write can involve
+  only that same row. The agent's durable state is exactly the newest completed write plus at most
+  one unresolved intent per `(source endpoint, team)`. A fixed 128-like cache would be both larger
+  than necessary and still unable to prove correctness.
+- **Crash recovery records intent before commitment.** The agent captures the newest destination row
+  as a baseline, persists the intent, then invokes agmsg. A retry after a lost response scans public
+  destination history backward in pages of 200 rows to that baseline. An exact
+  `team/from/to/body` match is treated as the committed write; otherwise the agent sends. Completion
+  is persisted before success is returned. If completion persistence itself fails, the unresolved
+  intent remains and the next retry verifies again.
+- **The exact-tuple limitation is narrow but real.** agmsg exposes no idempotency key, so exact
+  tuple equality cannot distinguish the original write from an identical independent write. Production
+  panemux qualifies forwarded senders as `alice@hostA` only in the relay, and one agent serializes
+  writes. The collision therefore requires another independent writer using the same qualified
+  sender name, team, recipient, and body concurrently — for example a second panemux relay pointed
+  at the same destination. That case can suppress a write incorrectly; same-user writers are already
+  inside agmsg's trust boundary. This is accepted rather than pretending agmsg exposes a stronger
+  key.
+- **Notices are writes too.** A delivery notice going back to a remote source host uses the same
+  agent path. It uses synthetic source stream `relay-notice:<source endpoint>` and row IDs prefixed
+  with `incorrect`, `warning`, or `final`, so retrying a notice is idempotent without letting the
+  warning consume the final notice's write ID.
+- **Retry metadata is durable and roster answers are endpoint-scoped.** Failure start time and the
+  warning-sent bit persist beside the endpoint cursor so restart does not restart the ten-minute or
+  24-hour clock. Destination roster cache entries key by confirmed endpoint identity, so replacing
+  the SSH endpoint cannot reuse membership evidence from the old store. Delivery-status pending
+  counts attribute rows to their actual source host.

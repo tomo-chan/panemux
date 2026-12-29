@@ -67,7 +67,8 @@ A task is one coding-agent session:
 ## Optional resident host agent
 
 `panemux-agent` shares local task observation and Board process evidence across panemux clients
-belonging to the same host user. It reuses the local collectors and session parsers; it owns no terminal, task, agent
+belonging to the same host user, and it is the acknowledged Agent Board write sink on an SSH
+destination. It reuses the local collectors and session parsers; it owns no terminal, task, agent
 registration, or agmsg process. Each live/full lane collects once for all its subscribers, with
 independent deadlines so a stalled full scan does not block live observation. The server renders
 host-qualified task and wait IDs for each configured SSH alias without collecting again.
@@ -80,8 +81,11 @@ collection availability accompany the internal snapshot; the public task/event f
 unchanged. Slow subscribers keep only the newest pending observation. The normal task-event observer
 reads this cache and continues to own browser publication.
 
-A greeting validates protocol version 2 and supplies the host clock for timestamp correction. Every
-observation requires an application-level ping reply within five seconds, independently of SSH
+A greeting validates protocol version 3 and supplies the host clock for timestamp correction.
+Protocol v3 adds the fixed Agent Board `write` request; its write ID, validation, persistence, and
+retry semantics are part of the
+[relay write contract](../agent-board/relay.md#acknowledged-delivery-retry-and-failure-notices).
+Every observation requires an application-level ping reply within five seconds, independently of SSH
 keepalives or unrelated transport traffic. Startup and streamlocal opening each have their own
 15-second budget; the greeting has a five-second budget. Initial snapshots have a separate 15-second
 wait. A pending snapshot falls back for that call while keeping its subscription for the next

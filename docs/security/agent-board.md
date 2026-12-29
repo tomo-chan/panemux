@@ -1,7 +1,7 @@
 ---
 type: Security Requirement
 title: "Agent Board security"
-description: "Deployment and message trust, remote agmsg writes, pinned agmsg installation, and the host observation agent boundary."
+description: "Deployment and message trust, remote agmsg writes, pinned agmsg installation, and the resident host agent boundary."
 ---
 
 # Agent Board security
@@ -34,11 +34,12 @@ description: "Deployment and message trust, remote agmsg writes, pinned agmsg in
 
 ## Agent Board remote writes
 
-Only `internal/agmsg` invokes operator-installed agmsg scripts through the shared host execution
-port (per-operation exec channels so cancelling one does not close the shared SSH connection).
-`internal/agmsg` never installs panemux or panemux helper scripts on a remote host.
+On the relay host, only `internal/agmsg` composes direct invocations of operator-installed agmsg
+scripts through the shared host execution port (per-operation exec channels so cancelling one does
+not close the shared SSH connection). `internal/agmsg` never installs panemux or panemux helper
+scripts on a remote host.
 
-Remote agmsg calls must satisfy all of:
+Direct agmsg reads, roster lookups, local writes, probes, and installers must satisfy all of:
 
 - Pass every value as an argument and quote every argument at the single SSH construction boundary;
   never interpolate caller data into wrapper or probe script text.
@@ -47,10 +48,10 @@ Remote agmsg calls must satisfy all of:
   shell syntax).
 - Reject NUL-containing message bodies before host discovery or send execution (preserving
   own-send ledger hashes).
-- Base64-encode bodies, validate the encoded alphabet, decode via a fixed wrapper using positional
-  parameters, and pipe to `send.sh --body -` on stdin (never as an option-bearing argument).
-  *(Unverified CodeQL caveat: allowlist-before-exec is structural mitigation; no real CodeQL run
-  has confirmed the taint break.)*
+- For a direct remote write compatibility path, base64-encode bodies, validate the encoded alphabet,
+  decode via a fixed wrapper using positional parameters, and pipe to `send.sh --body -` on stdin
+  (never as an option-bearing argument). *(Unverified CodeQL caveat: allowlist-before-exec is
+  structural mitigation; no real CodeQL run has confirmed the taint break.)*
 - Export compile-time literal `AGMSG_SELF_NAME=off` (never from `os.Getenv`), unset `BASH_ENV` and
   `ENV`, and clear pinned built-in driver pane markers and Codex's thread identity
   ([agmsg contract](../backend/agent-board/agmsg.md#agmsg-compatibility-contract)) before running agmsg scripts or installers,
@@ -60,6 +61,19 @@ Remote agmsg calls must satisfy all of:
   (matching task launch's login-shell lookup); only the marked value is appended as data and never
   evaluated. Status probes ignore stdout preceding their fixed marker line.
 - Leave SQL escaping solely to agmsg; expand `~/` in `~/.agents/skills/agmsg` before shell quoting.
+
+Production writes whose destination is an SSH host do not invoke `send.sh` through SSH. They use
+panemux-agent protocol v3's fixed `write` operation over the agent's private socket channel. JSON
+carries the write ID and message tuple as data; no request selects shell text, a script path, or an
+executable. The agent must validate before execution, using the shared `internal/agmsgwrite`
+contract: the same team/from/to grammar, a NUL-free body, matching ID/write teams, nonempty
+control-free source endpoint and row ID, and the fixed opaque-length bound. Its write sink is a
+hardcoded `/bin/sh -c` literal using positional parameters for team/from/to and stdin for the body,
+with the same fixed environment and login-shell PATH rule as other agmsg invocations. The intent
+and completion record live in a mode-0600 file beside the validated private agent socket. A missing
+agent is an incorrect destination and produces immediate non-delivery; an installed but unreachable
+agent is a transient transport failure. The socket still gives no authority beyond the host user's
+existing ability to write to that user's agmsg store.
 
 
 ## agmsg acquisition and installation
@@ -82,8 +96,10 @@ Remote agmsg calls must satisfy all of:
 ## Host observation agent boundary
 
 The optional resident [host agent](process-and-ssh.md#resident-host-agent) supplies task and Board
-process observations using existing local parsers. It never sends agmsg messages, changes roster
-registrations, joins agents or writes to PTYs. Its installer shares `host.InputExecutor`'s fixed
-script/stdin boundary and preserves exit status plus diagnostic output. Agent-specific Stop/Remove
-do not alter agmsg, Codex hooks or their call leases. Observation failures fall back to SSH exec
-independently for live and full collection.
+process observations using existing local parsers and accepts the fixed Agent Board write operation
+described above. It never changes roster registrations, joins agents, writes to PTYs, or accepts
+arbitrary commands/scripts. Its installer shares `host.InputExecutor`'s fixed script/stdin boundary
+and preserves exit status plus diagnostic output. Agent-specific Stop/Remove do not alter agmsg,
+Codex hooks or their call leases. Observation failures fall back to SSH exec independently for live
+and full collection; write failure retries are the relay behavior described in
+[acknowledged delivery](../backend/agent-board/relay.md#acknowledged-delivery-retry-and-failure-notices).

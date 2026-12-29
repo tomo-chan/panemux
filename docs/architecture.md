@@ -42,7 +42,7 @@ layout rendering, terminal emulation, interaction state, and presentation.
 | `internal/host`, `internal/hostexec` | Define host identity, the shared SSH connection-key rule and fixed-script execution, including a separate arbitrary stdin stream and local split stdout/stderr capture; own local and shared per-host SSH adapters, lazy dialing, cooldown and reconnect. |
 | `internal/hosttools` | Manage tool status, installation, per-host Codex hook and global tool automatic-update settings and background checks; define the `Tool` port (`Check` / `Install`), optional update-only intent and adapter prerequisites, and shared status. Coordinate per-tool/host call admission, update notification and draining. Consume successful task-collection and persisted host-addition notifications and own cancellation and joining of tool checks. |
 | `internal/codexhook` | Implement the tool port using the shared host execution port; own the embedded permission hook, fixed check/install scripts and hooks.json parsing. |
-| `internal/hostagent` | Implement the resident observation agent's command lifecycle, local socket security, protocol, server/client behavior, shared live and full observation fanout, release source, and tool installation. `cli.go` is panemux-agent's composition root; the remaining files are runtime machinery. |
+| `internal/hostagent` | Implement the resident agent's command lifecycle, local socket security, protocol, server/client behavior, shared live and full observation fanout, acknowledged Agent Board write store, release source, and tool installation. `cli.go` is panemux-agent's composition root; the remaining files are runtime machinery. |
 | `internal/domain/agent` | Decide every agent session's state: the six states, the evidence a vendor driver reads them from, `Reduce` (the one order of trust between state file, hook and process, and which waits marked `Input given` end), the wait signature, the session ID format (`Key.ID`), and which session claims labels held for a task started without a session ID (`ClaimLabels`). Pure; `depguard` keeps its non-test files to the standard library. See [How a state is decided](backend/tasks/collection.md#how-a-state-is-decided). |
 | `internal/domain/events` | Own the event stream's domain model and shared observation lifecycle: run each needed host on its own cycle through the injected source, keep what was last observed, publish each difference as an ordered event numbered by `epoch` and `seq`, assign unsigned waits their `wait_id`, and fan events out to subscribers without waiting on any one of them. Its non-test files import only the standard library and `internal/domain/agent`; it decides nothing about notifications, panes, or transport. |
 | `internal/ports` | Define the plain values and capability interfaces between the application core and one coding agent's driver, host execution, or persistence adapter: host observations, sessions, log versions, diagnostics, launch/resume driver commands, launch execution and host membership, resume-state lookup, Board process rules, pane working-directory host/resolver and active-observation ports, pane environment customization, summary sources and runners, cross-agent transcript and summary contracts, task record/summary storage values, and the panemux host's workspace directory-read, Git, pull-request and editor tool boundary. It imports only the standard library and `internal/domain/agent`. |
@@ -63,7 +63,8 @@ layout rendering, terminal emulation, interaction state, and presentation.
 | `internal/preview` | Resolve a clicked HTML or Markdown path (relative against the session's working directories, or explicit absolute, `~/…`, and escaping `../` paths outside them, while still refusing escaping symlinks placed inside a working directory), register the file under a random token for the server's lifetime (`Registry.OpenFound`, restricting files directly under `/`, home, or `/tmp` to single-file serving), and serve it sandboxed in an opaque origin, rendering Markdown and enabling the bundled Mermaid runtime only for diagram documents. For an SSH session the same is done on the host over SFTP (`Remote`, `ResolveRemote`, `Registry.OpenRemoteFound`, expanding `~/…` via SFTP `Getwd()`) through a preview-owned connection that uses the terminal layer's exported SSH dialing seam, and a clicked localhost URL of the host is relayed to a port of its own on `127.0.0.1` (`Relays`). `internal/preview/urlopen` owns the browser-open shim installed through the pane environment port. |
 | `internal/portforward` | Maintain short-lived loopback listeners that forward callback traffic through a session's SSH connection. |
 | `internal/board` | Define the messaging port, validate sender/recipient identities, relay rows across configured hosts, persist opaque polling cursors, and maintain the own-send ledger. It keeps no UI projection or message-history cache. |
-| `internal/agmsg` | Implement board messaging through agmsg scripts, including path discovery, versions and parsing, plus the pinned-source tool adapter (cache, archive transfer, installer and prerequisites). |
+| `internal/agmsg` | Implement board messaging through agmsg scripts, including path discovery, versions and parsing, plus the pinned-source tool adapter (cache, archive transfer, installer and prerequisites); composition injects the host-agent write function used for SSH destinations. |
+| `internal/agmsgwrite` | Own the fixed agmsg script environment and shared identifier/body validation used by both the relay host's adapter and the destination host's agent. |
 | `internal/homedir`, `internal/cachedir` | Centralize OS directory lookups and provide scoped test substitutions. |
 | `internal/fileops` | Centralize atomic persistent writes and injectable filesystem operations. |
 
@@ -84,16 +85,18 @@ transport packages in non-test Go files:
   documented not-yet-separated HTTP-adjacent packages; adapters, the registry catalog, direct
   filesystem/process capabilities (`os` and `syscall`), and any revived task compatibility
   package stay behind server composition and ports.
-- `internal/hostagent` is the resident observation agent's runtime machinery, except that
+- `internal/hostagent` is the resident agent's runtime machinery, except that
   `internal/hostagent/cli.go` is panemux-agent's composition root. Runtime files may use only
-  domain/registry vocabulary and host execution machinery; `cli.go` alone may assemble the task
+  domain/registry vocabulary, host execution machinery, low-level file helpers, and the shared
+  agmsg write validation needed by the fixed write sink; `cli.go` alone may assemble the task
   application, hostlink adapter, session validation, and ports needed to serve observations.
-- `internal/board` and `internal/agmsg` are the UI-less cross-host messaging component. Production
-  files there may use only host connectivity (`internal/host`, `internal/hostexec`,
-  `internal/hosttools`), low-level path/file helpers (`internal/fileops`, `internal/homedir`,
-  `internal/cachedir`), and the standard library; `internal/agmsg` alone may also implement
-  `internal/board`'s port. They may not import ports, configuration, sessions, transports, or the
-  agent registry.
+- `internal/board`, `internal/agmsg`, and `internal/agmsgwrite` are the UI-less cross-host
+  messaging component. Production files there may use only host connectivity (`internal/host`,
+  `internal/hostexec`, `internal/hosttools`), low-level path/file helpers (`internal/fileops`,
+  `internal/homedir`, `internal/cachedir`), and the standard library; `internal/agmsg` and
+  `internal/agmsgwrite` alone may also use `internal/board`'s port types. They may not import ports,
+  configuration, sessions, transports, the resident-agent implementation, or the agent registry;
+  the entry point injects host-agent writes at composition.
 
 ## Frontend component map
 
@@ -245,9 +248,11 @@ Their lifetime is independent of terminal sessions. See [Split preview](backend/
   remain supported. CORS and development proxies use this same authority boundary.
 - User-controlled values never select an arbitrary executable. Shell paths, tmux names, remote
   paths, and subprocess operands follow the per-sink rules in [Security overview](security/overview.md).
-- Optional `panemux-agent` runs local observation collectors on a remote host, using a private
-  per-user Unix socket over SSH streamlocal and falling back to exec on failure. It owns no terminal
-  or agent process. Task observation, messaging, and host tools share a per-host command connection through `internal/host` and `internal/hostexec`, running trusted fixed scripts
+- Optional `panemux-agent` runs local observation collectors on a remote host and accepts the fixed
+  acknowledged Agent Board write operation, using a private per-user Unix socket over SSH
+  streamlocal and falling back to exec for observation failure. It owns no terminal or agent
+  process. Task observation, messaging reads, and host tools share a per-host command connection
+  through `internal/host` and `internal/hostexec`, running trusted fixed scripts
   with variable values in positional arguments. Terminal panes keep their own SSH sessions. The
   split preview keeps its own SSH connection per host too, and runs no command over it: it reads files
   over SFTP and opens direct-tcpip channels to the host's loopback.

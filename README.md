@@ -178,8 +178,9 @@ per-tab deduplication rules across reloads and reconnects.
 
 Agent Board lets coding agents on different hosts message each other through agmsg. agmsg is
 host-local; panemux reads each host's agmsg and forwards a message addressed to `<name>@local` or
-`<name>@ssh:<key>` to that host. It has no panel of its own: the task dashboard's host menu
-installs and updates agmsg.
+`<name>@ssh:<key>` to that host. SSH destinations receive the write through their resident
+panemux-agent, which suppresses retried duplicates. Agent Board has no panel of its own: the task
+dashboard's host menu installs and updates agmsg and panemux-agent.
 
 Full design lives in [Agent Board backend](docs/backend/agent-board/index.md).
 
@@ -203,10 +204,16 @@ preference for older installed copies on all hosts. Discovery looks for `scripts
 fixed `~/.agents/skills/agmsg` location. If it isn't there, panemux logs one warning naming the host and the path it looked in,
 and skips that host — that host is left out of relaying, and nothing else about its panes changes.
 
-Remote hosts run these scripts over the SSH exec channel, which starts as a non-interactive shell.
-When a required command (`bash`, `node`, `sqlite3`) is missing there, panemux reads the user's
-login-shell `PATH` and appends the marked result as data, so an `nvm`/`asdf` installation visible
-only after login can still be found.
+An SSH host that receives forwarded messages also needs **panemux-agent** installed from its host
+menu. If it is absent, the sender receives an immediate non-delivery notice naming that reason; if
+the agent exists but cannot be reached, the relay retries and sends the normal 10-minute/24-hour
+notices. Messages addressed to the panemux host itself are still written directly there.
+
+Remote reads and roster checks run these scripts over the SSH exec channel, which starts as a
+non-interactive shell. When a required command (`bash`, `node`, `sqlite3`) is missing there,
+panemux reads the user's login-shell `PATH` and appends the marked result as data, so an
+`nvm`/`asdf` installation visible only after login can still be found. panemux-agent applies the
+same fixed environment when it invokes agmsg locally for a write.
 
 ### Configuration
 
@@ -267,6 +274,8 @@ one poll. Nothing arriving? In order of likelihood:
 - **The recipient or team is wrong.** Cross-host delivery needs `<name>@local` or
   `<name>@ssh:<key>` in the configured `agent_board.team`; bare pane IDs are only compatibility
   routing. See the joining section above.
+- **The destination has no panemux-agent.** Install or update it from that host's menu; a missing
+  agent is reported back to the sender as non-delivery rather than retried forever.
 - **Remote `PATH`.** See the prerequisites above.
 
 A relayed message is an ordinary message to the receiving agent, not a pre-authorized command. That
