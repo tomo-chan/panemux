@@ -147,6 +147,7 @@ func TestArchivesRejectInvalidOrIncompleteBinaryEntries(t *testing.T) {
 	require.ErrorContains(t, err, "read agent archive")
 }
 
+//efficacy:exempt repairs a pre-existing subprocess-isolation flake; the asserted failure behavior predates this branch
 func TestDevelopmentBuildFailuresPreserveDiagnostics(t *testing.T) {
 	for _, stage := range []string{"cwd", "temp", "close", "build", "read"} {
 		t.Run(stage, func(t *testing.T) {
