@@ -342,6 +342,7 @@ func TestRelayProxyRouteResolutionFailureDoesNotMoveEstablishedEndpoint(t *testi
 	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "before-proxy-edit"))
 }
 
+//efficacy:exempt pins pre-existing replacement-endpoint backfill; only assertion terminology changed
 func TestRelayReplacementEndpointFirstReadBackfillsBacklog(t *testing.T) {
 	fixture := newRelayCompositionFixture(t, "endpoint-a.invalid", "endpoint-b.invalid")
 	writeRelayFixtureSSHConfig(t, fixture.localHome,
@@ -440,6 +441,7 @@ func TestRelayLegacyCursorIsNotAdoptedBeforeEndpointIdentityExists(t *testing.T)
 		"an unreachable or unidentified destination must not take ownership of a legacy cursor")
 }
 
+//efficacy:exempt pins pre-existing endpoint adoption; serialized dirty retry coverage lives in internal/board
 func TestRelayLegacyCursorAdoptionIsDurableAcrossQuietRestart(t *testing.T) {
 	fixture := newRelayCompositionFixture(t, "endpoint-a.invalid", "endpoint-b.invalid")
 	fixture.cfg.SSHConnections["dev"] = config.SSHConnection{Host: "endpoint-a.invalid", User: "demo"}
@@ -495,6 +497,7 @@ func TestRelayLegacyCursorAdoptionIsDurableAcrossQuietRestart(t *testing.T) {
 		"after a quiet restart the replacement endpoint must start with its own backfill, not the migrated legacy ID")
 }
 
+//efficacy:exempt pins pre-existing manual-install backfill; only assertion terminology changed
 func TestRelayManualAgmsgInstallFirstReadBackfillsBacklog(t *testing.T) {
 	oldRetryAfter := boardAbsentRetryAfter
 	boardAbsentRetryAfter = 30 * time.Millisecond
