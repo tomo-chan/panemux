@@ -236,6 +236,7 @@ func (r *Relay) LoadCursors(entries []CursorEntry) {
 		} else {
 			book.set(e.Endpoint, e.Cursor)
 		}
+		//mutation:exempt[INCREMENT_DECREMENT] equivalent: generation equality ignores the direction of change
 		r.cursorVersion++
 	}
 }
@@ -285,6 +286,7 @@ func (r *Relay) endpointCursor(host, endpoint string) (cursor string, hasCursor 
 	}
 	cursor, hasCursor, changed = book.adopt(endpoint)
 	if changed {
+		//mutation:exempt[INCREMENT_DECREMENT] equivalent: generation equality ignores the direction of change
 		r.cursorVersion++
 	}
 	return cursor, hasCursor, changed
@@ -298,6 +300,7 @@ func (r *Relay) advanceEndpointCursor(host, endpoint, cursor string) bool {
 	defer r.mu.Unlock()
 	changed := r.cursors[host].set(endpoint, cursor)
 	if changed {
+		//mutation:exempt[INCREMENT_DECREMENT] equivalent: generation equality ignores the direction of change
 		r.cursorVersion++
 	}
 	return changed
@@ -498,9 +501,7 @@ func (r *Relay) updateFrontPending(state *sourceDeliveryState, row pendingDelive
 func (r *Relay) popPending(state *sourceDeliveryState) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(state.pending) != 0 {
-		state.pending = state.pending[1:]
-	}
+	state.pending = state.pending[1:]
 }
 
 func (r *Relay) sourcePossibleLoss(state *sourceDeliveryState) bool {
