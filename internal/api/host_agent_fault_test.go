@@ -127,3 +127,45 @@ func TestAgentLifecycleHTTPFailures(t *testing.T) {
 		strings.NewReader(`{"host":"remote","action":"stop"}`)))
 	require.Equal(t, 502, w.Code, "host removed during stop must not report a successful status check")
 }
+
+func TestWriteHostAgentUsesAgentToolAdmission(t *testing.T) {
+	starts := 0
+	tool := hostagent.NewTool(agentInputFunc(func(context.Context, host.Host, string, io.Reader,
+		...string) ([]byte, error) {
+		starts++
+		return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
+	}), hostagent.Source{})
+	h := &Handler{}
+	h.hostTools = hosttools.New(hosttools.Options{Hosts: func() []string { return []string{"remote"} },
+		Tools: map[hosttools.ID]hosttools.Tool{hosttools.AgentTool: tool}})
+	defer h.hostTools.Close()
+	writes := make(chan hostagent.WriteRequest, 1)
+	h.hostAgent = hostagent.NewClient(tool, func(context.Context, host.Host, string) (net.Conn, error) {
+		local, peer := net.Pipe()
+		go func() {
+			defer peer.Close()
+			enc, dec := json.NewEncoder(peer), json.NewDecoder(peer)
+			_ = enc.Encode(hostagent.Message{Op: "hello", Protocol: hostagent.Protocol})
+			var req hostagent.Request
+			if dec.Decode(&req) == nil && req.Write != nil {
+				writes <- *req.Write
+				_ = enc.Encode(hostagent.Message{Op: "write_result", Protocol: hostagent.Protocol, ID: req.ID})
+			}
+		}()
+		return local, nil
+	})
+	defer h.hostAgent.Close()
+	write := hostagent.WriteRequest{
+		ID:   hostagent.WriteID{SourceEndpoint: "endpoint-a", Team: "panemux", RowID: "row-1"},
+		Team: "panemux", From: "worker@local", To: "orch", Body: "payload",
+	}
+
+	require.NoError(t, h.WriteHostAgent(context.Background(), "remote", write))
+	require.Equal(t, 1, starts)
+	select {
+	case got := <-writes:
+		require.Equal(t, write, got)
+	default:
+		t.Fatal("write did not reach the host agent")
+	}
+}

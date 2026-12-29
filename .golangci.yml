@@ -132,7 +132,7 @@ linters:
             - panemux/internal/cachedir
             - panemux/internal/fileops
             - panemux/internal/homedir
-            - panemux/internal/host
+            - panemux/internal/host$
             - panemux/internal/hostexec
             - panemux/internal/hosttools
         agmsgwrite:
@@ -153,7 +153,7 @@ linters:
             - panemux/internal/cachedir
             - panemux/internal/fileops
             - panemux/internal/homedir
-            - panemux/internal/host
+            - panemux/internal/host$
             - panemux/internal/hostexec
             - panemux/internal/hosttools
         # The API is a transport entry. It may use the task application, the
@@ -174,7 +174,7 @@ linters:
             - panemux/internal/config
             - panemux/internal/domain
             - panemux/internal/homedir
-            - panemux/internal/host
+            - panemux/internal/host$
             - panemux/internal/hostagent
             - panemux/internal/hostexec
             - panemux/internal/hosttools
@@ -226,7 +226,7 @@ linters:
             - panemux/internal/cachedir
             - panemux/internal/domain
             - panemux/internal/fileops
-            - panemux/internal/host
+            - panemux/internal/host$
             - panemux/internal/hostexec
             - panemux/internal/hosttools
             - panemux/internal/ports

@@ -60,3 +60,4 @@ internal/preview/urlopen
 # (docs/security/agent-board.md).
 internal/board
 internal/agmsg
+internal/agmsgwrite

@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"panemux/internal/agmsg"
 	"panemux/internal/board"
 	"panemux/internal/config"
 	"panemux/internal/host"
+	"panemux/internal/hostagent"
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
 	"panemux/internal/session"
@@ -32,6 +34,15 @@ func setupBoard(
 	cfg *config.Config, execution *hostexec.Pool, tools *hosttools.Service,
 	readers ...func(func(*config.Config)),
 ) *board.Relay {
+	return setupBoardWithAgentWriter(cfg, execution, tools, nil, readers...)
+}
+
+type hostAgentWriteFunc func(context.Context, string, hostagent.WriteRequest) error
+
+func setupBoardWithAgentWriter(
+	cfg *config.Config, execution *hostexec.Pool, tools *hosttools.Service, writeAgent hostAgentWriteFunc,
+	readers ...func(func(*config.Config)),
+) *board.Relay {
 	if !cfg.AgentBoard.Enabled {
 		return nil
 	}
@@ -40,7 +51,7 @@ func setupBoard(
 	if len(readers) > 0 {
 		readConfig = readers[0]
 	}
-	routing := newBoardRouting(readConfig, execution, tools)
+	routing := newBoardRouting(readConfig, execution, tools, writeAgent)
 	relay := board.NewRelay(board.RelayConfig{
 		Team: cfg.AgentBoard.Team, CurrentRouting: routing, PaneHosts: paneHosts,
 		PollPageSize:     defaultBoardPollPageSize,
@@ -101,9 +112,30 @@ func (e boardEndpointExecutor) Run(
 		ctx, target, e.endpoint, script, args...)
 }
 
+func boardAgentWriter(target host.Host, writeAgent hostAgentWriteFunc) func(context.Context, board.MessageWrite) error {
+	if target == host.Local || writeAgent == nil {
+		return nil
+	}
+	return func(ctx context.Context, message board.MessageWrite) error {
+		err := writeAgent(ctx, string(target), hostagent.WriteRequest{
+			ID: hostagent.WriteID{
+				SourceEndpoint: message.ID.SourceEndpoint,
+				Team:           message.ID.Team,
+				RowID:          message.ID.RowID,
+			},
+			Team: message.Team, From: message.From, To: message.To, Body: message.Body,
+		})
+		if errors.Is(err, hostagent.ErrMissing) {
+			return fmt.Errorf("%w: %w", board.ErrMessageWriterMissing, err)
+		}
+		return err
+	}
+}
+
 // Live routing is scheduled only for boards enabled at startup.
 func newBoardRouting(
 	readConfig func(func(*config.Config)), execution *hostexec.Pool, tools *hosttools.Service,
+	writeAgent hostAgentWriteFunc,
 ) func() board.Routing {
 	var clientsMu sync.Mutex
 	clients := map[host.Host]boardClientState{}
@@ -149,6 +181,7 @@ func newBoardRouting(
 				state = boardClientState{endpoint: endpoint, client: agmsg.NewClient(agmsg.ClientConfig{
 					HostID: target.BoardID(), BeginCall: begin, Revision: revision, AbsentRetryAfter: boardAbsentRetryAfter,
 					Runner: host.Bind(pollExecutor, target), SendRunner: host.Bind(sendExecutor, target),
+					WriteAgent: boardAgentWriter(target, writeAgent),
 				})}
 				clients[target] = state
 			}

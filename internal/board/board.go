@@ -28,6 +28,38 @@ var ErrMessagesUnavailable = errors.New("message transport unavailable")
 // permanent, so the relay must not retry the same bytes forever.
 var ErrUnsupportedMessage = errors.New("unsupported message")
 
+// ErrMessageWriterMissing means the destination has no resident writer that can
+// accept an acknowledged board write. It is a destination-shape error, not a
+// reachability error: the relay notifies the sender immediately instead of
+// retrying a host panemux cannot write through.
+var ErrMessageWriterMissing = errors.New("panemux-agent is not installed")
+
+// MessageWriteID names the source-stream row a board write carries. RowID is
+// opaque and equality-only, exactly like MessageClient's cursor IDs.
+type MessageWriteID struct {
+	SourceEndpoint string
+	Team           string
+	RowID          string
+}
+
+// MessageWrite is one acknowledged cross-host write. Team is repeated outside
+// the ID because the ID names the source stream position while the remaining
+// fields are the destination write tuple.
+type MessageWrite struct {
+	ID   MessageWriteID
+	Team string
+	From string
+	To   string
+	Body string
+}
+
+// MessageWriter is the optional acknowledged-write port implemented by
+// transports that can suppress duplicates. Transports without it keep the
+// legacy best-effort Send behavior.
+type MessageWriter interface {
+	WriteMessage(ctx context.Context, write MessageWrite) error
+}
+
 // Row is a single host message transported on one host.
 type Row struct {
 	At   time.Time

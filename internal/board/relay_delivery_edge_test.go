@@ -344,7 +344,10 @@ func TestRelayDeliveryNoticeReportsLeaseFailure(t *testing.T) {
 	source := &leaseFailingMessageClient{MessageClient: &fakeMessageClient{hostID: "local"}, err: leaseErr}
 	r := newTestRelay(nil, nil)
 
-	err := r.sendDeliveryNotice(context.Background(), source, "panemux", "worker", "notice")
+	err := r.sendDeliveryNotice(
+		context.Background(), source, "local",
+		Row{ID: "row-1", Team: "panemux", From: "worker"}, deliveryNoticeIncorrect, "notice",
+	)
 	require.ErrorIs(t, err, leaseErr)
 }
 
@@ -353,7 +356,10 @@ func TestRelayDeliveryNoticeSendFailureForgetsLedgerEntry(t *testing.T) {
 	source := &fakeMessageClient{hostID: "local", sendErr: sendErr}
 	r := newTestRelay(nil, nil)
 
-	err := r.sendDeliveryNotice(context.Background(), source, "panemux", "worker", "notice")
+	err := r.sendDeliveryNotice(
+		context.Background(), source, "local",
+		Row{ID: "row-1", Team: "panemux", From: "worker"}, deliveryNoticeIncorrect, "notice",
+	)
 	require.ErrorIs(t, err, sendErr)
 	assert.False(t, r.ledger.Consume("local", "panemux", "worker", "notice"),
 		"a notice write that failed must not leave a forgeable _system ledger entry behind")

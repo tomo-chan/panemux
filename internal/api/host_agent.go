@@ -10,6 +10,7 @@ import (
 
 	"panemux/internal/app"
 	"panemux/internal/host"
+	"panemux/internal/hostagent"
 	"panemux/internal/hosttools"
 )
 
@@ -55,6 +56,22 @@ func (h *Handler) observeHostAgent(
 		return app.HostResult{}, nil, fmt.Errorf("observe host agent: %w", err)
 	}
 	return result, list, nil
+}
+
+// WriteHostAgent sends one acknowledged Agent Board write through one host's
+// resident agent. It is exported for the entry point's board composition and
+// uses the same tool admission lane as observation so updates cannot replace
+// the agent mid-write.
+func (h *Handler) WriteHostAgent(ctx context.Context, name string, write hostagent.WriteRequest) error {
+	release, err := h.hostTools.BeginCall(hosttools.AgentTool, host.Host(name))
+	if err != nil {
+		return fmt.Errorf("admit host agent call: %w", err)
+	}
+	defer release()
+	if err := h.hostAgent.Write(ctx, name, write); err != nil {
+		return fmt.Errorf("write host agent: %w", err)
+	}
+	return nil
 }
 
 func (h *Handler) GetHostAgent(w http.ResponseWriter, r *http.Request) {

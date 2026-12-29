@@ -127,8 +127,8 @@ func buildServerServices(
 	cfg *config.Config, manager *session.Manager,
 ) (*server.Server, *board.Relay) {
 	handler := server.ComposeAPIHandler(cfg, manager)
-	boardRelay := setupBoard(
-		cfg, handler.HostExecution(), handler.HostTools(), handler.ReadBoardConfig,
+	boardRelay := setupBoardWithAgentWriter(
+		cfg, handler.HostExecution(), handler.HostTools(), handler.WriteHostAgent, handler.ReadBoardConfig,
 	)
 	handler.HostTools().StartAutoUpdates(hosttools.AgmsgTool)
 

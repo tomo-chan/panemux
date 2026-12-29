@@ -50,6 +50,7 @@ write_base_tree() {
 		"$tree/internal/cachedir" \
 		"$tree/internal/board" \
 		"$tree/internal/agmsg" \
+		"$tree/internal/agmsgwrite" \
 		"$tree/internal/config" \
 		"$tree/internal/agent" \
 		"$tree/internal/app" \
@@ -158,10 +159,17 @@ var (
 type Relay struct{}
 EOF
 
+	cat > "$tree/internal/agmsgwrite/agmsgwrite.go" <<'EOF'
+package agmsgwrite
+
+import _ "panemux/internal/board"
+EOF
+
 	cat > "$tree/internal/agmsg/agmsg.go" <<'EOF'
 package agmsg
 
 import (
+	_ "panemux/internal/agmsgwrite"
 	"panemux/internal/board"
 	"panemux/internal/cachedir"
 	"panemux/internal/fileops"
@@ -350,6 +358,15 @@ EOF
 add_agmsg_violation() {
 	cat > "$1/internal/agmsg/violation.go" <<EOF
 package agmsg
+
+import _ "$2"
+EOF
+}
+
+
+add_agmsgwrite_violation() {
+	cat > "$1/internal/agmsgwrite/violation.go" <<EOF
+package agmsgwrite
 
 import _ "$2"
 EOF
@@ -579,6 +596,7 @@ check_case() {
 	adapter) add_adapter_violation "$tree" "$bad_import" ;;
 	board) add_board_violation "$tree" "$bad_import" ;;
 	agmsg) add_agmsg_violation "$tree" "$bad_import" ;;
+	agmsgwrite) add_agmsgwrite_violation "$tree" "$bad_import" ;;
 	paneagents) add_paneagents_violation "$tree" "$bad_import" ;;
 	paneagents-alias) add_paneagents_alias_violation "$tree" ;;
 	paneagents-dot) add_paneagents_dot_violation "$tree" ;;
@@ -771,6 +789,8 @@ check_case board-imports-ports board panemux/internal/ports
 check_case board-imports-session board panemux/internal/session
 check_case agmsg-imports-ports agmsg panemux/internal/ports
 check_case agmsg-imports-api agmsg panemux/internal/api
+check_case agmsg-imports-hostagent agmsg panemux/internal/hostagent
+check_case agmsgwrite-imports-hostexec agmsgwrite panemux/internal/hostexec
 check_case api-imports-os-exec api os/exec
 check_case hostagent-imports-app hostagent panemux/internal/app
 check_case hostagent-imports-session hostagent panemux/internal/session

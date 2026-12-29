@@ -27,6 +27,7 @@ type ClientConfig struct {
 	Revision         func() uint64
 	Runner           host.Runner
 	SendRunner       host.Runner
+	WriteAgent       func(context.Context, board.MessageWrite) error
 	Now              func() time.Time
 	HostID           string
 	Path             string
@@ -47,7 +48,8 @@ func NewClient(cfg ClientConfig) *Client {
 		absentRetryAfter = DefaultAbsentRetryAfter
 	}
 	return &Client{beginCall: cfg.BeginCall, revision: cfg.Revision, id: cfg.HostID, path: path,
-		runner: cfg.Runner, sendRunner: cfg.SendRunner, now: now, absentRetryAfter: absentRetryAfter}
+		runner: cfg.Runner, sendRunner: cfg.SendRunner, writeAgent: cfg.WriteAgent,
+		now: now, absentRetryAfter: absentRetryAfter}
 }
 
 var (
@@ -75,6 +77,7 @@ func resolveHostAgmsgPath(ctx context.Context, runner host.Runner, path string) 
 type Client struct {
 	runner              host.Runner
 	sendRunner          host.Runner
+	writeAgent          func(context.Context, board.MessageWrite) error
 	absentRetryAt       time.Time
 	beginCall           func() (func(), error)
 	revision            func() uint64
@@ -221,6 +224,29 @@ func (c *Client) members(ctx context.Context, team string) ([]string, error) {
 		return nil, fmt.Errorf("read host message roster: %w", err)
 	}
 	return members, nil
+}
+
+func validateWriteMessage(write board.MessageWrite) error {
+	if write.ID.Team != write.Team {
+		return errors.New("agmsg: write id team does not match write team")
+	}
+	if err := validateIdentifiers(write.Team, write.From, write.To); err != nil {
+		return err
+	}
+	return validateMessageBody(write.Body)
+}
+
+func (c *Client) writeMessage(ctx context.Context, write board.MessageWrite) error {
+	if c.writeAgent == nil {
+		return c.send(ctx, write.Team, write.From, write.To, write.Body)
+	}
+	if err := validateWriteMessage(write); err != nil {
+		return err
+	}
+	if err := c.writeAgent(ctx, write); err != nil {
+		return fmt.Errorf("write host agent message: %w", err)
+	}
+	return nil
 }
 
 func (c *Client) send(ctx context.Context, team, from, to, body string) error {

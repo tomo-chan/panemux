@@ -818,7 +818,8 @@ func (r *Relay) processDeliveryRow(
 	pending.targetHost = target.targetHost
 	if !target.deliver {
 		if target.incorrect {
-			return r.completeIncorrectDelivery(ctx, sourceHost, sourceClient, pending, target.reason, target.notify)
+			return r.completeIncorrectDelivery(
+				ctx, sourceHost, sourceEndpoint, sourceClient, pending, target.reason, target.notify)
 		}
 		return pending, true, nil
 	}
@@ -829,12 +830,17 @@ func (r *Relay) processDeliveryRow(
 	}
 	client := routing.Clients[target.targetHost]
 	if client == nil {
-		return r.completeIncorrectDelivery(ctx, sourceHost, sourceClient, pending,
+		return r.completeIncorrectDelivery(ctx, sourceHost, sourceEndpoint, sourceClient, pending,
 			fmt.Sprintf("unknown host %q", target.targetHost), true)
 	}
-	attempt := r.writeDeliveryAttempt(ctx, sourceHost, client, targetEndpoint, target, row, rosters)
+	attempt := r.writeDeliveryAttempt(ctx, sourceHost, sourceEndpoint, client, targetEndpoint, target, row, rosters)
 	if attempt.incorrectRecipient != "" {
-		return r.completeIncorrectDelivery(ctx, sourceHost, sourceClient, pending, attempt.incorrectRecipient, true)
+		return r.completeIncorrectDelivery(
+			ctx, sourceHost, sourceEndpoint, sourceClient, pending, attempt.incorrectRecipient, true)
+	}
+	if errors.Is(attempt.err, ErrMessageWriterMissing) {
+		return r.completeIncorrectDelivery(ctx, sourceHost, sourceEndpoint, sourceClient, pending,
+			fmt.Sprintf("destination host %q has no panemux-agent", target.targetHost), true)
 	}
 	if errors.Is(attempt.err, ErrUnsupportedMessage) {
 		log.Printf("agent board relay: dropping unsupported row from host %q: %v", sourceHost, attempt.err)
@@ -856,8 +862,8 @@ type deliveryAttemptResult struct {
 // writeDeliveryAttempt ends before failure notifications so a notice written
 // back to the source never nests inside a still-held destination lease.
 func (r *Relay) writeDeliveryAttempt(
-	ctx context.Context, sourceHost string, client MessageClient, targetEndpoint string, target deliveryTarget, row Row,
-	rosters map[deliveryRosterKey]deliveryRosterEntry,
+	ctx context.Context, sourceHost, sourceEndpoint string, client MessageClient, targetEndpoint string,
+	target deliveryTarget, row Row, rosters map[deliveryRosterKey]deliveryRosterEntry,
 ) deliveryAttemptResult {
 	leased, release, err := leaseMessages(client)
 	if err != nil {
@@ -876,7 +882,14 @@ func (r *Relay) writeDeliveryAttempt(
 	}
 	from := (Identity{Name: row.From, Host: sourceHost}).String()
 	sendCtx, cancel := context.WithTimeout(ctx, r.opTimeout)
-	err = leased.Send(sendCtx, row.Team, from, target.identity.Name, row.Body)
+	if writer, ok := leased.(MessageWriter); ok {
+		err = writer.WriteMessage(sendCtx, MessageWrite{
+			ID:   MessageWriteID{SourceEndpoint: sourceEndpoint, Team: row.Team, RowID: row.ID},
+			Team: row.Team, From: from, To: target.identity.Name, Body: row.Body,
+		})
+	} else {
+		err = leased.Send(sendCtx, row.Team, from, target.identity.Name, row.Body)
+	}
 	cancel()
 	return deliveryAttemptResult{err: err}
 }
@@ -904,8 +917,8 @@ func (r *Relay) destinationRoster(
 }
 
 func (r *Relay) completeIncorrectDelivery(
-	ctx context.Context, sourceHost string, sourceClient MessageClient, pending pendingDeliveryRow,
-	reason string, notify bool,
+	ctx context.Context, sourceHost, sourceEndpoint string, sourceClient MessageClient,
+	pending pendingDeliveryRow, reason string, notify bool,
 ) (pendingDeliveryRow, bool, error) {
 	log.Printf("agent board relay: message to pane %q from host %q was not delivered: %s",
 		pending.row.To, sourceHost, reason)
@@ -913,7 +926,9 @@ func (r *Relay) completeIncorrectDelivery(
 		return pending, true, nil
 	}
 	body := fmt.Sprintf("panemux relay: message to %q was not delivered: %s", pending.row.To, reason)
-	if err := r.sendDeliveryNotice(ctx, sourceClient, pending.row.Team, pending.row.From, body); err != nil {
+	if err := r.sendDeliveryNotice(
+		ctx, sourceClient, sourceEndpoint, pending.row, deliveryNoticeIncorrect, body,
+	); err != nil {
 		return pending, false, fmt.Errorf("write non-delivery notice: %w", err)
 	}
 	return pending, true, nil
@@ -932,14 +947,18 @@ func (r *Relay) noteDeliveryFailure(
 	elapsed := now.Sub(pending.failedSince)
 	if elapsed >= deliveryGiveUpAfter {
 		body := fmt.Sprintf("panemux relay: message to %q was not delivered after 24 hours; giving up", pending.row.To)
-		if err := r.sendDeliveryNotice(ctx, sourceClient, pending.row.Team, pending.row.From, body); err != nil {
+		if err := r.sendDeliveryNotice(
+			ctx, sourceClient, sourceEndpoint, pending.row, deliveryNoticeFinal, body,
+		); err != nil {
 			return pending, false, fmt.Errorf("write final non-delivery notice: %w", err)
 		}
 		return pending, true, nil
 	}
 	if elapsed >= deliveryWarningAfter && !pending.warningSent {
 		body := fmt.Sprintf("panemux relay: message to %q is still undelivered after 10 minutes; retrying", pending.row.To)
-		if err := r.sendDeliveryNotice(ctx, sourceClient, pending.row.Team, pending.row.From, body); err == nil {
+		if err := r.sendDeliveryNotice(
+			ctx, sourceClient, sourceEndpoint, pending.row, deliveryNoticeWarning, body,
+		); err == nil {
 			pending.warningSent = true
 			metadataChanged = true
 		} else {
@@ -955,7 +974,30 @@ func (r *Relay) noteDeliveryFailure(
 	return pending, false, cause
 }
 
-func (r *Relay) sendDeliveryNotice(ctx context.Context, source MessageClient, team, to, body string) error {
+const (
+	deliveryNoticeIncorrect = "incorrect"
+	deliveryNoticeWarning   = "warning"
+	deliveryNoticeFinal     = "final"
+)
+
+// deliveryNoticeWrite gives a notice its own synthetic source stream. Real
+// endpoint identities are "local" or sshkey fingerprints, so the relay-notice
+// prefix cannot collide with a user-row stream; the row ID remains scoped to
+// the row whose notice is being written.
+func deliveryNoticeWrite(sourceEndpoint string, row Row, kind, body string) MessageWrite {
+	return MessageWrite{
+		ID: MessageWriteID{
+			SourceEndpoint: "relay-notice:" + sourceEndpoint,
+			Team:           row.Team,
+			RowID:          kind + ":" + row.ID,
+		},
+		Team: row.Team, From: SystemID, To: row.From, Body: body,
+	}
+}
+
+func (r *Relay) sendDeliveryNotice(
+	ctx context.Context, source MessageClient, sourceEndpoint string, row Row, kind, body string,
+) error {
 	leased, release, err := leaseMessages(source)
 	if err != nil {
 		return err
@@ -963,9 +1005,15 @@ func (r *Relay) sendDeliveryNotice(ctx context.Context, source MessageClient, te
 	defer release()
 	noticeCtx, cancel := context.WithTimeout(ctx, r.opTimeout)
 	defer cancel()
-	r.ledger.Record(source.HostID(), team, to, body)
-	if err := leased.Send(noticeCtx, team, SystemID, to, body); err != nil {
-		r.ledger.Forget(source.HostID(), team, to, body)
+	r.ledger.Record(source.HostID(), row.Team, row.From, body)
+	write := deliveryNoticeWrite(sourceEndpoint, row, kind, body)
+	if writer, ok := leased.(MessageWriter); ok {
+		err = writer.WriteMessage(noticeCtx, write)
+	} else {
+		err = leased.Send(noticeCtx, row.Team, SystemID, row.From, body)
+	}
+	if err != nil {
+		r.ledger.Forget(source.HostID(), row.Team, row.From, body)
 		return fmt.Errorf("send system notice: %w", err)
 	}
 	return nil
