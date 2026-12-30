@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"panemux/internal/hostagent"
 )
 
 func TestMainPassesReleaseVersionAndExitStatus(t *testing.T) {
@@ -29,5 +30,5 @@ func TestMainPassesReleaseVersionAndExitStatus(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(output).Decode(&result))
 	require.Equal(t, "1.2.3", result.Version)
-	require.Equal(t, 2, result.Protocol)
+	require.Equal(t, hostagent.Protocol, result.Protocol)
 }

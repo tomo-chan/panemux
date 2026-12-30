@@ -3,6 +3,7 @@ override SHELL := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/scripts/runtime
 
 .PHONY: all build build-frontend build-backend dev clean run install-deps install-deps-ci install-hooks test-install-hooks test-pre-push test-tmpdir-guard test-golangci-lint-cache test-golangci-lint test-golangci-lint-install test-depguard-architecture test-require-pty test-octocov-ci \
         test-node-toolchain test-go-toolchain test test-go test-go-fixture-agent test-frontend test-e2e test-agmsg-contract test-sshd test-hooks test-efficacy efficacy \
+        proto-deps generate-proto check-proto-generated test-protoc-install \
         test-scenarios-check check-scenarios check-docs-links test-docs-links check-docs-okf test-docs-okf screenshots test-screenshots-check \
         coverage-blocks test-coverage-blocks \
         mutation test-mutation bench \
@@ -21,22 +22,62 @@ GOLANGCI_LINT_VERSION := v2.16.0
 # wrong version.
 GOLANGCI_LINT_BIN := $(CURDIR)/.cache/tools/golangci-lint/golangci-lint
 
+# protoc cannot be a Go tool because it is a C++ binary. Keep it in a
+# versioned checkout-local directory after the same style of verified release
+# download as golangci-lint. The two Go plugins are module-pinned Go tools;
+# these checkout-local binaries only make them visible to protoc under the
+# plugin names it execs.
+PROTOC_VERSION := 37.1
+PROTOC_ROOT := $(CURDIR)/.cache/tools/protoc/$(PROTOC_VERSION)
+PROTOC_BIN := $(PROTOC_ROOT)/bin/protoc
+PROTOC_GEN_GO_BIN := $(CURDIR)/.cache/tools/protoc-gen/protoc-gen-go
+PROTOC_GEN_GO_GRPC_BIN := $(CURDIR)/.cache/tools/protoc-gen/protoc-gen-go-grpc
+HOSTAGENT_PROTO := proto/panemux/hostagent/v1/hostagent.proto
+
 # ── Dependencies ──────────────────────────────────────────────────────────────
 
-install-deps: lint-go-deps install-hooks
+install-deps: lint-go-deps proto-deps install-hooks
 	cd frontend && npm install
 	go mod download
 
-install-deps-ci: lint-go-deps
+install-deps-ci: lint-go-deps proto-deps
 	cd frontend && npm ci
 	go mod download
 
 install-hooks:
 	sh scripts/install_hooks.sh
 
+
+# ── Protocol buffers ──────────────────────────────────────────────────────────
+
+proto-deps:
+	@sh '$(CURDIR)/scripts/protoc_install.sh' '$(PROTOC_VERSION)' '$(PROTOC_ROOT)'
+	@mkdir -p '$(CURDIR)/.cache/tools/protoc-gen'
+	go build -o '$(PROTOC_GEN_GO_BIN)' google.golang.org/protobuf/cmd/protoc-gen-go
+	go build -o '$(PROTOC_GEN_GO_GRPC_BIN)' google.golang.org/grpc/cmd/protoc-gen-go-grpc
+
+generate-proto: proto-deps
+	'$(PROTOC_BIN)' \
+		--proto_path=proto \
+		--proto_path='$(PROTOC_ROOT)/include' \
+		--plugin=protoc-gen-go='$(PROTOC_GEN_GO_BIN)' \
+		--plugin=protoc-gen-go-grpc='$(PROTOC_GEN_GO_GRPC_BIN)' \
+		--go_out=. --go_opt=module=panemux \
+		--go-grpc_out=. --go-grpc_opt=module=panemux \
+		'$(HOSTAGENT_PROTO)'
+
+# The generated files are committed so building panemux does not require protoc.
+# CI runs this target after regeneration; a difference means the schema and the
+# committed generated package drifted.
+check-proto-generated: generate-proto
+	@git diff --exit-code -- internal/hostagent/hostagentpb >/dev/null || { \
+		echo "generated protobuf files are stale; run make generate-proto" >&2; exit 1; \
+	}
+
+
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
-test: test-agmsg-automation test-verify test-node-toolchain test-go-toolchain test-go test-frontend test-hooks test-pre-push test-tmpdir-guard test-install-hooks test-golangci-lint-cache test-golangci-lint test-golangci-lint-install test-depguard-architecture test-require-pty test-octocov-ci test-efficacy test-scenarios-check test-docs-links test-screenshots-check \
+test: test-agmsg-automation test-verify test-node-toolchain test-go-toolchain test-go test-frontend test-hooks test-pre-push test-tmpdir-guard test-install-hooks test-golangci-lint-cache test-golangci-lint test-golangci-lint-install test-protoc-install test-depguard-architecture test-require-pty test-octocov-ci test-efficacy test-scenarios-check test-docs-links test-screenshots-check \
       test-coverage-blocks test-mutation test-model-check test-docs-okf
 
 .PHONY: test-agmsg-automation
@@ -347,6 +388,12 @@ test-golangci-lint:
 test-golangci-lint-install:
 	sh scripts/golangci_lint_install_test.sh
 
+# The pinned protoc compiler must come only from the verified official release
+# archive, fail closed on bad checksums, incomplete archives or platforms, and
+# publish atomically even when installers race.
+test-protoc-install:
+	sh scripts/protoc_install_test.sh
+
 # The depguard architecture rules are only a gate if violating fixture trees
 # fail and compliant ones pass under this repository's real .golangci.yml.
 test-depguard-architecture: lint-go-deps
@@ -465,6 +512,10 @@ test-model-check:
 #       frontend         the embed-only owner of the built assets; it carries
 #                          no branching, and internal/server measures what is
 #                          done with those assets.
+#       internal/hostagent/hostagentpb
+#                          generated protobuf code committed so users do not
+#                          need protoc; the hand-written wire decisions that
+#                          use it remain gated in internal/hostagent.
 #
 #     Within the measured set, main()/runServer() stay
 #     uncovered for the same reason: they install signal handlers, start the

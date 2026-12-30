@@ -38,6 +38,10 @@ internal/ports/git.go
 internal/sshconfig
 internal/hostexec
 
+# Host-agent wire conversion and protocol-version admission: untrusted remote
+# observations cross this boundary before becoming domain values.
+internal/hostagent/wire.go
+
 # Task launch, collection, resume, and the Codex permission hook
 # (docs/security/tasks.md). Host collection composes fixed shell probes and parses
 # untrusted host output; the Codex collector carries its driver-specific probe.

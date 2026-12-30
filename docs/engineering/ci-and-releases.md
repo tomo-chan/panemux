@@ -126,9 +126,12 @@ For runtime version pins and local toolchain behavior, see
 - **One failure does not hide the rest**: after `Build frontend`, every check step in `ci` runs
   even when an earlier one failed (`if: !cancelled()` and a successful build); the job still
   fails.
+- **Generated protobuf freshness**: The `ci` job runs `make check-proto-generated` immediately
+  after dependency installation. `proto/**` is in the push/pull-request path filter, so a
+  schema-only change cannot skip CI.
 - **Explicit script and OKF jobs**: Because `ci.yml` and `scenarios.yml` do not invoke `make test`
   or `make check`, CI runs `make test-verify`, `make test-go-toolchain`, `make test-node-toolchain`,
-  `make test-golangci-lint`, `make test-golangci-lint-install`,
+  `make test-golangci-lint`, `make test-golangci-lint-install`, `make test-protoc-install`,
   `make test-depguard-architecture`, `make check-docs-okf`, and
   `make test-docs-okf` explicitly.
   `scripts/docsokf` is included in

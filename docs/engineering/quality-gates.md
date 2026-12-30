@@ -115,6 +115,27 @@ file, and the production wrapper must report the depguard finding instead of run
 tagged. The fixture trees exercise the lint rule
 without changing production code or weakening the boundary for tests.
 
+### Protocol buffer generation gates
+
+`proto/panemux/hostagent/v1/hostagent.proto` is the authoritative host-agent wire schema. `make
+generate-proto` regenerates the committed `internal/hostagent/hostagentpb/*.pb.go` bindings with
+the pinned compiler and module-pinned Go plugins; `.gitattributes` marks those bindings as generated.
+`make check-proto-generated` regenerates them and fails when the committed files differ. CI runs
+that check immediately after dependency installation, and `proto/**` is part of the CI path filter
+so a schema-only change still runs the workflow.
+
+`make test-protoc-install` runs in `make test` and CI's sandbox-safe scripts step. It drives the
+installer with fixture archives and a mock network, covering exact pins, official URLs, checksum
+verification, offline reuse, partial-destination and destination-symlink refusal, archive symlinks,
+missing well-known-type includes, tampering, wrong compiler versions, unsupported platforms, and
+concurrent installers. See [Protocol buffer toolchain](runtime-and-sandbox.md#protocol-buffer-toolchain)
+for the operational contract.
+
+The generated `internal/hostagent/hostagentpb` package is excluded from coverage because it is
+committed generated code and users do not need protoc; the hand-written wire conversion and protocol
+admission remain in the coverage gate through exact package `./internal/hostagent`, and
+`internal/hostagent/wire.go` is in `mutation_scope.txt`.
+
 ### The vendor identifier boundary
 
 `make lint-go` runs `go run ./scripts/vendorlint`, and CI reaches it through `make lint`. The
@@ -172,8 +193,9 @@ fixture descendants and verify a detached simulated developer session is never l
 
 - `make coverage-go` enforces ≥80% combined statement coverage across the packages listed in
   `coverage_packages.txt` (building the frontend first because `cmd/panemux` imports the package
-  embedding `frontend/dist`),
-  with a 120-second timeout per Go package. CI applies the same threshold to the profile its one
+  embedding `frontend/dist`). An entry ending in `/...` includes that package tree; any other
+  `./x` entry is exact and does not include child packages. The gate uses a 120-second timeout
+  per Go package. CI applies the same threshold to the profile its one
   Go test run writes (`make test-go-ci`, then `make coverage-go-report`): the same packages and
   `-coverpkg`, but under `-race`, so the coverage mode is `atomic` and the timeout is 5 minutes
   per package. Both recipes take the package list from the Makefile's `COVERAGE_PKGS_SH`, which

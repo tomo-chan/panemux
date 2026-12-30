@@ -10,7 +10,7 @@ release and dependency maintenance procedures.
 
 ## Local environment and capture
 
-* [Runtime and sandbox](runtime-and-sandbox.md) - Exact Go and Node toolchain selection, bootstrap rules, and Claude Code sandbox permissions and limits.
+* [Runtime and sandbox](runtime-and-sandbox.md) - Exact Go, Node, and protobuf toolchain selection, bootstrap rules, and Claude Code sandbox permissions and limits.
 * [Codex verification](codex-verification.md) - Fixed Codex verification commands, approval scope, checkout-local caches, logs, and PR base setup.
 * [Documentation screenshots](screenshots.md) - Capturing placeholder-only documentation images, staging recovery, and private tmux isolation.
 

@@ -97,3 +97,15 @@ func TestPrivateFilesAndCachePath(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
 }
+
+func TestSingleUseStopDialerRejectsReuse(t *testing.T) {
+	conn, peer := net.Pipe()
+	defer conn.Close()
+	defer peer.Close()
+	dialer := singleUseStopDialer(conn)
+	first, err := dialer(context.Background(), "hostagent-stop")
+	require.NoError(t, err)
+	require.Equal(t, conn, first)
+	_, err = dialer(context.Background(), "hostagent-stop")
+	require.ErrorContains(t, err, "reused")
+}

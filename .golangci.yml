@@ -213,7 +213,9 @@ linters:
             - "!$test"
           allow:
             - $gostd
-            - panemux/internal/agent
+            - google.golang.org/grpc
+            - google.golang.org/protobuf
+            - panemux/internal/hostagent/hostagentpb
             - panemux/internal/cachedir
             - panemux/internal/domain
             - panemux/internal/host

@@ -123,18 +123,28 @@ func marked(out []byte) []byte {
 	return bytes.TrimSpace(data)
 }
 
+type agentVersionResponse struct {
+	Version  string `json:"version"`
+	Protocol int    `json:"protocol"`
+	Missing  bool   `json:"missing"`
+}
+
+func parseAgentVersion(out []byte) (agentVersionResponse, error) {
+	var result agentVersionResponse
+	if err := json.Unmarshal(marked(out), &result); err != nil {
+		return agentVersionResponse{}, errors.New("invalid agent version response")
+	}
+	return result, nil
+}
+
 func (t *Tool) Check(ctx context.Context, h host.Host) hosttools.State {
 	out, err := t.run(ctx, h, checkScript, nil)
 	if err != nil {
 		return hosttools.State{Status: hosttools.Unknown, Error: err.Error()}
 	}
-	var result struct {
-		Version  string `json:"version"`
-		Protocol int    `json:"protocol"`
-		Missing  bool   `json:"missing"`
-	}
-	if err = json.Unmarshal(marked(out), &result); err != nil {
-		return hosttools.State{Status: hosttools.Invalid, Error: "invalid agent version response"}
+	result, err := parseAgentVersion(out)
+	if err != nil {
+		return hosttools.State{Status: hosttools.Invalid, Error: err.Error()}
 	}
 	if result.Missing {
 		t.mu.Lock()
@@ -269,6 +279,24 @@ func (t *Tool) stopOrRemove(ctx context.Context, h host.Host, script string) err
 	return nil
 }
 
+func (t *Tool) checkStartVersion(ctx context.Context, h host.Host) (agentVersionResponse, error) {
+	out, err := t.run(ctx, h, checkScript, nil)
+	if err != nil {
+		return agentVersionResponse{}, err
+	}
+	version, err := parseAgentVersion(out)
+	if err != nil {
+		return agentVersionResponse{}, err
+	}
+	if version.Missing {
+		t.mu.Lock()
+		t.missing[h] = true
+		t.mu.Unlock()
+		return agentVersionResponse{}, ErrMissing
+	}
+	return version, nil
+}
+
 func (t *Tool) start(ctx context.Context, h host.Host) (string, error) {
 	t.mu.Lock()
 	if t.startLocks[h] == nil {
@@ -290,6 +318,13 @@ func (t *Tool) start(ctx context.Context, h host.Host) (string, error) {
 	t.mu.Unlock()
 	if missing {
 		return "", ErrMissing
+	}
+	version, err := t.checkStartVersion(ctx, h)
+	if err != nil {
+		return "", err
+	}
+	if dispositionForProtocol(version.Protocol) != protocolGRPC {
+		return "", fmt.Errorf("%w: agent protocol %d", ErrProtocol, version.Protocol)
 	}
 	out, err := t.run(ctx, h, startScript, nil)
 	if err != nil {

@@ -1,11 +1,8 @@
 package hostagent
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"strings"
 	"sync"
@@ -14,41 +11,43 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"panemux/internal/app"
 	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/hostagent/hostagentpb"
 )
 
 func TestStreamReadPreservesTransportFailureAndSnapshotFailure(t *testing.T) {
 	failure := errors.New("read interrupted")
-	_, err := scanMessage(bufio.NewScanner(io.MultiReader(strings.NewReader(""), errorReader{err: failure})))
-	require.ErrorIs(t, err, failure)
 	s := &stream{err: failure, latest: &Message{Host: domainagent.HostResult{Status: domainagent.HostOK}}}
-	_, err = s.snapshot(context.Background())
+	_, err := s.snapshot(context.Background())
 	require.ErrorIs(t, err, failure, "a cached success must not hide a broken stream")
+
+	invalid := snapshotToProto(Message{Host: domainagent.HostResult{CollectedAt: ptrTo(time.Now())}})
+	invalid.Host.CollectedAt.Seconds = -62135596801
+	received := false
+	broken := unitStream(unitHostConnection(t, hostAgentClientHandlers{}))
+	broken.rpcStream = testSubscribeClient{recv: func() (*hostagentpb.Snapshot, error) {
+		if received {
+			return nil, failure
+		}
+		received = true
+		return invalid, nil
+	}}
+	broken.read()
+	_, err = broken.snapshot(context.Background())
+	require.ErrorContains(t, err, "decode agent")
 }
 
-type errorReader struct{ err error }
-
-func (r errorReader) Read([]byte) (int, error) { return 0, r.err }
-
 func TestPingIDsIncreaseAcrossRequests(t *testing.T) {
-	local, peer := net.Pipe()
-	defer peer.Close()
-	s := &stream{conn: local, changed: make(chan struct{})}
-	go s.read(bufio.NewScanner(local))
-	defer s.close()
 	ids := make(chan uint64, 2)
-	go func() {
-		dec, enc := json.NewDecoder(peer), json.NewEncoder(peer)
-		for range 2 {
-			var req Request
-			if dec.Decode(&req) != nil {
-				return
-			}
-			ids <- req.ID
-			_ = enc.Encode(Message{Op: opPong, Protocol: Protocol, ID: req.ID})
-		}
-	}()
+	rpc := hostAgentClientHandlers{ping: func(_ context.Context, req *hostagentpb.PingRequest,
+		_ ...grpc.CallOption) (*hostagentpb.Pong, error) {
+		ids <- req.GetId()
+		return &hostagentpb.Pong{Id: req.GetId(), ObservedAt: timestamppb.Now()}, nil
+	}}
+	s := unitStream(unitHostConnection(t, rpc))
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	require.NoError(t, s.ping(ctx))
@@ -57,30 +56,14 @@ func TestPingIDsIncreaseAcrossRequests(t *testing.T) {
 	require.EqualValues(t, 2, <-ids)
 }
 
-func TestExtraInternalMetadataDoesNotIndexPastPublicArrays(t *testing.T) {
-	client := NewClient(fixedStartTool(), nil)
-	defer client.Close()
-	lane, err := client.lane(clientKey{host: "remote"})
-	require.NoError(t, err)
-	lane.stream = &stream{conn: faultConn{Reader: strings.NewReader("")}, changed: make(chan struct{}), pong: 1,
-		latest: &Message{Host: domainagent.HostResult{Status: domainagent.HostOK}, UnreadableNames: []string{"orphan"},
-			Tasks: []domainagent.Task{{ID: "one"}, {ID: "two"}},
-			Logs:  []*domainagent.LogVersion{{Size: 9}}}}
-	result, list, err := client.Observe(context.Background(), "remote", false)
-	require.NoError(t, err)
-	require.Empty(t, result.UnreadableStateFiles)
-	require.EqualValues(t, 9, list[0].Log.Size)
-	require.Nil(t, list[1].Log)
-}
-
 func TestIdleClientBoundaryRetainsActiveAndBusyLanes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client := NewClient(fixedStartTool(), nil)
 		defer client.Close()
-		closed := make(chan struct{})
+		conn, closed := closingUnitHostConnection(t, hostAgentClientHandlers{})
 		lane, err := client.lane(clientKey{host: "idle"})
 		require.NoError(t, err)
-		lane.stream = &stream{conn: trackedCloseConn{closed: closed}}
+		lane.stream = unitStream(conn)
 		lane.usedAt = time.Now()
 		busy, err := client.lane(clientKey{host: "busy"})
 		require.NoError(t, err)
@@ -142,20 +125,16 @@ func TestDefaultServerIdleBoundary(t *testing.T) {
 func TestMaximumHostAliasIsAccepted(t *testing.T) {
 	observation := app.LocalObservation{}
 	server := NewServer(ServerOptions{Collect: func(context.Context, bool) domainagent.Observation { return observation }})
-	local, peer := net.Pipe()
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); server.serveClient(ctx, local, func() {}) }()
-	defer func() { cancel(); peer.Close(); <-done; server.collectors.Wait() }()
-	require.NoError(t, peer.SetDeadline(time.Now().Add(time.Second)))
-	scanner := bufio.NewScanner(peer)
-	_, err := scanMessage(scanner)
+	address, _ := serveGRPCTestServer(t, server)
+	rpc := hostagentpb.NewHostAgentClient(grpcTestConn(t, address))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	subscription, err := rpc.Subscribe(ctx, &hostagentpb.SubscribeRequest{
+		Host: strings.Repeat("a", 1024), SubscriptionId: "maximum-host"})
 	require.NoError(t, err)
-	require.NoError(t, json.NewEncoder(peer).Encode(Request{Op: opSubscribe, Host: strings.Repeat("a", 1024)}))
-	snapshot, err := scanMessage(scanner)
+	snapshot, err := subscription.Recv()
 	require.NoError(t, err)
-	require.Equal(t, opSnapshot, snapshot.Op)
-	require.Len(t, snapshot.Host.Name, 1024)
+	require.Len(t, snapshot.GetHost().GetName(), 1024)
 }
 
 func TestStaleSocketRemovalErrorIsPreserved(t *testing.T) {

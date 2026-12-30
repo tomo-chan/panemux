@@ -2,46 +2,38 @@ package hostagent
 
 import (
 	"context"
-	"encoding/json"
-	"net"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/hostagent/hostagentpb"
 )
 
-func TestProtocolPingAndIdleExit(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+func TestGRPCPingAndIdleExit(t *testing.T) {
+	server := NewServer(ServerOptions{
+		Collect: func(context.Context, bool) domainagent.Observation {
+			return staticObservation{result: domainagent.HostResult{Status: domainagent.HostOK}}
+		},
+		IdleTimeout: 40 * time.Millisecond,
+		Interval:    time.Hour,
+	})
+	address, shutdown := serveGRPCTestServer(t, server)
+	conn := grpcTestConn(t, address)
+	rpc := hostagentpb.NewHostAgentClient(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	subscription, err := rpc.Subscribe(ctx, &hostagentpb.SubscribeRequest{Host: "remote", SubscriptionId: "idle"})
 	require.NoError(t, err)
-	svc := newObservationTestService(func(context.Context, string) ([]byte, error) {
-		return nil, context.DeadlineExceeded
-	}, nil)
-	defer svc.Close()
-	server := NewServer(ServerOptions{Collect: observeLocal(svc),
-		IdleTimeout: 40 * time.Millisecond, Interval: time.Hour})
-	done := make(chan error, 1)
-	go func() { done <- server.Serve(context.Background(), listener) }()
-	conn, err := net.Dial("tcp", listener.Addr().String())
+	snapshot, err := subscription.Recv()
 	require.NoError(t, err)
-	dec, enc := json.NewDecoder(conn), json.NewEncoder(conn)
-	var msg Message
-	require.NoError(t, dec.Decode(&msg))
-	require.Equal(t, Protocol, msg.Protocol)
-	require.NoError(t, enc.Encode(Request{Op: "subscribe", Host: "remote"}))
-	require.NoError(t, dec.Decode(&msg))
-	require.Equal(t, "snapshot", msg.Op)
-	require.Equal(t, "remote", msg.Host.Name)
-	require.Equal(t, domainagent.HostError, msg.Host.Status)
-	require.NoError(t, enc.Encode(Request{Op: "ping", ID: 7}))
-	require.NoError(t, dec.Decode(&msg))
-	require.Equal(t, "pong", msg.Op)
-	require.Equal(t, uint64(7), msg.ID)
+	require.Equal(t, "remote", snapshot.GetHost().GetName())
+	require.EqualValues(t, 1, snapshot.GetSequence())
+	pong, err := rpc.Ping(ctx, &hostagentpb.PingRequest{Id: 7, SubscriptionId: "idle"})
+	require.NoError(t, err)
+	require.EqualValues(t, 7, pong.GetId())
+	require.EqualValues(t, 1, pong.GetSnapshotSequence())
 	require.NoError(t, conn.Close())
-	select {
-	case err = <-done:
-		require.NoError(t, err)
-	case <-time.After(time.Second):
-		t.Fatal("idle agent did not exit")
-	}
+	shutdown()
 }

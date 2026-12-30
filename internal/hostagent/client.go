@@ -1,18 +1,25 @@
 package hostagent
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/connectivity"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/keepalive"
 
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
+	"panemux/internal/hostagent/hostagentpb"
 )
 
 var ErrSnapshotPending = errors.New("agent snapshot is not ready")
@@ -20,79 +27,237 @@ var ErrSnapshotPending = errors.New("agent snapshot is not ready")
 const connectionTimeout = 15 * time.Second
 const snapshotTimeout = 15 * time.Second
 
-type stream struct {
-	observedAt  *time.Time
-	conn        net.Conn
-	err         error
-	changed     chan struct{}
-	latest      *Message
-	pong        uint64
-	sequence    uint64
+type hostConnection struct {
+	rpc         hostagentpb.HostAgentClient
+	grpcConn    *grpc.ClientConn
+	cancel      context.CancelFunc
+	ctx         context.Context
 	clockOffset time.Duration
+	refs        int
+	closed      bool
 	mu          sync.Mutex
 }
 
-func scanMessage(scanner *bufio.Scanner) (Message, error) {
-	if !scanner.Scan() {
-		if err := scanner.Err(); err != nil {
-			return Message{}, fmt.Errorf("read agent: %w", err)
-		}
-		return Message{}, errors.New("agent disconnected")
+func (c *hostConnection) acquire() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
 	}
-	var msg Message
-	if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
-		return Message{}, fmt.Errorf("decode agent: %w", err)
-	}
-	if msg.Protocol != Protocol {
-		return Message{}, ErrProtocol
-	}
-	return msg, nil
+	c.refs++
+	return true
 }
 
-func newStream(ctx context.Context, conn net.Conn, name string, full bool) (*stream, error) {
-	abort := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer abort()
-	scanner := bufio.NewScanner(conn)
-	scanner.Buffer(make([]byte, 4096), maxMessage)
-	hello, err := scanMessage(scanner)
-	if err == nil && hello.Op != opHello {
-		err = errors.New("invalid agent greeting")
+func (c *hostConnection) release() {
+	c.mu.Lock()
+	c.refs--
+	shouldClose := c.refs == 0 && !c.closed
+	if shouldClose {
+		c.closed = true
 	}
-	if err == nil {
-		err = json.NewEncoder(conn).Encode(Request{Op: opSubscribe, Host: name, Full: full})
+	c.mu.Unlock()
+	if shouldClose {
+		c.cancel()
+		_ = c.grpcConn.Close()
 	}
+}
+
+func (c *hostConnection) forceClose() {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	c.closed = true
+	c.mu.Unlock()
+	c.cancel()
+	_ = c.grpcConn.Close()
+}
+
+type contextOnlyConn struct {
+	net.Conn
+}
+
+func (c contextOnlyConn) SetDeadline(time.Time) error      { return nil }
+func (c contextOnlyConn) SetReadDeadline(time.Time) error  { return nil }
+func (c contextOnlyConn) SetWriteDeadline(time.Time) error { return nil }
+
+type stream struct {
+	conn           *hostConnection
+	rpcStream      hostagentpb.HostAgent_SubscribeClient
+	cancel         context.CancelFunc
+	observedAt     *time.Time
+	err            error
+	changed        chan struct{}
+	latest         *Message
+	subscriptionID string
+	sequence       uint64
+	latestSequence uint64
+	pongSequence   uint64
+	once           sync.Once
+	mu             sync.Mutex
+}
+
+var subscriptionSequence atomic.Uint64
+
+func subscriptionRandomness() string {
+	var random [16]byte
+	_, _ = rand.Read(random[:])
+	return hex.EncodeToString(random[:])
+}
+
+func waitForConnection(ctx context.Context, conn *grpc.ClientConn) error {
+	conn.Connect()
+	for {
+		state := conn.GetState()
+		if state == connectivity.Ready {
+			return nil
+		}
+		if !conn.WaitForStateChange(ctx, state) {
+			return fmt.Errorf("wait for agent connection: %w", ctx.Err())
+		}
+	}
+}
+
+func (c *Client) openConnection(ctx context.Context, h host.Host, path string) (*hostConnection, error) {
+	grpcConn, err := grpc.NewClient("passthrough:///hostagent",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{
+			Time:                agentKeepaliveEvery,
+			Timeout:             agentKeepaliveTimeout,
+			PermitWithoutStream: true,
+		}),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxMessage)),
+		grpc.WithContextDialer(func(dialCtx context.Context, _ string) (net.Conn, error) {
+			dialCtx, cancel := context.WithTimeout(dialCtx, connectionTimeout)
+			defer cancel()
+			if h == host.Local {
+				return dialLocal(dialCtx, path)
+			}
+			if c.dial == nil {
+				return nil, errors.New("SSH streamlocal unavailable")
+			}
+			conn, err := c.dial(dialCtx, h, path)
+			if err != nil {
+				return nil, err
+			}
+			return contextOnlyConn{Conn: conn}, nil
+		}))
+	if err != nil { //coverage:exempt grpc.NewClient validates only this fixed valid target and option set
+		return nil, fmt.Errorf("agent gRPC channel: %w", err)
+	}
+	connectCtx, cancelConnect := context.WithTimeout(ctx, connectionTimeout)
+	err = waitForConnection(connectCtx, grpcConn)
+	cancelConnect()
 	if err != nil {
-		_ = conn.Close()
-		return nil, fmt.Errorf("subscribe agent: %w", err)
+		_ = grpcConn.Close()
+		return nil, fmt.Errorf("agent streamlocal: %w", err)
 	}
-	result := &stream{conn: conn, changed: make(chan struct{})}
-	if hello.ServerTime != nil {
-		result.clockOffset = time.Since(*hello.ServerTime)
+	rpc := hostagentpb.NewHostAgentClient(grpcConn)
+	helloCtx, cancelHello := context.WithTimeout(ctx, RPCTimeout)
+	hello, err := rpc.Hello(helloCtx, &hostagentpb.HelloRequest{})
+	cancelHello()
+	if err != nil {
+		_ = grpcConn.Close()
+		return nil, fmt.Errorf("agent hello: %w", err)
 	}
-	go result.read(scanner)
+	if dispositionForProtocol(int(hello.GetProtocol())) != protocolGRPC {
+		_ = grpcConn.Close()
+		return nil, fmt.Errorf("%w: agent protocol %d", ErrProtocol, hello.GetProtocol())
+	}
+	serverTime, err := wireTime(hello.GetServerTime())
+	if err != nil {
+		_ = grpcConn.Close()
+		return nil, fmt.Errorf("agent hello: %w", err)
+	}
+	connCtx, cancel := context.WithCancel(context.Background())
+	result := &hostConnection{rpc: rpc, grpcConn: grpcConn, cancel: cancel, ctx: connCtx}
+	if serverTime != nil {
+		result.clockOffset = time.Since(*serverTime)
+	}
 	return result, nil
 }
 
-func (s *stream) read(scanner *bufio.Scanner) {
-	defer s.conn.Close()
-	for {
-		msg, err := scanMessage(scanner)
-		s.mu.Lock()
+func (c *Client) connectionFor(ctx context.Context, h host.Host, path string) (*hostConnection, error) {
+	c.connMu.Lock()
+	existing := c.connections[h]
+	c.connMu.Unlock()
+	if existing != nil && existing.acquire() {
+		return existing, nil
+	}
+	if existing != nil {
+		c.connMu.Lock()
+		if c.connections[h] == existing {
+			delete(c.connections, h)
+		}
+		c.connMu.Unlock()
+	}
+	opened, err := c.openConnection(ctx, h, path)
+	if err != nil {
+		return nil, err
+	}
+	c.connMu.Lock()
+	if current := c.connections[h]; current != nil && current.acquire() {
+		c.connMu.Unlock()
+		opened.forceClose()
+		return current, nil
+	}
+	if !opened.acquire() { //coverage:exempt a newly opened connection starts open, so its first acquire always succeeds
+		c.connMu.Unlock()
+		opened.forceClose()
+		return nil, errors.New("agent gRPC channel closed")
+	}
+	c.connections[h] = opened
+	c.connMu.Unlock()
+	return opened, nil
+}
+
+func newStream(handshakeCtx context.Context, conn *hostConnection, name string, full bool) (*stream, error) {
+	streamCtx, cancel := context.WithCancel(conn.ctx)
+	id := fmt.Sprintf("observation-%s-%d", subscriptionRandomness(), subscriptionSequence.Add(1))
+	rpcStream, err := conn.rpc.Subscribe(streamCtx, &hostagentpb.SubscribeRequest{
+		Host: name, Full: full, SubscriptionId: id,
+	})
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("subscribe agent: %w", err)
+	}
+	headerDone := make(chan error, 1)
+	go func() {
+		_, headerErr := rpcStream.Header()
+		headerDone <- headerErr
+	}()
+	select {
+	case err = <-headerDone:
 		if err != nil {
-			s.err = err
+			cancel()
+			return nil, fmt.Errorf("subscribe agent: %w", err)
+		}
+	case <-handshakeCtx.Done():
+		cancel()
+		return nil, fmt.Errorf("subscribe agent: %w", handshakeCtx.Err())
+	}
+	result := &stream{
+		conn: conn, rpcStream: rpcStream, cancel: cancel, changed: make(chan struct{}), subscriptionID: id,
+	}
+	go result.read()
+	return result, nil
+}
+
+func (s *stream) read() {
+	for {
+		snapshot, recvErr := s.rpcStream.Recv()
+		s.mu.Lock()
+		if recvErr != nil {
+			s.err = fmt.Errorf("read agent: %w", recvErr)
 		} else {
-			switch msg.Op {
-			case opSnapshot:
-				adjustObservationClock(&msg, s.clockOffset)
+			msg, err := messageFromProto(snapshot)
+			if err != nil {
+				s.err = fmt.Errorf("decode agent: %w", err)
+			} else {
+				adjustObservationClock(&msg, s.conn.clockOffset)
 				s.latest = &msg
-			case opPong:
-				s.pong = msg.ID
-				if msg.ObservedAt != nil {
-					at := msg.ObservedAt.Add(s.clockOffset)
-					s.observedAt = &at
-				}
-			default:
-				s.err = errors.New("unexpected agent message")
+				s.latestSequence = snapshot.GetSequence()
 			}
 		}
 		close(s.changed)
@@ -125,45 +290,40 @@ var (
 func (s *stream) ping(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, pingTimeout)
 	defer cancel()
-	abort := context.AfterFunc(ctx, func() { _ = s.conn.Close() })
-	defer abort()
 	s.sequence++
-	if err := json.NewEncoder(s.conn).Encode(Request{Op: opPing, ID: s.sequence}); err != nil {
-		if ctx.Err() != nil {
-			return fmt.Errorf("agent ping: %w", ctx.Err())
-		}
+	pong, err := s.conn.rpc.Ping(ctx, &hostagentpb.PingRequest{Id: s.sequence, SubscriptionId: s.subscriptionID})
+	if err != nil {
 		return fmt.Errorf("agent ping: %w", err)
 	}
-	for {
-		s.mu.Lock()
-		pong, err, changed := s.pong, s.err, s.changed
-		s.mu.Unlock()
-		if ctx.Err() != nil {
-			return fmt.Errorf("agent ping: %w", ctx.Err())
-		}
-		if err != nil {
-			return err
-		}
-		if pong == s.sequence {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("agent ping: %w", ctx.Err())
-		case <-changed:
-		}
+	if pong.GetId() != s.sequence {
+		return errors.New("agent ping: mismatched pong")
 	}
+	observedAt, err := wireTime(pong.GetObservedAt())
+	if err != nil {
+		return fmt.Errorf("agent ping: %w", err)
+	}
+	s.mu.Lock()
+	s.pongSequence = pong.GetSnapshotSequence()
+	if observedAt != nil {
+		at := observedAt.Add(s.conn.clockOffset)
+		s.observedAt = &at
+	} else {
+		s.observedAt = nil
+	}
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *stream) snapshot(ctx context.Context) (Message, error) {
 	for {
 		s.mu.Lock()
 		msg, err, changed, at := s.latest, s.err, s.changed, s.observedAt
+		latestSequence, pongSequence := s.latestSequence, s.pongSequence
 		s.mu.Unlock()
 		if err != nil {
 			return Message{}, err
 		}
-		if msg != nil {
+		if msg != nil && latestSequence >= pongSequence {
 			snapshot := *msg
 			snapshot.Tasks = slices.Clone(msg.Tasks)
 			snapshot.Host.UnreadableStateFiles = slices.Clone(msg.Host.UnreadableStateFiles)
@@ -180,7 +340,12 @@ func (s *stream) snapshot(ctx context.Context) (Message, error) {
 	}
 }
 
-func (s *stream) close() { _ = s.conn.Close() }
+func (s *stream) close() {
+	s.once.Do(func() {
+		s.cancel()
+		s.conn.release()
+	})
+}
 
 type clientKey struct {
 	host host.Host
@@ -195,19 +360,21 @@ type clientLane struct {
 }
 
 type Client struct {
-	tool   *Tool
-	dial   func(context.Context, host.Host, string) (net.Conn, error)
-	lanes  map[clientKey]*clientLane
-	cancel context.CancelFunc
-	done   chan struct{}
-	mu     sync.Mutex
-	closed bool
+	tool        *Tool
+	dial        func(context.Context, host.Host, string) (net.Conn, error)
+	lanes       map[clientKey]*clientLane
+	connections map[host.Host]*hostConnection
+	cancel      context.CancelFunc
+	done        chan struct{}
+	mu          sync.Mutex
+	connMu      sync.Mutex
+	closed      bool
 }
 
 func NewClient(tool *Tool, dial func(context.Context, host.Host, string) (net.Conn, error)) *Client {
 	ctx, cancel := context.WithCancel(context.Background())
 	client := &Client{tool: tool, dial: dial, lanes: map[clientKey]*clientLane{},
-		cancel: cancel, done: make(chan struct{})}
+		connections: map[host.Host]*hostConnection{}, cancel: cancel, done: make(chan struct{})}
 	tool.Changed = client.Forget
 	go client.expire(ctx)
 	return client
@@ -262,18 +429,6 @@ func (c *Client) Observe(
 		return domainagent.HostResult{}, nil, err
 	}
 	c.tool.observationFallback(host.Host(name), full, nil)
-	for i, name := range msg.UnreadableNames {
-		if i < len(msg.Host.UnreadableStateFiles) {
-			msg.Host.UnreadableStateFiles[i].SourceName = name
-		}
-	}
-	msg.Host.BoardAgents = msg.BoardAgents
-	msg.Host.CollectAvailability = msg.Availability
-	for i := range msg.Tasks {
-		if i < len(msg.Logs) {
-			msg.Tasks[i].Log = msg.Logs[i]
-		}
-	}
 	return msg.Host, msg.Tasks, nil
 }
 
@@ -301,23 +456,15 @@ func (c *Client) observe(ctx context.Context, lane *clientLane, h host.Host, ful
 		if err != nil {
 			return Message{}, err
 		}
-		dialCtx, cancelDial := context.WithTimeout(ctx, connectionTimeout)
-		var conn net.Conn
-		if h == host.Local {
-			conn, err = dialLocal(dialCtx, path)
-		} else if c.dial != nil {
-			conn, err = c.dial(dialCtx, h, path)
-		} else {
-			err = errors.New("SSH streamlocal unavailable")
-		}
-		cancelDial()
+		conn, err := c.connectionFor(ctx, h, path)
 		if err != nil {
-			return Message{}, fmt.Errorf("agent streamlocal: %w", err)
+			return Message{}, err
 		}
-		helloCtx, cancelHello := context.WithTimeout(ctx, RPCTimeout)
-		lane.stream, err = newStream(helloCtx, conn, string(h), full)
-		cancelHello()
+		streamCtx, cancelStream := context.WithTimeout(ctx, RPCTimeout)
+		lane.stream, err = newStream(streamCtx, conn, string(h), full)
+		cancelStream()
 		if err != nil {
+			conn.release()
 			return Message{}, err
 		}
 	}

@@ -45,6 +45,10 @@ var ungatedPackages = map[string]string{
 	// The embed-only asset owner carries no decisions; behavior built from
 	// those assets is measured in internal/server and cmd/panemux.
 	"panemux/frontend": "an embed-only asset package with no branching",
+
+	// Generated protobuf code is committed so users do not need protoc; the
+	// hand-written wire decisions that use it remain gated in internal/hostagent.
+	"panemux/internal/hostagent/hostagentpb": "generated protobuf code",
 }
 
 func TestCoverageScopeCoversEveryPackage(t *testing.T) {
@@ -216,8 +220,8 @@ func modulePackages(t *testing.T) []string {
 	return pkgs
 }
 
-// packagesMatching expands one coverage_packages.txt pattern ("./x/...")
-// against the module's real package list.
+// packagesMatching expands one coverage_packages.txt entry ("./x" or
+// "./x/...") against the module's real package list.
 func packagesMatching(t *testing.T, pattern string, all []string) []string {
 	t.Helper()
 
@@ -225,8 +229,19 @@ func packagesMatching(t *testing.T, pattern string, all []string) []string {
 
 	require.True(t, strings.HasPrefix(pattern, "./"),
 		"unexpected coverage_packages.txt entry %q: expected a \"./…\" pattern", pattern)
-	prefix := module + "/" + strings.TrimSuffix(strings.TrimPrefix(pattern, "./"), "/...")
+	entry := strings.TrimPrefix(pattern, "./")
+	if !strings.HasSuffix(entry, "/...") {
+		exact := module + "/" + entry
+		for _, pkg := range all {
+			if pkg == exact {
+				return []string{pkg}
+			}
+		}
+		require.Fail(t, "coverage_packages.txt names a package outside this module", "entry %q", pattern)
+		return nil
+	}
 
+	prefix := module + "/" + strings.TrimSuffix(entry, "/...")
 	var out []string
 	for _, pkg := range all {
 		if pkg == prefix || strings.HasPrefix(pkg, prefix+"/") {
