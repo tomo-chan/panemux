@@ -2,6 +2,7 @@ package hostagent
 
 import (
 	"context"
+	"io"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -9,7 +10,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"panemux/internal/app"
@@ -211,4 +214,34 @@ func TestSubscriptionRejectsAnInvalidObservationClock(t *testing.T) {
 	require.NoError(t, err)
 	_, err = subscription.Recv()
 	require.ErrorContains(t, err, "encode observation")
+}
+
+type failingSubscribeServer struct {
+	grpc.ServerStream
+	headerErr error
+	sendErr   error
+}
+
+func (s failingSubscribeServer) SendHeader(metadata.MD) error { return s.headerErr }
+func (s failingSubscribeServer) Send(*hostagentpb.Snapshot) error {
+	return s.sendErr
+}
+func (failingSubscribeServer) Context() context.Context { return context.Background() }
+
+func TestSubscribeReportsHeaderFailure(t *testing.T) {
+	service := &hostAgentService{server: NewServer(ServerOptions{}), ctx: context.Background()}
+	err := service.Subscribe(
+		&hostagentpb.SubscribeRequest{Host: "remote", SubscriptionId: "header-failure"},
+		failingSubscribeServer{headerErr: io.ErrClosedPipe},
+	)
+	require.ErrorContains(t, err, "open observation subscription")
+}
+
+func TestSendSnapshotReportsWriteFailure(t *testing.T) {
+	observation := staticObservation{result: domainagent.HostResult{Status: domainagent.HostOK}}
+	_, sent, err := sendSnapshot(
+		failingSubscribeServer{sendErr: io.ErrClosedPipe}, observation, "remote", nil, 1,
+	)
+	require.False(t, sent)
+	require.ErrorContains(t, err, "write agent snapshot")
 }

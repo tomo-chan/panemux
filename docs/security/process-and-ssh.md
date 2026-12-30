@@ -192,6 +192,10 @@ deadline behavior. Application ping replies have their own deadline; SSH transpo
 HTTP/2 keepalives are not RPC liveness. The client caps received protobuf messages at 16 MiB and
 rejects out-of-range protobuf timestamps while decoding. The server bounds host and subscription
 ID lengths, rejects duplicate subscription IDs, and answers Ping only for a known subscription.
+Clients include a fresh 128-bit random component in every subscription ID so separate panemux
+processes do not collide in the shared registry. Shutdown allows one second for graceful gRPC
+completion, then forces the server to stop so a subscriber that stops reading cannot keep the
+daemon or its exclusive lock alive.
 
 Resolve the socket from absolute `$XDG_RUNTIME_DIR/panemux`, otherwise the private `panemux/agent`
 subdirectory under `internal/cachedir`; fail on missing or relative roots. Never invent a relative
