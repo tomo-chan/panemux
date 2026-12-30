@@ -23,6 +23,11 @@ const (
 	StateStop    State = "stop"
 )
 
+// StateFromWire decodes a state another panemux process already decided and
+// transported. It is not a decision path: Reduce remains the only place that
+// decides a state from evidence.
+func StateFromWire(state string) State { return State(state) }
+
 // Key names one agent session: the host it runs on ("" for the panemux host),
 // the vendor's registry ID and the vendor's session ID ("" while the vendor
 // has not picked one). The same session ID on two hosts is two sessions.

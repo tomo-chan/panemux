@@ -245,7 +245,7 @@ func taskFromProto(item *hostagentpb.Task) (domainagent.Task, error) {
 		Agent:         item.GetAgent(),
 		SessionID:     item.GetSessionId(),
 		CWD:           item.GetCwd(),
-		State:         domainagent.State(item.GetState()),
+		State:         domainagent.StateFromWire(item.GetState()),
 		WaitingFor:    item.GetWaitingFor(),
 		WaitSignature: item.GetWaitSignature(),
 		Location:      locationFromProto(item.Location),
