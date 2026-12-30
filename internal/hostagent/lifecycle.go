@@ -1,9 +1,7 @@
 package hostagent
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -12,6 +10,11 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+
+	"panemux/internal/hostagent/hostagentpb"
 )
 
 var ErrAlreadyRunning = errors.New("agent already running")
@@ -156,24 +159,31 @@ func Stop(ctx context.Context) error {
 }
 
 func stopConnection(ctx context.Context, conn net.Conn, path string) error {
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		deadline = time.Now().Add(RPCTimeout)
+	dialed := false
+	grpcConn, err := grpc.NewClient("passthrough:///hostagent-stop",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
+			if dialed {
+				return nil, errors.New("agent stop connection reused")
+			}
+			dialed = true
+			return conn, nil
+		}))
+	if err != nil {
+		return fmt.Errorf("agent stop channel: %w", err)
 	}
-	_ = conn.SetDeadline(deadline)
-	scanner := bufio.NewScanner(conn)
-	scanner.Buffer(make([]byte, 4096), maxMessage)
-	if !scanner.Scan() {
-		return errors.New("agent stop: no greeting")
+	defer grpcConn.Close()
+	callCtx := ctx
+	cancel := func() {}
+	if _, ok := ctx.Deadline(); !ok {
+		callCtx, cancel = context.WithTimeout(ctx, RPCTimeout)
 	}
-	if err := json.NewEncoder(conn).Encode(Request{Op: stopCommand}); err != nil {
+	defer cancel()
+	response, err := hostagentpb.NewHostAgentClient(grpcConn).Stop(callCtx, &hostagentpb.StopRequest{Id: 1})
+	if err != nil {
 		return fmt.Errorf("stop agent: %w", err)
 	}
-	if !scanner.Scan() {
-		return errors.New("agent stop: no acknowledgement")
-	}
-	var msg Message
-	if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil || msg.Op != "stopped" {
+	if response.GetId() != 1 {
 		return errors.New("agent stop: invalid acknowledgement")
 	}
 	ticker := time.NewTicker(10 * time.Millisecond)

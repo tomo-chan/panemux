@@ -1,28 +1,34 @@
 package hostagent
 
 import (
-	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"sync"
 	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/keepalive"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	"panemux/internal/agent"
 	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/hostagent/hostagentpb"
 )
 
 const Protocol = 4
 const RPCTimeout = 5 * time.Second
 const maxMessage = 16 << 20
+
 const (
-	opHello     = "hello"
-	opSubscribe = "subscribe"
-	opPing      = "ping"
-	opSnapshot  = "snapshot"
-	opPong      = "pong"
+	agentKeepaliveEvery   = 15 * time.Second
+	agentKeepaliveTimeout = 5 * time.Second
 )
 
 type Request struct {
@@ -60,12 +66,13 @@ type observationLane struct {
 }
 
 type Server struct {
-	lanes      [2]observationLane
-	idleSince  time.Time
-	opts       ServerOptions
-	collectors sync.WaitGroup
-	clients    int
-	mu         sync.Mutex
+	lanes         [2]observationLane
+	idleSince     time.Time
+	opts          ServerOptions
+	collectors    sync.WaitGroup
+	clients       int
+	subscriptions map[string]*time.Time
+	mu            sync.Mutex
 }
 
 func NewServer(opts ServerOptions) *Server {
@@ -75,7 +82,7 @@ func NewServer(opts ServerOptions) *Server {
 	if opts.IdleTimeout <= 0 {
 		opts.IdleTimeout = 5 * time.Minute
 	}
-	return &Server{opts: opts, idleSince: time.Now()}
+	return &Server{opts: opts, idleSince: time.Now(), subscriptions: map[string]*time.Time{}}
 }
 
 func (s *Server) subscribe(ctx context.Context, full bool) (<-chan domainagent.Observation, func()) {
@@ -139,20 +146,73 @@ func (s *Server) collect(ctx context.Context, full bool, lane *observationLane) 
 	}
 }
 
+type countingListener struct {
+	net.Listener
+	server *Server
+}
+
+func (l *countingListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	l.server.mu.Lock()
+	l.server.clients++
+	l.server.mu.Unlock()
+	return &countingConn{Conn: conn, server: l.server}, nil
+}
+
+type countingConn struct {
+	net.Conn
+	server *Server
+	once   sync.Once
+}
+
+func (c *countingConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(func() {
+		c.server.mu.Lock()
+		c.server.clients--
+		c.server.idleSince = time.Now()
+		c.server.mu.Unlock()
+	})
+	return err
+}
+
+type hostAgentService struct {
+	hostagentpb.UnimplementedHostAgentServer
+	server *Server
+	ctx    context.Context
+	stop   context.CancelFunc
+}
+
 func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	defer listener.Close()
-	defer s.collectors.Wait()
-	var runs sync.WaitGroup
-	defer runs.Wait()
-	go func() { <-ctx.Done(); _ = listener.Close() }()
-	idle := time.NewTicker(min(s.opts.IdleTimeout, time.Second))
-	defer idle.Stop()
+	serverCtx, cancel := context.WithCancel(ctx)
+	grpcServer := grpc.NewServer(
+		grpc.KeepaliveParams(keepalive.ServerParameters{
+			Time:    agentKeepaliveEvery,
+			Timeout: agentKeepaliveTimeout,
+		}),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
+			MinTime:             agentKeepaliveEvery,
+			PermitWithoutStream: true,
+		}),
+	)
+	hostagentpb.RegisterHostAgentServer(grpcServer, &hostAgentService{server: s, ctx: serverCtx, stop: cancel})
+	stopping := make(chan struct{})
 	go func() {
+		defer close(stopping)
+		<-serverCtx.Done()
+		grpcServer.GracefulStop()
+	}()
+	idle := time.NewTicker(min(s.opts.IdleTimeout, time.Second))
+	monitorDone := make(chan struct{})
+	go func() {
+		defer close(monitorDone)
+		defer idle.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-serverCtx.Done():
 				return
 			case <-idle.C:
 				s.mu.Lock()
@@ -165,124 +225,102 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 			}
 		}
 	}()
-	for {
-		conn, err := listener.Accept()
-		if err != nil {
-			stopped := ctx.Err() != nil
-			cancel()
-			if stopped {
-				return nil
-			}
-			return fmt.Errorf("accept agent client: %w", err)
-		}
-		s.mu.Lock()
-		s.clients++
-		s.mu.Unlock()
-		runs.Add(1)
-		go func() {
-			defer runs.Done()
-			defer conn.Close()
-			defer func() { s.mu.Lock(); s.clients--; s.idleSince = time.Now(); s.mu.Unlock() }()
-			s.serveClient(ctx, conn, cancel)
-		}()
+	serveErr := grpcServer.Serve(&countingListener{Listener: listener, server: s})
+	cancel()
+	grpcServer.Stop()
+	<-stopping
+	<-monitorDone
+	_ = listener.Close()
+	s.collectors.Wait()
+	if serveErr == nil || serverCtx.Err() != nil || errors.Is(serveErr, net.ErrClosed) {
+		return nil
+	}
+	return fmt.Errorf("serve agent client: %w", serveErr)
+}
+
+func (s *hostAgentService) Hello(context.Context, *hostagentpb.HelloRequest) (*hostagentpb.HelloResponse, error) {
+	return &hostagentpb.HelloResponse{Protocol: Protocol, ServerTime: timestamppb.Now()}, nil
+}
+
+func (s *hostAgentService) registerSubscription(id string) bool {
+	s.server.mu.Lock()
+	defer s.server.mu.Unlock()
+	if _, exists := s.server.subscriptions[id]; exists {
+		return false
+	}
+	s.server.subscriptions[id] = nil
+	return true
+}
+
+func (s *hostAgentService) noteObservation(id string, at *time.Time) {
+	s.server.mu.Lock()
+	defer s.server.mu.Unlock()
+	if _, exists := s.server.subscriptions[id]; exists {
+		s.server.subscriptions[id] = at
 	}
 }
 
-func writeMessage(conn net.Conn, msg Message) error {
-	msg.Protocol = Protocol
-	now := time.Now()
-	msg.ServerTime = &now
-	_ = conn.SetWriteDeadline(time.Now().Add(RPCTimeout))
-	if err := json.NewEncoder(conn).Encode(msg); err != nil {
-		return fmt.Errorf("write agent message: %w", err)
-	}
-	return nil
+func (s *hostAgentService) unregisterSubscription(id string) {
+	s.server.mu.Lock()
+	defer s.server.mu.Unlock()
+	delete(s.server.subscriptions, id)
 }
 
-func readRequests(ctx context.Context, conn net.Conn) <-chan Request {
-	requests := make(chan Request)
-	go func() {
-		defer close(requests)
-		scanner := bufio.NewScanner(conn)
-		scanner.Buffer(make([]byte, 4096), 4096)
-		for scanner.Scan() {
-			var req Request
-			if json.Unmarshal(scanner.Bytes(), &req) != nil {
-				return
-			}
-			select {
-			case requests <- req:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	return requests
-}
-
-func (s *Server) serveClient(ctx context.Context, conn net.Conn, stop context.CancelFunc) {
-	serverCtx := ctx
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = conn.Close()
-		case <-done:
-		}
-	}()
-	if writeMessage(conn, Message{Op: opHello}) != nil {
-		return
+func (s *hostAgentService) Subscribe(
+	req *hostagentpb.SubscribeRequest, stream hostagentpb.HostAgent_SubscribeServer,
+) error {
+	if len(req.GetHost()) > 1024 || req.GetSubscriptionId() == "" || len(req.GetSubscriptionId()) > 128 {
+		return status.Error(codes.InvalidArgument, "invalid observation subscription")
 	}
-	requests := readRequests(ctx, conn)
-	var updates <-chan domainagent.Observation
-	unsubscribe := func() {}
-	defer func() { unsubscribe() }()
-	var subscription Request
+	if !s.registerSubscription(req.GetSubscriptionId()) {
+		return status.Error(codes.AlreadyExists, "duplicate observation subscription")
+	}
+	defer s.unregisterSubscription(req.GetSubscriptionId())
+	if err := stream.SendHeader(metadata.MD{}); err != nil {
+		return fmt.Errorf("open observation subscription: %w", err)
+	}
+	updates, unsubscribe := s.server.subscribe(s.ctx, req.GetFull())
+	defer unsubscribe()
 	var previous []byte
-	var observedAt *time.Time
 	for {
 		select {
-		case <-ctx.Done():
-			return
-		case req, ok := <-requests:
-			if !ok {
-				return
-			}
-			switch req.Op {
-			case opSubscribe:
-				if updates != nil || len(req.Host) > 1024 {
-					return
-				}
-				subscription = req
-				updates, unsubscribe = s.subscribe(serverCtx, req.Full)
-			case opPing:
-				if writeMessage(conn, Message{Op: opPong, ID: req.ID, ObservedAt: observedAt}) != nil {
-					return
-				}
-			case stopCommand:
-				_ = writeMessage(conn, Message{Op: "stopped", ID: req.ID})
-				stop()
-				return
-			default:
-				return
-			}
+		case <-stream.Context().Done():
+			return nil
+		case <-s.ctx.Done():
+			return nil
 		case observation := <-updates:
 			var err error
-			previous, err = sendObservation(conn, observation, subscription.Host, previous)
+			previous, err = sendSnapshot(stream, observation, req.GetHost(), previous)
 			if err != nil {
-				return
+				return err
 			}
-			observedAt = observation.CollectedAt()
+			s.noteObservation(req.GetSubscriptionId(), observation.CollectedAt())
 		}
 	}
+}
+
+func (s *hostAgentService) Ping(
+	_ context.Context, req *hostagentpb.PingRequest,
+) (*hostagentpb.Pong, error) {
+	s.server.mu.Lock()
+	observedAt, exists := s.server.subscriptions[req.GetSubscriptionId()]
+	s.server.mu.Unlock()
+	if req.GetSubscriptionId() == "" || !exists {
+		return nil, status.Error(codes.NotFound, "unknown observation subscription")
+	}
+	return &hostagentpb.Pong{Id: req.GetId(), ObservedAt: protoTime(observedAt)}, nil
+}
+
+func (s *hostAgentService) Stop(
+	_ context.Context, req *hostagentpb.StopRequest,
+) (*hostagentpb.StopResponse, error) {
+	go s.stop()
+	return &hostagentpb.StopResponse{Id: req.GetId()}, nil
 }
 
 func observationMessage(observation domainagent.Observation, host string) Message {
 	result, list := observation.Snapshot(host)
-	msg := Message{Op: opSnapshot, Host: result, Tasks: list, BoardAgents: result.BoardAgents,
+	msg := Message{Host: result, Tasks: list, BoardAgents: result.BoardAgents,
 		Availability: result.CollectAvailability}
 	for _, file := range result.UnreadableStateFiles {
 		msg.UnreadableNames = append(msg.UnreadableNames, file.SourceName)
@@ -293,18 +331,37 @@ func observationMessage(observation domainagent.Observation, host string) Messag
 	return msg
 }
 
-func sendObservation(conn net.Conn, observation domainagent.Observation, host string, previous []byte) ([]byte, error) {
-	msg := observationMessage(observation, host)
-	// Collection timestamps are freshness, not a state change.
-	at := msg.Host.CollectedAt
-	msg.Host.CollectedAt = nil
-	state, err := json.Marshal(msg)
+func snapshotState(snapshot *hostagentpb.Snapshot) ([]byte, error) {
+	comparison, ok := proto.Clone(snapshot).(*hostagentpb.Snapshot)
+	if !ok {
+		return nil, errors.New("clone observation snapshot")
+	}
+	if comparison.Host != nil {
+		comparison.Host.CollectedAt = nil
+	}
+	state, err := proto.MarshalOptions{Deterministic: true}.Marshal(comparison)
 	if err != nil {
 		return nil, fmt.Errorf("encode observation: %w", err)
+	}
+	return state, nil
+}
+
+func sendSnapshot(
+	stream hostagentpb.HostAgent_SubscribeServer,
+	observation domainagent.Observation,
+	host string,
+	previous []byte,
+) ([]byte, error) {
+	snapshot := snapshotToProto(observationMessage(observation, host))
+	state, err := snapshotState(snapshot)
+	if err != nil {
+		return previous, err
 	}
 	if bytes.Equal(previous, state) {
 		return previous, nil
 	}
-	msg.Host.CollectedAt = at
-	return state, writeMessage(conn, msg)
+	if err = stream.Send(snapshot); err != nil {
+		return previous, fmt.Errorf("write agent snapshot: %w", err)
+	}
+	return state, nil
 }
