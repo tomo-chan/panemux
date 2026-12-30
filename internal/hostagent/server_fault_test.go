@@ -2,6 +2,7 @@ package hostagent
 
 import (
 	"context"
+	"net"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -122,4 +123,92 @@ func TestNewSubscriberReceivesCachedObservationWithoutCollectingAgain(t *testing
 		t.Fatal("new subscriber did not immediately receive the cached observation")
 	}
 	require.EqualValues(t, 1, calls.Load(), "cached delivery must not start another collection")
+}
+
+type byteCountingListener struct {
+	net.Listener
+	written *atomic.Int64
+}
+
+func (l *byteCountingListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &byteCountingConn{Conn: conn, written: l.written}, nil
+}
+
+type byteCountingConn struct {
+	net.Conn
+	written *atomic.Int64
+}
+
+func (c *byteCountingConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.written.Add(int64(n))
+	return n, err //nolint:wrapcheck // preserve the underlying connection write error
+}
+
+func TestServerShutdownForcesBlockedSubscriberSend(t *testing.T) {
+	collected := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	observation := staticObservation{
+		collectedAt: &collected,
+		result:      domainagent.HostResult{Status: domainagent.HostOK, CollectedAt: &collected},
+		tasks:       []domainagent.Task{{ID: "large", CWD: strings.Repeat("x", 2*1024*1024)}},
+	}
+	server := NewServer(ServerOptions{Interval: time.Hour, Collect: func(context.Context, bool) domainagent.Observation {
+		return observation
+	}})
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	written := atomic.Int64{}
+	counting := &byteCountingListener{Listener: listener, written: &written}
+	serverCtx, cancelServer := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(serverCtx, counting) }()
+
+	conn := grpcTestConn(t, listener.Addr().String())
+	rpc := hostagentpb.NewHostAgentClient(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	subscription, err := rpc.Subscribe(ctx, &hostagentpb.SubscribeRequest{Host: "remote", SubscriptionId: "blocked"})
+	require.NoError(t, err)
+	_, err = subscription.Header()
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return written.Load() >= 64*1024 }, time.Second, time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
+
+	cancelServer()
+	timedOut := false
+	select {
+	case err = <-done:
+		require.NoError(t, err)
+	case <-time.After(1500 * time.Millisecond):
+		timedOut = true
+	}
+	if timedOut {
+		_ = conn.Close()
+		select {
+		case err = <-done:
+			require.NoError(t, err)
+		case <-time.After(2 * time.Second):
+			t.Fatal("blocked agent server did not stop even after its client closed")
+		}
+	}
+	require.False(t, timedOut, "agent server shutdown waited indefinitely for a subscriber that stopped reading")
+}
+
+func TestSubscriptionRejectsAnInvalidObservationClock(t *testing.T) {
+	observation := taskObservation(t, true)
+	server := NewServer(ServerOptions{Interval: time.Hour, Collect: func(context.Context, bool) domainagent.Observation {
+		return observation
+	}})
+	address, _ := serveGRPCTestServer(t, server)
+	rpc := hostagentpb.NewHostAgentClient(grpcTestConn(t, address))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	subscription, err := rpc.Subscribe(ctx, &hostagentpb.SubscribeRequest{Host: "remote", SubscriptionId: "invalid-clock"})
+	require.NoError(t, err)
+	_, err = subscription.Recv()
+	require.ErrorContains(t, err, "encode observation")
 }

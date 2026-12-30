@@ -24,6 +24,7 @@ import (
 const Protocol = 4
 const RPCTimeout = 5 * time.Second
 const maxMessage = 16 << 20
+const serverShutdownGrace = time.Second
 
 const (
 	agentKeepaliveEvery   = 15 * time.Second
@@ -64,10 +65,15 @@ type observationLane struct {
 	latest      *domainagent.Observation
 }
 
+type subscriptionState struct {
+	observedAt *time.Time
+	sequence   uint64
+}
+
 type Server struct {
 	lanes         [2]observationLane
 	idleSince     time.Time
-	subscriptions map[string]*time.Time
+	subscriptions map[string]subscriptionState
 	opts          ServerOptions
 	collectors    sync.WaitGroup
 	clients       int
@@ -81,7 +87,7 @@ func NewServer(opts ServerOptions) *Server {
 	if opts.IdleTimeout <= 0 {
 		opts.IdleTimeout = 5 * time.Minute
 	}
-	return &Server{opts: opts, idleSince: time.Now(), subscriptions: map[string]*time.Time{}}
+	return &Server{opts: opts, idleSince: time.Now(), subscriptions: map[string]subscriptionState{}}
 }
 
 func (s *Server) subscribe(ctx context.Context, full bool) (<-chan domainagent.Observation, func()) {
@@ -202,7 +208,19 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	go func() {
 		defer close(stopping)
 		<-serverCtx.Done()
-		grpcServer.GracefulStop()
+		graceful := make(chan struct{})
+		go func() {
+			grpcServer.GracefulStop()
+			close(graceful)
+		}()
+		timer := time.NewTimer(serverShutdownGrace)
+		defer timer.Stop()
+		select {
+		case <-graceful:
+		case <-timer.C:
+			grpcServer.Stop()
+			<-graceful
+		}
 	}()
 	idle := time.NewTicker(min(s.opts.IdleTimeout, time.Second))
 	monitorDone := make(chan struct{})
@@ -248,15 +266,17 @@ func (s *hostAgentService) registerSubscription(id string) bool {
 	if _, exists := s.server.subscriptions[id]; exists {
 		return false
 	}
-	s.server.subscriptions[id] = nil
+	s.server.subscriptions[id] = subscriptionState{}
 	return true
 }
 
-func (s *hostAgentService) noteObservation(id string, at *time.Time) {
+func (s *hostAgentService) noteObservation(id string, at *time.Time, sequence uint64) {
 	s.server.mu.Lock()
 	defer s.server.mu.Unlock()
-	if _, exists := s.server.subscriptions[id]; exists {
-		s.server.subscriptions[id] = at
+	if state, exists := s.server.subscriptions[id]; exists {
+		state.observedAt = at
+		state.sequence = sequence
+		s.server.subscriptions[id] = state
 	}
 }
 
@@ -286,6 +306,7 @@ func (s *hostAgentService) Subscribe(
 	updates, unsubscribe := s.server.subscribe(s.ctx, req.GetFull())
 	defer unsubscribe()
 	var previous []byte
+	var sequence uint64
 	for {
 		select {
 		case <-stream.Context().Done():
@@ -294,11 +315,15 @@ func (s *hostAgentService) Subscribe(
 			return nil
 		case observation := <-updates:
 			var err error
-			previous, err = sendSnapshot(stream, observation, req.GetHost(), previous)
+			var sent bool
+			previous, sent, err = sendSnapshot(stream, observation, req.GetHost(), previous, sequence+1)
 			if err != nil {
 				return err
 			}
-			s.noteObservation(req.GetSubscriptionId(), observation.CollectedAt())
+			if sent {
+				sequence++
+			}
+			s.noteObservation(req.GetSubscriptionId(), observation.CollectedAt(), sequence)
 		}
 	}
 }
@@ -307,12 +332,14 @@ func (s *hostAgentService) Ping(
 	_ context.Context, req *hostagentpb.PingRequest,
 ) (*hostagentpb.Pong, error) {
 	s.server.mu.Lock()
-	observedAt, exists := s.server.subscriptions[req.GetSubscriptionId()]
+	state, exists := s.server.subscriptions[req.GetSubscriptionId()]
 	s.server.mu.Unlock()
 	if req.GetSubscriptionId() == "" || !exists {
 		return nil, statusError(codes.NotFound, "unknown observation subscription")
 	}
-	return &hostagentpb.Pong{Id: req.GetId(), ObservedAt: protoTime(observedAt)}, nil
+	return &hostagentpb.Pong{
+		Id: req.GetId(), ObservedAt: protoTime(state.observedAt), SnapshotSequence: state.sequence,
+	}, nil
 }
 
 func (s *hostAgentService) Stop(
@@ -368,7 +395,7 @@ func snapshotState(snapshot *hostagentpb.Snapshot) ([]byte, error) {
 		return nil, fmt.Errorf("encode observation: %w", err)
 	}
 	comparison, ok := proto.Clone(snapshot).(*hostagentpb.Snapshot)
-	if !ok {
+	if !ok { //coverage:exempt proto.Clone of a generated protobuf message always returns that message type
 		return nil, errors.New("clone observation snapshot")
 	}
 	if comparison.Host != nil {
@@ -386,17 +413,19 @@ func sendSnapshot(
 	observation domainagent.Observation,
 	host string,
 	previous []byte,
-) ([]byte, error) {
+	sequence uint64,
+) ([]byte, bool, error) {
 	snapshot := snapshotToProto(observationMessage(observation, host))
 	state, err := snapshotState(snapshot)
 	if err != nil {
-		return previous, err
+		return previous, false, err
 	}
 	if bytes.Equal(previous, state) {
-		return previous, nil
+		return previous, false, nil
 	}
+	snapshot.Sequence = sequence
 	if err = stream.Send(snapshot); err != nil {
-		return previous, fmt.Errorf("write agent snapshot: %w", err)
+		return previous, false, fmt.Errorf("write agent snapshot: %w", err)
 	}
-	return state, nil
+	return state, true, nil
 }

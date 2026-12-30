@@ -29,9 +29,11 @@ func TestGRPCPingAndIdleExit(t *testing.T) {
 	snapshot, err := subscription.Recv()
 	require.NoError(t, err)
 	require.Equal(t, "remote", snapshot.GetHost().GetName())
+	require.EqualValues(t, 1, snapshot.GetSequence())
 	pong, err := rpc.Ping(ctx, &hostagentpb.PingRequest{Id: 7, SubscriptionId: "idle"})
 	require.NoError(t, err)
 	require.EqualValues(t, 7, pong.GetId())
+	require.EqualValues(t, 1, pong.GetSnapshotSequence())
 	require.NoError(t, conn.Close())
 	shutdown()
 }

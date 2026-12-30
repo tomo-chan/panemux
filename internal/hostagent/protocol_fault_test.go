@@ -191,3 +191,14 @@ func closedExit() <-chan error {
 	ch <- errors.New("child failed")
 	return ch
 }
+
+func TestStopConnectionAddsDeadlineWhenCallerHasNone(t *testing.T) {
+	address := serveHostAgentRPCs(t, hostAgentRPCHandlers{stop: func(
+		_ context.Context, req *hostagentpb.StopRequest,
+	) (*hostagentpb.StopResponse, error) {
+		return &hostagentpb.StopResponse{Id: req.GetId()}, nil
+	}})
+	conn, err := net.Dial("tcp", address)
+	require.NoError(t, err)
+	require.NoError(t, stopConnection(context.Background(), conn, "agent.sock"))
+}

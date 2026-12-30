@@ -223,11 +223,12 @@ func (x *PingRequest) GetSubscriptionId() string {
 }
 
 type Pong struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	ObservedAt    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=observed_at,json=observedAt,proto3" json:"observed_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Id               uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	ObservedAt       *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=observed_at,json=observedAt,proto3" json:"observed_at,omitempty"`
+	SnapshotSequence uint64                 `protobuf:"varint,3,opt,name=snapshot_sequence,json=snapshotSequence,proto3" json:"snapshot_sequence,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Pong) Reset() {
@@ -272,6 +273,13 @@ func (x *Pong) GetObservedAt() *timestamppb.Timestamp {
 		return x.ObservedAt
 	}
 	return nil
+}
+
+func (x *Pong) GetSnapshotSequence() uint64 {
+	if x != nil {
+		return x.SnapshotSequence
+	}
+	return 0
 }
 
 type StopRequest struct {
@@ -369,6 +377,7 @@ type Snapshot struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Host          *HostResult            `protobuf:"bytes,1,opt,name=host,proto3" json:"host,omitempty"`
 	Tasks         []*Task                `protobuf:"bytes,2,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	Sequence      uint64                 `protobuf:"varint,3,opt,name=sequence,proto3" json:"sequence,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -415,6 +424,13 @@ func (x *Snapshot) GetTasks() []*Task {
 		return x.Tasks
 	}
 	return nil
+}
+
+func (x *Snapshot) GetSequence() uint64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
 }
 
 type HostResult struct {
@@ -1021,18 +1037,20 @@ const file_panemux_hostagent_v1_hostagent_proto_rawDesc = "" +
 	"\x0fsubscription_id\x18\x03 \x01(\tR\x0esubscriptionId\"F\n" +
 	"\vPingRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12'\n" +
-	"\x0fsubscription_id\x18\x02 \x01(\tR\x0esubscriptionId\"S\n" +
+	"\x0fsubscription_id\x18\x02 \x01(\tR\x0esubscriptionId\"\x80\x01\n" +
 	"\x04Pong\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12;\n" +
 	"\vobserved_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"observedAt\"\x1d\n" +
+	"observedAt\x12+\n" +
+	"\x11snapshot_sequence\x18\x03 \x01(\x04R\x10snapshotSequence\"\x1d\n" +
 	"\vStopRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\"\x1e\n" +
 	"\fStopResponse\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\x04R\x02id\"r\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\"\x8e\x01\n" +
 	"\bSnapshot\x124\n" +
 	"\x04host\x18\x01 \x01(\v2 .panemux.hostagent.v1.HostResultR\x04host\x120\n" +
-	"\x05tasks\x18\x02 \x03(\v2\x1a.panemux.hostagent.v1.TaskR\x05tasks\"\xf0\x03\n" +
+	"\x05tasks\x18\x02 \x03(\v2\x1a.panemux.hostagent.v1.TaskR\x05tasks\x12\x1a\n" +
+	"\bsequence\x18\x03 \x01(\x04R\bsequence\"\xf0\x03\n" +
 	"\n" +
 	"HostResult\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +

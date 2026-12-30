@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"panemux/internal/agent"
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/hostagent/hostagentpb"
@@ -94,4 +95,30 @@ func TestProtocolDispositionAdmitsFirstGRPCProtocolAsNMinusOne(t *testing.T) {
 
 func TestGeneratedWirePackageIsCommitted(t *testing.T) {
 	var _ hostagentpb.HostAgentClient
+}
+
+func TestSnapshotWireRejectsMissingAndMalformedShapes(t *testing.T) {
+	require.Zero(t, locationFromProto(nil))
+	_, err := messageFromProto(nil)
+	require.Error(t, err)
+	_, err = messageFromProto(&hostagentpb.Snapshot{})
+	require.Error(t, err)
+	_, err = snapshotState(nil)
+	require.Error(t, err)
+
+	invalid := &timestamppb.Timestamp{Seconds: -62135596801}
+	for _, field := range []string{"status_since", "started_at"} {
+		t.Run(field, func(t *testing.T) {
+			snapshot := snapshotToProto(Message{Tasks: []domainagent.Task{{ID: "task"}}})
+			if field == "status_since" {
+				snapshot.Tasks[0].StatusSince = invalid
+			} else {
+				snapshot.Tasks[0].StartedAt = invalid
+			}
+			_, err = messageFromProto(snapshot)
+			require.Error(t, err)
+			_, err = snapshotState(snapshot)
+			require.Error(t, err)
+		})
+	}
 }

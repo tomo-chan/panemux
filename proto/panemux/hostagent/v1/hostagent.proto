@@ -37,6 +37,7 @@ message PingRequest {
 message Pong {
   uint64 id = 1;
   google.protobuf.Timestamp observed_at = 2;
+  uint64 snapshot_sequence = 3;
 }
 
 message StopRequest {
@@ -53,6 +54,7 @@ message StopResponse {
 message Snapshot {
   HostResult host = 1;
   repeated Task tasks = 2;
+  uint64 sequence = 3;
 }
 
 message HostResult {

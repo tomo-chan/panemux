@@ -2,6 +2,7 @@ package hostagent
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -90,6 +91,8 @@ type stream struct {
 	latest         *Message
 	subscriptionID string
 	sequence       uint64
+	latestSequence uint64
+	pongSequence   uint64
 	once           sync.Once
 	mu             sync.Mutex
 }
@@ -133,7 +136,7 @@ func (c *Client) openConnection(ctx context.Context, h host.Host, path string) (
 			}
 			return contextOnlyConn{Conn: conn}, nil
 		}))
-	if err != nil {
+	if err != nil { //coverage:exempt grpc.NewClient validates only this fixed valid target and option set
 		return nil, fmt.Errorf("agent gRPC channel: %w", err)
 	}
 	connectCtx, cancelConnect := context.WithTimeout(ctx, connectionTimeout)
@@ -192,7 +195,7 @@ func (c *Client) connectionFor(ctx context.Context, h host.Host, path string) (*
 		opened.forceClose()
 		return current, nil
 	}
-	if !opened.acquire() {
+	if !opened.acquire() { //coverage:exempt a newly opened connection starts open, so its first acquire always succeeds
 		c.connMu.Unlock()
 		opened.forceClose()
 		return nil, errors.New("agent gRPC channel closed")
@@ -204,7 +207,7 @@ func (c *Client) connectionFor(ctx context.Context, h host.Host, path string) (*
 
 func newStream(handshakeCtx context.Context, conn *hostConnection, name string, full bool) (*stream, error) {
 	streamCtx, cancel := context.WithCancel(conn.ctx)
-	id := fmt.Sprintf("observation-%d", subscriptionSequence.Add(1))
+	id := fmt.Sprintf("observation-%s-%d", rand.Text(), subscriptionSequence.Add(1))
 	rpcStream, err := conn.rpc.Subscribe(streamCtx, &hostagentpb.SubscribeRequest{
 		Host: name, Full: full, SubscriptionId: id,
 	})
@@ -247,6 +250,7 @@ func (s *stream) read() {
 			} else {
 				adjustObservationClock(&msg, s.conn.clockOffset)
 				s.latest = &msg
+				s.latestSequence = snapshot.GetSequence()
 			}
 		}
 		close(s.changed)
@@ -292,6 +296,7 @@ func (s *stream) ping(ctx context.Context) error {
 		return fmt.Errorf("agent ping: %w", err)
 	}
 	s.mu.Lock()
+	s.pongSequence = pong.GetSnapshotSequence()
 	if observedAt != nil {
 		at := observedAt.Add(s.conn.clockOffset)
 		s.observedAt = &at
@@ -306,11 +311,12 @@ func (s *stream) snapshot(ctx context.Context) (Message, error) {
 	for {
 		s.mu.Lock()
 		msg, err, changed, at := s.latest, s.err, s.changed, s.observedAt
+		latestSequence, pongSequence := s.latestSequence, s.pongSequence
 		s.mu.Unlock()
 		if err != nil {
 			return Message{}, err
 		}
-		if msg != nil {
+		if msg != nil && latestSequence >= pongSequence {
 			snapshot := *msg
 			snapshot.Tasks = slices.Clone(msg.Tasks)
 			snapshot.Host.UnreadableStateFiles = slices.Clone(msg.Host.UnreadableStateFiles)

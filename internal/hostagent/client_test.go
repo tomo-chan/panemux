@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -204,4 +205,31 @@ func TestStartPreflightAppliesProtocolVersionRules(t *testing.T) {
 			require.False(t, started, "an incompatible or exec-fallback agent must not be started for gRPC")
 		})
 	}
+}
+
+func TestSubscriptionIDSurvivesProcessCounterReset(t *testing.T) {
+	ids := make(chan string, 2)
+	rpc := hostAgentClientHandlers{subscribe: func(
+		_ context.Context, req *hostagentpb.SubscribeRequest, _ ...grpc.CallOption,
+	) (hostagentpb.HostAgent_SubscribeClient, error) {
+		ids <- req.GetSubscriptionId()
+		return testSubscribeClient{}, nil
+	}}
+	conn := unitHostConnection(t, rpc)
+	open := func() {
+		require.True(t, conn.acquire())
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		stream, err := newStream(ctx, conn, "remote", false)
+		cancel()
+		require.NoError(t, err)
+		stream.close()
+	}
+
+	subscriptionSequence.Store(0)
+	open()
+	firstID := <-ids
+	subscriptionSequence.Store(0)
+	open()
+	secondID := <-ids
+	require.NotEqual(t, firstID, secondID)
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -158,18 +159,21 @@ func Stop(ctx context.Context) error {
 	return stopConnection(ctx, conn, path)
 }
 
+func singleUseStopDialer(conn net.Conn) func(context.Context, string) (net.Conn, error) {
+	dialed := atomic.Bool{}
+	return func(context.Context, string) (net.Conn, error) {
+		if dialed.Swap(true) {
+			return nil, errors.New("agent stop connection reused")
+		}
+		return conn, nil
+	}
+}
+
 func stopConnection(ctx context.Context, conn net.Conn, path string) error {
-	dialed := false
 	grpcConn, err := grpc.NewClient("passthrough:///hostagent-stop",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
-			if dialed {
-				return nil, errors.New("agent stop connection reused")
-			}
-			dialed = true
-			return conn, nil
-		}))
-	if err != nil {
+		grpc.WithContextDialer(singleUseStopDialer(conn)))
+	if err != nil { //coverage:exempt grpc.NewClient validates only this fixed valid target and option set
 		return fmt.Errorf("agent stop channel: %w", err)
 	}
 	defer grpcConn.Close()

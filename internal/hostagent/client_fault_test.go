@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -146,4 +147,102 @@ func TestInvalidRuntimePathsFailAllLifecycleOperations(t *testing.T) {
 	_, err = Start(context.Background())
 	require.Error(t, err)
 	require.Error(t, retireStoppedSocket("relative", io.ErrClosedPipe))
+}
+
+func TestContextOnlyConnIgnoresDeadlines(t *testing.T) {
+	conn := contextOnlyConn{}
+	require.NoError(t, conn.SetDeadline(time.Now()))
+	require.NoError(t, conn.SetReadDeadline(time.Now()))
+	require.NoError(t, conn.SetWriteDeadline(time.Now()))
+}
+
+func TestOpenConnectionReportsHelloFailureAndInvalidClock(t *testing.T) {
+	invalidTime := &timestamppb.Timestamp{Seconds: -62135596801}
+	for _, test := range []struct {
+		name  string
+		hello func(context.Context, *hostagentpb.HelloRequest) (*hostagentpb.HelloResponse, error)
+	}{
+		{name: "rpc failure", hello: func(context.Context, *hostagentpb.HelloRequest) (*hostagentpb.HelloResponse, error) {
+			return nil, io.ErrClosedPipe
+		}},
+		{name: "invalid clock", hello: func(context.Context, *hostagentpb.HelloRequest) (*hostagentpb.HelloResponse, error) {
+			return &hostagentpb.HelloResponse{Protocol: Protocol, ServerTime: invalidTime}, nil
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			address := serveHostAgentRPCs(t, hostAgentRPCHandlers{hello: test.hello})
+			client := &Client{dial: dialTCPTestServer(address)}
+			_, err := client.openConnection(context.Background(), "remote", "/runtime/demo/agent.sock")
+			require.ErrorContains(t, err, "agent hello")
+		})
+	}
+}
+
+func TestConnectionForJoinsConcurrentlyOpenedConnection(t *testing.T) {
+	server := NewServer(ServerOptions{Collect: func(context.Context, bool) domainagent.Observation {
+		return staticObservation{result: domainagent.HostResult{Status: domainagent.HostOK}}
+	}})
+	address, _ := serveGRPCTestServer(t, server)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	client := NewClient(fixedStartTool(), nil)
+	client.dial = func(ctx context.Context, h host.Host, path string) (net.Conn, error) {
+		once.Do(func() { close(started) })
+		<-release
+		return dialTCPTestServer(address)(ctx, h, path)
+	}
+	defer client.Close()
+	type connectionResult struct {
+		conn *hostConnection
+		err  error
+	}
+	result := make(chan connectionResult, 1)
+	go func() {
+		conn, err := client.connectionFor(context.Background(), "remote", "/runtime/demo/agent.sock")
+		result <- connectionResult{conn: conn, err: err}
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("the concurrent dial did not start")
+	}
+	current := unitHostConnection(t, hostAgentClientHandlers{})
+	client.connMu.Lock()
+	client.connections["remote"] = current
+	client.connMu.Unlock()
+	close(release)
+	select {
+	case opened := <-result:
+		require.NoError(t, opened.err)
+		require.Same(t, current, opened.conn)
+	case <-time.After(2 * time.Second):
+		t.Fatal("connectionFor did not join the current connection")
+	}
+}
+
+func TestNewStreamReportsSubscribeAndHeaderFailures(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		subscribe func(context.Context, *hostagentpb.SubscribeRequest, ...grpc.CallOption) (hostagentpb.HostAgent_SubscribeClient, error)
+	}{
+		{name: "subscribe", subscribe: func(context.Context, *hostagentpb.SubscribeRequest,
+			...grpc.CallOption) (hostagentpb.HostAgent_SubscribeClient, error) {
+			return nil, io.ErrClosedPipe
+		}},
+		{name: "header", subscribe: func(context.Context, *hostagentpb.SubscribeRequest,
+			...grpc.CallOption) (hostagentpb.HostAgent_SubscribeClient, error) {
+			return testSubscribeClient{headerErr: io.ErrClosedPipe}, nil
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			conn := unitHostConnection(t, hostAgentClientHandlers{subscribe: test.subscribe})
+			require.True(t, conn.acquire())
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			_, err := newStream(ctx, conn, "remote", false)
+			cancel()
+			conn.release()
+			require.ErrorContains(t, err, "subscribe agent")
+		})
+	}
 }
