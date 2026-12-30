@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: "Runtime and sandbox"
-description: "Exact Go and Node toolchain selection, bootstrap rules, and Claude Code sandbox permissions and limits."
+description: "Exact Go, Node, and protobuf toolchain selection, bootstrap rules, and Claude Code sandbox permissions and limits."
 ---
 
 # Runtime and sandbox
@@ -58,6 +58,27 @@ golangci-lint v2.16.0 requires a newer Go toolchain to compile from source than 
 [golangci-lint install documentation](https://golangci-lint.run/docs/welcome/install/local/)
 recommends the binary distribution rather than guaranteeing `go install`. Run
 `make test-golangci-lint-install` when changing this acquisition path.
+
+## Protocol buffer toolchain
+
+`proto/panemux/hostagent/v1/hostagent.proto` is the host-agent wire schema's source of truth. The
+committed `internal/hostagent/hostagentpb/*.pb.go` files are the generated Go bindings, so an
+ordinary panemux or panemux-agent build does not need protoc. Change the schema, regenerate, and
+commit the generated diff in the same change; never hand-edit the generated files.
+
+`Makefile` pins the protoc compiler with `PROTOC_VERSION`. `make proto-deps` (part of
+`make install-deps` and `make install-deps-ci`) runs `scripts/protoc_install.sh`, installs the
+compiler below `.cache/tools/protoc/<version>/`, and builds checkout-local `protoc-gen-go` and
+`protoc-gen-go-grpc` binaries from the module-pinned Go `tool` directives. protoc itself cannot be
+a Go tool because it is a C++ binary distributed independently of this module. The compiler pin
+and the SHA256 digest in `scripts/protoc_install.sh` must change together; the acquisition and
+fail-closed requirements are in
+[Development runtime bootstrap](../security/overview.md#development-runtime-bootstrap).
+
+Use `make generate-proto` after editing the schema and `make check-proto-generated` to prove the
+committed bindings are fresh. Run `make test-protoc-install` when changing acquisition, locking,
+archive validation, platform selection, or publication. Both generation and the installer test use
+checkout-local tools and fixture networks; they do not use a caller's protoc.
 
 ## Claude Code sandbox
 

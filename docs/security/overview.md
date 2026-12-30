@@ -74,6 +74,18 @@ of a destination symlink or corrupt installed binary. It is a tool binary, not a
 for panemux; see
 [golangci-lint bootstrap](../engineering/runtime-and-sandbox.md#golangci-lint-bootstrap).
 
+The host-agent transport uses grpc-go and protobuf as exact Go module pins in `go.mod`/`go.sum`.
+The generated host-agent Go bindings are committed, so building panemux or panemux-agent neither
+downloads nor executes protoc. Schema regeneration uses a development-only pinned protoc binary:
+only the allowlisted macOS/Linux architecture archives from the official protocolbuffers/protobuf GitHub
+release over HTTPS, with the exact version pin and its SHA256 digest updated together, checksum
+verification before extraction, no archive symlinks, regular-file validation of the compiler and
+well-known-type includes, exact startup-version validation, checkout-local atomic publication under
+an exclusive lock, offline reuse of an exact cached installation, and fail-closed handling of a
+destination symlink or partial/corrupt installation. The Go generator plugins are module-pinned
+`tool` dependencies rather than separately downloaded executables; see
+[Protocol buffer toolchain](../engineering/runtime-and-sandbox.md#protocol-buffer-toolchain).
+
 ## agmsg release proposal CI
 
 Upstream installers and agmsg scripts run in jobs without GitHub App secrets. Publication uses a

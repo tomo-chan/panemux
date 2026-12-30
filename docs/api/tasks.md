@@ -414,5 +414,5 @@ two-minute deadline including acquisition/build. All routes use the shared brows
 other task routes do.
 
 The [backend lifecycle contract](../backend/tasks/collection.md#optional-resident-host-agent)
-describes automatic fallback and idle shutdown. Agent NDJSON is internal to the SSH connection;
-public task snapshots and `/ws/events` keep their existing schemas.
+describes the protobuf/gRPC transport, automatic fallback and idle shutdown. The agent protocol is
+internal to the SSH connection; public task snapshots and `/ws/events` keep their existing schemas.

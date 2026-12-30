@@ -164,3 +164,24 @@ original cause. Collector tests cancel their parent context during cleanup indep
 unsubscribe behavior, so a broken unsubscribe fails an assertion instead of hanging teardown.
 Validate the default interval before advancing a synthetic clock to avoid an endless zero-delay
 collector under mutation.
+
+## Host-agent transport moves to gRPC (2026-12-31)
+
+The Phase 3A transport's operation set was already RPC-shaped — Hello, Subscribe, Ping and Stop —
+but panemux owned its framing and type evolution through JSON Lines. The resident agent now uses a
+protobuf schema and gRPC inside the same private Unix socket / SSH direct-streamlocal boundary.
+This supersedes the earlier JSON encoding choice, not the socket trust boundary, complete-snapshot
+model, fallback behavior, lifecycle or application-ping requirement. gRPC gives the wire surface a
+typed schema, multiplexed streams, context deadlines/cancellation and keepalives without keeping a
+second framing implementation; the `.proto` file is the schema's source of truth and the generated
+Go bindings are committed so users do not need protoc.
+
+Protocol admission is deliberately not numeric adjacency alone. Panemux accepts gRPC agent protocol
+N and N-1, but never below `firstGRPCProtocol = 4`. The floor is 4 because PR #672 used 3 for
+JSON Lines and no gRPC protocol 3 ever shipped. With the first gRPC release N=4, only
+protocol 4 is a gRPC peer. Protocol 2 is the one-release transition case: panemux does not try to
+start it for gRPC, keeps observing through the pre-existing SSH exec collector, and reports the
+agent as outdated. Apart from protocol 2's explicit fallback, versions outside that admission
+window — including 1, 3, older versions and agents newer than panemux — are incompatible. Retaining a JSON Lines implementation only for protocol 2 would require another
+removal PR and would not make the daemon itself speak gRPC; the exec collector is the smaller
+transition compatibility surface.

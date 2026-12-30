@@ -72,18 +72,30 @@ registration, or agmsg process. Each live/full lane collects once for all its su
 independent deadlines so a stalled full scan does not block live observation. The server renders
 host-qualified task and wait IDs for each configured SSH alias without collecting again.
 
-The backend first tries the installed agent, using one Unix socket path and SSH
-`direct-streamlocal@openssh.com` channels on the existing command connection. There is no stdio
-bridge. Each subscription receives an initial snapshot, then complete existing task JSON structures
-only when state changes, encoded as single-line NDJSON. Board detections, log versions and
-collection availability accompany the internal snapshot; the public task/event formats stay
-unchanged. Slow subscribers keep only the newest pending observation. The normal task-event observer
-reads this cache and continues to own browser publication.
+The backend first tries the installed agent, using the agent's Unix socket path directly on the
+panemux host or an SSH `direct-streamlocal@openssh.com` channel on the existing command connection
+to a remote host. There is no stdio bridge. For each host, live and full subscriptions share one
+gRPC channel multiplexed over that socket connection.
+`proto/panemux/hostagent/v1/hostagent.proto` is the wire schema's source of truth, and both
+panemux and panemux-agent use the same committed Go code generated from it. Each
+subscription receives an initial snapshot, then complete snapshot messages only when state changes.
+Board detections, log versions and collection availability accompany the internal snapshot; the
+public task/event formats stay unchanged. Slow subscribers keep only the newest pending observation.
+The normal task-event observer reads this cache and continues to own browser publication.
 
-A greeting validates protocol version 2 and supplies the host clock for timestamp correction. Every
-observation requires an application-level ping reply within five seconds, independently of SSH
-keepalives or unrelated transport traffic. Startup and streamlocal opening each have their own
-15-second budget; the greeting has a five-second budget. Initial snapshots have a separate 15-second
+A Hello RPC validates the agent protocol and supplies the host clock for timestamp correction. The
+admission rule is protocol N or N-1 with a floor of 4, plus a special non-gRPC path for protocol 2.
+With the current N=4, protocol 4 is the only gRPC peer; protocol 2 keeps observation on the
+existing SSH exec collector and is reported as outdated; protocols 1, 3, and 5 or newer are
+incompatible. Every observation requires an application-level ping reply within five seconds,
+independently of SSH keepalives, gRPC HTTP/2 keepalives or unrelated transport traffic. Both gRPC
+endpoints send HTTP/2 keepalive pings after 15 seconds of connection inactivity and require an
+acknowledgement within five seconds; they detect transport loss but never satisfy RPC liveness.
+RPC deadlines and cancellation travel in contexts because an SSH channel does not provide useful
+`net.Conn` deadline behavior.
+
+Startup and streamlocal opening each have their own
+15-second budget; Hello has a five-second budget. Initial snapshots have a separate 15-second
 wait. A pending snapshot falls back for that call while keeping its subscription for the next
 observation. Pong carries the collection time of the last observation processed by that
 subscription, including unchanged observations suppressed by deduplication. It never advertises a
@@ -100,7 +112,7 @@ uses normal exec derivation until that permission disappears, preserving Input g
 The binary entry point forwards its release version and exit status to CLI dispatch in
 `internal/hostagent`, which also owns daemon startup and lifecycle budgets.
 
-Clients close unused observation channels after 20 seconds, checked every five seconds. The daemon
+Clients close unused observation subscriptions after 20 seconds, checked every five seconds. The daemon
 self-launches on demand, without root, systemd or launchd, and exits five minutes after its final
 client disconnects. A reconnect receives the latest shared state while the daemon remains alive. The
 [process and SSH security requirements](../../security/process-and-ssh.md#resident-host-agent) cover

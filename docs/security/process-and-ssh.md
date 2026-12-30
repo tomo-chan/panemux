@@ -179,11 +179,19 @@ provenance.
 
 ## Resident host agent
 
-The optional observation daemon is user-owned and exposes only observation, ping and graceful stop
-on a private Unix socket. It accepts no scripts, arbitrary exec requests, TCP listeners or terminal
-input. The SSH client uses only `CommandConn` direct-streamlocal channels; disabled streamlocal
-forwarding, channel/RPC timeout or incompatible protocol uses the hardened exec collector.
-Application ping replies have their own deadline; SSH transport activity is not RPC liveness.
+The optional observation daemon is user-owned and exposes only its Hello, observation Subscribe,
+Ping and graceful Stop gRPC methods on a private Unix socket. It accepts no scripts, arbitrary exec
+requests, TCP listeners or terminal input. The gRPC channel carries no additional authentication or
+TLS: local trust comes from the private socket checks below, and remote trust from the authenticated
+SSH transport. Never rebind the service to TCP or expose it as a plaintext network listener.
+
+The SSH client uses only `CommandConn` direct-streamlocal channels; disabled streamlocal
+forwarding, channel/RPC timeout or incompatible protocol uses the hardened exec collector. RPC
+contexts carry deadlines and cancellation because SSH channels do not provide useful `net.Conn`
+deadline behavior. Application ping replies have their own deadline; SSH transport activity and
+HTTP/2 keepalives are not RPC liveness. The client caps received protobuf messages at 16 MiB and
+rejects out-of-range protobuf timestamps while decoding. The server bounds host and subscription
+ID lengths, rejects duplicate subscription IDs, and answers Ping only for a known subscription.
 
 Resolve the socket from absolute `$XDG_RUNTIME_DIR/panemux`, otherwise the private `panemux/agent`
 subdirectory under `internal/cachedir`; fail on missing or relative roots. Never invent a relative
