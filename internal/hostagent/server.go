@@ -14,7 +14,7 @@ import (
 	domainagent "panemux/internal/domain/agent"
 )
 
-const Protocol = 2
+const Protocol = 4
 const RPCTimeout = 5 * time.Second
 const maxMessage = 16 << 20
 const (

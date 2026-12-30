@@ -1,0 +1,119 @@
+syntax = "proto3";
+
+package panemux.hostagent.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "panemux/internal/hostagent/hostagentpb";
+
+// HostAgent is the resident observation daemon's only RPC surface. The socket
+// and SSH channel supply the trust boundary; the service itself carries no
+// authentication or terminal/control operation.
+service HostAgent {
+  rpc Hello(HelloRequest) returns (HelloResponse);
+  rpc Subscribe(SubscribeRequest) returns (stream Snapshot);
+  rpc Ping(PingRequest) returns (Pong);
+  rpc Stop(StopRequest) returns (StopResponse);
+}
+
+message HelloRequest {}
+
+message HelloResponse {
+  int32 protocol = 1;
+  google.protobuf.Timestamp server_time = 2;
+}
+
+message SubscribeRequest {
+  string host = 1;
+  bool full = 2;
+  string subscription_id = 3;
+}
+
+message PingRequest {
+  uint64 id = 1;
+  string subscription_id = 2;
+}
+
+message Pong {
+  uint64 id = 1;
+  google.protobuf.Timestamp observed_at = 2;
+}
+
+message StopRequest {
+  uint64 id = 1;
+}
+
+message StopResponse {
+  uint64 id = 1;
+}
+
+// Snapshot is the agent-internal observation shape. Task and availability
+// states remain strings because the dashboard forwards vendor readings this
+// build does not necessarily recognize.
+message Snapshot {
+  HostResult host = 1;
+  repeated Task tasks = 2;
+}
+
+message HostResult {
+  string name = 1;
+  string status = 2;
+  string error = 3;
+  google.protobuf.Timestamp collected_at = 4;
+  repeated UnreadableStateFile unreadable_state_files = 5;
+  repeated BoardAgent board_agents = 6;
+  map<string, Availability> availability = 7;
+}
+
+message Task {
+  string host = 1;
+  string id = 2;
+  string agent = 3;
+  string session_id = 4;
+  string cwd = 5;
+  string state = 6;
+  string waiting_for = 7;
+  string wait_signature = 8;
+  Location location = 9;
+  int32 pid = 10;
+  google.protobuf.Timestamp status_since = 11;
+  google.protobuf.Timestamp started_at = 12;
+  LogVersion log = 13;
+}
+
+message Location {
+  string kind = 1;
+  string tmux_session = 2;
+  string pane_id = 3;
+  bool attachable = 4;
+}
+
+message LogVersion {
+  string file = 1;
+  int64 mod_time = 2;
+  int64 size = 3;
+}
+
+message BoardAgent {
+  string agent = 1;
+  Location location = 2;
+  int32 pid = 3;
+}
+
+message Availability {
+  string agent = 1;
+  string capability = 2;
+  string status = 3;
+  string reason = 4;
+  string detail = 5;
+  string observed_version = 6;
+}
+
+message UnreadableStateFile {
+  Location location = 1;
+  string file = 2;
+  string reason = 3;
+  string detail = 4;
+  int32 pid = 5;
+  string source_name = 6;
+}
