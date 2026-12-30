@@ -215,7 +215,6 @@ linters:
             - $gostd
             - google.golang.org/grpc
             - google.golang.org/protobuf
-            - panemux/internal/agent
             - panemux/internal/hostagent/hostagentpb
             - panemux/internal/cachedir
             - panemux/internal/domain

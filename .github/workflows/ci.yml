@@ -9,6 +9,7 @@ on:
       - '**/*.go'
       - 'internal/agmsg/testdata/sshd/**'
       - 'go.mod'
+      - 'proto/**'
       - 'go.sum'
       - 'frontend/**'
       - 'Makefile'
@@ -30,6 +31,7 @@ on:
       - '**/*.go'
       - 'internal/agmsg/testdata/sshd/**'
       - 'go.mod'
+      - 'proto/**'
       - 'go.sum'
       - 'frontend/**'
       - 'Makefile'
@@ -109,6 +111,9 @@ jobs:
       - name: Install dependencies
         run: make install-deps-ci
 
+      - name: Check generated protobuf files
+        run: make check-proto-generated
+
       - name: Build frontend
         id: build
         run: make build-frontend
@@ -168,7 +173,7 @@ jobs:
       # wiring, architecture dependency fixtures and the pty gate.
       - name: Test (sandbox-safe scripts)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: make test-tmpdir-guard test-install-hooks test-golangci-lint-cache test-golangci-lint test-golangci-lint-install test-depguard-architecture test-require-pty test-verify test-octocov-ci
+        run: make test-tmpdir-guard test-install-hooks test-golangci-lint-cache test-golangci-lint test-golangci-lint-install test-protoc-install test-depguard-architecture test-require-pty test-verify test-octocov-ci
 
       - name: Test and validate the OKF documentation bundle
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

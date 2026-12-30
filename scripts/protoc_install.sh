@@ -119,6 +119,16 @@ trap '[ -z "$stage" ] || rm -r "$stage"; rmdir "$lock" 2>/dev/null || true' EXIT
 trap 'exit 1' HUP INT TERM
 
 stage=$(mktemp -d "$parent/.protoc-install.XXXXXX") || exit 1
+# A waiter can acquire the lock only after another installer has finished and
+# released it. Re-check inside the critical section: the pre-lock check above
+# ran before the wait and is stale by then.
+if check_complete; then
+	exit 0
+fi
+if [ -e "$destination" ] || [ -L "$destination" ]; then
+	echo "protoc install: partial or corrupt destination at $destination; inspect it before retrying" >&2
+	exit 1
+fi
 base="https://github.com/protocolbuffers/protobuf/releases/download/v$version"
 curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
 	--connect-timeout 15 --max-time 180 "$base/$asset" -o "$stage/protoc.zip"

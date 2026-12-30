@@ -77,7 +77,7 @@ check-proto-generated: generate-proto
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
-test: test-agmsg-automation test-verify test-node-toolchain test-go-toolchain test-go test-frontend test-hooks test-pre-push test-tmpdir-guard test-install-hooks test-golangci-lint-cache test-golangci-lint test-golangci-lint-install test-depguard-architecture test-require-pty test-octocov-ci test-efficacy test-scenarios-check test-docs-links test-screenshots-check \
+test: test-agmsg-automation test-verify test-node-toolchain test-go-toolchain test-go test-frontend test-hooks test-pre-push test-tmpdir-guard test-install-hooks test-golangci-lint-cache test-golangci-lint test-golangci-lint-install test-protoc-install test-depguard-architecture test-require-pty test-octocov-ci test-efficacy test-scenarios-check test-docs-links test-screenshots-check \
       test-coverage-blocks test-mutation test-model-check test-docs-okf
 
 .PHONY: test-agmsg-automation
@@ -388,6 +388,12 @@ test-golangci-lint:
 test-golangci-lint-install:
 	sh scripts/golangci_lint_install_test.sh
 
+# The pinned protoc compiler must come only from the verified official release
+# archive, fail closed on bad checksums, incomplete archives or platforms, and
+# publish atomically even when installers race.
+test-protoc-install:
+	sh scripts/protoc_install_test.sh
+
 # The depguard architecture rules are only a gate if violating fixture trees
 # fail and compliant ones pass under this repository's real .golangci.yml.
 test-depguard-architecture: lint-go-deps
@@ -506,6 +512,10 @@ test-model-check:
 #       frontend         the embed-only owner of the built assets; it carries
 #                          no branching, and internal/server measures what is
 #                          done with those assets.
+#       internal/hostagent/hostagentpb
+#                          generated protobuf code committed so users do not
+#                          need protoc; the hand-written wire decisions that
+#                          use it remain gated in internal/hostagent.
 #
 #     Within the measured set, main()/runServer() stay
 #     uncovered for the same reason: they install signal handlers, start the

@@ -17,7 +17,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"panemux/internal/agent"
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/hostagent/hostagentpb"
 )
@@ -40,17 +39,17 @@ type Request struct {
 
 // Message wraps the existing task structures, preserving their internal-only metadata.
 type Message struct {
-	ServerTime      *time.Time                            `json:"server_time,omitempty"`
-	ObservedAt      *time.Time                            `json:"observed_at,omitempty"`
-	UnreadableNames []string                              `json:"unreadable_names,omitempty"`
-	Availability    map[agent.ID]domainagent.Availability `json:"availability,omitempty"`
-	Op              string                                `json:"op"`
-	Host            domainagent.HostResult                `json:"host"`
-	Tasks           []domainagent.Task                    `json:"tasks,omitempty"`
-	BoardAgents     []domainagent.BoardAgent              `json:"board_agents,omitempty"`
-	Logs            []*domainagent.LogVersion             `json:"logs,omitempty"`
-	ID              uint64                                `json:"id,omitempty"`
-	Protocol        int                                   `json:"protocol"`
+	ServerTime      *time.Time                                  `json:"server_time,omitempty"`
+	ObservedAt      *time.Time                                  `json:"observed_at,omitempty"`
+	UnreadableNames []string                                    `json:"unreadable_names,omitempty"`
+	Availability    map[domainagent.ID]domainagent.Availability `json:"availability,omitempty"`
+	Op              string                                      `json:"op"`
+	Host            domainagent.HostResult                      `json:"host"`
+	Tasks           []domainagent.Task                          `json:"tasks,omitempty"`
+	BoardAgents     []domainagent.BoardAgent                    `json:"board_agents,omitempty"`
+	Logs            []*domainagent.LogVersion                   `json:"logs,omitempty"`
+	ID              uint64                                      `json:"id,omitempty"`
+	Protocol        int                                         `json:"protocol"`
 }
 
 type ServerOptions struct {
