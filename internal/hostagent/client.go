@@ -3,6 +3,7 @@ package hostagent
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -98,6 +99,12 @@ type stream struct {
 }
 
 var subscriptionSequence atomic.Uint64
+
+func subscriptionRandomness() string {
+	var random [16]byte
+	_, _ = rand.Read(random[:])
+	return hex.EncodeToString(random[:])
+}
 
 func waitForConnection(ctx context.Context, conn *grpc.ClientConn) error {
 	conn.Connect()
@@ -207,7 +214,7 @@ func (c *Client) connectionFor(ctx context.Context, h host.Host, path string) (*
 
 func newStream(handshakeCtx context.Context, conn *hostConnection, name string, full bool) (*stream, error) {
 	streamCtx, cancel := context.WithCancel(conn.ctx)
-	id := fmt.Sprintf("observation-%s-%d", rand.Text(), subscriptionSequence.Add(1))
+	id := fmt.Sprintf("observation-%s-%d", subscriptionRandomness(), subscriptionSequence.Add(1))
 	rpcStream, err := conn.rpc.Subscribe(streamCtx, &hostagentpb.SubscribeRequest{
 		Host: name, Full: full, SubscriptionId: id,
 	})

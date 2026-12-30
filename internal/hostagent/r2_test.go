@@ -113,12 +113,15 @@ func TestPongWaitsForQueuedSnapshotBeforeFreshness(t *testing.T) {
 	}
 	first := observation("first", firstAt)
 	second := observation("second", secondAt)
-	server := NewServer(ServerOptions{Interval: time.Millisecond, Collect: func(context.Context, bool) domainagent.Observation {
-		if useSecond.Load() {
-			return second
-		}
-		return first
-	}})
+	server := NewServer(ServerOptions{
+		Interval: time.Millisecond,
+		Collect: func(context.Context, bool) domainagent.Observation {
+			if useSecond.Load() {
+				return second
+			}
+			return first
+		},
+	})
 	address, _ := serveGRPCTestServer(t, server)
 	conn := directHostConnection(t, address)
 	hold := make(chan struct{})

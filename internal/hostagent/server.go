@@ -191,6 +191,23 @@ type hostAgentService struct {
 	stop   context.CancelFunc
 }
 
+func stopGRPCServerWhen(ctx context.Context, grpcServer *grpc.Server) {
+	<-ctx.Done()
+	graceful := make(chan struct{})
+	go func() {
+		grpcServer.GracefulStop()
+		close(graceful)
+	}()
+	timer := time.NewTimer(serverShutdownGrace)
+	defer timer.Stop()
+	select {
+	case <-graceful:
+	case <-timer.C:
+		grpcServer.Stop()
+		<-graceful
+	}
+}
+
 func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	serverCtx, cancel := context.WithCancel(ctx)
 	grpcServer := grpc.NewServer(
@@ -207,20 +224,7 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	stopping := make(chan struct{})
 	go func() {
 		defer close(stopping)
-		<-serverCtx.Done()
-		graceful := make(chan struct{})
-		go func() {
-			grpcServer.GracefulStop()
-			close(graceful)
-		}()
-		timer := time.NewTimer(serverShutdownGrace)
-		defer timer.Stop()
-		select {
-		case <-graceful:
-		case <-timer.C:
-			grpcServer.Stop()
-			<-graceful
-		}
+		stopGRPCServerWhen(serverCtx, grpcServer)
 	}()
 	idle := time.NewTicker(min(s.opts.IdleTimeout, time.Second))
 	monitorDone := make(chan struct{})

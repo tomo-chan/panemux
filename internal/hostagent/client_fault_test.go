@@ -159,8 +159,8 @@ func TestContextOnlyConnIgnoresDeadlines(t *testing.T) {
 func TestOpenConnectionReportsHelloFailureAndInvalidClock(t *testing.T) {
 	invalidTime := &timestamppb.Timestamp{Seconds: -62135596801}
 	for _, test := range []struct {
-		name  string
 		hello func(context.Context, *hostagentpb.HelloRequest) (*hostagentpb.HelloResponse, error)
+		name  string
 	}{
 		{name: "rpc failure", hello: func(context.Context, *hostagentpb.HelloRequest) (*hostagentpb.HelloResponse, error) {
 			return nil, io.ErrClosedPipe
@@ -223,8 +223,10 @@ func TestConnectionForJoinsConcurrentlyOpenedConnection(t *testing.T) {
 
 func TestNewStreamReportsSubscribeAndHeaderFailures(t *testing.T) {
 	for _, test := range []struct {
-		name      string
-		subscribe func(context.Context, *hostagentpb.SubscribeRequest, ...grpc.CallOption) (hostagentpb.HostAgent_SubscribeClient, error)
+		subscribe func(
+			context.Context, *hostagentpb.SubscribeRequest, ...grpc.CallOption,
+		) (hostagentpb.HostAgent_SubscribeClient, error)
+		name string
 	}{
 		{name: "subscribe", subscribe: func(context.Context, *hostagentpb.SubscribeRequest,
 			...grpc.CallOption) (hostagentpb.HostAgent_SubscribeClient, error) {
