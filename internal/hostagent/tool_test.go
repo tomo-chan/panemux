@@ -28,6 +28,33 @@ func (f inputFunc) RunInputEndpoint(
 
 func (inputFunc) EndpointIdentity(string) (string, bool) { return "test-endpoint", true }
 
+type endpointProbeInput struct {
+	endpoint        string
+	confirmEndpoint string
+	probeErr        error
+	unscopedScripts []string
+}
+
+func (e *endpointProbeInput) RunInput(
+	_ context.Context, _ host.Host, script string, _ io.Reader, _ ...string,
+) ([]byte, error) {
+	e.unscopedScripts = append(e.unscopedScripts, script)
+	if script != ":" {
+		return nil, errors.New("only the fixed endpoint confirmation probe may run unscoped")
+	}
+	if e.probeErr != nil {
+		return nil, e.probeErr
+	}
+	if e.confirmEndpoint != "" {
+		e.endpoint = e.confirmEndpoint
+	}
+	return nil, nil
+}
+
+func (e *endpointProbeInput) EndpointIdentity(string) (string, bool) {
+	return e.endpoint, e.endpoint != ""
+}
+
 type endpointAwareInput struct {
 	inputFunc
 	endpointInput func(context.Context, host.Host, string, string, io.Reader, ...string) ([]byte, error)
@@ -142,6 +169,71 @@ func (e *endpointSwitchingInput) RunInputEndpoint(
 
 func (e *endpointSwitchingInput) EndpointIdentity(string) (string, bool) {
 	return e.endpoint, e.endpoint != ""
+}
+
+func TestToolConfirmedEndpointProbeOutcomes(t *testing.T) {
+	t.Run("probe completes connection identity", func(t *testing.T) {
+		input := &endpointProbeInput{confirmEndpoint: "endpoint-a"}
+		tool := NewTool(input, Source{})
+
+		endpoint, err := tool.confirmedEndpoint(context.Background(), "remote")
+
+		require.NoError(t, err)
+		require.Equal(t, "endpoint-a", endpoint)
+		require.Equal(t, []string{":"}, input.unscopedScripts)
+	})
+
+	t.Run("probe failure fails closed", func(t *testing.T) {
+		probeErr := errors.New("ssh dial failed")
+		input := &endpointProbeInput{probeErr: probeErr}
+		tool := NewTool(input, Source{})
+
+		_, err := tool.confirmedEndpoint(context.Background(), "remote")
+
+		require.ErrorIs(t, err, probeErr)
+		require.ErrorContains(t, err, "confirm host endpoint")
+	})
+
+	t.Run("connection without identity fails closed", func(t *testing.T) {
+		input := &endpointProbeInput{}
+		tool := NewTool(input, Source{})
+
+		_, err := tool.confirmedEndpoint(context.Background(), "remote")
+
+		require.ErrorContains(t, err, "confirmed endpoint unavailable after remote host connection")
+		require.Equal(t, []string{":"}, input.unscopedScripts)
+	})
+}
+
+func TestToolLifecycleFailsClosedWithoutAConfirmedEndpoint(t *testing.T) {
+	newTool := func() *Tool {
+		return NewTool(unscopedInputFunc(func(context.Context, host.Host, string, io.Reader,
+			...string) ([]byte, error) {
+			return nil, errors.New("host input must not run without a confirmed endpoint")
+		}), Source{})
+	}
+
+	state := newTool().Check(context.Background(), "remote")
+	require.Equal(t, hosttools.Unknown, state.Status)
+	require.Contains(t, state.Error, "confirmed endpoint unavailable")
+
+	_, err := newTool().Install(context.Background(), "remote")
+	require.ErrorContains(t, err, "confirmed endpoint unavailable")
+
+	require.ErrorContains(t, newTool().Stop(context.Background(), "remote"), "confirmed endpoint unavailable")
+
+	_, err = newTool().start(context.Background(), "remote")
+	require.ErrorContains(t, err, "confirmed endpoint unavailable")
+}
+
+func TestToolRunForEndpointRequiresAConfirmedEndpoint(t *testing.T) {
+	tool := NewTool(inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
+		t.Fatal("an endpointless remote probe must not execute host input")
+		return nil, nil
+	}), Source{})
+
+	_, err := tool.runForEndpoint(context.Background(), "remote", "", checkScript, nil)
+	require.ErrorContains(t, err, "confirmed endpoint is required for remote host input")
 }
 
 func TestToolEnableFailsClosedWithoutAConfirmedEndpoint(t *testing.T) {

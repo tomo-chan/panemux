@@ -386,6 +386,18 @@ func TestClientWriteCancelWhileReadingResult(t *testing.T) {
 	require.ErrorContains(t, err, "read agent write result")
 }
 
+func TestClientObserveFailsClosedWithoutAConfirmedEndpoint(t *testing.T) {
+	tool := NewTool(unscopedInputFunc(func(context.Context, host.Host, string, io.Reader,
+		...string) ([]byte, error) {
+		return nil, errors.New("host input must not run without a confirmed endpoint")
+	}), Source{})
+	client := NewClient(tool, nil)
+	defer client.Close()
+
+	_, _, err := client.Observe(context.Background(), "remote", false)
+	require.ErrorContains(t, err, "confirmed endpoint unavailable")
+}
+
 func TestClientObservationLanesAndDialAreEndpointScoped(t *testing.T) {
 	input := &endpointSwitchingInput{endpoint: "endpoint-a", run: func(_, _ string) ([]byte, error) {
 		return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil

@@ -3,6 +3,7 @@ package board
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"testing"
@@ -102,6 +103,46 @@ func TestRelayPollErrorDeduplicationIsEndpointScoped(t *testing.T) {
 
 	assert.Equal(t, 2, strings.Count(logs.String(), "agent board relay: poll error:"),
 		"the same failure on a replacement endpoint is a new endpoint-scoped state, not a duplicate log")
+}
+
+func TestRelayEvictedEndpointDeliveryStateIsPruned(t *testing.T) {
+	source := &fakeMessageClient{hostID: "ssh:dev", sinceRows: []Row{
+		{ID: "row-1", Team: "panemux", From: "worker", To: "orch@ssh:build", Body: "payload"},
+	}}
+	dest := &fakeMessageClient{hostID: "ssh:build", sendErr: errors.New("destination down")}
+	endpoint := ""
+	relay := NewRelay(RelayConfig{
+		Team: "panemux", PollPageSize: 10, BackfillPageSize: 10,
+		CurrentRouting: func() Routing {
+			return Routing{
+				Clients:   map[string]MessageClient{"ssh:dev": source, "ssh:build": dest},
+				Endpoints: map[string]string{"ssh:dev": endpoint, "ssh:build": "destination-endpoint"},
+			}
+		},
+	})
+
+	for i := range maxEndpointCursorsPerHost + 1 {
+		endpoint = fmt.Sprintf("endpoint-%d", i)
+		require.ErrorContains(t, relay.Poll(context.Background()), "destination down")
+	}
+
+	relay.mu.Lock()
+	byEndpoint := relay.sources["ssh:dev"]
+	_, evictedRetained := byEndpoint["endpoint-0"]
+	_, olderRetained := byEndpoint["endpoint-1"]
+	currentState, currentRetained := byEndpoint["endpoint-8"]
+	stateCount := len(byEndpoint)
+	pendingLen := 0
+	if currentState != nil {
+		pendingLen = len(currentState.pending)
+	}
+	relay.mu.Unlock()
+
+	assert.False(t, evictedRetained, "the endpoint evicted from cursor history must lose its retry state")
+	assert.True(t, olderRetained, "an endpoint still inside cursor history must retain its retry state")
+	assert.True(t, currentRetained, "the endpoint being polled must never be pruned")
+	assert.Equal(t, maxEndpointCursorsPerHost, stateCount)
+	assert.Equal(t, 1, pendingLen, "the current endpoint's failed head row must remain queued for retry")
 }
 
 func TestRelayOwnSendLedgerIsScopedToSourceEndpoint(t *testing.T) {

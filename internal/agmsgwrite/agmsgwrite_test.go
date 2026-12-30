@@ -36,3 +36,19 @@ func TestValidateMessageBodyRejectsCanonicalEmpty(t *testing.T) {
 	require.NoError(t, ValidateMessageBody("\npayload"))
 	require.NoError(t, ValidateMessageBody("payload\n"))
 }
+
+func TestValidateMessageBodyRejectsNULAtEveryPosition(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		body string
+	}{
+		{name: "leading", body: "\x00payload"},
+		{name: "embedded", body: "pay\x00load"},
+		{name: "trailing", body: "payload\x00"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := ValidateMessageBody(test.body)
+			require.ErrorIs(t, err, board.ErrUnsupportedMessage)
+		})
+	}
+}

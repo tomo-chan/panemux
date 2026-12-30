@@ -519,7 +519,9 @@ func (r *Relay) persistCursors() error {
 // accumulates its own, so a temporary replacement neither re-reads A's rows
 // nor drops them. States are pruned once their endpoint falls out of the
 // bounded cursor history — a returning endpoint is cold then anyway, because
-// its cursor was evicted with the same slot.
+// its cursor was evicted with the same slot. endpointCursor creates the book
+// and ensures the current endpoint earlier in the same poll, so both are
+// invariants here rather than fallback cases.
 func (r *Relay) sourceState(host, endpoint string) *sourceDeliveryState {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -528,13 +530,10 @@ func (r *Relay) sourceState(host, endpoint string) *sourceDeliveryState {
 		byEndpoint = map[string]*sourceDeliveryState{}
 		r.sources[host] = byEndpoint
 	}
-	if book := r.cursors[host]; book != nil {
-		for known := range byEndpoint {
-			if known != endpoint {
-				if _, retained := book.byEndpoint[known]; !retained {
-					delete(byEndpoint, known)
-				}
-			}
+	book := r.cursors[host]
+	for known := range byEndpoint {
+		if _, retained := book.byEndpoint[known]; !retained {
+			delete(byEndpoint, known)
 		}
 	}
 	state := byEndpoint[endpoint]
