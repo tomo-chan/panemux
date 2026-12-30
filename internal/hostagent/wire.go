@@ -19,20 +19,28 @@ const (
 	protocolExecFallback
 )
 
+// firstGRPCProtocol is the first protocol number ever served over gRPC.
+// Earlier numbers cannot speak this transport even when one of them is
+// numerically N−1.
+const firstGRPCProtocol = 4
+
 // dispositionForProtocol classifies the agent protocol before any RPC starts.
 // Protocol 2 is the one-release JSON Lines transition: it is not a gRPC peer,
 // but panemux keeps observing through the pre-existing SSH exec collector and
 // marks the agent outdated. Numeric N−2 would otherwise be incompatible; this
 // explicit exception disappears when protocol 2 is no longer supported.
 func dispositionForProtocol(protocol int) protocolDisposition {
-	switch protocol {
-	case Protocol, Protocol - 1:
+	return dispositionForProtocolAt(protocol, Protocol)
+}
+
+func dispositionForProtocolAt(protocol, current int) protocolDisposition {
+	if (protocol == current || protocol == current-1) && protocol >= firstGRPCProtocol {
 		return protocolGRPC
-	case 2:
-		return protocolExecFallback
-	default:
-		return protocolIncompatible
 	}
+	if protocol == 2 {
+		return protocolExecFallback
+	}
+	return protocolIncompatible
 }
 
 func protoTime(at *time.Time) *timestamppb.Timestamp {

@@ -166,16 +166,17 @@ func TestFullAndLiveLanesShareOneHostConnection(t *testing.T) {
 }
 
 func TestStartPreflightAppliesProtocolVersionRules(t *testing.T) {
-	require.Equal(t, 2, Protocol-2, "the v2 transition exception currently coincides with N-2")
+	require.Equal(t, firstGRPCProtocol, Protocol,
+		"the current protocol is still the first gRPC protocol; update these current-version cases when it moves")
 	for _, test := range []struct {
 		name     string
 		protocol int
 		accept   bool
 	}{
 		{name: "N", protocol: Protocol, accept: true},
-		{name: "N-1", protocol: Protocol - 1, accept: true},
+		{name: "N-1 below the first gRPC protocol", protocol: Protocol - 1},
 		{name: "v2 SSH exec fallback", protocol: 2},
-		{name: "older than the transition", protocol: Protocol - 3},
+		{name: "before the SSH exec fallback", protocol: 1},
 		{name: "N+1", protocol: Protocol + 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
