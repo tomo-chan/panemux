@@ -1,6 +1,7 @@
 package hostagent
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -74,80 +75,112 @@ func locationFromProto(location *hostagentpb.Location) domainagent.Location {
 }
 
 func snapshotToProto(msg Message) *hostagentpb.Snapshot {
+	result := &hostagentpb.Snapshot{Host: hostResultToProto(msg.Host)}
+	for _, task := range msg.Tasks {
+		result.Tasks = append(result.Tasks, taskToProto(task))
+	}
+	return result
+}
+
+func hostResultToProto(source domainagent.HostResult) *hostagentpb.HostResult {
 	host := &hostagentpb.HostResult{
-		Name:        msg.Host.Name,
-		Status:      string(msg.Host.Status),
-		Error:       msg.Host.Error,
-		CollectedAt: protoTime(msg.Host.CollectedAt),
+		Name:        source.Name,
+		Status:      string(source.Status),
+		Error:       source.Error,
+		CollectedAt: protoTime(source.CollectedAt),
 	}
-	for _, file := range msg.Host.UnreadableStateFiles {
-		item := &hostagentpb.UnreadableStateFile{
-			File:       file.File,
-			Reason:     string(file.Reason),
-			Detail:     file.Detail,
-			Pid:        int32(file.PID),
-			SourceName: file.SourceName,
-		}
-		if file.Location != nil {
-			item.Location = locationToProto(*file.Location)
-		}
-		host.UnreadableStateFiles = append(host.UnreadableStateFiles, item)
+	for _, file := range source.UnreadableStateFiles {
+		host.UnreadableStateFiles = append(host.UnreadableStateFiles, unreadableFileToProto(file))
 	}
-	for _, board := range msg.Host.BoardAgents {
+	for _, board := range source.BoardAgents {
 		host.BoardAgents = append(host.BoardAgents, &hostagentpb.BoardAgent{
 			Agent:    string(board.Agent),
 			Location: locationToProto(board.Location),
-			Pid:      int32(board.PID),
+			Pid:      int64(board.PID),
 		})
 	}
-	if len(msg.Host.CollectAvailability) != 0 {
-		host.Availability = make(map[string]*hostagentpb.Availability, len(msg.Host.CollectAvailability))
-		for id, availability := range msg.Host.CollectAvailability {
-			host.Availability[string(id)] = &hostagentpb.Availability{
-				Agent:           string(availability.Agent),
-				Capability:      string(availability.Capability),
-				Status:          string(availability.Status),
-				Reason:          string(availability.Reason),
-				Detail:          availability.Detail,
-				ObservedVersion: availability.ObservedVersion,
-			}
-		}
+	if len(source.CollectAvailability) == 0 {
+		return host
 	}
-	result := &hostagentpb.Snapshot{Host: host}
-	for _, task := range msg.Tasks {
-		item := &hostagentpb.Task{
-			Host:          task.Host,
-			Id:            task.ID,
-			Agent:         task.Agent,
-			SessionId:     task.SessionID,
-			Cwd:           task.CWD,
-			State:         string(task.State),
-			WaitingFor:    task.WaitingFor,
-			WaitSignature: task.WaitSignature,
-			Location:      locationToProto(task.Location),
-			Pid:           int32(task.PID),
-			StatusSince:   protoTime(task.StatusSince),
-			StartedAt:     protoTime(task.StartedAt),
-		}
-		if task.Log != nil {
-			item.Log = &hostagentpb.LogVersion{File: task.Log.File, ModTime: task.Log.ModTime, Size: task.Log.Size}
-		}
-		result.Tasks = append(result.Tasks, item)
+	host.Availability = make(map[string]*hostagentpb.Availability, len(source.CollectAvailability))
+	for id, availability := range source.CollectAvailability {
+		host.Availability[string(id)] = availabilityToProto(availability)
 	}
-	return result
+	return host
+}
+
+func unreadableFileToProto(file domainagent.UnreadableStateFile) *hostagentpb.UnreadableStateFile {
+	item := &hostagentpb.UnreadableStateFile{
+		File:       file.File,
+		Reason:     string(file.Reason),
+		Detail:     file.Detail,
+		Pid:        int64(file.PID),
+		SourceName: file.SourceName,
+	}
+	if file.Location != nil {
+		item.Location = locationToProto(*file.Location)
+	}
+	return item
+}
+
+func availabilityToProto(availability domainagent.Availability) *hostagentpb.Availability {
+	return &hostagentpb.Availability{
+		Agent:           string(availability.Agent),
+		Capability:      string(availability.Capability),
+		Status:          string(availability.Status),
+		Reason:          string(availability.Reason),
+		Detail:          availability.Detail,
+		ObservedVersion: availability.ObservedVersion,
+	}
+}
+
+func taskToProto(task domainagent.Task) *hostagentpb.Task {
+	item := &hostagentpb.Task{
+		Host:          task.Host,
+		Id:            task.ID,
+		Agent:         task.Agent,
+		SessionId:     task.SessionID,
+		Cwd:           task.CWD,
+		State:         string(task.State),
+		WaitingFor:    task.WaitingFor,
+		WaitSignature: task.WaitSignature,
+		Location:      locationToProto(task.Location),
+		Pid:           int64(task.PID),
+		StatusSince:   protoTime(task.StatusSince),
+		StartedAt:     protoTime(task.StartedAt),
+	}
+	if task.Log != nil {
+		item.Log = &hostagentpb.LogVersion{File: task.Log.File, ModTime: task.Log.ModTime, Size: task.Log.Size}
+	}
+	return item
 }
 
 func messageFromProto(snapshot *hostagentpb.Snapshot) (Message, error) {
 	var result Message
 	if snapshot == nil || snapshot.Host == nil {
-		return result, fmt.Errorf("invalid observation snapshot")
+		return result, errors.New("invalid observation snapshot")
 	}
-	host := snapshot.Host
+	host, err := hostResultFromProto(snapshot.Host)
+	if err != nil {
+		return Message{}, err
+	}
+	result.Host = host
+	for _, item := range snapshot.Tasks {
+		task, err := taskFromProto(item)
+		if err != nil {
+			return Message{}, err
+		}
+		result.Tasks = append(result.Tasks, task)
+	}
+	return result, nil
+}
+
+func hostResultFromProto(host *hostagentpb.HostResult) (domainagent.HostResult, error) {
 	collectedAt, err := wireTime(host.CollectedAt)
 	if err != nil {
-		return result, err
+		return domainagent.HostResult{}, err
 	}
-	result.Host = domainagent.HostResult{
+	result := domainagent.HostResult{
 		Name:                host.GetName(),
 		Status:              domainagent.HostStatus(host.GetStatus()),
 		Error:               host.GetError(),
@@ -156,63 +189,76 @@ func messageFromProto(snapshot *hostagentpb.Snapshot) (Message, error) {
 		CollectAvailability: make(map[domainagent.ID]domainagent.Availability, len(host.Availability)),
 	}
 	for _, item := range host.UnreadableStateFiles {
-		file := domainagent.UnreadableStateFile{
-			File:       item.GetFile(),
-			Reason:     domainagent.UnreadableReason(item.GetReason()),
-			Detail:     item.GetDetail(),
-			PID:        int(item.GetPid()),
-			SourceName: item.GetSourceName(),
-		}
-		if item.Location != nil {
-			location := locationFromProto(item.Location)
-			file.Location = &location
-		}
-		result.Host.UnreadableStateFiles = append(result.Host.UnreadableStateFiles, file)
+		result.UnreadableStateFiles = append(result.UnreadableStateFiles, unreadableFileFromProto(item))
 	}
 	for _, item := range host.BoardAgents {
-		result.Host.BoardAgents = append(result.Host.BoardAgents, domainagent.BoardAgent{
+		result.BoardAgents = append(result.BoardAgents, domainagent.BoardAgent{
 			Agent:    domainagent.ID(item.GetAgent()),
 			Location: locationFromProto(item.Location),
 			PID:      int(item.GetPid()),
 		})
 	}
 	for id, item := range host.Availability {
-		result.Host.CollectAvailability[domainagent.ID(id)] = domainagent.Availability{
-			Agent:           domainagent.ID(item.GetAgent()),
-			Capability:      domainagent.Capability(item.GetCapability()),
-			Status:          domainagent.AvailabilityStatus(item.GetStatus()),
-			Reason:          domainagent.AvailabilityReason(item.GetReason()),
-			Detail:          item.GetDetail(),
-			ObservedVersion: item.GetObservedVersion(),
-		}
-	}
-	for _, item := range snapshot.Tasks {
-		statusSince, err := wireTime(item.StatusSince)
-		if err != nil {
-			return Message{}, err
-		}
-		startedAt, err := wireTime(item.StartedAt)
-		if err != nil {
-			return Message{}, err
-		}
-		task := domainagent.Task{
-			Host:          item.GetHost(),
-			ID:            item.GetId(),
-			Agent:         item.GetAgent(),
-			SessionID:     item.GetSessionId(),
-			CWD:           item.GetCwd(),
-			State:         domainagent.State(item.GetState()),
-			WaitingFor:    item.GetWaitingFor(),
-			WaitSignature: item.GetWaitSignature(),
-			Location:      locationFromProto(item.Location),
-			PID:           int(item.GetPid()),
-			StatusSince:   statusSince,
-			StartedAt:     startedAt,
-		}
-		if item.Log != nil {
-			task.Log = &domainagent.LogVersion{File: item.Log.GetFile(), ModTime: item.Log.GetModTime(), Size: item.Log.GetSize()}
-		}
-		result.Tasks = append(result.Tasks, task)
+		result.CollectAvailability[domainagent.ID(id)] = availabilityFromProto(item)
 	}
 	return result, nil
+}
+
+func unreadableFileFromProto(item *hostagentpb.UnreadableStateFile) domainagent.UnreadableStateFile {
+	file := domainagent.UnreadableStateFile{
+		File:       item.GetFile(),
+		Reason:     domainagent.UnreadableReason(item.GetReason()),
+		Detail:     item.GetDetail(),
+		PID:        int(item.GetPid()),
+		SourceName: item.GetSourceName(),
+	}
+	if item.Location != nil {
+		location := locationFromProto(item.Location)
+		file.Location = &location
+	}
+	return file
+}
+
+func availabilityFromProto(item *hostagentpb.Availability) domainagent.Availability {
+	return domainagent.Availability{
+		Agent:           domainagent.ID(item.GetAgent()),
+		Capability:      domainagent.Capability(item.GetCapability()),
+		Status:          domainagent.AvailabilityStatus(item.GetStatus()),
+		Reason:          domainagent.AvailabilityReason(item.GetReason()),
+		Detail:          item.GetDetail(),
+		ObservedVersion: item.GetObservedVersion(),
+	}
+}
+
+func taskFromProto(item *hostagentpb.Task) (domainagent.Task, error) {
+	statusSince, err := wireTime(item.StatusSince)
+	if err != nil {
+		return domainagent.Task{}, err
+	}
+	startedAt, err := wireTime(item.StartedAt)
+	if err != nil {
+		return domainagent.Task{}, err
+	}
+	task := domainagent.Task{
+		Host:          item.GetHost(),
+		ID:            item.GetId(),
+		Agent:         item.GetAgent(),
+		SessionID:     item.GetSessionId(),
+		CWD:           item.GetCwd(),
+		State:         domainagent.State(item.GetState()),
+		WaitingFor:    item.GetWaitingFor(),
+		WaitSignature: item.GetWaitSignature(),
+		Location:      locationFromProto(item.Location),
+		PID:           int(item.GetPid()),
+		StatusSince:   statusSince,
+		StartedAt:     startedAt,
+	}
+	if item.Log != nil {
+		task.Log = &domainagent.LogVersion{
+			File:    item.Log.GetFile(),
+			ModTime: item.Log.GetModTime(),
+			Size:    item.Log.GetSize(),
+		}
+	}
+	return task, nil
 }

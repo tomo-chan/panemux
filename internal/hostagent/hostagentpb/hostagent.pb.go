@@ -520,7 +520,7 @@ type Task struct {
 	WaitingFor    string                 `protobuf:"bytes,7,opt,name=waiting_for,json=waitingFor,proto3" json:"waiting_for,omitempty"`
 	WaitSignature string                 `protobuf:"bytes,8,opt,name=wait_signature,json=waitSignature,proto3" json:"wait_signature,omitempty"`
 	Location      *Location              `protobuf:"bytes,9,opt,name=location,proto3" json:"location,omitempty"`
-	Pid           int32                  `protobuf:"varint,10,opt,name=pid,proto3" json:"pid,omitempty"`
+	Pid           int64                  `protobuf:"varint,10,opt,name=pid,proto3" json:"pid,omitempty"`
 	StatusSince   *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=status_since,json=statusSince,proto3" json:"status_since,omitempty"`
 	StartedAt     *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
 	Log           *LogVersion            `protobuf:"bytes,13,opt,name=log,proto3" json:"log,omitempty"`
@@ -621,7 +621,7 @@ func (x *Task) GetLocation() *Location {
 	return nil
 }
 
-func (x *Task) GetPid() int32 {
+func (x *Task) GetPid() int64 {
 	if x != nil {
 		return x.Pid
 	}
@@ -781,7 +781,7 @@ type BoardAgent struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Agent         string                 `protobuf:"bytes,1,opt,name=agent,proto3" json:"agent,omitempty"`
 	Location      *Location              `protobuf:"bytes,2,opt,name=location,proto3" json:"location,omitempty"`
-	Pid           int32                  `protobuf:"varint,3,opt,name=pid,proto3" json:"pid,omitempty"`
+	Pid           int64                  `protobuf:"varint,3,opt,name=pid,proto3" json:"pid,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -830,7 +830,7 @@ func (x *BoardAgent) GetLocation() *Location {
 	return nil
 }
 
-func (x *BoardAgent) GetPid() int32 {
+func (x *BoardAgent) GetPid() int64 {
 	if x != nil {
 		return x.Pid
 	}
@@ -927,7 +927,7 @@ type UnreadableStateFile struct {
 	File          string                 `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
 	Reason        string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	Detail        string                 `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
-	Pid           int32                  `protobuf:"varint,5,opt,name=pid,proto3" json:"pid,omitempty"`
+	Pid           int64                  `protobuf:"varint,5,opt,name=pid,proto3" json:"pid,omitempty"`
 	SourceName    string                 `protobuf:"bytes,6,opt,name=source_name,json=sourceName,proto3" json:"source_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -991,7 +991,7 @@ func (x *UnreadableStateFile) GetDetail() string {
 	return ""
 }
 
-func (x *UnreadableStateFile) GetPid() int32 {
+func (x *UnreadableStateFile) GetPid() int64 {
 	if x != nil {
 		return x.Pid
 	}
@@ -1058,7 +1058,7 @@ const file_panemux_hostagent_v1_hostagent_proto_rawDesc = "" +
 	"\x0ewait_signature\x18\b \x01(\tR\rwaitSignature\x12:\n" +
 	"\blocation\x18\t \x01(\v2\x1e.panemux.hostagent.v1.LocationR\blocation\x12\x10\n" +
 	"\x03pid\x18\n" +
-	" \x01(\x05R\x03pid\x12=\n" +
+	" \x01(\x03R\x03pid\x12=\n" +
 	"\fstatus_since\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\vstatusSince\x129\n" +
 	"\n" +
 	"started_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\x122\n" +
@@ -1079,7 +1079,7 @@ const file_panemux_hostagent_v1_hostagent_proto_rawDesc = "" +
 	"BoardAgent\x12\x14\n" +
 	"\x05agent\x18\x01 \x01(\tR\x05agent\x12:\n" +
 	"\blocation\x18\x02 \x01(\v2\x1e.panemux.hostagent.v1.LocationR\blocation\x12\x10\n" +
-	"\x03pid\x18\x03 \x01(\x05R\x03pid\"\xb7\x01\n" +
+	"\x03pid\x18\x03 \x01(\x03R\x03pid\"\xb7\x01\n" +
 	"\fAvailability\x12\x14\n" +
 	"\x05agent\x18\x01 \x01(\tR\x05agent\x12\x1e\n" +
 	"\n" +
@@ -1094,7 +1094,7 @@ const file_panemux_hostagent_v1_hostagent_proto_rawDesc = "" +
 	"\x04file\x18\x02 \x01(\tR\x04file\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x16\n" +
 	"\x06detail\x18\x04 \x01(\tR\x06detail\x12\x10\n" +
-	"\x03pid\x18\x05 \x01(\x05R\x03pid\x12\x1f\n" +
+	"\x03pid\x18\x05 \x01(\x03R\x03pid\x12\x1f\n" +
 	"\vsource_name\x18\x06 \x01(\tR\n" +
 	"sourceName2\xca\x02\n" +
 	"\tHostAgent\x12P\n" +

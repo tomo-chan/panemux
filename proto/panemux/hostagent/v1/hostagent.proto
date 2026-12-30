@@ -75,7 +75,7 @@ message Task {
   string waiting_for = 7;
   string wait_signature = 8;
   Location location = 9;
-  int32 pid = 10;
+  int64 pid = 10;
   google.protobuf.Timestamp status_since = 11;
   google.protobuf.Timestamp started_at = 12;
   LogVersion log = 13;
@@ -97,7 +97,7 @@ message LogVersion {
 message BoardAgent {
   string agent = 1;
   Location location = 2;
-  int32 pid = 3;
+  int64 pid = 3;
 }
 
 message Availability {
@@ -114,6 +114,6 @@ message UnreadableStateFile {
   string file = 2;
   string reason = 3;
   string detail = 4;
-  int32 pid = 5;
+  int64 pid = 5;
   string source_name = 6;
 }

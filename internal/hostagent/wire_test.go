@@ -55,15 +55,15 @@ func ptrTo[T any](value T) *T { return &value }
 
 func TestProtocolDispositionCoversCurrentAdjacentAndIncompatibleAgents(t *testing.T) {
 	for _, test := range []struct {
+		name     string
 		protocol int
 		want     protocolDisposition
-		name     string
 	}{
-		{Protocol, protocolGRPC, "N"},
-		{Protocol - 1, protocolGRPC, "N-1"},
-		{Protocol - 2, protocolExecFallback, "transitional JSON-lines v2"},
-		{Protocol - 3, protocolIncompatible, "older than the transition"},
-		{Protocol + 1, protocolIncompatible, "N+1"},
+		{name: "N", protocol: Protocol, want: protocolGRPC},
+		{name: "N-1", protocol: Protocol - 1, want: protocolGRPC},
+		{name: "transitional JSON-lines v2", protocol: Protocol - 2, want: protocolExecFallback},
+		{name: "older than the transition", protocol: Protocol - 3, want: protocolIncompatible},
+		{name: "N+1", protocol: Protocol + 1, want: protocolIncompatible},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			require.Equal(t, test.want, dispositionForProtocol(test.protocol))
