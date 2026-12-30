@@ -64,11 +64,11 @@ func TestToolInstallFailsBeforeOrDuringTransferWithoutClearingDisabledState(t *t
 				}
 				return nil, failure
 			}), source)
-			tool.stopped[""] = true
+			tool.stopped[stateKey("", "")] = true
 			tool.Changed = func(host.Host) { changed++ }
 			_, err := tool.Install(context.Background(), "")
 			require.Error(t, err)
-			require.False(t, tool.enabled(""))
+			require.False(t, tool.enabled(stateKey("", "")))
 			if stage == "transfer" {
 				require.Equal(t, 1, changed)
 			} else {
@@ -82,8 +82,8 @@ func TestToolEnableClearsOnlySelectedHostErrorsAndInvalidatesStreams(t *testing.
 	tool := NewTool(inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
 		return []byte("::panemux-agent\n{\"version\":\"dev\",\"protocol\":3}"), nil
 	}), Source{})
-	tool.observationFallback("target", true, ErrProtocol)
-	tool.observationFallback("other", false, io.ErrClosedPipe)
+	tool.observationFallback("target", "test-endpoint", true, ErrProtocol)
+	tool.observationFallback("other", "test-endpoint", false, io.ErrClosedPipe)
 	require.Equal(t, hosttools.Outdated, tool.Check(context.Background(), "target").Status)
 	changed := []host.Host{}
 	tool.Changed = func(h host.Host) { changed = append(changed, h) }

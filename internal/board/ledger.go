@@ -15,10 +15,14 @@ import (
 const defaultOwnSendLedgerTTL = 30 * time.Second
 
 // ownSendKey identifies one Send call for own-send-ledger matching purposes.
-// Body is stored only as a hash, since the ledger's job is matching, not
-// re-displaying content.
+// Endpoint is the destination identity the send was written through: a row
+// read back from a replacement endpoint's stream must not authenticate
+// against a send that went to the old endpoint, so the endpoint is part of
+// the match rather than a fact about the host alias. Body is stored only as
+// a hash, since the ledger's job is matching, not re-displaying content.
 type ownSendKey struct {
 	DestHost string
+	Endpoint string
 	Team     string
 	To       string
 	BodyHash string
@@ -34,7 +38,7 @@ type ownSendKey struct {
 //
 // entries is a multiset, not a set: it holds one expiry per occurrence of a
 // key, not one expiry per distinct key. Two sends with the identical
-// (destHost, team, to, body) — a duplicate message, which is ordinary
+// (destHost, endpoint, team, to, body) — a duplicate message, which is ordinary
 // input, not an attack — are two real, independent sends that will each
 // produce their own row on the destination host. A plain map keyed by
 // ownSendKey can only remember one of them: the second Record would
@@ -150,12 +154,12 @@ func bodyHash(body string) string {
 
 // Record inserts one occurrence for a Send panemux itself just issued,
 // matchable until it expires after l.ttl. A second Record for the same
-// destHost/team/to/body adds a second, independent occurrence rather than
+// destHost/endpoint/team/to/body adds a second, independent occurrence rather than
 // overwriting the first — see ownSendLedger's own doc comment for why.
-func (l *ownSendLedger) Record(destHost, team, to, body string) {
+func (l *ownSendLedger) Record(destHost, endpoint, team, to, body string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	key := ownSendKey{DestHost: destHost, Team: team, To: to, BodyHash: bodyHash(body)}
+	key := ownSendKey{DestHost: destHost, Endpoint: endpoint, Team: team, To: to, BodyHash: bodyHash(body)}
 	now := l.now()
 	before := l.countsLocked(now)
 	l.entries[key] = append(l.entries[key], now.Add(l.ttl))
@@ -168,10 +172,10 @@ func (l *ownSendLedger) Record(destHost, team, to, body string) {
 // and returns true. Every already-expired occurrence encountered along the
 // way is dropped too, as ordinary garbage collection, regardless of
 // whether an unexpired one is also found.
-func (l *ownSendLedger) Consume(destHost, team, to, body string) bool {
+func (l *ownSendLedger) Consume(destHost, endpoint, team, to, body string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	key := ownSendKey{DestHost: destHost, Team: team, To: to, BodyHash: bodyHash(body)}
+	key := ownSendKey{DestHost: destHost, Endpoint: endpoint, Team: team, To: to, BodyHash: bodyHash(body)}
 
 	now := l.now()
 	before := l.countsLocked(now)
@@ -216,17 +220,17 @@ func ledgerResultOf(matched bool) string {
 // It is safe to remove any one occurrence rather than specifically the one
 // this caller's own Record just added, even under concurrent send calls
 // racing on the identical key: every occurrence for a key is
-// interchangeable (same destHost/team/to/bodyHash, only the expiry
+// interchangeable (same destHost/endpoint/team/to/bodyHash, only the expiry
 // timestamp differs, and those are all within one Record-to-Forget span of
 // each other). What matters is that the live count stays equal to the
 // number of sends actually still in flight or delivered-but-not-yet-
 // polled-back — which occurrence gets removed to reach that count doesn't
 // matter. Removing the most recently added one (LIFO) is simplest to
 // implement as a slice truncation.
-func (l *ownSendLedger) Forget(destHost, team, to, body string) {
+func (l *ownSendLedger) Forget(destHost, endpoint, team, to, body string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	key := ownSendKey{DestHost: destHost, Team: team, To: to, BodyHash: bodyHash(body)}
+	key := ownSendKey{DestHost: destHost, Endpoint: endpoint, Team: team, To: to, BodyHash: bodyHash(body)}
 	now := l.now()
 	before := l.countsLocked(now)
 	entries := l.entries[key]

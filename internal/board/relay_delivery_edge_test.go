@@ -361,7 +361,7 @@ func TestRelayDeliveryNoticeSendFailureForgetsLedgerEntry(t *testing.T) {
 		Row{ID: "row-1", Team: "panemux", From: "worker"}, deliveryNoticeIncorrect, "notice",
 	)
 	require.ErrorIs(t, err, sendErr)
-	assert.False(t, r.ledger.Consume("local", "panemux", "worker", "notice"),
+	assert.False(t, r.ledger.Consume("local", "local", "panemux", "worker", "notice"),
 		"a notice write that failed must not leave a forgeable _system ledger entry behind")
 }
 
@@ -385,10 +385,10 @@ func TestRelayDeliveryStatusSkipsPendingRowWithoutAResolvableDestination(t *test
 	clock := newRelayManualClock()
 	r := newDeliveryRelay(clock, nil, nil)
 	r.mu.Lock()
-	r.sources["local"] = &sourceDeliveryState{pending: []pendingDeliveryRow{{
+	r.sources["local"] = map[string]*sourceDeliveryState{"": {pending: []pendingDeliveryRow{{
 		row:         Row{ID: "corrupt", Team: "panemux", From: "worker", To: "not a valid address"},
 		firstSeenAt: clock.Now(),
-	}}}
+	}}}}
 	r.mu.Unlock()
 
 	status := r.DeliveryStatus()

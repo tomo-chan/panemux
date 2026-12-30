@@ -14,6 +14,7 @@ import (
 	"panemux/internal/board"
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
+	"panemux/internal/hosttools"
 )
 
 func TestClientDetectsRPCStallAndProtocolMismatch(t *testing.T) {
@@ -383,4 +384,52 @@ func TestClientWriteCancelWhileReadingResult(t *testing.T) {
 	err := awaitWriteResult(t, done, "result read")
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorContains(t, err, "read agent write result")
+}
+
+func TestClientObservationLanesAndDialAreEndpointScoped(t *testing.T) {
+	input := &endpointSwitchingInput{endpoint: "endpoint-a", run: func(_, _ string) ([]byte, error) {
+		return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
+	}}
+	tool := NewTool(input, Source{})
+	var dialEndpoints []string
+	client := NewClient(tool, func(_ context.Context, _ host.Host, _, endpoint string) (net.Conn, error) {
+		dialEndpoints = append(dialEndpoints, endpoint)
+		local, remote := net.Pipe()
+		go serveSyntheticObservation(remote)
+		return local, nil
+	})
+	defer client.Close()
+
+	_, _, err := client.Observe(context.Background(), "remote", false)
+	require.NoError(t, err)
+	input.endpoint = "endpoint-b"
+	_, _, err = client.Observe(context.Background(), "remote", false)
+	require.NoError(t, err)
+
+	require.Equal(t, []string{"endpoint-a", "endpoint-b"}, dialEndpoints,
+		"each endpoint must get its own observation lane and streamlocal dial")
+	require.Equal(t, []string{"endpoint-a", "endpoint-b"}, input.endpointCalls,
+		"each observation startup probe must run on its confirmed endpoint")
+}
+
+func TestObservationFallbackDoesNotCrossEndpointReplacement(t *testing.T) {
+	input := &endpointSwitchingInput{endpoint: "endpoint-a", run: func(_, script string) ([]byte, error) {
+		if script == checkScript {
+			return []byte("::panemux-agent\n{\"version\":\"dev\",\"protocol\":3}"), nil
+		}
+		return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
+	}}
+	tool := NewTool(input, Source{})
+	client := NewClient(tool, func(context.Context, host.Host, string, string) (net.Conn, error) {
+		return nil, io.ErrClosedPipe
+	})
+	defer client.Close()
+
+	_, _, err := client.Observe(context.Background(), "remote", false)
+	require.ErrorIs(t, err, io.ErrClosedPipe)
+	input.endpoint = "endpoint-b"
+	state := tool.Check(context.Background(), "remote")
+
+	require.Equal(t, hosttools.Installed, state.Status)
+	require.Empty(t, state.Error, "endpoint A's observation failure must not annotate endpoint B")
 }

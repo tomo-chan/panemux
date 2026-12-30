@@ -26,6 +26,8 @@ func (f inputFunc) RunInputEndpoint(
 	return f(ctx, h, script, input, args...)
 }
 
+func (inputFunc) EndpointIdentity(string) (string, bool) { return "test-endpoint", true }
+
 type endpointAwareInput struct {
 	inputFunc
 	endpointInput func(context.Context, host.Host, string, string, io.Reader, ...string) ([]byte, error)
@@ -108,8 +110,96 @@ func TestToolVersionAndFallback(t *testing.T) {
 		return []byte("::panemux-agent\n{\"version\":\"1.2.3\",\"protocol\":3}\n"), nil
 	}), Source{Version: "1.2.3"})
 	require.Equal(t, hosttools.Installed, tool.Check(context.Background(), "build").Status)
-	tool.Fallback("build", ErrProtocol)
+	tool.setFallback("build", "test-endpoint", ErrProtocol)
 	state := tool.Check(context.Background(), "build")
 	require.Equal(t, hosttools.Outdated, state.Status)
 	require.Contains(t, state.Error, "protocol")
+}
+
+type endpointSwitchingInput struct {
+	run           func(endpoint, script string) ([]byte, error)
+	endpoint      string
+	endpointCalls []string
+	unscopedCalls int
+}
+
+func (e *endpointSwitchingInput) RunInput(
+	_ context.Context, _ host.Host, script string, _ io.Reader, _ ...string,
+) ([]byte, error) {
+	e.unscopedCalls++
+	return e.run(e.endpoint, script)
+}
+
+func (e *endpointSwitchingInput) RunInputEndpoint(
+	_ context.Context, _ host.Host, endpoint, script string, _ io.Reader, _ ...string,
+) ([]byte, error) {
+	e.endpointCalls = append(e.endpointCalls, endpoint)
+	if endpoint != e.endpoint {
+		return nil, errors.New("endpoint mismatch")
+	}
+	return e.run(endpoint, script)
+}
+
+func (e *endpointSwitchingInput) EndpointIdentity(string) (string, bool) {
+	return e.endpoint, e.endpoint != ""
+}
+
+func TestToolEnableFailsClosedWithoutAConfirmedEndpoint(t *testing.T) {
+	tool := NewTool(unscopedInputFunc(func(context.Context, host.Host, string, io.Reader,
+		...string) ([]byte, error) {
+		return []byte("::panemux-agent\n{\"version\":\"1.2.3\",\"protocol\":3}\n"), nil
+	}), Source{})
+
+	_, err := tool.Enable(context.Background(), "remote")
+	require.ErrorContains(t, err, "confirmed endpoint unavailable")
+}
+
+func TestToolMissingStateDoesNotCrossEndpointReplacement(t *testing.T) {
+	var probes []string
+	input := endpointAwareInput{
+		inputFunc: inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
+			return nil, errors.New("unscoped input must not start an endpoint-bound write")
+		}),
+		endpointInput: func(_ context.Context, _ host.Host, endpoint, _ string, _ io.Reader,
+			_ ...string) ([]byte, error) {
+			probes = append(probes, endpoint)
+			if endpoint == "endpoint-a" {
+				return []byte("::panemux-agent\n{\"missing\":true}"), nil
+			}
+			return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
+		},
+	}
+	tool := NewTool(input, Source{})
+
+	_, err := tool.startEndpoint(context.Background(), "remote", "endpoint-a")
+	require.ErrorIs(t, err, ErrMissing)
+	path, err := tool.startEndpoint(context.Background(), "remote", "endpoint-b")
+
+	require.NoError(t, err)
+	require.Equal(t, "/runtime/demo/agent.sock", path)
+	require.Equal(t, []string{"endpoint-a", "endpoint-b"}, probes)
+}
+
+func TestToolStoppedAndFallbackStateDoNotCrossEndpointReplacement(t *testing.T) {
+	input := &endpointSwitchingInput{endpoint: "endpoint-a", run: func(_, script string) ([]byte, error) {
+		switch script {
+		case stopScript:
+			return nil, nil
+		case checkScript:
+			return []byte("::panemux-agent\n{\"version\":\"dev\",\"protocol\":3}"), nil
+		default:
+			return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
+		}
+	}}
+	tool := NewTool(input, Source{})
+
+	require.NoError(t, tool.Stop(context.Background(), "remote"))
+	input.endpoint = "endpoint-b"
+	path, err := tool.start(context.Background(), "remote")
+
+	require.NoError(t, err)
+	require.Equal(t, "/runtime/demo/agent.sock", path)
+	state := tool.Check(context.Background(), "remote")
+	require.Empty(t, state.Error, "endpoint A's stopped fallback must not annotate endpoint B")
+	require.Contains(t, input.endpointCalls, "endpoint-b")
 }

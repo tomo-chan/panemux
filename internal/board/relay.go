@@ -167,13 +167,13 @@ func (b *cursorBook) entries(host, team string) []CursorEntry {
 // docs/backend/agent-board/relay.md's Cross-host relay section for the full design this
 // implements.
 type Relay struct {
-	lastPollErrors map[string]string
+	lastPollErrors map[pollErrorKey]string
 	now            func() time.Time
 	paneHosts      map[string]string
 	currentRouting func() Routing
 	persist        func([]CursorEntry) error
 	cursors        map[string]*cursorBook
-	sources        map[string]*sourceDeliveryState
+	sources        map[string]map[string]*sourceDeliveryState
 	polling        map[string]bool
 	clients        map[string]MessageClient
 	ledger         *ownSendLedger
@@ -212,9 +212,9 @@ func NewRelay(cfg RelayConfig) *Relay {
 		currentRouting: cfg.CurrentRouting,
 		persist:        cfg.PersistCursors,
 		cursors:        make(map[string]*cursorBook),
-		sources:        make(map[string]*sourceDeliveryState),
+		sources:        make(map[string]map[string]*sourceDeliveryState),
 		polling:        make(map[string]bool),
-		lastPollErrors: make(map[string]string),
+		lastPollErrors: make(map[pollErrorKey]string),
 		team:           cfg.Team,
 		pollPageSize:   pollPageSize,
 		backfillSize:   backfillSize,
@@ -401,7 +401,6 @@ type pendingDeliveryRow struct {
 }
 
 type sourceDeliveryState struct {
-	endpoint     string
 	pending      []pendingDeliveryRow
 	possibleLoss bool
 }
@@ -433,11 +432,11 @@ func (r *Relay) Poll(ctx context.Context) error {
 	if r.persistenceDirty() {
 		if err := r.persistCursors(); err != nil {
 			err = fmt.Errorf("agent board relay: persisting relay cursors before new delivery: %w", err)
-			r.logPollResult("<relay>", err)
+			r.logPollResult("<relay>", "", err)
 			return err
 		}
 	}
-	r.logPollResult("<relay>", nil)
+	r.logPollResult("<relay>", "", nil)
 
 	hosts := sortedHostKeys(r.routing().Clients)
 	errs := make([]error, len(hosts))
@@ -454,11 +453,11 @@ func (r *Relay) Poll(ctx context.Context) error {
 		}
 		wg.Go(func() {
 			defer func() { r.mu.Lock(); delete(r.polling, host); r.mu.Unlock() }()
-			err := r.pollHost(ctx, host)
+			endpoint, err := r.pollHost(ctx, host)
 			if err != nil {
 				errs[i] = fmt.Errorf("host %q: %w", host, err)
 			}
-			r.logPollResult(host, errs[i])
+			r.logPollResult(host, endpoint, errs[i])
 		})
 	}
 	wg.Wait()
@@ -514,16 +513,34 @@ func (r *Relay) persistCursors() error {
 	return nil
 }
 
+// sourceState returns the retry state belonging to one endpoint of one
+// source host. Endpoints of the same alias are independent streams: pending
+// rows read from endpoint A are retained for endpoint A while endpoint B
+// accumulates its own, so a temporary replacement neither re-reads A's rows
+// nor drops them. States are pruned once their endpoint falls out of the
+// bounded cursor history — a returning endpoint is cold then anyway, because
+// its cursor was evicted with the same slot.
 func (r *Relay) sourceState(host, endpoint string) *sourceDeliveryState {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	state := r.sources[host]
-	if state == nil || state.endpoint != endpoint {
-		// Volatile rows read from one endpoint are not reinterpreted as another
-		// endpoint's stream. Their durable cursor was never advanced, so returning
-		// to the old endpoint reads them again.
-		state = &sourceDeliveryState{endpoint: endpoint}
-		r.sources[host] = state
+	byEndpoint := r.sources[host]
+	if byEndpoint == nil {
+		byEndpoint = map[string]*sourceDeliveryState{}
+		r.sources[host] = byEndpoint
+	}
+	if book := r.cursors[host]; book != nil {
+		for known := range byEndpoint {
+			if known != endpoint {
+				if _, retained := book.byEndpoint[known]; !retained {
+					delete(byEndpoint, known)
+				}
+			}
+		}
+	}
+	state := byEndpoint[endpoint]
+	if state == nil {
+		state = &sourceDeliveryState{}
+		byEndpoint[endpoint] = state
 	}
 	return state
 }
@@ -579,32 +596,33 @@ func (r *Relay) markSourcePossibleLoss(state *sourceDeliveryState) {
 	r.mu.Unlock()
 }
 
-func (r *Relay) pollHost(ctx context.Context, host string) error {
+func (r *Relay) pollHost(ctx context.Context, host string) (string, error) {
 	sourceRouting := r.routing()
 	client := sourceRouting.Clients[host]
 	if client == nil {
-		return nil
+		return "", nil
 	}
 	endpoint, known := routingEndpoint(host, sourceRouting.Endpoints)
 	if !known {
-		return nil
+		return "", nil
 	}
 	cursor, _, cursorChanged := r.endpointCursor(host, endpoint)
 	if cursorChanged {
 		if err := r.persistCursors(); err != nil {
-			return err
+			return endpoint, err
 		}
 	}
 	state := r.sourceState(host, endpoint)
 	if r.sourcePossibleLoss(state) {
-		return errRelayPossibleLoss
+		return endpoint, errRelayPossibleLoss
 	}
 	if r.pendingLen(state) == 0 {
 		if err := r.fillPending(ctx, host, endpoint, client, cursor, state); err != nil {
-			return err
+			return endpoint, err
 		}
 	}
-	return r.processPending(ctx, host, endpoint, client, state)
+	err := r.processPending(ctx, host, endpoint, client, state)
+	return endpoint, err
 }
 
 func (r *Relay) fillPending(
@@ -806,7 +824,7 @@ func (r *Relay) processDeliveryRow(
 	pending pendingDeliveryRow, routing Routing, rosters map[deliveryRosterKey]deliveryRosterEntry,
 ) (pendingDeliveryRow, bool, error) {
 	row := pending.row
-	if !r.validFromUsing(sourceHost, row, routing) {
+	if !r.validFromUsing(sourceHost, sourceEndpoint, row, routing) {
 		log.Printf("agent board relay: dropping invalid row from host %q: from %q to %q", sourceHost, row.From, row.To)
 		return pending, true, nil
 	}
@@ -1005,7 +1023,7 @@ func (r *Relay) sendDeliveryNotice(
 	defer release()
 	noticeCtx, cancel := context.WithTimeout(ctx, r.opTimeout)
 	defer cancel()
-	r.ledger.Record(source.HostID(), row.Team, row.From, body)
+	r.ledger.Record(source.HostID(), sourceEndpoint, row.Team, row.From, body)
 	write := deliveryNoticeWrite(sourceEndpoint, row, kind, body)
 	if writer, ok := leased.(MessageWriter); ok {
 		err = writer.WriteMessage(noticeCtx, write)
@@ -1013,18 +1031,18 @@ func (r *Relay) sendDeliveryNotice(
 		err = leased.Send(noticeCtx, row.Team, SystemID, row.From, body)
 	}
 	if err != nil {
-		r.ledger.Forget(source.HostID(), row.Team, row.From, body)
+		r.ledger.Forget(source.HostID(), sourceEndpoint, row.Team, row.From, body)
 		return fmt.Errorf("send system notice: %w", err)
 	}
 	return nil
 }
 
-func (r *Relay) validFromUsing(sourceHost string, row Row, routing Routing) bool {
+func (r *Relay) validFromUsing(sourceHost, sourceEndpoint string, row Row, routing Routing) bool {
 	if !r.senderEligibleUsing(sourceHost, row, routing) {
 		return false
 	}
 	if row.From == SystemID {
-		return r.ledger.Consume(sourceHost, row.Team, row.To, row.Body)
+		return r.ledger.Consume(sourceHost, sourceEndpoint, row.Team, row.To, row.Body)
 	}
 	return true
 }
@@ -1051,27 +1069,29 @@ func (r *Relay) DeliveryStatus() DeliveryStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	result := DeliveryStatus{ByDestination: map[string]DestinationDeliveryStatus{}}
-	for sourceHost, state := range r.sources {
-		result.PossibleLoss = result.PossibleLoss || state.possibleLoss
-		for _, pending := range state.pending {
-			destination := pending.targetHost
-			if destination == "" {
-				target := resolveDeliveryTarget(sourceHost, pending.row, routing)
-				destination = target.targetHost
+	for sourceHost, byEndpoint := range r.sources {
+		for _, state := range byEndpoint {
+			result.PossibleLoss = result.PossibleLoss || state.possibleLoss
+			for _, pending := range state.pending {
+				destination := pending.targetHost
+				if destination == "" {
+					target := resolveDeliveryTarget(sourceHost, pending.row, routing)
+					destination = target.targetHost
+				}
+				if destination == "" {
+					continue
+				}
+				status := result.ByDestination[destination]
+				status.Pending++
+				since := pending.failedSince
+				if since.IsZero() {
+					since = pending.firstSeenAt
+				}
+				if !since.IsZero() {
+					status.OldestPendingFor = max(status.OldestPendingFor, now.Sub(since))
+				}
+				result.ByDestination[destination] = status
 			}
-			if destination == "" {
-				continue
-			}
-			status := result.ByDestination[destination]
-			status.Pending++
-			since := pending.failedSince
-			if since.IsZero() {
-				since = pending.firstSeenAt
-			}
-			if !since.IsZero() {
-				status.OldestPendingFor = max(status.OldestPendingFor, now.Sub(since))
-			}
-			result.ByDestination[destination] = status
 		}
 	}
 	return result
@@ -1100,14 +1120,24 @@ func (r *Relay) runLoop(ctx context.Context, tick <-chan time.Time) {
 	}
 }
 
-func (r *Relay) logPollResult(host string, err error) {
+// pollErrorKey scopes poll-error deduplication to one endpoint. The same
+// failure text on a replacement endpoint is new state the operator has not
+// seen yet, so it must log again rather than be suppressed as a duplicate
+// of the old endpoint's error.
+type pollErrorKey struct {
+	host     string
+	endpoint string
+}
+
+func (r *Relay) logPollResult(host, endpoint string, err error) {
 	state := ""
 	if err != nil {
 		state = err.Error()
 	}
+	key := pollErrorKey{host: host, endpoint: endpoint}
 	r.mu.Lock()
-	changed := state != r.lastPollErrors[host]
-	r.lastPollErrors[host] = state
+	changed := state != r.lastPollErrors[key]
+	r.lastPollErrors[key] = state
 	r.mu.Unlock()
 	if changed && err != nil {
 		log.Printf("agent board relay: poll error: %v", err)

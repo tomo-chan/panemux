@@ -90,21 +90,28 @@ while [ -e "$old" ] || [ -L "$old" ]; do old="$old.old"; done
 mv "$bin" "$old"
 `
 
+const localEndpoint = "local"
+
+type endpointKey struct {
+	host     host.Host
+	endpoint string
+}
+
 type Tool struct {
-	missing           map[host.Host]bool
+	missing           map[endpointKey]bool
 	startLocks        map[host.Host]chan struct{}
 	observationErrors map[clientKey]error
 	input             host.InputExecutor
 	Changed           func(host.Host)
-	fallback          map[host.Host]error
-	stopped           map[host.Host]bool
+	fallback          map[endpointKey]error
+	stopped           map[endpointKey]bool
 	source            Source
 	mu                sync.Mutex
 }
 
 func NewTool(input host.InputExecutor, source Source) *Tool {
-	return &Tool{input: input, source: source, fallback: map[host.Host]error{}, stopped: map[host.Host]bool{},
-		observationErrors: map[clientKey]error{}, missing: map[host.Host]bool{}, startLocks: map[host.Host]chan struct{}{}}
+	return &Tool{input: input, source: source, fallback: map[endpointKey]error{}, stopped: map[endpointKey]bool{},
+		observationErrors: map[clientKey]error{}, missing: map[endpointKey]bool{}, startLocks: map[host.Host]chan struct{}{}}
 }
 
 func (t *Tool) run(ctx context.Context, h host.Host, script string, input io.Reader) ([]byte, error) {
@@ -117,6 +124,46 @@ func (t *Tool) run(ctx context.Context, h host.Host, script string, input io.Rea
 
 type endpointInputExecutor interface {
 	RunInputEndpoint(context.Context, host.Host, string, string, io.Reader, ...string) ([]byte, error)
+}
+
+type endpointIdentityProvider interface {
+	EndpointIdentity(string) (string, bool)
+}
+
+func stateEndpoint(h host.Host, endpoint string) string {
+	if h == host.Local {
+		return localEndpoint
+	}
+	return endpoint
+}
+
+func stateKey(h host.Host, endpoint string) endpointKey {
+	return endpointKey{host: h, endpoint: stateEndpoint(h, endpoint)}
+}
+
+// confirmedEndpoint returns the handshake identity operational state belongs
+// to. When the pool has not connected yet, one fixed no-op input first completes
+// connection establishment; the identity is read only after that. A remote input
+// that cannot expose the handshake identity fails closed rather than mixing
+// endpoint state under the host alias.
+func (t *Tool) confirmedEndpoint(ctx context.Context, h host.Host) (string, error) {
+	if h == host.Local {
+		return localEndpoint, nil
+	}
+	provider, ok := t.input.(endpointIdentityProvider)
+	if !ok {
+		return "", errors.New("confirmed endpoint unavailable for remote host input")
+	}
+	if endpoint, confirmed := provider.EndpointIdentity(string(h)); confirmed {
+		return endpoint, nil
+	}
+	if _, err := t.input.RunInput(ctx, h, ":", nil); err != nil {
+		return "", fmt.Errorf("confirm host endpoint: %w", err)
+	}
+	if endpoint, confirmed := provider.EndpointIdentity(string(h)); confirmed {
+		return endpoint, nil
+	}
+	return "", errors.New("confirmed endpoint unavailable after remote host connection")
 }
 
 func (t *Tool) runEndpoint(
@@ -133,6 +180,18 @@ func (t *Tool) runEndpoint(
 	return out, nil
 }
 
+func (t *Tool) runForEndpoint(
+	ctx context.Context, h host.Host, endpoint, script string, input io.Reader,
+) ([]byte, error) {
+	if h == host.Local {
+		return t.run(ctx, h, script, input)
+	}
+	if endpoint == "" {
+		return nil, errors.New("confirmed endpoint is required for remote host input")
+	}
+	return t.runEndpoint(ctx, h, endpoint, script, input)
+}
+
 func marked(out []byte) []byte {
 	_, data, found := bytes.Cut(out, []byte("::panemux-agent\n"))
 	if !found {
@@ -142,7 +201,16 @@ func marked(out []byte) []byte {
 }
 
 func (t *Tool) Check(ctx context.Context, h host.Host) hosttools.State {
-	out, err := t.run(ctx, h, checkScript, nil)
+	endpoint, err := t.confirmedEndpoint(ctx, h)
+	if err != nil {
+		return hosttools.State{Status: hosttools.Unknown, Error: err.Error()}
+	}
+	return t.checkEndpoint(ctx, h, endpoint)
+}
+
+func (t *Tool) checkEndpoint(ctx context.Context, h host.Host, endpoint string) hosttools.State {
+	key := stateKey(h, endpoint)
+	out, err := t.runForEndpoint(ctx, h, endpoint, checkScript, nil)
 	if err != nil {
 		return hosttools.State{Status: hosttools.Unknown, Error: err.Error()}
 	}
@@ -156,9 +224,9 @@ func (t *Tool) Check(ctx context.Context, h host.Host) hosttools.State {
 	}
 	if result.Missing {
 		t.mu.Lock()
-		t.missing[h] = true
+		t.missing[key] = true
 		state := hosttools.State{Status: hosttools.Missing}
-		if warning := t.fallback[h]; warning != nil {
+		if warning := t.fallback[key]; warning != nil {
 			state.Error = warning.Error()
 		}
 		t.mu.Unlock()
@@ -174,10 +242,10 @@ func (t *Tool) Check(ctx context.Context, h host.Host) hosttools.State {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	delete(t.missing, h)
-	fallback := t.fallback[h]
-	for key, err := range t.observationErrors {
-		if key.host == h {
+	delete(t.missing, key)
+	fallback := t.fallback[key]
+	for observation, err := range t.observationErrors {
+		if observation.host == h && observation.endpoint == key.endpoint {
 			fallback = errors.Join(fallback, err)
 		}
 	}
@@ -190,22 +258,30 @@ func (t *Tool) Check(ctx context.Context, h host.Host) hosttools.State {
 	return state
 }
 
-func (t *Tool) observationFallback(h host.Host, full bool, err error) {
+func (t *Tool) observationFallback(h host.Host, endpoint string, full bool, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.observationErrors[clientKey{h, full}] = err
+	t.observationErrors[clientKey{host: h, endpoint: stateEndpoint(h, endpoint), full: full}] = err
 }
 
-func (t *Tool) Fallback(h host.Host, err error) {
+func (t *Tool) setFallback(h host.Host, endpoint string, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.fallback[h] = err
+	t.fallback[stateKey(h, endpoint)] = err
 }
 
-func (t *Tool) enabled(h host.Host) bool { t.mu.Lock(); defer t.mu.Unlock(); return !t.stopped[h] }
+func (t *Tool) enabled(key endpointKey) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return !t.stopped[key]
+}
 
 func (t *Tool) Install(ctx context.Context, h host.Host) (hosttools.State, error) {
-	out, err := t.run(ctx, h, platformScript, nil)
+	endpoint, err := t.confirmedEndpoint(ctx, h)
+	if err != nil {
+		return hosttools.State{}, err
+	}
+	out, err := t.runForEndpoint(ctx, h, endpoint, platformScript, nil)
 	if err != nil {
 		return hosttools.State{}, err
 	}
@@ -222,34 +298,39 @@ func (t *Tool) Install(ctx context.Context, h host.Host) (hosttools.State, error
 	if t.Changed != nil {
 		t.Changed(h)
 	}
-	out, err = t.run(ctx, h, installScript, bytes.NewReader(data))
+	out, err = t.runForEndpoint(ctx, h, endpoint, installScript, bytes.NewReader(data))
 	if err != nil {
 		return hosttools.State{}, err
 	}
-	t.reset(h)
-	t.Fallback(h, recoveryWarning(out))
-	return t.Check(ctx, h), nil
+	t.reset(h, endpoint)
+	t.setFallback(h, endpoint, recoveryWarning(out))
+	return t.checkEndpoint(ctx, h, endpoint), nil
 }
 
-func (t *Tool) reset(h host.Host) {
+func (t *Tool) reset(h host.Host, endpoint string) {
+	key := stateKey(h, endpoint)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	delete(t.stopped, h)
-	delete(t.missing, h)
-	delete(t.fallback, h)
-	for key := range t.observationErrors {
-		if key.host == h {
-			delete(t.observationErrors, key)
+	delete(t.stopped, key)
+	delete(t.missing, key)
+	delete(t.fallback, key)
+	for observation := range t.observationErrors {
+		if observation.host == h && observation.endpoint == key.endpoint {
+			delete(t.observationErrors, observation)
 		}
 	}
 }
 
 func (t *Tool) Enable(ctx context.Context, h host.Host) (hosttools.State, error) {
-	t.reset(h)
+	endpoint, err := t.confirmedEndpoint(ctx, h)
+	if err != nil {
+		return hosttools.State{}, err
+	}
+	t.reset(h, endpoint)
 	if t.Changed != nil {
 		t.Changed(h)
 	}
-	return t.Check(ctx, h), nil
+	return t.checkEndpoint(ctx, h, endpoint), nil
 }
 
 func recoveryWarning(out []byte) error {
@@ -269,26 +350,35 @@ func (t *Tool) Remove(ctx context.Context, h host.Host) error {
 }
 
 func (t *Tool) stopOrRemove(ctx context.Context, h host.Host, script string) error {
-	if t.Changed != nil {
-		t.Changed(h)
-	}
-	out, err := t.run(ctx, h, script, nil)
+	endpoint, err := t.confirmedEndpoint(ctx, h)
 	if err != nil {
 		return err
 	}
+	if t.Changed != nil {
+		t.Changed(h)
+	}
+	out, err := t.runForEndpoint(ctx, h, endpoint, script, nil)
+	if err != nil {
+		return err
+	}
+	key := stateKey(h, endpoint)
 	t.mu.Lock()
-	t.stopped[h] = true
-	t.fallback[h] = ErrStopped
+	t.stopped[key] = true
+	t.fallback[key] = ErrStopped
 	if script == removeScript {
-		t.missing[h] = true
-		t.fallback[h] = recoveryWarning(out)
+		t.missing[key] = true
+		t.fallback[key] = recoveryWarning(out)
 	}
 	t.mu.Unlock()
 	return nil
 }
 
 func (t *Tool) start(ctx context.Context, h host.Host) (string, error) {
-	return t.startWithEndpoint(ctx, h, "")
+	endpoint, err := t.confirmedEndpoint(ctx, h)
+	if err != nil {
+		return "", err
+	}
+	return t.startWithEndpoint(ctx, h, endpoint)
 }
 
 func (t *Tool) startEndpoint(ctx context.Context, h host.Host, endpoint string) (string, error) {
@@ -299,6 +389,7 @@ func (t *Tool) startEndpoint(ctx context.Context, h host.Host, endpoint string) 
 }
 
 func (t *Tool) startWithEndpoint(ctx context.Context, h host.Host, endpoint string) (string, error) {
+	endpoint = stateEndpoint(h, endpoint)
 	t.mu.Lock()
 	if t.startLocks[h] == nil {
 		t.startLocks[h] = make(chan struct{}, 1)
@@ -311,22 +402,17 @@ func (t *Tool) startWithEndpoint(ctx context.Context, h host.Host, endpoint stri
 	case <-ctx.Done():
 		return "", fmt.Errorf("wait for agent startup: %w", ctx.Err())
 	}
-	if !t.enabled(h) {
+	key := stateKey(h, endpoint)
+	if !t.enabled(key) {
 		return "", ErrStopped
 	}
 	t.mu.Lock()
-	missing := t.missing[h]
+	missing := t.missing[key]
 	t.mu.Unlock()
 	if missing {
 		return "", ErrMissing
 	}
-	var out []byte
-	var err error
-	if endpoint == "" {
-		out, err = t.run(ctx, h, startScript, nil)
-	} else {
-		out, err = t.runEndpoint(ctx, h, endpoint, startScript, nil)
-	}
+	out, err := t.runForEndpoint(ctx, h, endpoint, startScript, nil)
 	if err != nil {
 		return "", err
 	}
@@ -339,7 +425,7 @@ func (t *Tool) startWithEndpoint(ctx context.Context, h host.Host, endpoint stri
 	}
 	if result.Missing {
 		t.mu.Lock()
-		t.missing[h] = true
+		t.missing[key] = true
 		t.mu.Unlock()
 		return "", ErrMissing
 	}

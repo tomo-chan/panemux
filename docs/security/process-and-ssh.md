@@ -91,6 +91,14 @@ mutation, agent startup/input execution uses the endpoint-bound host-input lane,
 direct-streamlocal channel is dialed on a connection selected for that identity. A mismatched
 replacement is rejected before shell command bytes or a streamlocal channel can be used for the write;
 an unconfirmed endpoint remains retryable rather than falling back to unbound execution.
+The same identity keys every operational judgment the relay host caches about an agent endpoint:
+the missing-binary classification, the explicit stopped state, SSH exec fallback reasons, and
+observation lanes are all per endpoint, so a replacement endpoint is always probed before it can
+inherit any classification. A production remote input executor that cannot expose the handshake
+endpoint identity fails closed rather than keying those judgments by alias alone. The failed-dial
+cooldown is the deliberate exception: it stays keyed by host alias because a host whose connection
+never established has no confirmed endpoint yet, at the cost of a replacement endpoint waiting out
+at most the remainder of that backoff.
 
 ### Remote path arguments (SSH working directory)
 

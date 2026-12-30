@@ -128,11 +128,11 @@ func TestRelayLedgerMatchedSystemRowIsTerminal(t *testing.T) {
 	source := &fakeMessageClient{hostID: "ssh:build", sinceRows: []Row{row}}
 	dest := &fakeMessageClient{hostID: "local"}
 	r := newTestRelay(map[string]MessageClient{"ssh:build": source, "local": dest}, nil)
-	r.ledger.Record("ssh:build", row.Team, row.To, row.Body)
+	r.ledger.Record("ssh:build", "", row.Team, row.To, row.Body)
 
 	require.NoError(t, r.Poll(context.Background()))
 	require.Empty(t, dest.sendCalls)
 	require.Equal(t, "1", testRelayCursor(r, "ssh:build"))
-	require.False(t, r.ledger.Consume("ssh:build", row.Team, row.To, row.Body),
+	require.False(t, r.ledger.Consume("ssh:build", "", row.Team, row.To, row.Body),
 		"the matching row must consume exactly one ledger occurrence")
 }

@@ -27,16 +27,16 @@ func TestCheckRecoversAnExternallyInstalledAgent(t *testing.T) {
 				starts++
 				return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
 			}), Source{})
-			tool.missing["remote"] = true
+			tool.missing[stateKey("remote", "test-endpoint")] = true
 			state := tool.Check(context.Background(), "remote")
 			require.Contains(t, []hosttools.Status{hosttools.Installed, hosttools.Outdated}, state.Status)
 			path, err := tool.start(context.Background(), "remote")
 			require.NoError(t, err)
 			require.Equal(t, "/runtime/demo/agent.sock", path)
 			require.Equal(t, 1, starts)
-			tool.stopped["remote"] = true
+			tool.stopped[stateKey("remote", "test-endpoint")] = true
 			tool.Check(context.Background(), "remote")
-			require.False(t, tool.enabled("remote"))
+			require.False(t, tool.enabled(stateKey("remote", "test-endpoint")))
 		})
 	}
 }

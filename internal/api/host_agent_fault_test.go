@@ -31,6 +31,8 @@ func (f agentInputFunc) RunInputEndpoint(ctx context.Context, h host.Host, _ str
 	return f(ctx, h, s, r, args...)
 }
 
+func (agentInputFunc) EndpointIdentity(string) (string, bool) { return "test-endpoint", true }
+
 type acceptingAgentConn struct {
 	peer net.Conn
 	stubTaskConn

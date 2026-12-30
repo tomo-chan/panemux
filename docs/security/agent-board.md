@@ -22,7 +22,9 @@ description: "Deployment and message trust, remote agmsg writes, pinned agmsg in
   - valid unqualified names read through public `api.sh` from their source host (no pane or roster
     prerequisite; unqualified pane IDs belonging to another host are rejected);
   - `_system` only when matched against a recent send in panemux's own-send ledger (recorded before
-    send, removed on failure, short TTL, single consume).
+    send, removed on failure, short TTL, single consume, scoped to the confirmed endpoint the send
+    and the validating read belong to — a row read from a replacement endpoint's stream never
+    satisfies a send recorded for the old endpoint).
 - Every forwarded copy qualifies its sender with the read host's BoardID (`name@local` or
   `name@ssh:<key>`, including bare pane-destination routes), and every `@`-containing `from` is
   rejected before forwarding—preventing duplicates, wrong-host attribution, and
@@ -112,5 +114,7 @@ described above. It never changes roster registrations, joins agents, writes to 
 arbitrary commands/scripts. Its installer shares `host.InputExecutor`'s fixed script/stdin boundary
 and preserves exit status plus diagnostic output. Agent-specific Stop/Remove do not alter agmsg,
 Codex hooks or their call leases. Observation failures fall back to SSH exec independently for live
-and full collection; write failure retries are the relay behavior described in
+and full collection, and every agent judgment — missing, stopped, fallback, observation lane — is
+keyed by the confirmed endpoint identity so a replacement endpoint is probed and classified on its
+own evidence rather than inheriting the old endpoint's judgments; write failure retries are the relay behavior described in
 [acknowledged delivery](../backend/agent-board/relay.md#acknowledged-delivery-retry-and-failure-notices).

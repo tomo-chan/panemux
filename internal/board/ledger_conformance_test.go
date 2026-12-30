@@ -201,15 +201,15 @@ func ledgerOps(keys []ownSendKey) []ledgerOp {
 				if len(l.entries[k]) >= maxHeld {
 					return false
 				}
-				l.Record(k.DestHost, k.Team, k.To, ledgerModelBody)
+				l.Record(k.DestHost, k.Endpoint, k.Team, k.To, ledgerModelBody)
 				return true
 			}},
 			ledgerOp{name: "Consume(" + k.To + ")", apply: func(l *ownSendLedger, _ *time.Time, _ int) bool {
-				l.Consume(k.DestHost, k.Team, k.To, ledgerModelBody)
+				l.Consume(k.DestHost, k.Endpoint, k.Team, k.To, ledgerModelBody)
 				return true
 			}},
 			ledgerOp{name: "Forget(" + k.To + ")", apply: func(l *ownSendLedger, _ *time.Time, _ int) bool {
-				l.Forget(k.DestHost, k.Team, k.To, ledgerModelBody)
+				l.Forget(k.DestHost, k.Endpoint, k.Team, k.To, ledgerModelBody)
 				return true
 			}},
 		)

@@ -183,8 +183,9 @@ func (s *stream) snapshot(ctx context.Context) (Message, error) {
 func (s *stream) close() { _ = s.conn.Close() }
 
 type clientKey struct {
-	host host.Host
-	full bool
+	host     host.Host
+	endpoint string
+	full     bool
 }
 type clientLane struct {
 	retryAt time.Time
@@ -230,7 +231,12 @@ func (c *Client) lane(key clientKey) (*clientLane, error) {
 func (c *Client) Observe(
 	ctx context.Context, name string, full bool,
 ) (domainagent.HostResult, []domainagent.Task, error) {
-	lane, err := c.lane(clientKey{host.Host(name), full})
+	h := host.Host(name)
+	endpoint, err := c.tool.confirmedEndpoint(ctx, h)
+	if err != nil {
+		return domainagent.HostResult{}, nil, err
+	}
+	lane, err := c.lane(clientKey{host: h, endpoint: endpoint, full: full})
 	if err != nil {
 		return domainagent.HostResult{}, nil, err
 	}
@@ -239,11 +245,11 @@ func (c *Client) Observe(
 	if lane.stream == nil && time.Now().Before(lane.retryAt) {
 		return domainagent.HostResult{}, nil, lane.err
 	}
-	msg, err := c.observe(ctx, lane, host.Host(name), full)
+	msg, err := c.observe(ctx, lane, h, endpoint, full)
 	if err != nil {
 		if errors.Is(err, ErrSnapshotPending) {
 			lane.usedAt = time.Now()
-			c.tool.observationFallback(host.Host(name), full, err)
+			c.tool.observationFallback(h, endpoint, full, err)
 			return domainagent.HostResult{}, nil, err
 		}
 		if lane.stream != nil {
@@ -252,16 +258,16 @@ func (c *Client) Observe(
 		}
 		lane.err = err
 		lane.retryAt = time.Now().Add(time.Minute)
-		c.tool.observationFallback(host.Host(name), full, err)
+		c.tool.observationFallback(h, endpoint, full, err)
 		return domainagent.HostResult{}, nil, err
 	}
 	lane.usedAt = time.Now()
 	if msg.Host.Status != domainagent.HostOK {
 		err = fmt.Errorf("agent collection failed: %s", msg.Host.Error)
-		c.tool.observationFallback(host.Host(name), full, err)
+		c.tool.observationFallback(h, endpoint, full, err)
 		return domainagent.HostResult{}, nil, err
 	}
-	c.tool.observationFallback(host.Host(name), full, nil)
+	c.tool.observationFallback(h, endpoint, full, nil)
 	for i, name := range msg.UnreadableNames {
 		if i < len(msg.Host.UnreadableStateFiles) {
 			msg.Host.UnreadableStateFiles[i].SourceName = name
@@ -293,19 +299,12 @@ func adjustObservationClock(msg *Message, offset time.Duration) {
 	msg.Host.CollectedAt = &at
 }
 
-func (c *Client) dialAgent(ctx context.Context, h host.Host) (net.Conn, error) {
-	return c.dialAgentEndpoint(ctx, h, "")
-}
-
 func (c *Client) dialAgentEndpoint(ctx context.Context, h host.Host, endpoint string) (net.Conn, error) {
 	startCtx, cancelStart := context.WithTimeout(ctx, connectionTimeout)
-	var path string
-	var err error
-	if endpoint == "" {
-		path, err = c.tool.start(startCtx, h)
-	} else {
-		path, err = c.tool.startEndpoint(startCtx, h, endpoint)
-	}
+	// startEndpoint tolerates an empty endpoint for the local host only and
+	// fails closed for a remote one, so this is the endpoint-binding boundary
+	// even when a caller's validation already rejected an unbound remote write.
+	path, err := c.tool.startEndpoint(startCtx, h, endpoint)
 	cancelStart()
 	if err != nil {
 		return nil, err
@@ -326,9 +325,11 @@ func (c *Client) dialAgentEndpoint(ctx context.Context, h host.Host, endpoint st
 	return conn, nil
 }
 
-func (c *Client) observe(ctx context.Context, lane *clientLane, h host.Host, full bool) (Message, error) {
+func (c *Client) observe(
+	ctx context.Context, lane *clientLane, h host.Host, endpoint string, full bool,
+) (Message, error) {
 	if lane.stream == nil {
-		conn, err := c.dialAgent(ctx, h)
+		conn, err := c.dialAgentEndpoint(ctx, h, endpoint)
 		if err != nil {
 			return Message{}, err
 		}

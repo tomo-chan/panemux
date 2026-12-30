@@ -141,9 +141,12 @@ agmsg is host-local. The relay polls `local` and each `ssh:<ssh_connections key>
   originating at `H` without roster lookup. Every `from` containing `@` (including forwarded copies),
   unqualified pane IDs owned by another host, and wrong-team rows are rejected before forwarding.
 - **`_system` own-send ledger**: `from == "_system"` requires consuming one entry from the
-  short-lived multiset ledger keyed by `(destination host, team, unqualified recipient, body hash)`
+  short-lived multiset ledger keyed by `(destination host, endpoint, team, unqualified recipient,
+  body hash)`
   (preserving identical repeated sends; failed sends cancel one entry; unmatched or expired rows are
-  rejected). Relay delivery notices are the current producer: their recipient is the already
+  rejected). The endpoint is part of the match because the row being validated was read from one
+  endpoint's stream: a row read back from a replacement endpoint must not authenticate against a
+  notice the relay wrote through the old endpoint. Relay delivery notices are the current producer: their recipient is the already
   syntax-validated original sender, and the notice's destination-visible unqualified recipient is
   recorded immediately before each source-host send attempt; a failed write forgets that entry.
   Any future producer must validate all recipients before sending any and use the same
@@ -165,7 +168,12 @@ The relay treats delivery as acknowledged transport, not fire-and-forget forward
   one opaque receive position rather than per-row acknowledgments, the relay processes that queue in
   source order. This is stricter than the required per-sender ordering, but it prevents a later row
   whose cursor cannot yet be acknowledged from overtaking a failed earlier row and then duplicating
-  after a restart.
+  after a restart. The queue is retained independently per endpoint: a temporary replacement
+  endpoint accumulates and retries its own rows, and returning to the original endpoint resumes its
+  retained queue instead of re-reading rows the source already answered for. The possible-loss
+  decision is per endpoint for the same reason — a replacement endpoint is polled on its own
+  merits, and a temporary switch away does not clear the original endpoint's flag. Both are bounded
+  with the same eight-endpoint FIFO history as the cursors they belong to.
 - A row's cursor advances only after the destination write succeeds (or the row becomes terminally
   complete as described below). The cursor write is attempted before the next row is sent. If the
   write fails, the already delivered row stays acknowledged in memory but is not sent again; the
@@ -303,8 +311,9 @@ attribution is not same-user authentication: any same-user process on `H` can im
   installation after absence still receives the endpoint's first-read backward pagination. Because
   pages are walked back to the cursor, no rows are intentionally dropped for exceeding a page.
 - SSH dials for polling and sending start in the background (returning connecting state rather than
-  consuming the pass timeout). Repeated identical poll errors log only on each host's failure-state
-  transitions.
+  consuming the pass timeout). Repeated identical poll errors log only on each endpoint's failure-state
+  transitions, so the same failure text on a replacement endpoint logs as new state rather than
+  being suppressed as a duplicate of the old endpoint's error.
 
 ## Known limitations
 

@@ -43,7 +43,7 @@ func TestClientReportsUnavailableChannelsAndCollectionErrors(t *testing.T) {
 			client := NewClient(tool, dial)
 			defer client.Close()
 			if mode == "broken-stream" || mode == "collection-error" {
-				lane, err := client.lane(clientKey{host: "remote"})
+				lane, err := client.lane(clientKey{host: "remote", endpoint: "test-endpoint"})
 				require.NoError(t, err)
 				state := &stream{conn: faultConn{Reader: strings.NewReader(""), writeErr: io.ErrClosedPipe},
 					changed: make(chan struct{})}
@@ -124,12 +124,12 @@ func TestIdleExpiryClosesOnlyIdleAdmittedStreams(t *testing.T) {
 	t.Cleanup(func() { idleSweepEvery = saved })
 	client := NewClient(fixedStartTool(), nil)
 	defer client.Close()
-	lane, err := client.lane(clientKey{host: "idle"})
+	lane, err := client.lane(clientKey{host: "idle", endpoint: "test-endpoint"})
 	require.NoError(t, err)
 	closed := make(chan struct{})
 	lane.stream = &stream{conn: trackedCloseConn{closed: closed}}
 	lane.usedAt = time.Now().Add(-time.Minute)
-	busy, err := client.lane(clientKey{host: "busy"})
+	busy, err := client.lane(clientKey{host: "busy", endpoint: "test-endpoint"})
 	require.NoError(t, err)
 	busy.mu.Lock()
 	defer busy.mu.Unlock()

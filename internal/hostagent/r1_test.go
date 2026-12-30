@@ -88,14 +88,14 @@ func TestFailedStopKeepsEnablementAndEnableDoesNotAcquire(t *testing.T) {
 		return nil, nil
 	}})
 	require.ErrorIs(t, tool.Stop(context.Background(), "remote"), failure)
-	require.True(t, tool.enabled("remote"))
+	require.True(t, tool.enabled(stateKey("remote", "test-endpoint")))
 	tool.mu.Lock()
-	tool.stopped["remote"] = true
+	tool.stopped[stateKey("remote", "test-endpoint")] = true
 	tool.mu.Unlock()
 	state, err := tool.Enable(context.Background(), "remote")
 	require.NoError(t, err)
 	require.Equal(t, hosttools.Installed, state.Status)
-	require.True(t, tool.enabled("remote"))
+	require.True(t, tool.enabled(stateKey("remote", "test-endpoint")))
 }
 
 func TestRecoveryReplacesUncooperativeBinaryAndRetiresFailedTransfer(t *testing.T) {

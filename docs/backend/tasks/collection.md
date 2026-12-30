@@ -95,9 +95,17 @@ newer pending state before its snapshot is sent, so cached snapshots retain trut
 without retransmission. Startup, channel-open, protocol and RPC
 errors automatically use the existing SSH exec collector. A failed live or full collection falls
 back for that lane while the other remains usable. Failed connections back off for one minute;
-Reconnect or a tool change clears that delay. An absent binary is remembered across both lanes
+Reconnect or a tool change clears that delay. That dial backoff is the one judgment that stays
+keyed by host alias: a host whose connection is down has no confirmed endpoint to key by, so a
+replacement endpoint can wait out the remainder of the backoff before it is discovered. Every
+judgment about what an endpoint runs is keyed by the confirmed endpoint identity instead. An
+absent binary is remembered per endpoint across both lanes
 without repeated start execs until Install/Enable resets discovery or a version check confirms
-that an external installation now exists. A version check preserves an explicit stopped state.
+that an external installation now exists, so a replacement endpoint is always probed before it
+can be classified missing. The explicit stopped state and the SSH exec fallback judgments are
+per endpoint for the same reason, and each observation lane's startup input execution and
+streamlocal dial are bound to the lane's own confirmed endpoint. A version check preserves an
+explicit stopped state.
 Host edits/removal detach old subscriptions before new observations can use the changed connection. A dismissed Codex permission
 uses normal exec derivation until that permission disappears, preserving Input given semantics.
 

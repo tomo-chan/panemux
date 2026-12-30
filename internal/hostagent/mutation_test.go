@@ -60,7 +60,7 @@ func TestPingIDsIncreaseAcrossRequests(t *testing.T) {
 func TestExtraInternalMetadataDoesNotIndexPastPublicArrays(t *testing.T) {
 	client := NewClient(fixedStartTool(), nil)
 	defer client.Close()
-	lane, err := client.lane(clientKey{host: "remote"})
+	lane, err := client.lane(clientKey{host: "remote", endpoint: "test-endpoint"})
 	require.NoError(t, err)
 	lane.stream = &stream{conn: faultConn{Reader: strings.NewReader("")}, changed: make(chan struct{}), pong: 1,
 		latest: &Message{Host: domainagent.HostResult{Status: domainagent.HostOK}, UnreadableNames: []string{"orphan"},
@@ -78,11 +78,11 @@ func TestIdleClientBoundaryRetainsActiveAndBusyLanes(t *testing.T) {
 		client := NewClient(fixedStartTool(), nil)
 		defer client.Close()
 		closed := make(chan struct{})
-		lane, err := client.lane(clientKey{host: "idle"})
+		lane, err := client.lane(clientKey{host: "idle", endpoint: "test-endpoint"})
 		require.NoError(t, err)
 		lane.stream = &stream{conn: trackedCloseConn{closed: closed}}
 		lane.usedAt = time.Now()
-		busy, err := client.lane(clientKey{host: "busy"})
+		busy, err := client.lane(clientKey{host: "busy", endpoint: "test-endpoint"})
 		require.NoError(t, err)
 		busy.mu.Lock()
 		defer busy.mu.Unlock()
