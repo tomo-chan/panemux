@@ -250,20 +250,38 @@ func TestNewStreamReportsSubscribeAndHeaderFailures(t *testing.T) {
 }
 
 func TestObserveReleasesConnectionWhenSubscribeFails(t *testing.T) {
+	subscribeStarted := make(chan struct{})
 	address := serveHostAgentRPCs(t, hostAgentRPCHandlers{
 		hello: func(context.Context, *hostagentpb.HelloRequest) (*hostagentpb.HelloResponse, error) {
 			return &hostagentpb.HelloResponse{Protocol: Protocol, ServerTime: timestamppb.Now()}, nil
 		},
 		subscribe: func(_ *hostagentpb.SubscribeRequest, stream hostagentpb.HostAgent_SubscribeServer) error {
+			close(subscribeStarted)
 			<-stream.Context().Done()
 			return nil
 		},
 	})
 	client := NewClient(fixedStartTool(), dialTCPTestServer(address))
 	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
-	_, _, err := client.Observe(ctx, "remote", false)
+	ctx, cancel := context.WithCancel(context.Background())
+	observed := make(chan error, 1)
+	go func() {
+		_, _, err := client.Observe(ctx, "remote", false)
+		observed <- err
+	}()
+	select {
+	case <-subscribeStarted:
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("observation did not reach Subscribe")
+	}
+	cancel()
+	var err error
+	select {
+	case err = <-observed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("canceling Subscribe did not finish the observation")
+	}
 	require.ErrorContains(t, err, "subscribe agent")
 	client.connMu.Lock()
 	conn := client.connections["remote"]
