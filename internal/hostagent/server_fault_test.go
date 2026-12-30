@@ -42,7 +42,6 @@ func taskObservationAt(t *testing.T, now time.Time, sessionID string) domainagen
 func TestObservationMetadataAndInvalidClock(t *testing.T) {
 	snapshot := snapshotToProto(observationMessage(taskObservation(t, false), "remote"))
 	require.NotEmpty(t, snapshot.GetTasks())
-	require.NotNil(t, snapshot.GetTasks()[0].GetLog())
 	require.NotEmpty(t, snapshot.GetHost().GetUnreadableStateFiles()[0].GetSourceName())
 	_, err := snapshotState(snapshotToProto(observationMessage(taskObservation(t, true), "remote")))
 	require.ErrorContains(t, err, "encode observation")

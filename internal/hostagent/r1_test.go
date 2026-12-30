@@ -3,6 +3,7 @@ package hostagent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -82,7 +83,7 @@ func TestFailedStopKeepsEnablementAndEnableDoesNotAcquire(t *testing.T) {
 		if script == stopScript {
 			return nil, failure
 		}
-		return []byte("::panemux-agent\n{\"version\":\"dev\",\"protocol\":2}\n"), nil
+		return fmt.Appendf(nil, "::panemux-agent\n{\"version\":\"dev\",\"protocol\":%d}\n", Protocol), nil
 	}), Source{Fetch: func(context.Context, string) ([]byte, error) {
 		t.Fatal("enable acquired a release")
 		return nil, nil
@@ -103,10 +104,10 @@ func TestRecoveryReplacesUncooperativeBinaryAndRetiresFailedTransfer(t *testing.
 	homedir.SetForTest(t, home)
 	pool := hostexec.New(hostexec.Options{})
 	defer pool.Close()
-	tool := NewTool(pool, scriptRelease(t, `#!/bin/sh
+	tool := NewTool(pool, scriptRelease(t, fmt.Sprintf(`#!/bin/sh
 if [ "$1" = stop ]; then echo stuck >&2; exit 23; fi
-echo '{"version":"1.2.3","protocol":2}'
-`))
+echo '{"version":"1.2.3","protocol":%d}'
+`, Protocol)))
 	_, err := tool.Install(context.Background(), host.Local)
 	require.NoError(t, err)
 	state, err := tool.Install(context.Background(), host.Local)

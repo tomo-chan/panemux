@@ -3,6 +3,7 @@ package hostagent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -36,7 +37,7 @@ func TestToolVersionAndFallback(t *testing.T) {
 		_ context.Context, _ host.Host, script string, _ io.Reader, _ ...string,
 	) ([]byte, error) {
 		require.True(t, strings.Contains(script, "$HOME"))
-		return []byte("::panemux-agent\n{\"version\":\"1.2.3\",\"protocol\":2}\n"), nil
+		return fmt.Appendf(nil, "::panemux-agent\n{\"version\":\"1.2.3\",\"protocol\":%d}\n", Protocol), nil
 	}), Source{Version: "1.2.3"})
 	require.Equal(t, hosttools.Installed, tool.Check(context.Background(), "build").Status)
 	tool.Fallback("build", ErrProtocol)

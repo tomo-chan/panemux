@@ -31,12 +31,8 @@ func observationFixture(t *testing.T) (func(string, bool) *stream, *atomic.Int32
 	go func() { done <- server.Serve(ctx, listener) }()
 	t.Cleanup(func() { cancel(); require.NoError(t, <-done) })
 	connect := func(host string, full bool) *stream {
-		conn, dialErr := net.Dial("tcp", listener.Addr().String())
-		require.NoError(t, dialErr)
-		stream, streamErr := newStream(ctx, conn, host, full)
-		require.NoError(t, streamErr)
-		t.Cleanup(stream.close)
-		return stream
+		conn := directHostConnection(t, listener.Addr().String())
+		return newTestStream(t, conn, host, full)
 	}
 	return connect, &calls
 }

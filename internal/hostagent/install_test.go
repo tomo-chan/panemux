@@ -46,14 +46,14 @@ func TestInstallUpdateStopRemoveUseInputBoundary(t *testing.T) {
 	homedir.SetForTest(t, home)
 	pool := hostexec.New(hostexec.Options{})
 	defer pool.Close()
-	source := scriptRelease(t, `#!/bin/sh
+	source := scriptRelease(t, fmt.Sprintf(`#!/bin/sh
 case "$1" in
-version) echo '{"version":"1.2.3","protocol":2}';;
+version) echo '{"version":"1.2.3","protocol":%d}';;
 stop) printf stopped > "$HOME/agent-stopped";;
 start) echo '{"socket":"/runtime/demo/agent.sock"}';;
 *) exit 9;;
 esac
-`)
+`, Protocol))
 	tool := NewTool(pool, source)
 	ctx := context.Background()
 	require.Equal(t, hosttools.Missing, tool.Check(ctx, host.Local).Status)

@@ -31,7 +31,7 @@ func TestCommandVersionAndFailures(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(data, &result))
 	require.Equal(t, "dev", result.Version)
-	require.Equal(t, 2, result.Protocol)
+	require.Equal(t, Protocol, result.Protocol)
 	os.Stdout = output
 	for _, args := range [][]string{{"panemux-agent"}, {"panemux-agent", "unknown"},
 		{"panemux-agent", "start"}, {"panemux-agent", "stop"}, {"panemux-agent", "__serve"}} {

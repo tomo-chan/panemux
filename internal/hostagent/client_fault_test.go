@@ -2,25 +2,20 @@ package hostagent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
+	"panemux/internal/hostagent/hostagentpb"
 )
-
-func fixedStartTool() *Tool {
-	return NewTool(inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
-		return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
-	}), Source{})
-}
 
 func TestClientReportsUnavailableChannelsAndCollectionErrors(t *testing.T) {
 	for _, mode := range []string{"no-dialer", "dial-error", "protocol", "broken-stream", "collection-error"} {
@@ -31,48 +26,66 @@ func TestClientReportsUnavailableChannelsAndCollectionErrors(t *testing.T) {
 				dial = func(context.Context, host.Host, string) (net.Conn, error) { return nil, io.ErrClosedPipe }
 			}
 			if mode == "protocol" {
-				dial = func(context.Context, host.Host, string) (net.Conn, error) {
-					local, remote := net.Pipe()
-					go func() {
-						defer remote.Close()
-						_ = json.NewEncoder(remote).Encode(Message{Protocol: Protocol + 1, Op: opHello})
-					}()
-					return local, nil
-				}
+				address := serveHostAgentRPCs(t, hostAgentRPCHandlers{
+					hello: func(context.Context, *hostagentpb.HelloRequest) (*hostagentpb.HelloResponse, error) {
+						return &hostagentpb.HelloResponse{Protocol: Protocol + 1, ServerTime: timestamppb.Now()}, nil
+					},
+				})
+				dial = dialTCPTestServer(address)
 			}
 			client := NewClient(tool, dial)
 			defer client.Close()
 			if mode == "broken-stream" || mode == "collection-error" {
 				lane, err := client.lane(clientKey{host: "remote"})
 				require.NoError(t, err)
-				state := &stream{conn: faultConn{Reader: strings.NewReader(""), writeErr: io.ErrClosedPipe},
-					changed: make(chan struct{})}
+				rpc := hostAgentClientHandlers{ping: func(_ context.Context, _ *hostagentpb.PingRequest,
+					_ ...grpc.CallOption) (*hostagentpb.Pong, error) {
+					if mode == "broken-stream" {
+						return nil, io.ErrClosedPipe
+					}
+					return &hostagentpb.Pong{Id: 1, ObservedAt: timestamppb.Now()}, nil
+				}}
+				state := unitStream(unitHostConnection(t, rpc))
 				if mode == "collection-error" {
-					state.conn = faultConn{Reader: strings.NewReader("")}
-					state.pong = 1
 					state.latest = &Message{Host: domainagent.HostResult{Status: domainagent.HostError, Error: "collection failed"}}
 				}
 				lane.stream = state
 			}
-			_, _, err := client.Observe(context.Background(), "remote", false)
+			ctx := context.Background()
+			if mode == "no-dialer" || mode == "dial-error" {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 50*time.Millisecond)
+				defer cancel()
+			}
+			_, _, err := client.Observe(ctx, "remote", false)
 			require.Error(t, err)
 		})
 	}
 }
 
-func TestPingAndGreetingRespectApplicationCancellation(t *testing.T) {
-	local, remote := net.Pipe()
-	defer remote.Close()
+func TestSubscribeAndPingRespectApplicationCancellation(t *testing.T) {
+	blocked := make(chan struct{})
+	rpc := hostAgentClientHandlers{
+		subscribe: func(_ context.Context, _ *hostagentpb.SubscribeRequest,
+			_ ...grpc.CallOption) (hostagentpb.HostAgent_SubscribeClient, error) {
+			return testSubscribeClient{headerBlock: blocked}, nil
+		},
+		ping: func(ctx context.Context, _ *hostagentpb.PingRequest, _ ...grpc.CallOption) (*hostagentpb.Pong, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	}
+	conn := unitHostConnection(t, rpc)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
-	_, err := newStream(ctx, local, "", false)
-	require.Error(t, err)
+	_, err := newStream(ctx, conn, "", false)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	for _, alreadyCanceled := range []bool{true, false} {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 		if alreadyCanceled {
 			cancel()
 		}
-		s := &stream{conn: faultConn{Reader: strings.NewReader("")}, changed: make(chan struct{})}
+		s := unitStream(conn)
 		require.Error(t, s.ping(ctx))
 		cancel()
 	}
@@ -90,31 +103,12 @@ func TestLocalAgentUsesValidatedSocket(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- NewServer(ServerOptions{Collect: observeLocal(service)}).Serve(ctx, listener) }()
 	defer func() { cancel(); require.NoError(t, <-done) }()
-	tool := NewTool(inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
-		data, _ := json.Marshal(struct {
-			Socket string `json:"socket"`
-		}{path})
-		return append([]byte("::panemux-agent\n"), data...), nil
-	}), Source{})
+	tool := NewTool(grpcAgentInput(path), Source{})
 	client := NewClient(tool, nil)
 	defer client.Close()
 	result, _, err := client.Observe(context.Background(), "", false)
 	require.NoError(t, err)
 	require.Equal(t, domainagent.HostOK, result.Status)
-}
-
-type trackedCloseConn struct {
-	faultConn
-	closed chan struct{}
-}
-
-func (c trackedCloseConn) Close() error {
-	select {
-	case <-c.closed:
-	default:
-		close(c.closed)
-	}
-	return nil
 }
 
 func TestIdleExpiryClosesOnlyIdleAdmittedStreams(t *testing.T) {
@@ -126,8 +120,8 @@ func TestIdleExpiryClosesOnlyIdleAdmittedStreams(t *testing.T) {
 	defer client.Close()
 	lane, err := client.lane(clientKey{host: "idle"})
 	require.NoError(t, err)
-	closed := make(chan struct{})
-	lane.stream = &stream{conn: trackedCloseConn{closed: closed}}
+	conn, closed := closingUnitHostConnection(t, hostAgentClientHandlers{})
+	lane.stream = unitStream(conn)
 	lane.usedAt = time.Now().Add(-time.Minute)
 	busy, err := client.lane(clientKey{host: "busy"})
 	require.NoError(t, err)

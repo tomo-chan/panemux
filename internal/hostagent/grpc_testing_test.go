@@ -2,6 +2,7 @@ package hostagent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
@@ -63,7 +65,7 @@ func grpcTestConn(t *testing.T, address string) *grpc.ClientConn {
 			return (&net.Dialer{}).DialContext(ctx, "tcp", address)
 		}))
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	t.Cleanup(func() { _ = conn.Close() })
 	return conn
 }
 
@@ -162,6 +164,107 @@ func serveHostAgentRPCs(t *testing.T, handlers hostAgentRPCHandlers) string {
 	return listener.Addr().String()
 }
 
+type testSubscribeClient struct {
+	grpc.ClientStream
+	headerBlock <-chan struct{}
+	headerErr   error
+	recv        func() (*hostagentpb.Snapshot, error)
+}
+
+func (c testSubscribeClient) Recv() (*hostagentpb.Snapshot, error) {
+	if c.recv != nil {
+		return c.recv()
+	}
+	return nil, errors.New("unexpected observation receive")
+}
+func (c testSubscribeClient) Header() (metadata.MD, error) {
+	if c.headerBlock != nil {
+		<-c.headerBlock
+	}
+	return metadata.MD{}, c.headerErr
+}
+func (testSubscribeClient) Trailer() metadata.MD { return metadata.MD{} }
+func (testSubscribeClient) CloseSend() error     { return nil }
+func (testSubscribeClient) Context() context.Context {
+	return context.Background()
+}
+func (testSubscribeClient) SendMsg(any) error { return errors.New("unexpected send") }
+func (testSubscribeClient) RecvMsg(any) error { return errors.New("unexpected receive") }
+
+type hostAgentClientHandlers struct {
+	hello     func(context.Context, *hostagentpb.HelloRequest, ...grpc.CallOption) (*hostagentpb.HelloResponse, error)
+	subscribe func(
+		context.Context, *hostagentpb.SubscribeRequest, ...grpc.CallOption,
+	) (hostagentpb.HostAgent_SubscribeClient, error)
+	ping func(context.Context, *hostagentpb.PingRequest, ...grpc.CallOption) (*hostagentpb.Pong, error)
+	stop func(context.Context, *hostagentpb.StopRequest, ...grpc.CallOption) (*hostagentpb.StopResponse, error)
+}
+
+func (h hostAgentClientHandlers) Hello(
+	ctx context.Context, req *hostagentpb.HelloRequest, opts ...grpc.CallOption,
+) (*hostagentpb.HelloResponse, error) {
+	if h.hello != nil {
+		return h.hello(ctx, req, opts...)
+	}
+	return nil, errors.New("unexpected hello")
+}
+func (h hostAgentClientHandlers) Subscribe(
+	ctx context.Context, req *hostagentpb.SubscribeRequest, opts ...grpc.CallOption,
+) (hostagentpb.HostAgent_SubscribeClient, error) {
+	if h.subscribe != nil {
+		return h.subscribe(ctx, req, opts...)
+	}
+	return nil, errors.New("unexpected subscribe")
+}
+func (h hostAgentClientHandlers) Ping(
+	ctx context.Context, req *hostagentpb.PingRequest, opts ...grpc.CallOption,
+) (*hostagentpb.Pong, error) {
+	if h.ping != nil {
+		return h.ping(ctx, req, opts...)
+	}
+	return nil, errors.New("unexpected ping")
+}
+func (h hostAgentClientHandlers) Stop(
+	ctx context.Context, req *hostagentpb.StopRequest, opts ...grpc.CallOption,
+) (*hostagentpb.StopResponse, error) {
+	if h.stop != nil {
+		return h.stop(ctx, req, opts...)
+	}
+	return nil, errors.New("unexpected stop")
+}
+
+func unitHostConnection(t *testing.T, rpc hostagentpb.HostAgentClient) *hostConnection {
+	t.Helper()
+	grpcConn, err := grpc.NewClient("passthrough:///hostagent-unit",
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	conn := &hostConnection{rpc: rpc, grpcConn: grpcConn, cancel: cancel, ctx: ctx, refs: 1}
+	t.Cleanup(conn.forceClose)
+	return conn
+}
+
+func closingUnitHostConnection(t *testing.T, rpc hostagentpb.HostAgentClient) (*hostConnection, <-chan struct{}) {
+	t.Helper()
+	grpcConn, err := grpc.NewClient("passthrough:///hostagent-unit",
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	closed := make(chan struct{})
+	var once sync.Once
+	conn := &hostConnection{rpc: rpc, grpcConn: grpcConn, ctx: ctx, refs: 1, cancel: func() {
+		once.Do(func() { close(closed) })
+		cancel()
+	}}
+	t.Cleanup(conn.forceClose)
+	return conn, closed
+}
+
+func unitStream(conn *hostConnection) *stream {
+	_, cancel := context.WithCancel(conn.ctx)
+	return &stream{conn: conn, cancel: cancel, changed: make(chan struct{}), subscriptionID: "unit"}
+}
+
 func grpcAgentInput(socket string) inputFunc {
 	return func(_ context.Context, _ host.Host, script string, _ io.Reader, _ ...string) ([]byte, error) {
 		switch script {
@@ -170,7 +273,7 @@ func grpcAgentInput(socket string) inputFunc {
 		case startScript:
 			return fmt.Appendf(nil, "::panemux-agent\n{\"socket\":%q}\n", socket), nil
 		default:
-			return nil, fmt.Errorf("unexpected agent script")
+			return nil, errors.New("unexpected agent script")
 		}
 	}
 }

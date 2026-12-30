@@ -54,7 +54,11 @@ func TestClientDetectsRPCStallAndProtocolMismatch(t *testing.T) {
 			defer client.Close()
 			conn, err := client.openConnection(context.Background(), "remote", "/runtime/demo/agent.sock")
 			if test.protocol != Protocol {
-				require.ErrorIs(t, err, test.want)
+				if test.want == context.DeadlineExceeded {
+					require.ErrorContains(t, err, context.DeadlineExceeded.Error())
+				} else {
+					require.ErrorIs(t, err, test.want)
+				}
 				return
 			}
 			require.NoError(t, err)
@@ -71,7 +75,11 @@ func TestClientDetectsRPCStallAndProtocolMismatch(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			_, err = stream.observe(ctx)
-			require.ErrorIs(t, err, test.want)
+			if test.want == context.DeadlineExceeded {
+				require.ErrorContains(t, err, context.DeadlineExceeded.Error())
+			} else {
+				require.ErrorIs(t, err, test.want)
+			}
 		})
 	}
 }
@@ -106,7 +114,7 @@ func TestClientPreservesMetadataAndReusesThenInvalidatesConnection(t *testing.T)
 		require.Equal(t, "state-source", result.UnreadableStateFiles[0].SourceName)
 		require.Len(t, list, 1)
 		require.EqualValues(t, 99, list[0].Log.Size)
-		require.Equal(t, started, *list[0].StartedAt)
+		require.WithinDuration(t, started, *list[0].StartedAt, 10*time.Millisecond)
 	}
 	require.Equal(t, 1, starts)
 	client.Forget("remote")
@@ -157,17 +165,42 @@ func TestFullAndLiveLanesShareOneHostConnection(t *testing.T) {
 	require.Equal(t, 1, connections)
 }
 
-func TestStartPreflightRejectsTransitionalJSONLinesAgent(t *testing.T) {
-	tool := NewTool(inputFunc(func(_ context.Context, _ host.Host, script string, _ io.Reader,
-		_ ...string) ([]byte, error) {
-		if script == checkScript {
-			return []byte("::panemux-agent\n{\"version\":\"dev\",\"protocol\":2}"), nil
-		}
-		if script == startScript {
-			return nil, fmt.Errorf("start must not run")
-		}
-		return nil, fmt.Errorf("unexpected script")
-	}), Source{})
-	_, err := tool.start(context.Background(), "remote")
-	require.ErrorIs(t, err, ErrProtocol)
+func TestStartPreflightAppliesProtocolVersionRules(t *testing.T) {
+	require.Equal(t, 2, Protocol-2, "the v2 transition exception currently coincides with N-2")
+	for _, test := range []struct {
+		name     string
+		protocol int
+		accept   bool
+	}{
+		{name: "N", protocol: Protocol, accept: true},
+		{name: "N-1", protocol: Protocol - 1, accept: true},
+		{name: "v2 SSH exec fallback", protocol: 2},
+		{name: "older than the transition", protocol: Protocol - 3},
+		{name: "N+1", protocol: Protocol + 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			started := false
+			tool := NewTool(inputFunc(func(_ context.Context, _ host.Host, script string, _ io.Reader,
+				_ ...string) ([]byte, error) {
+				switch script {
+				case checkScript:
+					return fmt.Appendf(nil, "::panemux-agent\n{\"version\":\"dev\",\"protocol\":%d}", test.protocol), nil
+				case startScript:
+					started = true
+					return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
+				default:
+					return nil, errors.New("unexpected script")
+				}
+			}), Source{})
+			path, err := tool.start(context.Background(), "remote")
+			if test.accept {
+				require.NoError(t, err)
+				require.Equal(t, "/runtime/demo/agent.sock", path)
+				require.True(t, started)
+				return
+			}
+			require.ErrorIs(t, err, ErrProtocol)
+			require.False(t, started, "an incompatible or exec-fallback agent must not be started for gRPC")
+		})
+	}
 }

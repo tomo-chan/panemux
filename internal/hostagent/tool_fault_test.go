@@ -3,6 +3,7 @@ package hostagent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"runtime"
 	"testing"
@@ -21,7 +22,7 @@ func TestToolCheckAndStartRejectBadReplies(t *testing.T) {
 		{body: "", failure: io.ErrClosedPipe, status: hosttools.Unknown},
 		{body: "invalid", status: hosttools.Invalid},
 		{body: "::panemux-agent\n{}", status: hosttools.Outdated},
-		{body: "::panemux-agent\n{\"version\":\"dev\",\"protocol\":2}", status: hosttools.Installed},
+		{body: fmt.Sprintf("::panemux-agent\n{\"version\":\"dev\",\"protocol\":%d}", Protocol), status: hosttools.Installed},
 	} {
 		tool := NewTool(inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
 			return []byte(test.body), test.failure
@@ -80,7 +81,7 @@ func TestToolInstallFailsBeforeOrDuringTransferWithoutClearingDisabledState(t *t
 
 func TestToolEnableClearsOnlySelectedHostErrorsAndInvalidatesStreams(t *testing.T) {
 	tool := NewTool(inputFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
-		return []byte("::panemux-agent\n{\"version\":\"dev\",\"protocol\":2}"), nil
+		return fmt.Appendf(nil, "::panemux-agent\n{\"version\":\"dev\",\"protocol\":%d}", Protocol), nil
 	}), Source{})
 	tool.observationFallback("target", true, ErrProtocol)
 	tool.observationFallback("other", false, io.ErrClosedPipe)

@@ -49,12 +49,12 @@ func (c *hostConnection) acquire() bool {
 func (c *hostConnection) release() {
 	c.mu.Lock()
 	c.refs--
-	close := c.refs == 0 && !c.closed
-	if close {
+	shouldClose := c.refs == 0 && !c.closed
+	if shouldClose {
 		c.closed = true
 	}
 	c.mu.Unlock()
-	if close {
+	if shouldClose {
 		c.cancel()
 		_ = c.grpcConn.Close()
 	}
@@ -104,7 +104,7 @@ func waitForConnection(ctx context.Context, conn *grpc.ClientConn) error {
 			return nil
 		}
 		if !conn.WaitForStateChange(ctx, state) {
-			return ctx.Err()
+			return fmt.Errorf("wait for agent connection: %w", ctx.Err())
 		}
 	}
 }
@@ -169,39 +169,37 @@ func (c *Client) openConnection(ctx context.Context, h host.Host, path string) (
 }
 
 func (c *Client) connectionFor(ctx context.Context, h host.Host, path string) (*hostConnection, error) {
-	for {
-		c.connMu.Lock()
-		existing := c.connections[h]
-		c.connMu.Unlock()
-		if existing != nil && existing.acquire() {
-			return existing, nil
-		}
-		if existing != nil {
-			c.connMu.Lock()
-			if c.connections[h] == existing {
-				delete(c.connections, h)
-			}
-			c.connMu.Unlock()
-		}
-		opened, err := c.openConnection(ctx, h, path)
-		if err != nil {
-			return nil, err
-		}
-		c.connMu.Lock()
-		if current := c.connections[h]; current != nil && current.acquire() {
-			c.connMu.Unlock()
-			opened.forceClose()
-			return current, nil
-		}
-		if !opened.acquire() {
-			c.connMu.Unlock()
-			opened.forceClose()
-			return nil, errors.New("agent gRPC channel closed")
-		}
-		c.connections[h] = opened
-		c.connMu.Unlock()
-		return opened, nil
+	c.connMu.Lock()
+	existing := c.connections[h]
+	c.connMu.Unlock()
+	if existing != nil && existing.acquire() {
+		return existing, nil
 	}
+	if existing != nil {
+		c.connMu.Lock()
+		if c.connections[h] == existing {
+			delete(c.connections, h)
+		}
+		c.connMu.Unlock()
+	}
+	opened, err := c.openConnection(ctx, h, path)
+	if err != nil {
+		return nil, err
+	}
+	c.connMu.Lock()
+	if current := c.connections[h]; current != nil && current.acquire() {
+		c.connMu.Unlock()
+		opened.forceClose()
+		return current, nil
+	}
+	if !opened.acquire() {
+		c.connMu.Unlock()
+		opened.forceClose()
+		return nil, errors.New("agent gRPC channel closed")
+	}
+	c.connections[h] = opened
+	c.connMu.Unlock()
+	return opened, nil
 }
 
 func newStream(handshakeCtx context.Context, conn *hostConnection, name string, full bool) (*stream, error) {

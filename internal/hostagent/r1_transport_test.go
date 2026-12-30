@@ -49,13 +49,16 @@ func delayedObservationClient(t *testing.T, release <-chan struct{}) (*Client, *
 	go func() { done <- server.Serve(ctx, listener) }()
 	t.Cleanup(func() { cancel(); require.NoError(t, <-done) })
 	var starts atomic.Int32
-	tool := NewTool(inputFunc(func(ctx context.Context, _ host.Host, _ string, _ io.Reader, _ ...string) ([]byte, error) {
-		starts.Add(1)
+	tool := NewTool(inputFunc(func(ctx context.Context, h host.Host, script string, in io.Reader,
+		args ...string) ([]byte, error) {
+		if script == startScript {
+			starts.Add(1)
+		}
 		deadline, _ := ctx.Deadline()
 		if time.Until(deadline) > time.Second {
 			require.Greater(t, time.Until(deadline), 14*time.Second)
 		}
-		return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}\n"), nil
+		return grpcAgentInput("/runtime/demo/agent.sock")(ctx, h, script, in, args...)
 	}), Source{})
 	client := NewClient(tool, func(ctx context.Context, _ host.Host, _ string) (net.Conn, error) {
 		deadline, _ := ctx.Deadline()

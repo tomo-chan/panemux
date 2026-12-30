@@ -279,6 +279,24 @@ func (t *Tool) stopOrRemove(ctx context.Context, h host.Host, script string) err
 	return nil
 }
 
+func (t *Tool) checkStartVersion(ctx context.Context, h host.Host) (agentVersionResponse, error) {
+	out, err := t.run(ctx, h, checkScript, nil)
+	if err != nil {
+		return agentVersionResponse{}, err
+	}
+	version, err := parseAgentVersion(out)
+	if err != nil {
+		return agentVersionResponse{}, err
+	}
+	if version.Missing {
+		t.mu.Lock()
+		t.missing[h] = true
+		t.mu.Unlock()
+		return agentVersionResponse{}, ErrMissing
+	}
+	return version, nil
+}
+
 func (t *Tool) start(ctx context.Context, h host.Host) (string, error) {
 	t.mu.Lock()
 	if t.startLocks[h] == nil {
@@ -301,24 +319,14 @@ func (t *Tool) start(ctx context.Context, h host.Host) (string, error) {
 	if missing {
 		return "", ErrMissing
 	}
-	out, err := t.run(ctx, h, checkScript, nil)
+	version, err := t.checkStartVersion(ctx, h)
 	if err != nil {
 		return "", err
-	}
-	version, err := parseAgentVersion(out)
-	if err != nil {
-		return "", err
-	}
-	if version.Missing {
-		t.mu.Lock()
-		t.missing[h] = true
-		t.mu.Unlock()
-		return "", ErrMissing
 	}
 	if dispositionForProtocol(version.Protocol) != protocolGRPC {
 		return "", fmt.Errorf("%w: agent protocol %d", ErrProtocol, version.Protocol)
 	}
-	out, err = t.run(ctx, h, startScript, nil)
+	out, err := t.run(ctx, h, startScript, nil)
 	if err != nil {
 		return "", err
 	}

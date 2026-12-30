@@ -54,6 +54,7 @@ func TestSnapshotWireRejectsInvalidTimestamps(t *testing.T) {
 func ptrTo[T any](value T) *T { return &value }
 
 func TestProtocolDispositionCoversCurrentAdjacentAndIncompatibleAgents(t *testing.T) {
+	require.Equal(t, 2, Protocol-2, "the v2 transition exception currently coincides with N-2")
 	for _, test := range []struct {
 		name     string
 		protocol int
@@ -61,7 +62,8 @@ func TestProtocolDispositionCoversCurrentAdjacentAndIncompatibleAgents(t *testin
 	}{
 		{name: "N", protocol: Protocol, want: protocolGRPC},
 		{name: "N-1", protocol: Protocol - 1, want: protocolGRPC},
-		{name: "transitional JSON-lines v2", protocol: Protocol - 2, want: protocolExecFallback},
+		{name: "v2 SSH exec fallback", protocol: 2, want: protocolExecFallback},
+		{name: "N-2", protocol: Protocol - 2, want: protocolExecFallback},
 		{name: "older than the transition", protocol: Protocol - 3, want: protocolIncompatible},
 		{name: "N+1", protocol: Protocol + 1, want: protocolIncompatible},
 	} {

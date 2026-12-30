@@ -68,10 +68,10 @@ type observationLane struct {
 type Server struct {
 	lanes         [2]observationLane
 	idleSince     time.Time
+	subscriptions map[string]*time.Time
 	opts          ServerOptions
 	collectors    sync.WaitGroup
 	clients       int
-	subscriptions map[string]*time.Time
 	mu            sync.Mutex
 }
 
@@ -154,7 +154,7 @@ type countingListener struct {
 func (l *countingListener) Accept() (net.Conn, error) {
 	conn, err := l.Listener.Accept()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("accept agent client: %w", err)
 	}
 	l.server.mu.Lock()
 	l.server.clients++
@@ -176,7 +176,7 @@ func (c *countingConn) Close() error {
 		c.server.idleSince = time.Now()
 		c.server.mu.Unlock()
 	})
-	return err
+	return err //nolint:wrapcheck // preserve the underlying connection close error
 }
 
 type hostAgentService struct {
@@ -226,14 +226,15 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 		}
 	}()
 	serveErr := grpcServer.Serve(&countingListener{Listener: listener, server: s})
+	stopped := serverCtx.Err() != nil
 	cancel()
 	grpcServer.Stop()
 	<-stopping
 	<-monitorDone
 	_ = listener.Close()
 	s.collectors.Wait()
-	if serveErr == nil || serverCtx.Err() != nil || errors.Is(serveErr, net.ErrClosed) {
-		return nil
+	if serveErr == nil || stopped {
+		return nil //nolint:nilerr // a listener failure racing caller cancellation is still shutdown
 	}
 	return fmt.Errorf("serve agent client: %w", serveErr)
 }
@@ -266,14 +267,18 @@ func (s *hostAgentService) unregisterSubscription(id string) {
 	delete(s.server.subscriptions, id)
 }
 
+func statusError(code codes.Code, message string) error {
+	return status.Error(code, message) //nolint:wrapcheck // preserve the gRPC status code
+}
+
 func (s *hostAgentService) Subscribe(
 	req *hostagentpb.SubscribeRequest, stream hostagentpb.HostAgent_SubscribeServer,
 ) error {
 	if len(req.GetHost()) > 1024 || req.GetSubscriptionId() == "" || len(req.GetSubscriptionId()) > 128 {
-		return status.Error(codes.InvalidArgument, "invalid observation subscription")
+		return statusError(codes.InvalidArgument, "invalid observation subscription")
 	}
 	if !s.registerSubscription(req.GetSubscriptionId()) {
-		return status.Error(codes.AlreadyExists, "duplicate observation subscription")
+		return statusError(codes.AlreadyExists, "duplicate observation subscription")
 	}
 	defer s.unregisterSubscription(req.GetSubscriptionId())
 	if err := stream.SendHeader(metadata.MD{}); err != nil {
@@ -306,7 +311,7 @@ func (s *hostAgentService) Ping(
 	observedAt, exists := s.server.subscriptions[req.GetSubscriptionId()]
 	s.server.mu.Unlock()
 	if req.GetSubscriptionId() == "" || !exists {
-		return nil, status.Error(codes.NotFound, "unknown observation subscription")
+		return nil, statusError(codes.NotFound, "unknown observation subscription")
 	}
 	return &hostagentpb.Pong{Id: req.GetId(), ObservedAt: protoTime(observedAt)}, nil
 }
@@ -331,7 +336,38 @@ func observationMessage(observation domainagent.Observation, host string) Messag
 	return msg
 }
 
+func validWireTime(at *timestamppb.Timestamp) error {
+	if at == nil {
+		return nil
+	}
+	if err := at.CheckValid(); err != nil {
+		return fmt.Errorf("invalid observation timestamp: %w", err)
+	}
+	return nil
+}
+
+func validateSnapshotTimestamps(snapshot *hostagentpb.Snapshot) error {
+	if snapshot == nil {
+		return errors.New("missing observation snapshot")
+	}
+	if err := validWireTime(snapshot.GetHost().GetCollectedAt()); err != nil {
+		return err
+	}
+	for _, task := range snapshot.GetTasks() {
+		if err := validWireTime(task.GetStatusSince()); err != nil {
+			return err
+		}
+		if err := validWireTime(task.GetStartedAt()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func snapshotState(snapshot *hostagentpb.Snapshot) ([]byte, error) {
+	if err := validateSnapshotTimestamps(snapshot); err != nil {
+		return nil, fmt.Errorf("encode observation: %w", err)
+	}
 	comparison, ok := proto.Clone(snapshot).(*hostagentpb.Snapshot)
 	if !ok {
 		return nil, errors.New("clone observation snapshot")

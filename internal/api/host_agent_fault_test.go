@@ -2,20 +2,26 @@ package api
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"panemux/internal/app"
 	"panemux/internal/host"
 	"panemux/internal/hostagent"
+	"panemux/internal/hostagent/hostagentpb"
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 type agentInputFunc func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error)
@@ -54,18 +60,22 @@ func TestAgentDialAndObservationPorts(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, stream.Close())
 	require.NoError(t, good.peer.Close())
-	tool := hostagent.NewTool(agentInputFunc(func(context.Context, host.Host, string, io.Reader,
-		...string) ([]byte, error) {
-		return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
+	tool := hostagent.NewTool(agentInputFunc(func(_ context.Context, _ host.Host, script string, _ io.Reader,
+		_ ...string) ([]byte, error) {
+		switch {
+		case strings.Contains(script, `"$bin" version`):
+			return fmt.Appendf(nil, "::panemux-agent\n{\"version\":\"dev\",\"protocol\":%d}", hostagent.Protocol), nil
+		case strings.Contains(script, `"$bin" start`):
+			return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
+		default:
+			return nil, errors.New("unexpected agent script")
+		}
 	}), hostagent.Source{})
 	h.hostTools = hosttools.New(hosttools.Options{Hosts: func() []string { return []string{"remote"} },
 		Tools: map[hosttools.ID]hosttools.Tool{hosttools.AgentTool: tool}})
 	defer h.hostTools.Close()
-	h.hostAgent = hostagent.NewClient(tool, func(context.Context, host.Host, string) (net.Conn, error) {
-		local, peer := net.Pipe()
-		go respondToAgent(peer)
-		return local, nil
-	})
+	listener := serveObservationAgentRPCs(t)
+	h.hostAgent = hostagent.NewClient(tool, listener.dial)
 	defer h.hostAgent.Close()
 	result, _, err := h.observeHostAgent(context.Background(), "remote", false)
 	require.NoError(t, err)
@@ -74,19 +84,79 @@ func TestAgentDialAndObservationPorts(t *testing.T) {
 	require.Error(t, err)
 }
 
-func respondToAgent(conn net.Conn) {
-	defer conn.Close()
-	enc, dec := json.NewEncoder(conn), json.NewDecoder(conn)
-	_ = enc.Encode(hostagent.Message{Op: "hello", Protocol: hostagent.Protocol})
-	var req hostagent.Request
-	if dec.Decode(&req) != nil {
-		return
+type agentPipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newAgentPipeListener() *agentPipeListener {
+	return &agentPipeListener{conns: make(chan net.Conn, 4), closed: make(chan struct{})}
+}
+func (l *agentPipeListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.conns:
+		return conn, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
 	}
-	_ = enc.Encode(hostagent.Message{Op: "snapshot", Protocol: hostagent.Protocol,
-		Host: app.HostResult{Status: app.HostOK}})
-	for dec.Decode(&req) == nil {
-		_ = enc.Encode(hostagent.Message{Op: "pong", Protocol: hostagent.Protocol, ID: req.ID})
+}
+func (l *agentPipeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+func (*agentPipeListener) Addr() net.Addr { return &net.UnixAddr{Net: "unix"} }
+func (l *agentPipeListener) dial(context.Context, host.Host, string) (net.Conn, error) {
+	local, peer := net.Pipe()
+	select {
+	case l.conns <- peer:
+		return local, nil
+	case <-l.closed:
+		_ = local.Close()
+		_ = peer.Close()
+		return nil, net.ErrClosed
 	}
+}
+
+type observationAgentRPCs struct {
+	hostagentpb.UnimplementedHostAgentServer
+}
+
+func (observationAgentRPCs) Hello(context.Context, *hostagentpb.HelloRequest) (*hostagentpb.HelloResponse, error) {
+	return &hostagentpb.HelloResponse{Protocol: hostagent.Protocol, ServerTime: timestamppb.Now()}, nil
+}
+func (observationAgentRPCs) Subscribe(
+	req *hostagentpb.SubscribeRequest, stream hostagentpb.HostAgent_SubscribeServer,
+) error {
+	if err := stream.Send(&hostagentpb.Snapshot{Host: &hostagentpb.HostResult{
+		Name: req.GetHost(), Status: string(app.HostOK), CollectedAt: timestamppb.Now(),
+	}}); err != nil {
+		return err
+	}
+	<-stream.Context().Done()
+	return nil
+}
+func (observationAgentRPCs) Ping(_ context.Context, req *hostagentpb.PingRequest) (*hostagentpb.Pong, error) {
+	return &hostagentpb.Pong{Id: req.GetId(), ObservedAt: timestamppb.Now()}, nil
+}
+
+func serveObservationAgentRPCs(t *testing.T) *agentPipeListener {
+	t.Helper()
+	listener := newAgentPipeListener()
+	server := grpc.NewServer()
+	hostagentpb.RegisterHostAgentServer(server, observationAgentRPCs{})
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		server.Stop()
+		_ = listener.Close()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("observation agent test server did not stop")
+		}
+	})
+	return listener
 }
 
 type failingAgentTool struct {
