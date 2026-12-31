@@ -2,7 +2,7 @@
 override SHELL := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/scripts/runtime-shell.sh
 
 .PHONY: all build build-frontend build-backend dev clean run install-deps install-deps-ci install-hooks test-install-hooks test-pre-push test-tmpdir-guard test-golangci-lint-cache test-golangci-lint test-golangci-lint-install test-depguard-architecture test-require-pty test-octocov-ci \
-        test-node-toolchain test-go-toolchain test test-go test-go-fixture-agent test-frontend test-e2e test-agmsg-contract test-sshd test-hooks test-efficacy efficacy \
+        test-node-toolchain test-go-toolchain test test-go test-go-fixture-agent test-frontend test-e2e test-agmsg-contract test-agmsg-contract-upgrade test-sshd test-hooks test-efficacy efficacy \
         proto-deps generate-proto check-proto-generated test-protoc-install \
         test-scenarios-check check-scenarios check-docs-links test-docs-links check-docs-okf test-docs-okf screenshots test-screenshots-check \
         coverage-blocks test-coverage-blocks \
@@ -428,6 +428,12 @@ test-sshd:
 
 test-agmsg-contract:
 	PANEMUX_AGMSG_PATH="$(AGMSG_PATH)" go test ./internal/agmsg/ -run 'TestAgmsgContract' -v -count=1
+
+# The upgraded-store contract is opt-in through PANEMUX_AGMSG_BASE_SOURCE,
+# PANEMUX_AGMSG_BASE_SHA, PANEMUX_AGMSG_TARGET_SOURCE, and
+# PANEMUX_AGMSG_TARGET_SHA. CI sets all four to exact verified commits.
+test-agmsg-contract-upgrade:
+	go test ./internal/agmsg/ -run '^TestAgmsgContract_UpgradedStore' -v -count=1
 
 # ── Model checking: TLA+ / TLC (issue #168, Tier 2) ───────────────────────────
 #

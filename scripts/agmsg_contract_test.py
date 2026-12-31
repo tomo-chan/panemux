@@ -32,6 +32,15 @@ class AutomationTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 automation.latest_release(bad)
 
+    def test_minimum_supported_floor_pair_is_fixed_and_resolved(self):
+        self.assertEqual(automation.MINIMUM_SUPPORTED_TAG, "v1.3.0")
+        self.assertEqual(automation.MINIMUM_SUPPORTED_SHA, "3fc7d2b2512e08fde606a52538a34f8d97b0b85c")
+        refs = f'{automation.MINIMUM_SUPPORTED_SHA}\trefs/tags/v1.3.0'
+        with patch.object(automation, "run", return_value=refs):
+            automation.verify_minimum()
+        with patch.object(automation, "run", return_value=f'{"b" * 40}\trefs/tags/v1.3.0'), self.assertRaises(ValueError):
+            automation.verify_minimum()
+
     def test_scope_pin_sha_and_paths(self):
         with patch.object(automation, "run", return_value="docs/overview.md"):
             self.assertEqual(automation.scope(ROOT, "pull_request", "main", "")["run"], "false")
@@ -39,11 +48,15 @@ class AutomationTests(unittest.TestCase):
             with self.subTest(path=path), patch.object(automation, "run", return_value=path):
                 result = automation.scope(ROOT, "pull_request", "main", "")
                 self.assertEqual(result["agmsg_ref"], automation.pins(ROOT)[1])
+                self.assertEqual(result["minimum_ref"], automation.MINIMUM_SUPPORTED_SHA)
+                self.assertEqual(result["minimum_tag"], automation.MINIMUM_SUPPORTED_TAG)
                 self.assertEqual(result["run"], "true")
         with patch.object(automation, "run", return_value=f'{SHA}\trefs/tags/v2.0.0'):
             result = automation.scope(ROOT, "schedule", "", "")
             self.assertEqual(result["agmsg_ref"], SHA)
             self.assertIn(SHA, result["cache_key"])
+            self.assertIn(automation.MINIMUM_SUPPORTED_SHA, result["cache_key"])
+            self.assertTrue(result["cache_key"].startswith("agmsg-contract-v3-"))
         self.assertEqual(automation.scope(ROOT, "workflow_dispatch", "", "")["agmsg_ref"], automation.pins(ROOT)[1])
         with patch.object(automation, "run", return_value=f'{SHA}\trefs/tags/v2.0.0^{{}}'):
             self.assertEqual(automation.scope(ROOT, "workflow_dispatch", "", "v2.0.0")["agmsg_ref"], SHA)
@@ -287,6 +300,19 @@ esac
         self.assertNotIn("./install.sh", publish)
         self.assertIn("scripts/agmsg_contract.py apply", publish)
         self.assertLess(publish.index("scripts/agmsg_contract.py apply"), publish.index("create-github-app-token"))
+
+    def test_contract_workflow_covers_floor_target_and_upgraded_store(self):
+        workflow = (ROOT / ".github/workflows/agmsg-contract.yml").read_text()
+        contract = workflow.split("\n  contract:\n")[1].split("\n  capture:\n")[0]
+        self.assertIn("scripts/agmsg_contract.py verify-minimum", contract)
+        self.assertIn("agmsg-minimum-src", contract)
+        self.assertIn("agmsg-minimum-home", contract)
+        self.assertEqual(contract.count("make test-agmsg-contract AGMSG_PATH="), 2)
+        self.assertIn("PANEMUX_AGMSG_BASE_SOURCE", contract)
+        self.assertIn("PANEMUX_AGMSG_BASE_SHA", contract)
+        self.assertIn("PANEMUX_AGMSG_TARGET_SOURCE", contract)
+        self.assertIn("PANEMUX_AGMSG_TARGET_SHA", contract)
+        self.assertIn("make test-agmsg-contract-upgrade", contract)
 
     def test_cli_routes_data_operations_without_entering_publication(self):
         with tempfile.TemporaryDirectory(prefix="panemux-agmsg-cli-") as tmp:

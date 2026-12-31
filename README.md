@@ -193,11 +193,13 @@ pane or browser session on the host. Initially unreachable hosts retry on later 
 cooldown; **Reconnect** in the task dashboard's host menu clears that wait.
 
 **[agmsg](https://github.com/fujibee/agmsg) must be installed** on every host that relays
-messages — including remote `ssh_connections` hosts with no panes. panemux is tested against the
+messages — including remote `ssh_connections` hosts with no panes. panemux supports stable agmsg
+releases from v1.3.0 through the latest release; v1.3.0 is the floor because panemux sends message
+bodies through `send.sh --body -`. panemux is tested against the
 [pinned agmsg version and commit](docs/engineering/agmsg-maintenance.md#bumping-the-pinned-agmsg-version); it reads each host's `VERSION` on its first successful probe and logs a warning for anything else, without
 blocking. agmsg promises compatibility only for reading through `scripts/api.sh`, while panemux also
-depends on `send.sh` for messaging and `install.sh` for managed Install / Update, so a different
-version may work or may misbehave.
+depends on `send.sh` for messaging and `install.sh` for managed Install / Update, so panemux verifies
+the public behaviors it relies on rather than treating a version mismatch as a hard failure.
 The host menu can Install / Update the tested fixed-SHA source, with one optional automatic-update
 preference for older installed copies on all hosts. Discovery looks for `scripts/api.sh` under the
 fixed `~/.agents/skills/agmsg` location. If it isn't there, panemux logs one warning naming the host and the path it looked in,

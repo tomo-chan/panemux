@@ -142,14 +142,16 @@ See [agmsg compatibility contract](backend/agent-board/agmsg.md#agmsg-compatibil
 | G6 | `--limit` bounds a poll | Returns the *newest* n rows, oldest first — the assumption the accepted truncation tradeoff rests on | `auto (opt-in)`: `TestAgmsgContract_SinceLimitKeepsTheNewestRows` |
 | G7 | A status-shaped `_system` body end to end | The `_system` sentinel and body survive agmsg verbatim as opaque transport content; panemux does not interpret a status projection | `auto (opt-in)`: `TestAgmsgContract_SystemRowRoundTrips` |
 | G8 | A pane ID is used verbatim as the agmsg agent id | A generated ID like `pane-1787195690568-re241` registers unchanged | `auto (opt-in)`: `TestAgmsgContract_JoinUsesThePaneIDVerbatim` |
-| G9 | An agmsg release changes behavior | The canary tests the latest stable tag's commit; failure leaves the pin unchanged and creates no proposal | `auto`: `.github/workflows/agmsg-contract.yml`, `schedule` trigger (daily 06:00 UTC, verifying each new tag/SHA pair) |
-| G10 | A PR bumps the agmsg version/SHA pin | The contract runs against the recorded commit SHA and blocks the merge if real behavior differs | `auto`: same workflow, `pull_request` trigger — see [agmsg compatibility maintenance](engineering/agmsg-maintenance.md#the-agmsg-compatibility-contract-job) for the branch-protection step this depends on |
+| G9 | An agmsg release changes behavior | The canary tests the latest stable tag's commit, the supported floor, and a floor-created store upgraded to that target; failure leaves the pin unchanged and creates no proposal | `auto`: `.github/workflows/agmsg-contract.yml`, `schedule` trigger (daily 06:00 UTC, verifying each new tag/SHA pair) |
+| G10 | A PR bumps the agmsg version/SHA pin | The contract runs against the recorded commit SHA, the supported floor, and a floor-created store upgraded to the recorded target, blocking the merge if real behavior differs | `auto`: same workflow, `pull_request` trigger — see [agmsg compatibility maintenance](engineering/agmsg-maintenance.md#the-agmsg-compatibility-contract-job) for the branch-protection step this depends on |
 | G11 | An operator installs exactly the pinned agmsg | No version warning at startup, whichever install path they used — both bare release and v-prefixed installer provenance are accepted | `auto`: `TestVersionMismatchWarning_InstallProvenanceForms`; `auto (opt-in)`: `TestAgmsgContract_InstalledVersionDoesNotFalselyWarn` against the real installer |
 | G12 | An operator runs a newer patch of agmsg | Warn against the pinned release without blocking startup | `auto`: `TestVersionMismatchWarning_NewerPatchesWarn` |
 | G12a | An operator runs a patch *older* than the pin | Warned — it never went through the canary. Unreachable while the pin's patch is 0, so the rule is tested apart from the pin | `auto`: `TestReleaseCovered` |
+| G12b | An operator runs a different minor/major, or an unreadable version | Warned, naming the version found and the pin | `auto`: `TestVersionMismatchWarning_StillWarnsWhereItMatters` |
 | G13 | A new release passes the scheduled contract | App-authenticated fix PR updates version/SHA and captures without duplicate proposals; missing secrets skip creation | `auto`: `scripts/agmsg_contract_test.py` (`make test-agmsg-automation`); `manual`: scheduled App/PR delivery after owner setup |
 | G14 | A same-major agmsg bump PR passes every required check | Dedicated workflow verifies bot authorship, `agmsg-automerge` label, exact 9-file pin/fixture diff, same-major ordering, and all 10 required checks before squash-merging with `--match-head-commit`; major updates, drafts, unlabeled PRs, and failing/pending checks are held | `auto`: `scripts/agmsg_contract_test.py` (`make test-agmsg-automation`); `manual`: live `agmsg-automerge.yml` trigger after merge |
-| G13 | An operator runs a different minor/major, or an unreadable version | Warned, naming the version found and the pin | `auto`: `TestVersionMismatchWarning_StillWarnsWhereItMatters` |
+| G15 | The supported floor runs the behavioral contract | Tag `v1.3.0` is verified against its pinned commit and the same real-install contract passes there, because it is the oldest release with the stdin body contract panemux uses | `auto`: `.github/workflows/agmsg-contract.yml` — `verify-minimum`, floor install, and `make test-agmsg-contract` |
+| G16 | A store is upgraded from the supported floor | Pre-upgrade history stays in send order with distinct IDs, a pre-upgrade cursor returns every post-upgrade row, `--limit` keeps the newest rows, and a repeated body is stored as a new row | `auto`: `TestAgmsgContract_UpgradedStoreKeepsHistoryAndCursors` through `make test-agmsg-contract-upgrade` in `.github/workflows/agmsg-contract.yml` |
 
 ## H. The core multiplexer
 
@@ -406,10 +408,10 @@ Stated explicitly, because an absent row reads as an oversight and these are dec
   path. Host routing combinations rely on `internal/board`'s `TestRelay_IdentityRoutes`, and the
   agmsg fixture is exercised by `internal/agmsg`'s `TestE2EAgmsgFixture*` rather than an installed
   agmsg release.
-- **The agmsg contract tests stay opt-in locally** (C6, G2–G8). They need a real agmsg install and
-  `sqlite3`, so running them inside `make check` would stop it being hermetic. CI does run them
-  (G9/G10), which is where the drift signal comes from; a contributor without agmsg installed sees
-  them skip.
+- **The agmsg contract tests stay opt-in locally** (C6, G2–G8, G15/G16). They need a real agmsg
+  install or exact source checkouts plus `sqlite3`, so running them inside `make check` would stop it
+  being hermetic. CI does run them (G9/G10), which is where the drift signal comes from; a contributor
+  without agmsg installed sees them skip.
 - **The full agmsg compatibility contract does not run against a *remote* install.** The sshd job
   probes one real remote install and relays through a fixture-backed remote adapter, but the Tier 2
   compatibility matrix still drives only the local client.

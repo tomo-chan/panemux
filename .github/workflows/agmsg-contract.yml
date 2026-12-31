@@ -29,6 +29,8 @@ jobs:
       run: ${{ steps.verified.outputs.run }}
       agmsg_ref: ${{ steps.decide.outputs.agmsg_ref }}
       agmsg_tag: ${{ steps.decide.outputs.agmsg_tag }}
+      minimum_ref: ${{ steps.decide.outputs.minimum_ref }}
+      minimum_tag: ${{ steps.decide.outputs.minimum_tag }}
       base_version: ${{ steps.decide.outputs.base_version }}
       cache_key: ${{ steps.decide.outputs.cache_key }}
       app_enabled: ${{ steps.app.outputs.enabled }}
@@ -110,27 +112,62 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends sqlite3
-      - name: Install the resolved agmsg commit in an isolated HOME
+      - name: Verify the supported floor tag
+        if: needs.scope.outputs.run == 'true'
+        run: python3 -B scripts/agmsg_contract.py verify-minimum
+      - name: Check out the resolved agmsg commits
         if: needs.scope.outputs.run == 'true'
         env:
           AGMSG_SHA: ${{ needs.scope.outputs.agmsg_ref }}
+          AGMSG_MINIMUM_SHA: ${{ needs.scope.outputs.minimum_ref }}
         run: |
           set -euo pipefail
           [[ "$AGMSG_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git clone --quiet https://github.com/fujibee/agmsg.git "$RUNNER_TEMP/agmsg-src"
-          git -C "$RUNNER_TEMP/agmsg-src" checkout --quiet --detach "$AGMSG_SHA"
-          test "$(git -C "$RUNNER_TEMP/agmsg-src" rev-parse HEAD)" = "$AGMSG_SHA"
-          mkdir -p "$RUNNER_TEMP/agmsg-home"
+          [[ "$AGMSG_MINIMUM_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git clone --quiet https://github.com/fujibee/agmsg.git "$RUNNER_TEMP/agmsg-target-src"
+          git -C "$RUNNER_TEMP/agmsg-target-src" checkout --quiet --detach "$AGMSG_SHA"
+          test "$(git -C "$RUNNER_TEMP/agmsg-target-src" rev-parse HEAD)" = "$AGMSG_SHA"
+          git clone --quiet https://github.com/fujibee/agmsg.git "$RUNNER_TEMP/agmsg-minimum-src"
+          git -C "$RUNNER_TEMP/agmsg-minimum-src" checkout --quiet --detach "$AGMSG_MINIMUM_SHA"
+          test "$(git -C "$RUNNER_TEMP/agmsg-minimum-src" rev-parse HEAD)" = "$AGMSG_MINIMUM_SHA"
+      - name: Install the resolved agmsg commit in an isolated HOME
+        if: needs.scope.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/agmsg-target-home"
           (
             unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
             unset CLAUDE_CONFIG_DIR CODEX_HOME AGMSG_STORAGE_PATH
-            export HOME="$RUNNER_TEMP/agmsg-home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-            cd "$RUNNER_TEMP/agmsg-src"
+            export HOME="$RUNNER_TEMP/agmsg-target-home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+            cd "$RUNNER_TEMP/agmsg-target-src"
             ./install.sh --cmd agmsg
           )
-      - name: Run the contract
+      - name: Run the contract at the resolved version
         if: needs.scope.outputs.run == 'true'
-        run: make test-agmsg-contract AGMSG_PATH="$RUNNER_TEMP/agmsg-home/.agents/skills/agmsg"
+        run: make test-agmsg-contract AGMSG_PATH="$RUNNER_TEMP/agmsg-target-home/.agents/skills/agmsg"
+      - name: Install the supported floor in an isolated HOME
+        if: needs.scope.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/agmsg-minimum-home"
+          (
+            unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
+            unset CLAUDE_CONFIG_DIR CODEX_HOME AGMSG_STORAGE_PATH
+            export HOME="$RUNNER_TEMP/agmsg-minimum-home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+            cd "$RUNNER_TEMP/agmsg-minimum-src"
+            ./install.sh --cmd agmsg
+          )
+      - name: Run the contract at the supported floor
+        if: needs.scope.outputs.run == 'true'
+        run: make test-agmsg-contract AGMSG_PATH="$RUNNER_TEMP/agmsg-minimum-home/.agents/skills/agmsg"
+      - name: Verify a store upgraded from the supported floor
+        if: needs.scope.outputs.run == 'true'
+        env:
+          PANEMUX_AGMSG_BASE_SOURCE: ${{ runner.temp }}/agmsg-minimum-src
+          PANEMUX_AGMSG_BASE_SHA: ${{ needs.scope.outputs.minimum_ref }}
+          PANEMUX_AGMSG_TARGET_SOURCE: ${{ runner.temp }}/agmsg-target-src
+          PANEMUX_AGMSG_TARGET_SHA: ${{ needs.scope.outputs.agmsg_ref }}
+        run: make test-agmsg-contract-upgrade
       - name: Remember successful verification
         if: needs.scope.outputs.run == 'true' && needs.scope.outputs.cache_key != ''
         run: date -u +%FT%TZ > .agmsg-contract-passed

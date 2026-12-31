@@ -29,6 +29,16 @@ runs a daily canary against latest (median release cadence ~2.9 days). Tests ass
 delivery and lock replacement using `AGMSG_AGENT_PID` rather than process ancestry or diagnostic
 wording, borrowing Pact's consumer-contract principle without Pact broker machinery.
 
+## Supported agmsg range floor and upgraded-store verification (2026-12-31)
+
+panemux supports stable agmsg releases from v1.3.0 through the latest release. The floor moved up
+from v1.2.0 because panemux passes message bodies to `send.sh --body -` on stdin so option-like or
+shell-looking text is never reparsed as an option; upstream added that stdin body operand in v1.3.0
+(fujibee/agmsg#1101), while v1.2.0's real-install round trip delivered the literal text `--body`
+instead of the body. The compatibility workflow therefore verifies the floor itself, the resolved
+target version, and a store created at the floor then upgraded to the target. The v1.2.0 capture is
+retained only as the historical ID-order regression fixture, not as a support-range declaration.
+
 ## Own-send ledger and model-checking pilot (2026-08–2026-09, PRs #162, #243, issue #168)
 
 Because `send.sh --force` does not authenticate the free-text `from` field, panemux accepts rows

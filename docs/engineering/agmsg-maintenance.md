@@ -9,21 +9,28 @@ description: "Running the agmsg compatibility workflow and reviewing automated p
 ## The agmsg Compatibility Contract Job
 
 `.github/workflows/agmsg-contract.yml` runs Tier 2 of the
-[agmsg compatibility contract](../backend/agent-board/agmsg.md#agmsg-compatibility-contract):
-`make test-agmsg-contract` against a real agmsg install, which hermetic `make check` cannot run.
+[agmsg compatibility contract](../backend/agent-board/agmsg.md#agmsg-compatibility-contract), which
+hermetic `make check` cannot run. Every verified run covers three real installation shapes: the
+supported floor `v1.3.0` (tag resolution pinned to commit
+`3fc7d2b2512e08fde606a52538a34f8d97b0b85c`), the resolved target version, and a store created at the
+floor then upgraded to the target through `install.sh --update`.
 
 - **Daily (06:00 UTC / 15:00 JST)**: Resolves the newest stable `vN.N.N` tag via
   `git ls-remote --tags` (excluding `app-v*` and prereleases, peeling annotated tags with `^{}`).
-  All subsequent checkout, install, and capture use that full SHA; failure leaves the pin intact.
+  All subsequent target checkout, install, capture, and upgrade verification use that full SHA;
+  failure leaves the pin intact.
 - **On every pull request**: `scope` selects changes to `internal/agmsg/`, `scripts/agmsg_contract*`,
-  `Makefile`, or this workflow. Relevant PRs run against `TestedAgmsgCommit` from the PR checkout;
-  others report success without installation.
+  `Makefile`, or this workflow. Relevant PRs use `TestedAgmsgCommit` from the PR checkout as the
+  target and run the same floor/target/upgraded-store checks; others report success without
+  installation.
 - **Manual dispatch**: Accepts a stable tag or full SHA (defaulting to the pinned SHA), resolves
-  tags once before installation, and never creates a PR.
+  tags once before installation, runs the same floor/target/upgraded-store checks, and never creates
+  a PR.
 
-Successful verification is cached by **tag and commit SHA** (moved tags recheck; failures are never
-cached; cached successes still retry proposal creation after transient GitHub errors; proposal runs
-only after contract success). The PR trigger intentionally has no `paths:` filter—`scope` and
+Successful verification is cached by **target tag, target commit SHA, and supported-floor SHA**
+(moved tags recheck; failures are never cached; cached successes still retry proposal creation after
+transient GitHub errors; proposal runs only after contract success). The PR trigger intentionally
+has no `paths:` filter—`scope` and
 `contract` always run and report real success/failure (never `skipped`) so `agmsg-contract /
 contract` can be configured as a required branch-protection check.
 
@@ -90,10 +97,13 @@ contract verification.
 
 ```sh
 make test-agmsg-contract AGMSG_PATH=/tmp/agmsg-home/.agents/skills/agmsg
+make test-agmsg-contract-upgrade
 make test-agmsg-automation
 ```
 
 For the first command, clone agmsg into a temporary directory, check out the target full SHA, and
 install with a throwaway `HOME` and cleared XDG/agent overrides (never into your own skills or
-settings; requires `sqlite3`). The second command runs offline Python 3 tests with fake process
-boundaries and temporary git repositories.
+settings; requires `sqlite3`). The upgrade command is opt-in through `PANEMUX_AGMSG_BASE_SOURCE`,
+`PANEMUX_AGMSG_BASE_SHA`, `PANEMUX_AGMSG_TARGET_SOURCE`, and `PANEMUX_AGMSG_TARGET_SHA`, each naming
+an exact source checkout or full commit; CI sets all four. The last command runs offline Python 3
+tests with fake process boundaries and temporary git repositories.
