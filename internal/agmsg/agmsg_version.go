@@ -99,6 +99,17 @@ func parseAgmsgRelease(raw string) (agmsgRelease, bool) {
 	return agmsgRelease{major: nums[0], minor: nums[1], patch: nums[2]}, true
 }
 
+// SameAgmsgRelease reports whether two version strings normalize to the same
+// stable release. Non-release provenance is unknown rather than equal.
+func SameAgmsgRelease(installed, expected string) bool {
+	got, ok := parseAgmsgRelease(installed)
+	if !ok {
+		return false
+	}
+	want, ok := parseAgmsgRelease(expected)
+	return ok && got == want
+}
+
 // VersionMismatchWarning returns the operator-facing warning for an agmsg
 // install panemux has no coverage for, or "" when there is nothing to warn
 // about.

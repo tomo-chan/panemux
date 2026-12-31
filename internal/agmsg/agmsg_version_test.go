@@ -101,6 +101,29 @@ func TestVersionMismatchWarning_NewerPatchesWarn(t *testing.T) {
 	}
 }
 
+func TestSameAgmsgRelease(t *testing.T) {
+	pin := TestedAgmsgVersion
+	tests := []struct {
+		name      string
+		installed string
+		expected  string
+		same      bool
+	}{
+		{"exact bare release", pin, pin, true},
+		{"tag and bare release", "v" + pin, pin, true},
+		{"whitespace is normalized", " v" + pin + "\n", pin, true},
+		{"different patch", newerAgmsgPatch(t, 1), pin, false},
+		{"installed describe provenance is unknown", "v" + pin + "-2-gabcdef0", pin, false},
+		{"expected non-release is unknown", "v" + pin, pin + "-rc.1", false},
+		{"empty installed version is unknown", "", pin, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.same, SameAgmsgRelease(tt.installed, tt.expected))
+		})
+	}
+}
+
 // TestVersionMismatchWarning_StillWarnsWhereItMatters pins what the
 // narrowing above must NOT swallow. Anything outside the covered set,
 // in either direction, still warns — that is where agmsg's script interface

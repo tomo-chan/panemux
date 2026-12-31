@@ -59,11 +59,15 @@ files:
   Confirmed absence is reported as an unavailable transport rather than a successful empty read,
   so it does not consume the endpoint's first-read backfill. A managed installer attempt still
   invalidates the discovery cache immediately by changing the host tool revision.
-- **Version coverage**: `agmsg.TestedAgmsgVersion` and `agmsg.TestedAgmsgCommit` pin the tested
-  pair. Startup normalizes only whitespace and a leading `v` and warns on any mismatch (including a
-  newer patch) without blocking messaging. Missing `VERSION`, describe builds, dirty trees, and
-  prereleases are treated as unknown, warn, and are never overwritten. `VERSION` does not prove
-  source integrity.
+- **Version coverage**: panemux supports stable agmsg releases from v1.3.0 through the latest
+  release. v1.3.0 is the floor because panemux passes bodies to `send.sh --body -` on stdin, a
+  public send contract that release introduced; earlier releases are outside the supported range.
+  `agmsg.TestedAgmsgVersion` and `agmsg.TestedAgmsgCommit` pin the tested pair used for managed
+  Install / Update. Startup normalizes only whitespace and a leading `v` and warns on any mismatch
+  (including a newer patch) without blocking messaging; that warning reports divergence from the
+  managed pin rather than narrowing the supported range. Missing `VERSION`, describe builds, dirty
+  trees, and prereleases are treated as unknown, warn, and are never overwritten. `VERSION` does not
+  prove source integrity.
 
 ## Host tool coordination and agmsg management
 
@@ -154,8 +158,9 @@ private storage):
 ### Tier 1: hermetic (`make check`)
 
 Verifies command construction, escaping, parser, cursor, availability, and captured JSONL fixtures
-(`fixtureDir` in `internal/agmsg/agmsg_fixture_test.go`, plus `agmsg-v1.2.0/` ID-order regression
-capture and `agmsg-v1.7.1/get_qualified_messages.jsonl` from commit
+(`fixtureDir` in `internal/agmsg/agmsg_fixture_test.go`, plus the historical `agmsg-v1.2.0/`
+ID-order regression capture — not a support-range declaration — and
+`agmsg-v1.7.1/get_qualified_messages.jsonl` from commit
 `f5898f49eb3d3c079c446dab4bca715b832da313`, never hand-authored). Covers SSH key characters
 (`TestAgmsgContract_SSHKeyCharactersSendAndHistory`, `TestPaneRelaySSHKeySendAndReply`), E2E
 `send.sh` fixture (`--body -` and positional seeding), NUL and empty-body rejection in
@@ -190,12 +195,27 @@ rg -n -g '!*.md' \
 
 ### Tier 2: real installation (`make test-agmsg-contract`)
 
-Runs against an explicit isolated pinned installation (`AGMSG_PATH=...`, copied before use, never
-the operator's live store; skips locally when unset). Exercises
+Runs against an explicit isolated installation (`AGMSG_PATH=...`, copied before use, never the
+operator's live store; skips locally when unset). Exercises
 `TestAgmsgContract_QualifiedIdentifiersRoundTrip` and
 `TestAgmsgContract_BoardSendDoesNotSuppressLaterRename` (public upstream self-rename function only,
 no private store reads). CI runs Tier 2 on PRs touching `internal/agmsg/`, `scripts/agmsg_contract*`,
-`Makefile`, or the workflow against `agmsg.TestedAgmsgCommit`, and daily against latest release
-(proposing a pin bump PR on success; see
-[agmsg maintenance](../../engineering/agmsg-maintenance.md#bumping-the-pinned-agmsg-version)).
+`Makefile`, or the workflow, and daily against the latest release. Each run verifies three real
+installation shapes:
+
+- the supported floor, tag `v1.3.0` verified against commit
+  `3fc7d2b2512e08fde606a52538a34f8d97b0b85c`;
+- the resolved target — `agmsg.TestedAgmsgCommit` on a relevant PR, or the latest stable release on
+  the daily canary;
+- a store first created by the floor installer and then upgraded to the target with
+  `install.sh --update` (`make test-agmsg-contract-upgrade`). Before any post-upgrade behavior
+  assertion, the installed `VERSION` must exactly match the provenance `install.sh` writes for the
+  verified target checkout, derived with the same git-describe shape for both release tags and
+  untagged full-SHA targets. This proves the update installed the verified target rather than
+  silently no-oping. The behavioral assertions use only public `api.sh` behavior: send order,
+  distinct IDs, cursor continuity across the upgrade, `--limit` keeping the newest rows in
+  oldest-first output, and a repeated body as a new row.
+
+The daily target run proposes a pin bump PR on success; see
+[agmsg maintenance](../../engineering/agmsg-maintenance.md#bumping-the-pinned-agmsg-version).
 `internal/agmsg` is included in the Go coverage gate.

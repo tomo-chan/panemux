@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 
 UPSTREAM = "https://github.com/fujibee/agmsg.git"
+MINIMUM_SUPPORTED_TAG = "v1.3.0"
+MINIMUM_SUPPORTED_SHA = "3fc7d2b2512e08fde606a52538a34f8d97b0b85c"
 TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 BRANCH_PREFIX = "automation/agmsg-"
@@ -62,6 +64,28 @@ def is_automerge_eligible_version(current_version, target_tag):
     return target > current and target[0] == current[0]
 
 
+def resolve_tag(tag):
+    if not TAG.fullmatch(tag):
+        raise ValueError("expected a stable vN.N.N release tag")
+    refs = run(["git", "ls-remote", "--tags", UPSTREAM, f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"])
+    entries = dict(line.split()[::-1] for line in refs.splitlines())
+    sha = entries.get(f"refs/tags/{tag}^{{}}", entries.get(f"refs/tags/{tag}", ""))
+    validate(tag, sha)
+    return sha
+
+
+def resolve_verified_minimum():
+    validate(MINIMUM_SUPPORTED_TAG, MINIMUM_SUPPORTED_SHA)
+    resolved = resolve_tag(MINIMUM_SUPPORTED_TAG)
+    if resolved != MINIMUM_SUPPORTED_SHA:
+        raise ValueError(f"{MINIMUM_SUPPORTED_TAG} resolves to {resolved}, not the pinned supported floor {MINIMUM_SUPPORTED_SHA}")
+    return resolved
+
+
+def verify_minimum():
+    return resolve_verified_minimum()
+
+
 def latest_release(refs):
     tags, peeled = {}, {}
     for line in refs.splitlines():
@@ -88,20 +112,29 @@ def pins(root):
 
 def scope(root, event, base, dispatch):
     version, sha = pins(root)
-    result = {"run": "true", "agmsg_ref": sha, "agmsg_tag": "v" + version, "base_version": version, "cache_key": ""}
+    minimum_ref = resolve_verified_minimum()
+    result = {
+        "run": "true",
+        "agmsg_ref": sha,
+        "agmsg_tag": "v" + version,
+        "base_version": version,
+        "cache_key": "",
+        "minimum_ref": minimum_ref,
+        "minimum_tag": MINIMUM_SUPPORTED_TAG,
+    }
     if event == "schedule":
         tag, sha = latest_release(run(["git", "ls-remote", "--tags", UPSTREAM, "v*"]))
-        result.update(agmsg_tag=tag, agmsg_ref=sha, cache_key=f"agmsg-contract-v2-{tag}-{sha}")
+        result.update(
+            agmsg_tag=tag,
+            agmsg_ref=sha,
+            cache_key=f"agmsg-contract-v3-{tag}-{sha}-floor-{minimum_ref}",
+        )
     elif event == "workflow_dispatch":
         if dispatch:
             if SHA.fullmatch(dispatch):
                 result["agmsg_ref"] = dispatch
             elif TAG.fullmatch(dispatch):
-                refs = run(["git", "ls-remote", "--tags", UPSTREAM, f"refs/tags/{dispatch}", f"refs/tags/{dispatch}^{{}}"])
-                entries = dict(line.split()[::-1] for line in refs.splitlines())
-                sha = entries.get(f"refs/tags/{dispatch}^{{}}", entries.get(f"refs/tags/{dispatch}", ""))
-                validate(dispatch, sha)
-                result.update(agmsg_tag=dispatch, agmsg_ref=sha)
+                result.update(agmsg_tag=dispatch, agmsg_ref=resolve_tag(dispatch))
             else:
                 raise ValueError("dispatch ref must be a stable release tag or a full commit SHA")
     elif event == "pull_request":
@@ -405,7 +438,7 @@ def merge_pr(root, repo, pr_number, head_sha):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=["scope", "prepare", "capture", "apply", "preflight", "pr", "verify-automerge", "automerge"])
+    parser.add_argument("operation", choices=["scope", "prepare", "capture", "apply", "preflight", "pr", "verify-automerge", "automerge", "verify-minimum"])
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     if args.operation == "scope":
@@ -418,6 +451,8 @@ def main():
             output.writelines(f"{key}={value}\n" for key, value in result.items())
     elif args.operation == "automerge":
         merge_pr(root, os.environ["GITHUB_REPOSITORY"], os.environ["PR_NUMBER"], os.environ["HEAD_SHA"])
+    elif args.operation == "verify-minimum":
+        verify_minimum()
     else:
         tag, sha = os.environ["AGMSG_TAG"], os.environ["AGMSG_SHA"]
         if args.operation == "prepare":

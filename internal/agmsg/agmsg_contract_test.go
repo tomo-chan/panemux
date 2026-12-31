@@ -414,13 +414,20 @@ func contractClient(t *testing.T, team string) (board.MessageClient, string) {
 	runScript(t, scripts, "join.sh", team, "pane-a", "claude-code", project, "--force")
 	runScript(t, scripts, "join.sh", team, "pane-b", "claude-code", project, "--force")
 
+	return contractClientAtRoot(t, root), project
+}
+
+// contractClientAtRoot points panemux's composite client at an existing
+// contract install root without copying or resetting its store.
+func contractClientAtRoot(t *testing.T, root string) contractCompositeClient {
+	t.Helper()
 	pool := hostexec.New(hostexec.Options{})
 	t.Cleanup(pool.Close)
 	return contractCompositeClient{
 		RemoteAgmsgClient: agmsg.NewRemoteAgmsgClient(host.Local.BoardID(), root, host.Bind(pool, host.Local)),
 		pool:              pool,
 		root:              root,
-	}, project
+	}
 }
 
 // contractCompositeClient pairs panemux's read client with the write shape

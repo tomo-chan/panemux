@@ -15,7 +15,9 @@ agmsg_terminal_ref_qualify() { printf '%s\n' "$1"; }
 agmsg_role_session_renamed() { [ ! -f "$PANEMUX_TEST_MARK" ] || cat "$PANEMUX_TEST_MARK"; }
 agmsg_role_session_mark_renamed() { printf '%s\t%s\t%s\n' "$3" "$4" "$5" > "$PANEMUX_TEST_MARK"; }
 agmsg_team_observe_loaded() { return 0; }
+agmsg_cli_session_observed() { printf 'old-name\n'; }
 _agmsg_self_rename_observed() { printf 'old-name\n'; }
 agmsg_self_proof() { printf 'proved\ttmux:%%7\n'; }
+terminal_poke() { printf 'fake-poke\n' > "$PANEMUX_TEST_POKE"; }
 agmsg_safe_poke() { printf 'fake-poke\n' > "$PANEMUX_TEST_POKE"; }
 agmsg_self_rename_on_action "$1" "$2"
