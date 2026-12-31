@@ -144,3 +144,40 @@ cat > /dev/null
 	assert.Equal(t, "panemux\nworker@ssh:build\norch\n--body\n-\n--force\n", string(data),
 		"the body never becomes an argument; option-like bodies stay on stdin")
 }
+
+func TestLocalRelayTransportRejectsNonpositiveLimitBeforeExecution(t *testing.T) {
+	home := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "executed")
+	writeHomeScript(t, home, "api.sh", "#!/bin/sh\ntouch \""+marker+"\"\nexit 0\n")
+	transport := fixtureHomeTransport(home)
+	for _, limit := range []int{0, -1} {
+		_, err := transport.Messages(context.Background(), "team", "", limit)
+		require.ErrorContains(t, err, "limit must be positive")
+	}
+	_, err := os.Stat(marker)
+	require.ErrorIs(t, err, os.ErrNotExist, "validation must happen before api.sh can run")
+}
+
+func TestLocalRelayTransportClassifiesNormalSendFailureAsNotStored(t *testing.T) {
+	home := t.TempDir()
+	writeHomeScript(t, home, "send.sh", "#!/bin/sh\n"+
+		"printf '%s\n' 'send.sh: the message was not stored; nothing was sent' >&2\nexit 1\n")
+	transport := fixtureHomeTransport(home)
+	err := transport.Send(context.Background(), "panemux", "worker@ssh:build", "orch", "payload")
+	require.ErrorIs(t, err, relay.ErrWriteNotStored)
+}
+
+func TestLocalRelayTransportLeavesSignalledSendUncertain(t *testing.T) {
+	home := t.TempDir()
+	writeHomeScript(t, home, "send.sh", "#!/bin/sh\nkill -TERM $$\n")
+	transport := fixtureHomeTransport(home)
+	err := transport.Send(context.Background(), "panemux", "worker@ssh:build", "orch", "payload")
+	require.Error(t, err)
+	require.NotErrorIs(t, err, relay.ErrWriteNotStored)
+}
+
+func TestLocalRelayTransportClassifiesPreExecutionFailureAsNotStored(t *testing.T) {
+	transport := LocalRelayTransport{Home: func() (string, error) { return "relative-home", nil }}
+	err := transport.Send(context.Background(), "team", "from", "to", "body")
+	require.ErrorIs(t, err, relay.ErrWriteNotStored)
+}

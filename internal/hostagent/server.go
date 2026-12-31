@@ -215,6 +215,8 @@ func stopGRPCServerWhen(ctx context.Context, grpcServer *grpc.Server) {
 func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	serverCtx, cancel := context.WithCancel(ctx)
 	grpcServer := grpc.NewServer(
+		grpc.MaxRecvMsgSize(maxMessage),
+		grpc.MaxSendMsgSize(maxMessage),
 		grpc.KeepaliveParams(keepalive.ServerParameters{
 			Time:    agentKeepaliveEvery,
 			Timeout: agentKeepaliveTimeout,

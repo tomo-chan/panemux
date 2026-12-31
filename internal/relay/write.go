@@ -17,6 +17,12 @@ import (
 // permanent input or protocol error, not a reachability failure.
 var ErrInvalidWrite = errors.New("invalid relay write")
 
+// ErrWriteNotStored means one send attempt is known not to have stored the
+// message. It does not say whether a retry can succeed; it only removes the
+// uncertainty that would otherwise require a history lookup before the intent
+// can be abandoned.
+var ErrWriteNotStored = errors.New("relay write was not stored")
+
 const maxOpaqueWriteLength = 1024
 
 // Source names the stream position a relay write carries. Host is the relay's

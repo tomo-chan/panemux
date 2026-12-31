@@ -13,6 +13,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type flakyWriteLog struct {
+	path       string
+	failOnSave int
+	calls      int
+}
+
+func (l *flakyWriteLog) Load() (WriteLogState, error) {
+	return (FileWriteLog{Path: l.path}).Load() //nolint:wrapcheck // test adapter preserves the file contract
+}
+
+func (l *flakyWriteLog) Save(state WriteLogState) error {
+	l.calls++
+	if l.calls == l.failOnSave {
+		return errors.New("write log save blocked")
+	}
+	return (FileWriteLog{Path: l.path}).Save(state) //nolint:wrapcheck // test adapter preserves the file contract
+}
+
 type fakeTransport struct { //nolint:govet // fieldalignment: test-only fields are grouped by use
 	sendErr     error
 	messagesErr error
@@ -132,7 +150,7 @@ func TestCanonicalBody(t *testing.T) {
 	}
 }
 
-func TestSinkSuppressesDuplicateAcrossRestartAndKeepsOnlyHeadRow(t *testing.T) {
+func TestSinkSuppressesDuplicateAcrossRestartAndKeepsBoundedRecentRows(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay-writes.json")
 	transport := &fakeTransport{}
 	write := validWrite()
@@ -155,24 +173,173 @@ func TestSinkSuppressesDuplicateAcrossRestartAndKeepsOnlyHeadRow(t *testing.T) {
 	log, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Contains(t, string(log), "row-2")
-	assert.NotContains(t, string(log), "row-1", "only the newest written row is retained")
+	assert.Contains(t, string(log), "row-1", "recent written rows must remain available for batch replay dedupe")
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
 }
 
-func TestSinkRejectsConflictingReuseOfSourceRowID(t *testing.T) {
+func TestSinkTreatsChangedCompletedContentAsANewWrite(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay-writes.json")
 	transport := &fakeTransport{}
 	write := validWrite()
 	sink := newTestSink(t, path, transport)
 	require.NoError(t, sink.Write(context.Background(), write))
 
-	conflicting := write
-	conflicting.Body = "different"
-	err := sink.Write(context.Background(), conflicting)
-	require.Error(t, err)
-	assert.Equal(t, 1, transport.sendCount(), "a reused row ID must never write different content")
+	changed := write
+	changed.Body = "different"
+	require.NoError(t, sink.Write(context.Background(), changed))
+	assert.Equal(t, 2, transport.sendCount(),
+		"only the identical completed tuple is a duplicate; endpoint replacement stays outside sink identity")
+}
+
+func writeForRow(write Write, id, body string) Write {
+	result := write
+	result.Source.RowID = id
+	result.Body = body
+	return result
+}
+
+func TestSinkSuppressesReplayedBatchAfterCrashBeforeCursorPersistence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	transport := &fakeTransport{}
+	write := validWrite()
+	sink := newTestSink(t, path, transport)
+	batch := []Write{
+		writeForRow(write, "row-1", "first"),
+		writeForRow(write, "row-2", "second"),
+		writeForRow(write, "row-3", "third"),
+	}
+	for _, row := range batch {
+		require.NoError(t, sink.Write(context.Background(), row))
+	}
+	require.Equal(t, 3, transport.sendCount())
+
+	// internal/board persists one cursor after the batch, so a crash before that
+	// write can replay every row. Every completed row must still be recognized.
+	restarted := newTestSink(t, path, transport)
+	for _, row := range batch {
+		require.NoError(t, restarted.Write(context.Background(), row))
+	}
+	assert.Equal(t, 3, transport.sendCount(), "replaying a completed batch must not duplicate any row")
+}
+
+func TestSinkTreatsChangedOlderRetainedContentAsANewWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	transport := &fakeTransport{}
+	write := validWrite()
+	sink := newTestSink(t, path, transport)
+	first := writeForRow(write, "row-1", "first")
+	require.NoError(t, sink.Write(context.Background(), first))
+	require.NoError(t, sink.Write(context.Background(), writeForRow(write, "row-2", "second")))
+
+	changed := writeForRow(write, "row-1", "different")
+	require.NoError(t, sink.Write(context.Background(), changed))
+	assert.Equal(t, 3, transport.sendCount(),
+		"a retained older row deduplicates only the identical tuple, not a same-ID collision")
+}
+
+func TestSinkWrittenRecordsHaveACountBound(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	transport := &fakeTransport{}
+	write := validWrite()
+	sink := newTestSink(t, path, transport)
+	for i := 0; i <= writtenRecordLimit; i++ {
+		row := writeForRow(write, fmt.Sprintf("row-%d", i), fmt.Sprintf("payload-%d", i))
+		require.NoError(t, sink.Write(context.Background(), row))
+	}
+
+	sink.mu.Lock()
+	retained := len(sink.state.Sources[write.Source.Host][write.Source.Team].Written)
+	sink.mu.Unlock()
+	assert.Equal(t, writtenRecordLimit, retained, "the dedupe record must be count-bounded")
+
+	oldest := writeForRow(write, "row-0", "payload-0")
+	before := transport.sendCount()
+	require.NoError(t, sink.Write(context.Background(), oldest))
+	assert.Equal(t, before+1, transport.sendCount(),
+		"the row evicted by the bound is outside the duplicate-suppression window")
+}
+
+func TestSinkAbandonsIntentWhenTransportProvesWriteNotStored(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{sendErr: fmt.Errorf("send.sh refused before storing: %w", ErrWriteNotStored)}
+	sink := newTestSink(t, path, transport)
+	require.Error(t, sink.Write(context.Background(), write))
+
+	transport.sendErr = nil
+	next := writeForRow(write, "row-2", "next")
+	require.NoError(t, sink.Write(context.Background(), next))
+	assert.Equal(t, 2, transport.sendCount(), "a certainly unstored intent must not block the next row")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), `"intent"`, "the certainly failed attempt is abandoned")
+}
+
+func TestSinkSettlesUncertainIntentBeforeAcceptingNextRow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{sendErr: errors.New("response lost")}
+	sink := newTestSink(t, path, transport)
+	require.Error(t, sink.Write(context.Background(), write))
+	require.Equal(t, 1, transport.sendCount())
+
+	transport.sendErr = nil
+	next := writeForRow(write, "row-2", "next")
+	require.NoError(t, sink.Write(context.Background(), next))
+	assert.Equal(t, 3, transport.sendCount(), "the pending row is retried before the next row is written")
+	transport.mu.Lock()
+	bodies := []string{transport.sends[0].Body, transport.sends[1].Body, transport.sends[2].Body}
+	transport.mu.Unlock()
+	assert.Equal(t, []string{"payload", "payload", "next"}, bodies)
+}
+
+func TestSinkAcknowledgesCommittedUncertainIntentBeforeAcceptingNextRow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{sendErr: errors.New("response lost after commit")}
+	sink := newTestSink(t, path, transport)
+	require.Error(t, sink.Write(context.Background(), write))
+	transport.rows = append(transport.rows, HistoryRow{
+		ID: "written", Team: write.Team, From: write.From, To: write.To, Body: write.Body,
+	})
+	transport.sendErr = nil
+
+	next := writeForRow(write, "row-2", "next")
+	require.NoError(t, sink.Write(context.Background(), next))
+	assert.Equal(t, 2, transport.sendCount(), "history proves the pending row, so only the next row is sent")
+}
+
+func TestSinkDoesNotAcceptNextRowWhileUncertaintyCannotBeSettled(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{sendErr: errors.New("response lost")}
+	sink := newTestSink(t, path, transport)
+	require.Error(t, sink.Write(context.Background(), write))
+
+	transport.messagesErr = errors.New("history unavailable")
+	next := writeForRow(write, "row-2", "next")
+	err := sink.Write(context.Background(), next)
+	require.ErrorContains(t, err, "resolve earlier relay write intent")
+	assert.Equal(t, 1, transport.sendCount(), "the next row must wait until the earlier outcome is known")
+}
+
+func TestSinkCompletionSaveFailureIsReconciledBeforeNextRow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{}
+	log := &flakyWriteLog{path: path, failOnSave: 2}
+	sink, err := NewSink(transport, log)
+	require.NoError(t, err)
+	require.ErrorContains(t, sink.Write(context.Background(), write), "record completed relay write")
+
+	transport.rows = append(transport.rows, HistoryRow{
+		ID: "written", Team: write.Team, From: write.From, To: write.To, Body: write.Body,
+	})
+	next := writeForRow(write, "row-2", "next")
+	require.NoError(t, sink.Write(context.Background(), next))
+	assert.Equal(t, 2, transport.sendCount(), "the completion-save failure is settled from history without resending")
 }
 
 func TestSinkRecordsIntentBeforeInvokingAgmsg(t *testing.T) {
@@ -253,18 +420,113 @@ func TestSinkResendsWhenUncertainIntentIsAbsentBeforeBaseline(t *testing.T) {
 	assert.Equal(t, 2, transport.sendCount(), "absence before the baseline means the first send did not commit")
 }
 
-func TestSinkRejectsOutOfOrderWriteWhileIntentIsUnresolved(t *testing.T) {
+func TestSinkRejectsConflictingRetryForSameUnresolvedRow(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay-writes.json")
 	write := validWrite()
 	transport := &fakeTransport{sendErr: errors.New("response lost")}
 	sink := newTestSink(t, path, transport)
 	require.Error(t, sink.Write(context.Background(), write))
 
-	next := write
-	next.Source.RowID = "row-2"
-	err := sink.Write(context.Background(), next)
-	require.ErrorContains(t, err, "out of order")
+	conflicting := writeForRow(write, write.Source.RowID, "different")
+	err := sink.Write(context.Background(), conflicting)
+	require.ErrorIs(t, err, ErrInvalidWrite)
 	assert.Equal(t, 1, transport.sendCount())
+}
+
+func TestSinkPropagatesBaselineReadFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	transport := &fakeTransport{messagesErr: errors.New("baseline unavailable")}
+	sink := newTestSink(t, path, transport)
+	err := sink.Write(context.Background(), validWrite())
+	require.ErrorContains(t, err, "baseline")
+	assert.Zero(t, transport.sendCount())
+}
+
+func TestSinkPropagatesIntentSaveFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	transport := &fakeTransport{}
+	log := &flakyWriteLog{path: path, failOnSave: 1}
+	sink, err := NewSink(transport, log)
+	require.NoError(t, err)
+	err = sink.Write(context.Background(), validWrite())
+	require.ErrorContains(t, err, "record relay write intent")
+	assert.Zero(t, transport.sendCount())
+}
+
+func TestSinkRetryReturnsErrorWhileResendRemainsUncertain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{sendErr: errors.New("response lost")}
+	sink := newTestSink(t, path, transport)
+	require.Error(t, sink.Write(context.Background(), write))
+	err := sink.Write(context.Background(), write)
+	require.ErrorContains(t, err, "response lost")
+	assert.Equal(t, 2, transport.sendCount())
+}
+
+func TestNewSinkPropagatesWriteLogLoadFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	require.NoError(t, os.WriteFile(path, []byte("not-json"), 0600))
+	_, err := NewFileSink(path, &fakeTransport{})
+	require.ErrorContains(t, err, "load write log")
+}
+
+func TestSinkVerificationFindsCommittedRowOnAnOlderPage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{
+		sendErr: errors.New("response lost"),
+		rows:    []HistoryRow{{ID: "baseline", Team: write.Team, From: "someone", To: "orch", Body: "before"}},
+	}
+	sink := newTestSink(t, path, transport)
+	require.Error(t, sink.Write(context.Background(), write))
+
+	rows := []HistoryRow{
+		{ID: "baseline", Team: write.Team, From: "someone", To: "orch", Body: "before"},
+		{ID: "written", Team: write.Team, From: write.From, To: write.To, Body: write.Body},
+	}
+	for i := 0; i < writeHistoryPageSize; i++ {
+		rows = append(rows, HistoryRow{
+			ID: fmt.Sprintf("later-%03d", i), Team: write.Team, From: "someone", To: "orch", Body: "later",
+		})
+	}
+	transport.rows = rows
+	transport.sendErr = nil
+	require.NoError(t, sink.Write(context.Background(), write))
+	assert.Equal(t, 1, transport.sendCount(), "the committed row is found while paging back to the baseline")
+}
+
+func TestSinkVerificationReportsMissingBaseline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{
+		sendErr: errors.New("response lost"),
+		rows:    []HistoryRow{{ID: "baseline", Team: write.Team, From: "someone", To: "orch", Body: "before"}},
+	}
+	sink := newTestSink(t, path, transport)
+	require.Error(t, sink.Write(context.Background(), write))
+	transport.rows = []HistoryRow{{ID: "other", Team: write.Team, From: "someone", To: "orch", Body: "other"}}
+	err := sink.Write(context.Background(), write)
+	require.ErrorContains(t, err, "baseline is absent")
+}
+
+func TestSinkVerificationReportsPaginationWithoutBackwardProgress(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{sendErr: errors.New("response lost")}
+	sink := newTestSink(t, path, transport)
+	require.Error(t, sink.Write(context.Background(), write))
+	rows := make([]HistoryRow, 0, writeHistoryPageSize)
+	for i := 0; i < writeHistoryPageSize; i++ {
+		id := fmt.Sprintf("row-%03d", i)
+		if i == 0 {
+			id = ""
+		}
+		rows = append(rows, HistoryRow{ID: id, Team: write.Team, From: "someone", To: "orch", Body: "filler"})
+	}
+	transport.rows = rows
+	err := sink.Write(context.Background(), write)
+	require.ErrorContains(t, err, "no backward progress")
 }
 
 func TestSinkPropagatesHistoryReadFailureDuringRecovery(t *testing.T) {

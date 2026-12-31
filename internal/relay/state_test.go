@@ -47,12 +47,12 @@ func TestFileWriteLogRoundTripAndCorruptState(t *testing.T) {
 	assert.Empty(t, state.Sources)
 
 	record := WriteRecord{RowID: "row-1", Team: "panemux", From: "worker@local", To: "orch", Body: "payload"}
-	state.Sources["ssh:build"] = map[string]*SourceState{"panemux": {Written: &record}}
+	state.Sources["ssh:build"] = map[string]*SourceState{"panemux": {Written: []WriteRecord{record}}}
 	require.NoError(t, log.Save(state))
 	loaded, err := log.Load()
 	require.NoError(t, err)
-	require.NotNil(t, loaded.Sources["ssh:build"]["panemux"].Written)
-	assert.Equal(t, record, *loaded.Sources["ssh:build"]["panemux"].Written)
+	require.Len(t, loaded.Sources["ssh:build"]["panemux"].Written, 1)
+	assert.Equal(t, record, loaded.Sources["ssh:build"]["panemux"].Written[0])
 
 	require.NoError(t, os.WriteFile(path, []byte("not-json"), 0600))
 	_, err = log.Load()
@@ -62,16 +62,16 @@ func TestFileWriteLogRoundTripAndCorruptState(t *testing.T) {
 func TestFileWriteLogCanonicalizesPersistedBodies(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay-writes.json")
 	legacy := `{"sources":{"ssh:build":{"panemux":{` +
-		`"written":{"row_id":"row-1","team":"panemux","from":"worker@local","to":"orch","body":"payload\n\n"},` +
+		`"written":[{"row_id":"row-1","team":"panemux","from":"worker@local","to":"orch","body":"payload\n\n"}],` +
 		`"intent":{"row_id":"row-2","team":"panemux","from":"worker@local","to":"orch",` +
 		`"body":"pending\n","baseline_id":"baseline"}}}}}`
 	require.NoError(t, os.WriteFile(path, []byte(legacy), 0600))
 	state, err := (FileWriteLog{Path: path}).Load()
 	require.NoError(t, err)
 	source := state.Sources["ssh:build"]["panemux"]
-	require.NotNil(t, source.Written)
+	require.Len(t, source.Written, 1)
 	require.NotNil(t, source.Intent)
-	assert.Equal(t, "payload", source.Written.Body)
+	assert.Equal(t, "payload", source.Written[0].Body)
 	assert.Equal(t, "pending", source.Intent.Body)
 }
 
@@ -88,4 +88,26 @@ func TestWriteLogPathPropagatesHomeFailure(t *testing.T) {
 	homedir.SetFailingForTest(t, errors.New("no home"))
 	_, err := WriteLogPath(ServerScope)
 	require.ErrorContains(t, err, "no home")
+}
+
+func TestFileWriteLogLoadPropagatesReadFailure(t *testing.T) {
+	_, err := (FileWriteLog{Path: t.TempDir()}).Load()
+	require.ErrorContains(t, err, "read relay write log")
+}
+
+func TestFileWriteLogLoadInitializesMissingSourceMap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"sources":null}`), 0600))
+	state, err := (FileWriteLog{Path: path}).Load()
+	require.NoError(t, err)
+	require.NotNil(t, state.Sources)
+	assert.Empty(t, state.Sources)
+}
+
+func TestFileWriteLogLoadToleratesNullSourceEntries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"sources":{"ssh:build":{"panemux":null}}}`), 0600))
+	state, err := (FileWriteLog{Path: path}).Load()
+	require.NoError(t, err)
+	assert.Nil(t, state.Sources["ssh:build"]["panemux"])
 }

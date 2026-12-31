@@ -58,13 +58,19 @@ type WriteIntent struct {
 	BaselineID string `json:"baseline_id"`
 }
 
+// writtenRecordLimit bounds the completed rows retained for one source stream.
+// The transitional internal/board caller can replay a 1000-row cold-start batch
+// when it crashes before persisting that batch's cursor, so the bound leaves a
+// small margin over that caller's largest batch while keeping the file finite.
+const writtenRecordLimit = 1024
+
 // SourceState is the durable dedupe state for one source host/team stream.
-// Because a source is delivered in order and the sender persists its receive
-// position before the next row, retaining the newest written row plus one
-// unresolved intent is sufficient rather than keeping an unbounded history.
+// Completed rows are retained oldest-to-newest up to writtenRecordLimit, plus
+// at most one unresolved intent. Rows evicted by the bound are outside the
+// duplicate-suppression window.
 type SourceState struct {
-	Written *WriteRecord `json:"written,omitempty"`
-	Intent  *WriteIntent `json:"intent,omitempty"`
+	Intent  *WriteIntent  `json:"intent,omitempty"`
+	Written []WriteRecord `json:"written,omitempty"`
 }
 
 // WriteLogState is the persisted Sink state. The nested map key shape avoids
@@ -108,8 +114,8 @@ func (l FileWriteLog) Load() (WriteLogState, error) {
 			if source == nil {
 				continue
 			}
-			if source.Written != nil {
-				source.Written.Body = CanonicalBody(source.Written.Body)
+			for i := range source.Written {
+				source.Written[i].Body = CanonicalBody(source.Written[i].Body)
 			}
 			if source.Intent != nil {
 				source.Intent.Body = CanonicalBody(source.Intent.Body)

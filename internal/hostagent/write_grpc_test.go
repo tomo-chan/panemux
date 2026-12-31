@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,6 +54,29 @@ func serveWriteTestServer(t *testing.T, write func(context.Context, relay.Write)
 func writeTestRPC(t *testing.T, address string) hostagentpb.HostAgentClient {
 	t.Helper()
 	return hostagentpb.NewHostAgentClient(grpcTestConn(t, address))
+}
+
+func TestWriteBoardMessageCarriesFourMiBBody(t *testing.T) {
+	received := make(chan int, 1)
+	address := serveWriteTestServer(t, func(_ context.Context, write relay.Write) error {
+		received <- len(write.Body)
+		return nil
+	})
+	rpc := writeTestRPC(t, address)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	body := strings.Repeat("x", 4<<20)
+	_, err := rpc.WriteBoardMessage(ctx, &hostagentpb.BoardWriteRequest{
+		SourceHost: "ssh:build", SourceTeam: "panemux", SourceRowId: "row-1",
+		Team: "panemux", From: "worker@ssh:build", To: "orch", Body: body,
+	})
+	require.NoError(t, err)
+	select {
+	case got := <-received:
+		assert.Equal(t, len(body), got)
+	case <-time.After(2 * time.Second):
+		t.Fatal("write handler did not run")
+	}
 }
 
 func TestWriteBoardMessageDeliversValidatedWrite(t *testing.T) {

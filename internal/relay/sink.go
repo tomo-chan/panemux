@@ -117,9 +117,26 @@ func (s *Sink) saveLocked() error {
 	return s.log.Save(s.state) //nolint:wrapcheck // transparent state adapter
 }
 
-// Write accepts exactly one destination write for one source row. Writes for
-// one source stream must arrive in order; a different row while an intent is
-// unresolved is rejected rather than guessing which write committed.
+func writtenRecordExists(source *SourceState, record WriteRecord) bool {
+	for _, written := range source.Written {
+		if written.RowID == record.RowID && sameWriteRecord(written, record) {
+			return true
+		}
+	}
+	return false
+}
+
+func certainlyNotStored(err error) bool {
+	return errors.Is(err, ErrWriteNotStored) || errors.Is(err, ErrInvalidWrite)
+}
+
+// Write accepts exactly one destination write for one source row. A completed
+// record deduplicates only the identical source row and destination tuple: a
+// different payload under the same opaque ID is outside the sink's host-identity
+// responsibility and is not suppressed as a duplicate. A different row first
+// settles any earlier unresolved intent: certain non-storage abandons it, while
+// an uncertain outcome is proved against destination history or retried. The
+// next row is accepted only after that settlement.
 func (s *Sink) Write(ctx context.Context, write Write) error {
 	if err := ValidateWrite(write); err != nil {
 		return err
@@ -129,20 +146,22 @@ func (s *Sink) Write(ctx context.Context, write Write) error {
 	defer s.mu.Unlock()
 	source := s.sourceLocked(write)
 	record := writeRecordOf(write)
-	if source.Written != nil && source.Written.RowID == record.RowID {
-		if sameWriteRecord(*source.Written, record) {
-			return nil
-		}
-		return fmt.Errorf("%w: source row ID was reused with different content", ErrInvalidWrite)
+	if writtenRecordExists(source, record) {
+		return nil
 	}
 	if source.Intent != nil {
-		if source.Intent.RowID != record.RowID {
-			return errors.New("relay write arrived out of order while an earlier write intent is unresolved")
+		intent := source.Intent
+		if intent.RowID == record.RowID {
+			if !sameWriteRecord(intent.WriteRecord, record) {
+				return fmt.Errorf("%w: retry for source row ID carries different content", ErrInvalidWrite)
+			}
+			_, err := s.finishIntentLocked(ctx, source, intent)
+			return err
 		}
-		if !sameWriteRecord(source.Intent.WriteRecord, record) {
-			return fmt.Errorf("%w: retry for source row ID carries different content", ErrInvalidWrite)
+		settled, err := s.finishIntentLocked(ctx, source, intent)
+		if err != nil && !settled {
+			return fmt.Errorf("resolve earlier relay write intent: %w", err)
 		}
-		return s.finishIntentLocked(ctx, source, source.Intent)
 	}
 	baseline, err := s.newestMessageIDLocked(ctx, write.Team)
 	if err != nil {
@@ -168,31 +187,63 @@ func (s *Sink) newestMessageIDLocked(ctx context.Context, team string) (string, 
 	return rows[len(rows)-1].ID, nil
 }
 
-func (s *Sink) finishIntentLocked(ctx context.Context, source *SourceState, intent *WriteIntent) error {
+// finishIntentLocked settles one unresolved intent. The boolean reports that
+// the intent no longer blocks later rows: either completion was recorded, or a
+// certainly unstored attempt was abandoned. An error can accompany the true
+// result so a direct retry still learns why its row did not complete.
+func (s *Sink) finishIntentLocked(ctx context.Context, source *SourceState, intent *WriteIntent) (bool, error) {
 	written, err := s.verifyIntentWrittenLocked(ctx, intent)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !written {
 		if err := s.transport.Send(ctx, intent.Team, intent.From, intent.To, intent.Body); err != nil {
-			return fmt.Errorf("send relay write through agmsg: %w", err)
+			wrapped := fmt.Errorf("send relay write through agmsg: %w", err)
+			if !certainlyNotStored(err) {
+				return false, wrapped
+			}
+			if abandonErr := s.abandonIntentLocked(source); abandonErr != nil {
+				return false, fmt.Errorf("%w; abandoning the certainly unstored intent also failed: %w", wrapped, abandonErr)
+			}
+			return true, wrapped
 		}
 	}
-	return s.markWrittenLocked(source, intent)
+	if err := s.markWrittenLocked(source, intent); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Sink) sendAndMarkWrittenLocked(ctx context.Context, source *SourceState, intent *WriteIntent) error {
 	if err := s.transport.Send(ctx, intent.Team, intent.From, intent.To, intent.Body); err != nil {
-		return fmt.Errorf("send relay write through agmsg: %w", err)
+		wrapped := fmt.Errorf("send relay write through agmsg: %w", err)
+		if certainlyNotStored(err) {
+			if abandonErr := s.abandonIntentLocked(source); abandonErr != nil {
+				return fmt.Errorf("%w; abandoning the certainly unstored intent also failed: %w", wrapped, abandonErr)
+			}
+		}
+		return wrapped
 	}
 	return s.markWrittenLocked(source, intent)
 }
 
+func (s *Sink) abandonIntentLocked(source *SourceState) error {
+	previousIntent := source.Intent
+	source.Intent = nil
+	if err := s.saveLocked(); err != nil {
+		source.Intent = previousIntent
+		return fmt.Errorf("abandon certainly unstored relay write intent: %w", err)
+	}
+	return nil
+}
+
 func (s *Sink) markWrittenLocked(source *SourceState, intent *WriteIntent) error {
 	previousIntent := source.Intent
-	previousWritten := source.Written
-	written := intent.WriteRecord
-	source.Written = &written
+	previousWritten := append([]WriteRecord(nil), source.Written...)
+	source.Written = append(source.Written, intent.WriteRecord)
+	if len(source.Written) > writtenRecordLimit {
+		source.Written = append([]WriteRecord(nil), source.Written[len(source.Written)-writtenRecordLimit:]...)
+	}
 	source.Intent = nil
 	if err := s.saveLocked(); err != nil {
 		source.Written = previousWritten
@@ -213,7 +264,7 @@ func (s *Sink) verifyIntentWrittenLocked(ctx context.Context, intent *WriteInten
 			return false, fmt.Errorf("read relay write history for verification: %w", err)
 		}
 		if len(rows) == 0 {
-			if intent.BaselineID == "" || beforeID == "" {
+			if intent.BaselineID == "" {
 				return false, nil
 			}
 			return false, errors.New("relay write baseline is absent from the destination history")

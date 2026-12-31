@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -81,7 +82,7 @@ func (t LocalRelayTransport) Send(ctx context.Context, team, from, to, body stri
 	}
 	home, err := t.resolveHome()
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", relay.ErrWriteNotStored, err)
 	}
 	//nolint:gosec // literal shell plus validated positional data; body stays on stdin
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", localRelaySendScript, "panemux-relay-write",
@@ -91,7 +92,15 @@ func (t LocalRelayTransport) Send(ctx context.Context, team, from, to, body stri
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("agmsg send.sh (local): %w: %s", err, strings.TrimSpace(stderr.String()))
+		wrapped := fmt.Errorf("agmsg send.sh (local): %w: %s", err, strings.TrimSpace(stderr.String()))
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() >= 0 {
+			// send.sh's contract for an ordinary non-zero exit is that its storage
+			// write did not commit. A signal or cancellation is different: the
+			// process can die after commit, so that outcome remains uncertain.
+			return fmt.Errorf("%w: %w", relay.ErrWriteNotStored, wrapped)
+		}
+		return wrapped
 	}
 	return nil
 }
