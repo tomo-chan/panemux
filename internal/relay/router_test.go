@@ -138,8 +138,22 @@ func TestRouterAcksTerminalRowsWithoutForwarding(t *testing.T) {
 		{name: "unqualified recipient", row: routerRow("bob")},
 		{name: "system recipient", row: routerRow("_system@ssh:dev")},
 		{name: "wrong team", row: func() HistoryRow { row := routerRow("bob@ssh:dev"); row.Team = "other"; return row }()},
-		{name: "qualified sender", row: func() HistoryRow { row := routerRow("bob@ssh:dev"); row.From = "alice@local"; return row }()},
-		{name: "system sender", row: func() HistoryRow { row := routerRow("bob@ssh:dev"); row.From = "_system"; return row }()},
+		{
+			name: "qualified sender",
+			row: func() HistoryRow {
+				row := routerRow("bob@ssh:dev")
+				row.From = "alice@local"
+				return row
+			}(),
+		},
+		{
+			name: "system sender",
+			row: func() HistoryRow {
+				row := routerRow("bob@ssh:dev")
+				row.From = "_system"
+				return row
+			}(),
+		},
 		{name: "empty row id", row: func() HistoryRow { row := routerRow("bob@ssh:dev"); row.ID = ""; return row }()},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -210,7 +224,12 @@ func TestRouterRetriesTransientWriteAndExposesDeliveryStatus(t *testing.T) {
 		}
 		result <- outcome
 	}()
-	require.Eventually(t, func() bool { return destination.writesCount() == 1 && clock.timerCount() == 1 }, time.Second, time.Millisecond)
+	require.Eventually(
+		t,
+		func() bool { return destination.writesCount() == 1 && clock.timerCount() == 1 },
+		time.Second,
+		time.Millisecond,
+	)
 	status := router.Status()
 	require.Len(t, status.ByDestination, 1)
 	assert.Equal(t, 1, status.ByDestination["ssh:dev"].Pending)
@@ -308,7 +327,12 @@ func TestRouterSuccessfulDeliveryDropsFailedWarningRetry(t *testing.T) {
 	require.Eventually(t, func() bool { return destination.writesCount() == 1 }, time.Second, time.Millisecond)
 	waitForRouterTimer(t, clock)
 	clock.Advance(10 * time.Minute)
-	require.Eventually(t, func() bool { return len(source.snapshotWrites()) == 1 && clock.timerCount() > 0 }, time.Second, time.Millisecond)
+	require.Eventually(
+		t,
+		func() bool { return len(source.snapshotWrites()) == 1 && clock.timerCount() > 0 },
+		time.Second,
+		time.Millisecond,
+	)
 
 	destination.mu.Lock()
 	destination.writeErr = nil
@@ -327,7 +351,12 @@ func TestRouterRowsFromDifferentHostsAreIndependent(t *testing.T) {
 	blocked := &fakeDestinationLink{members: []string{"bob"}, writeErr: errors.New("down")}
 	open := &fakeDestinationLink{members: []string{"carol"}}
 	source := &fakeDestinationLink{}
-	links := map[string]DestinationLink{"ssh:blocked": blocked, "ssh:open": open, "ssh:source-a": source, "ssh:source-b": source}
+	links := map[string]DestinationLink{
+		"ssh:blocked":  blocked,
+		"ssh:open":     open,
+		"ssh:source-a": source,
+		"ssh:source-b": source,
+	}
 	clock := newManualClock()
 	router := newTestRouter(t, links, clock)
 	ctx, cancel := context.WithCancel(context.Background())

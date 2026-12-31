@@ -98,7 +98,12 @@ func NewServer(opts ServerOptions) *Server {
 	if opts.IdleTimeout <= 0 {
 		opts.IdleTimeout = 5 * time.Minute
 	}
-	return &Server{opts: opts, idleSince: time.Now(), subscriptions: map[string]subscriptionState{}, relaySessions: map[string]bool{}}
+	return &Server{
+		opts:          opts,
+		idleSince:     time.Now(),
+		subscriptions: map[string]subscriptionState{},
+		relaySessions: map[string]bool{},
+	}
 }
 
 func (s *Server) subscribe(ctx context.Context, full bool) (<-chan domainagent.Observation, func()) {

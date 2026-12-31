@@ -13,19 +13,21 @@ import (
 const (
 	defaultPublisherPageSize = 200
 	defaultPublisherInterval = 5 * time.Second
-	recoveryNoticeBody       = "panemux relay: the receive position for team %q on this host was unavailable or no longer matches the message history. Relaying resumes after the newest currently visible row; earlier messages may not have been delivered."
+	recoveryNoticeBody       = "panemux relay: the receive position for team %q on this host was unavailable " +
+		"or no longer matches the message history. Relaying resumes after the newest currently visible row; " +
+		"earlier messages may not have been delivered."
 )
 
 // PublisherConfig supplies the Publisher's ports. PageSize bounds one agmsg
 // read, never the amount of backlog that may be delivered; Interval is the
 // polling delay used by Run.
 type PublisherConfig struct {
-	Team      string
 	Outbox    OutboxReader
 	Writer    OutboxWriter
 	Transport RelayTransport
 	Store     CursorStore
 	Clock     Clock
+	Team      string
 	PageSize  int
 	Interval  time.Duration
 }
@@ -34,12 +36,12 @@ type PublisherConfig struct {
 // the receive position, sends at most one unacknowledged row, and advances
 // that position only after the row's terminal ack has been recorded.
 type Publisher struct {
-	team      string
 	outbox    OutboxReader
 	writer    OutboxWriter
 	transport RelayTransport
 	store     CursorStore
 	clock     Clock
+	team      string
 	pageSize  int
 	interval  time.Duration
 	seq       uint64

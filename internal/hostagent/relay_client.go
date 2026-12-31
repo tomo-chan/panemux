@@ -84,6 +84,15 @@ func (c *Client) Relay(ctx context.Context, h host.Host, team string, handler Re
 	if err := awaitRelayReady(stream, cancelStream); err != nil {
 		return err
 	}
+	return receiveRelayRows(ctx, stream, team, handler)
+}
+
+func receiveRelayRows(
+	ctx context.Context,
+	stream hostagentpb.HostAgent_RelayClient,
+	team string,
+	handler RelayRowHandler,
+) error {
 	var expected uint64 = 1
 	for {
 		envelope, err := stream.Recv()

@@ -212,8 +212,10 @@ not-json
 }
 
 func TestLocalRelayTransportMessagesParsesTimestamp(t *testing.T) {
-	rows := parseLocalRelayHistoryRows([]byte(`{"type":"message_sent","id":"1","team":"panemux","from":"a","to":"b","body":"body","at":"2026-12-31T12:34:56Z"}
-`))
+	rows := parseLocalRelayHistoryRows([]byte(
+		`{"type":"message_sent","id":"1","team":"panemux",` +
+			`"from":"a","to":"b","body":"body","at":"2026-12-31T12:34:56Z"}` + "\n",
+	))
 	require.Len(t, rows, 1)
 	assert.Equal(t, 2026, rows[0].At.Year())
 	assert.Equal(t, 12, int(rows[0].At.Month()))

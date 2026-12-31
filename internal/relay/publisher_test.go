@@ -13,12 +13,12 @@ import (
 )
 
 type memoryCursorStore struct {
-	snapshot CursorSnapshot
-	present  bool
 	loadErr  error
 	saveErr  error
+	snapshot CursorSnapshot
 	saves    []CursorSnapshot
 	mu       sync.Mutex
+	present  bool
 }
 
 func (s *memoryCursorStore) Load() (CursorSnapshot, bool, error) {
@@ -136,7 +136,9 @@ func publisherRow(id, body string) HistoryRow {
 	}
 }
 
-func newTestPublisher(t *testing.T, outbox *fakeOutbox, store *memoryCursorStore, transport *fakeRelayTransport) *Publisher {
+func newTestPublisher(
+	t *testing.T, outbox *fakeOutbox, store *memoryCursorStore, transport *fakeRelayTransport,
+) *Publisher {
 	t.Helper()
 	publisher, err := NewPublisher(PublisherConfig{
 		Team: "panemux", Outbox: outbox, Writer: outbox, Transport: transport, Store: store,
@@ -280,7 +282,11 @@ func TestPublisherEmptyHistoryCursorPublishesFirstLaterRow(t *testing.T) {
 }
 
 func TestPublisherRecoveryNotificationFailureLeavesResetUnsaved(t *testing.T) {
-	outbox := &fakeOutbox{members: []string{"alice"}, rows: []HistoryRow{publisherRow("row-1", "old")}, sendErr: errors.New("send failed")}
+	outbox := &fakeOutbox{
+		members: []string{"alice"},
+		rows:    []HistoryRow{publisherRow("row-1", "old")},
+		sendErr: errors.New("send failed"),
+	}
 	store := &memoryCursorStore{}
 	publisher := newTestPublisher(t, outbox, store, &fakeRelayTransport{})
 
@@ -291,9 +297,9 @@ func TestPublisherRecoveryNotificationFailureLeavesResetUnsaved(t *testing.T) {
 func TestPublisherCorruptOrForeignTeamCursorUsesRecoveryPath(t *testing.T) {
 	outbox := &fakeOutbox{members: []string{"alice"}, rows: []HistoryRow{publisherRow("row-1", "old")}}
 	for _, test := range []struct {
+		loadErr  error
 		name     string
 		snapshot CursorSnapshot
-		loadErr  error
 	}{
 		{name: "load error", loadErr: errors.New("corrupt json")},
 		{name: "team mismatch", snapshot: CursorSnapshot{Team: "other", RowID: "row", RowHash: "hash"}},

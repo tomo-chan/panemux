@@ -135,13 +135,13 @@ func TestOutboxCursorPathUsesXDGStateHomeAndRejectsBadInput(t *testing.T) {
 func TestFileCursorStoreRoundTripMissingCorruptAndMode(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay-outbox.json")
 	store := FileCursorStore{Path: path}
-	snapshot, present, err := store.Load()
+	_, present, err := store.Load()
 	require.NoError(t, err)
 	assert.False(t, present)
 
 	want := CursorSnapshot{Team: "panemux", RowID: "row-1", RowHash: "digest"}
 	require.NoError(t, store.Save(want))
-	snapshot, present, err = store.Load()
+	snapshot, present, err := store.Load()
 	require.NoError(t, err)
 	assert.True(t, present)
 	assert.Equal(t, want, snapshot)

@@ -139,16 +139,18 @@ func (s *hostAgentService) Relay(stream hostagentpb.HostAgent_RelayServer) error
 	if dispositionForProtocol(int(open.GetProtocol())) != protocolGRPC {
 		return statusError(codes.InvalidArgument, "relay protocol mismatch")
 	}
-	if err := relay.ValidateIdentifier("team", open.GetTeam()); err != nil {
-		return statusError(codes.InvalidArgument, err.Error())
+	if validateErr := relay.ValidateIdentifier("team", open.GetTeam()); validateErr != nil {
+		return statusError(codes.InvalidArgument, validateErr.Error())
 	}
 	team := open.GetTeam()
 	if !s.registerRelaySession(team) {
 		return statusError(codes.AlreadyExists, "relay team already has an active stream")
 	}
 	defer s.unregisterRelaySession(team)
-	if err := stream.Send(&hostagentpb.RelayEnvelope{Kind: &hostagentpb.RelayEnvelope_Ready{Ready: &hostagentpb.RelayReady{}}}); err != nil {
-		return fmt.Errorf("send relay ready: %w", err)
+	if sendErr := stream.Send(&hostagentpb.RelayEnvelope{
+		Kind: &hostagentpb.RelayEnvelope_Ready{Ready: &hostagentpb.RelayReady{}},
+	}); sendErr != nil {
+		return fmt.Errorf("send relay ready: %w", sendErr)
 	}
 	transport := newRelayStreamTransport(stream)
 	sessionCtx, cancelSession := context.WithCancel(stream.Context())
@@ -165,7 +167,9 @@ func (s *hostAgentService) Relay(stream hostagentpb.HostAgent_RelayServer) error
 }
 
 // Roster returns this host's unqualified agmsg roster for one validated team.
-func (s *hostAgentService) Roster(ctx context.Context, req *hostagentpb.RosterRequest) (*hostagentpb.RosterResponse, error) {
+func (s *hostAgentService) Roster(
+	ctx context.Context, req *hostagentpb.RosterRequest,
+) (*hostagentpb.RosterResponse, error) {
 	if s.server.opts.Members == nil {
 		return nil, statusError(codes.Unimplemented, "agent does not serve relay rosters")
 	}

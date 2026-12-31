@@ -20,8 +20,8 @@ import (
 
 type oneRowRelaySession struct {
 	transport relay.RelayTransport
-	row       relay.OutgoingRow
 	ack       chan relay.Ack
+	row       relay.OutgoingRow
 }
 
 func (s *oneRowRelaySession) Run(ctx context.Context) error {
@@ -65,10 +65,15 @@ func TestRelayStreamRoundTripCarriesRowAndAck(t *testing.T) {
 	handled := make(chan relay.HistoryRow, 1)
 	result := make(chan error, 1)
 	go func() {
-		result <- client.Relay(ctx, host.Host("dev"), "panemux", func(_ context.Context, row relay.HistoryRow) (string, error) {
-			handled <- row
-			return "test-outcome", nil
-		})
+		result <- client.Relay(
+			ctx,
+			host.Host("dev"),
+			"panemux",
+			func(_ context.Context, row relay.HistoryRow) (string, error) {
+				handled <- row
+				return "test-outcome", nil
+			},
+		)
 	}()
 
 	select {
@@ -100,9 +105,11 @@ func openRawRelayStream(t *testing.T, rpc hostagentpb.HostAgentClient, team stri
 	t.Cleanup(cancel)
 	stream, err := rpc.Relay(ctx)
 	require.NoError(t, err)
-	require.NoError(t, stream.Send(&hostagentpb.RelayEnvelope{Kind: &hostagentpb.RelayEnvelope_Open{Open: &hostagentpb.RelayOpen{
-		Protocol: Protocol, Team: team,
-	}}}))
+	require.NoError(t, stream.Send(&hostagentpb.RelayEnvelope{
+		Kind: &hostagentpb.RelayEnvelope_Open{Open: &hostagentpb.RelayOpen{
+			Protocol: Protocol, Team: team,
+		}},
+	}))
 	return stream
 }
 
@@ -158,7 +165,9 @@ func TestRelayServerRejectsBadOpenAndServesRoster(t *testing.T) {
 
 	stream, err := rpc.Relay(ctx)
 	require.NoError(t, err)
-	require.NoError(t, stream.Send(&hostagentpb.RelayEnvelope{Kind: &hostagentpb.RelayEnvelope_Ack{Ack: &hostagentpb.RelayAck{}}}))
+	require.NoError(t, stream.Send(&hostagentpb.RelayEnvelope{
+		Kind: &hostagentpb.RelayEnvelope_Ack{Ack: &hostagentpb.RelayAck{}},
+	}))
 	_, err = stream.Recv()
 	require.Equal(t, codes.InvalidArgument, status.Code(err), err)
 
@@ -179,7 +188,9 @@ func TestClientRelayRejectsSequenceJump(t *testing.T) {
 			if _, err := stream.Recv(); err != nil {
 				return err
 			}
-			if err := stream.Send(&hostagentpb.RelayEnvelope{Kind: &hostagentpb.RelayEnvelope_Ready{Ready: &hostagentpb.RelayReady{}}}); err != nil {
+			if err := stream.Send(&hostagentpb.RelayEnvelope{
+				Kind: &hostagentpb.RelayEnvelope_Ready{Ready: &hostagentpb.RelayReady{}},
+			}); err != nil {
 				return err
 			}
 			return stream.Send(&hostagentpb.RelayEnvelope{Kind: &hostagentpb.RelayEnvelope_Row{Row: &hostagentpb.RelayRow{
@@ -189,9 +200,14 @@ func TestClientRelayRejectsSequenceJump(t *testing.T) {
 	})
 	client, closeClient := writeTestClient(address, writeClientInput{socket: "/runtime/demo/agent.sock"})
 	defer closeClient()
-	err := client.Relay(context.Background(), host.Host("dev"), "panemux", func(context.Context, relay.HistoryRow) (string, error) {
-		return relay.OutcomeDelivered, nil
-	})
+	err := client.Relay(
+		context.Background(),
+		host.Host("dev"),
+		"panemux",
+		func(context.Context, relay.HistoryRow) (string, error) {
+			return relay.OutcomeDelivered, nil
+		},
+	)
 	require.ErrorContains(t, err, "sequence jumped")
 }
 
@@ -201,7 +217,11 @@ func TestClientRelayRejectsWrongTeamAndEmptyRowID(t *testing.T) {
 		mutate func(*hostagentpb.RelayRow)
 		want   string
 	}{
-		{name: "wrong team", mutate: func(row *hostagentpb.RelayRow) { row.Team = "other" }, want: "does not match stream team"},
+		{
+			name:   "wrong team",
+			mutate: func(row *hostagentpb.RelayRow) { row.Team = "other" },
+			want:   "does not match stream team",
+		},
 		{name: "empty row id", mutate: func(row *hostagentpb.RelayRow) { row.RowId = "" }, want: "row ID must not be empty"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -214,19 +234,34 @@ func TestClientRelayRejectsWrongTeamAndEmptyRowID(t *testing.T) {
 					if _, err := stream.Recv(); err != nil {
 						return err
 					}
-					if err := stream.Send(&hostagentpb.RelayEnvelope{Kind: &hostagentpb.RelayEnvelope_Ready{Ready: &hostagentpb.RelayReady{}}}); err != nil {
+					if err := stream.Send(&hostagentpb.RelayEnvelope{
+						Kind: &hostagentpb.RelayEnvelope_Ready{Ready: &hostagentpb.RelayReady{}},
+					}); err != nil {
 						return err
 					}
-					row := &hostagentpb.RelayRow{Seq: 1, RowId: source.ID, Team: source.Team, From: source.From, To: source.To, Body: source.Body, At: timestamppb.New(source.At)}
+					row := &hostagentpb.RelayRow{
+						Seq:   1,
+						RowId: source.ID,
+						Team:  source.Team,
+						From:  source.From,
+						To:    source.To,
+						Body:  source.Body,
+						At:    timestamppb.New(source.At),
+					}
 					test.mutate(row)
 					return stream.Send(&hostagentpb.RelayEnvelope{Kind: &hostagentpb.RelayEnvelope_Row{Row: row}})
 				},
 			})
 			client, closeClient := writeTestClient(address, writeClientInput{socket: "/runtime/demo/agent.sock"})
 			defer closeClient()
-			err := client.Relay(context.Background(), host.Host("dev"), "panemux", func(context.Context, relay.HistoryRow) (string, error) {
-				return relay.OutcomeDelivered, nil
-			})
+			err := client.Relay(
+				context.Background(),
+				host.Host("dev"),
+				"panemux",
+				func(context.Context, relay.HistoryRow) (string, error) {
+					return relay.OutcomeDelivered, nil
+				},
+			)
 			require.ErrorContains(t, err, test.want)
 		})
 	}

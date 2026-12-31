@@ -127,10 +127,14 @@ func agentRelaySession(_ context.Context, team string, transport relay.RelayTran
 		return nil, err //nolint:wrapcheck // transparent state-path contract
 	}
 	local := agmsg.LocalRelayTransport{}
-	return relay.NewPublisher(relay.PublisherConfig{
+	publisher, err := relay.NewPublisher(relay.PublisherConfig{
 		Team: team, Outbox: local, Writer: local, Transport: transport,
 		Store: relay.FileCursorStore{Path: path},
 	})
+	if err != nil {
+		return nil, fmt.Errorf("compose relay publisher: %w", err)
+	}
+	return publisher, nil
 }
 
 func agentRelayMembers(ctx context.Context, team string) ([]string, error) {

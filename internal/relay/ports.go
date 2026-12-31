@@ -22,16 +22,16 @@ type OutboxWriter interface {
 // Seq is stream-scoped: a reconnect starts a new session and numbering begins
 // again, while RowID remains the durable outbox identity.
 type OutgoingRow struct {
-	Seq uint64
 	Row HistoryRow
+	Seq uint64
 }
 
 // Ack is the router's terminal receipt for one row. Outcome is diagnostic
 // text for logs and status surfaces; it does not change cursor advancement.
 type Ack struct {
-	Seq     uint64
 	RowID   string
 	Outcome string
+	Seq     uint64
 }
 
 // RelayTransport carries one row to the router and waits for its ack. The

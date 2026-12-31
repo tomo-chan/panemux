@@ -127,7 +127,13 @@ func buildServerServices(
 ) (*server.Server, *relayService) {
 	handler := server.ComposeAPIHandler(cfg, manager)
 	relay := setupRelay(
-		cfg, handler.HostExecution(), handler.HostTools(), handler.WriteRelayMessage, handler.RelayRoster, handler.RelayStream, handler.ReadRelayConfig,
+		cfg,
+		handler.HostExecution(),
+		handler.HostTools(),
+		handler.WriteRelayMessage,
+		handler.RelayRoster,
+		handler.RelayStream,
+		handler.ReadRelayConfig,
 	)
 	handler.HostTools().StartAutoUpdates(hosttools.AgmsgTool)
 

@@ -40,9 +40,9 @@ type DeliveryStatus struct {
 
 // RouterConfig supplies Router's live destination links and replaceable time.
 type RouterConfig struct {
-	Team             string
-	Links            func() map[string]DestinationLink
 	Clock            Clock
+	Links            func() map[string]DestinationLink
+	Team             string
 	RetryInterval    time.Duration
 	OperationTimeout time.Duration
 }
@@ -56,12 +56,12 @@ type pendingDelivery struct {
 // no durable state: rows are owned by their source Publisher until ack, while
 // retry timing and DeliveryStatus are memory-only by design.
 type Router struct {
-	team             string
-	links            func() map[string]DestinationLink
 	clock            Clock
+	links            func() map[string]DestinationLink
+	pending          map[string]pendingDelivery
+	team             string
 	retryInterval    time.Duration
 	operationTimeout time.Duration
-	pending          map[string]pendingDelivery
 	mu               sync.Mutex
 }
 
@@ -115,12 +115,21 @@ func (r *Router) HandleRow(ctx context.Context, sourceHost string, row HistoryRo
 	}
 	name, destinationHost, malformed := parseRelayRecipient(row.To)
 	if malformed != "" {
-		if err := r.writeNoticeUntilDone(ctx, sourceHost, row, "incorrect", incorrectNoticeBody(row.To, malformed)); err != nil {
+		if err := r.writeIncorrectNoticeUntilDone(ctx, sourceHost, row, malformed); err != nil {
 			return "", err
 		}
 		return OutcomeNonDelivery, nil
 	}
+	return r.deliverRowWithRetries(ctx, sourceHost, row, name, destinationHost)
+}
 
+func (r *Router) deliverRowWithRetries(
+	ctx context.Context,
+	sourceHost string,
+	row HistoryRow,
+	name string,
+	destinationHost string,
+) (string, error) {
 	key := sourceHost + "\x00" + row.ID
 	var firstFailure time.Time
 	warningPending := false
@@ -135,7 +144,7 @@ func (r *Router) HandleRow(ctx context.Context, sourceHost string, row HistoryRo
 			return OutcomeDelivered, nil
 		}
 		if permanent != "" {
-			if err := r.writeNoticeUntilDone(ctx, sourceHost, row, "incorrect", incorrectNoticeBody(row.To, permanent)); err != nil {
+			if err := r.writeIncorrectNoticeUntilDone(ctx, sourceHost, row, permanent); err != nil {
 				return "", err
 			}
 			return OutcomeNonDelivery, nil
@@ -174,6 +183,15 @@ func (r *Router) HandleRow(ctx context.Context, sourceHost string, row HistoryRo
 	}
 }
 
+func (r *Router) writeIncorrectNoticeUntilDone(
+	ctx context.Context,
+	sourceHost string,
+	row HistoryRow,
+	reason string,
+) error {
+	return r.writeNoticeUntilDone(ctx, sourceHost, row, "incorrect", incorrectNoticeBody(row.To, reason))
+}
+
 // terminalRowReason reports rows that are complete without forwarding. A
 // qualified sender copy is especially important: accepting it as a new source
 // would multiply relayed copies back into the network.
@@ -181,6 +199,7 @@ func (r *Router) terminalRowReason(row HistoryRow) (bool, string) {
 	if row.Team != r.team || row.ID == "" || row.From == SystemID || row.To == SystemID ||
 		strings.Contains(row.From, "@") || !validIdentityName.MatchString(row.From) ||
 		ValidateBody(row.Body) != nil {
+
 		return true, OutcomeTerminal
 	}
 	if !strings.Contains(row.To, "@") {

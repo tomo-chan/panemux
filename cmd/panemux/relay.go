@@ -31,12 +31,12 @@ type relayRosterFunc func(context.Context, host.Host, string) ([]string, error)
 // relay: remote outboxes belong to their agents, while the local outbox uses
 // the same Publisher implementation in process.
 type relayService struct {
-	team           string
+	localErr       error
 	router         *relay.Router
 	readConfig     func(func(*config.Config))
 	stream         relayStreamFunc
 	localPublisher *relay.Publisher
-	localErr       error
+	team           string
 	retryInterval  time.Duration
 	scanInterval   time.Duration
 }
@@ -125,9 +125,9 @@ func (l localDestinationLink) Members(ctx context.Context, team string) ([]strin
 }
 
 type remoteDestinationLink struct {
-	target host.Host
 	write  relayWriteFunc
 	roster relayRosterFunc
+	target host.Host
 }
 
 func classifyRelayDestinationError(err error) error {

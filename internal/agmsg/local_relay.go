@@ -33,7 +33,8 @@ type LocalRelayTransport struct {
 
 const localRelaySendScript = agmsgEnvironment +
 	`exec "$HOME/.agents/skills/agmsg/scripts/send.sh" "$1" "$2" "$3" --body - --force`
-const localRelayMembersScript = agmsgEnvironment + `exec "$HOME/.agents/skills/agmsg/scripts/api.sh" get teams "$1" members`
+const localRelayMembersScript = agmsgEnvironment +
+	`exec "$HOME/.agents/skills/agmsg/scripts/api.sh" get teams "$1" members`
 
 const localRelayMessagesScript = agmsgEnvironment + `if [ -n "$3" ]; then
   exec "$HOME/.agents/skills/agmsg/scripts/api.sh" get teams "$1" messages --limit "$2" --before-id "$3"
