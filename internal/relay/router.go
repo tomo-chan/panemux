@@ -113,6 +113,12 @@ func (r *Router) HandleRow(ctx context.Context, sourceHost string, row HistoryRo
 	if terminal, reason := r.terminalRowReason(row); terminal {
 		return reason, nil
 	}
+	if rowBodyOversized(row) {
+		if err := r.writeIncorrectNoticeUntilDone(ctx, sourceHost, row, oversizedBodyNoticeReason()); err != nil {
+			return "", err
+		}
+		return OutcomeNonDelivery, nil
+	}
 	name, destinationHost, malformed := parseRelayRecipient(row.To)
 	if malformed != "" {
 		if err := r.writeIncorrectNoticeUntilDone(ctx, sourceHost, row, malformed); err != nil {
@@ -184,6 +190,14 @@ func (r *Router) deliverRowWithRetries(
 	}
 }
 
+func rowBodyOversized(row HistoryRow) bool {
+	return row.BodyOversized || len(row.Body) > MaxBodyBytes
+}
+
+func oversizedBodyNoticeReason() string {
+	return fmt.Sprintf("the message body exceeds the relay %d MiB limit", MaxBodyBytes/(1<<20))
+}
+
 func (r *Router) writeIncorrectNoticeUntilDone(
 	ctx context.Context,
 	sourceHost string,
@@ -198,9 +212,15 @@ func (r *Router) writeIncorrectNoticeUntilDone(
 // would multiply relayed copies back into the network.
 func (r *Router) terminalRowReason(row HistoryRow) (bool, string) {
 	if row.Team != r.team || row.ID == "" || row.From == SystemID || row.To == SystemID ||
-		strings.Contains(row.From, "@") || !ValidIdentifier(row.From) ||
-		ValidateBody(row.Body) != nil {
+		strings.Contains(row.From, "@") || !ValidIdentifier(row.From) {
 
+		return true, OutcomeTerminal
+	}
+	if row.BodyOversized {
+		if row.Body != "" {
+			return true, OutcomeTerminal
+		}
+	} else if len(row.Body) <= MaxBodyBytes && ValidateBody(row.Body) != nil {
 		return true, OutcomeTerminal
 	}
 	if !strings.Contains(row.To, "@") {

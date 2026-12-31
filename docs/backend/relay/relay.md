@@ -153,8 +153,19 @@ The wire schema is `proto/panemux/hostagent/v1/hostagent.proto`. One relay strea
 Sequence numbers restart on each stream; the durable row identity is agmsg's opaque row ID. One team
 admits one active stream on an agent so two Publishers never own the same cursor file. The write and
 roster RPCs are separate request/response operations so a slow destination write does not head-of-line
-block the row stream's lifecycle. gRPC protobuf messages are capped at 16 MiB in each direction; an
-oversized write fails before the agent executes agmsg, with no chunked fallback.
+block the row stream's lifecycle.
+
+Relay bodies have a deterministic 1 MiB budget, measured in bytes before trailing-newline
+canonicalization. A Publisher does not place a larger body on the stream: it sends the row ID, team,
+sender, recipient, timestamp, and `body_oversized` without the body. The Router then gives a qualified
+row its terminal oversized-body non-delivery notice and the Publisher acks only after that notice is
+written. The Publisher still calculates the cursor fingerprint from the original source row, including
+its oversized body, so the acked receive position matches agmsg history. Rows exactly at 1 MiB remain
+ordinary rows. The write RPC applies the same validation before state mutation or agmsg execution.
+
+gRPC protobuf messages are capped at 16 MiB in each direction as the transport backstop. The relay's
+own 1 MiB budget is deliberately far below that cap, so envelope overhead cannot turn a permitted row
+or write into a transport-level `ResourceExhausted` failure; there is no chunked fallback.
 
 Panemux accepts gRPC protocol N and N−1, with protocol 4 as the first gRPC-capable version. Older or
 newer incompatible combinations do not start relay operations. Agent installation and update remain
@@ -211,8 +222,9 @@ Panemux neither registers proxy roster entries nor distributes a send wrapper.
 The Router classifies failures as permanent or transient:
 
 - **Immediate non-delivery**: malformed qualified destination, destination host not configured,
-  recipient absent from the destination roster, invalid relayed write, or a destination host whose
-  agent is missing, stopped, protocol-incompatible, or too old for relay RPCs.
+  recipient absent from the destination roster, a qualified row whose body exceeds the relay's 1 MiB
+  budget, invalid relayed write, or a destination host whose agent is missing, stopped,
+  protocol-incompatible, or too old for relay RPCs.
 - **Retryable failure**: ordinary roster/read/write errors, connection failures, uncertain sink
   outcomes, and unavailable agmsg on an otherwise operating destination host. The Router retries every
   five seconds; each roster or write operation has a ten-second timeout.
@@ -264,9 +276,10 @@ is treated as a cursor mismatch and triggers the recovery notice/reset behavior 
   its outbox and is an immediate non-delivery destination. The server does not bypass the agent.
 - **No end-to-end encryption or authorization**: SSH protects each hop, but panemux handles plaintext
   while routing. Same-host, same-user name spoofing remains possible.
-- **Body constraints**: NUL (`U+0000`) is rejected before state or execution. Bodies empty after
-  trailing-newline normalization are rejected. Other trailing newlines are canonicalized to agmsg's
-  stored form.
+- **Body constraints**: bodies over 1 MiB, NUL (`U+0000`), and bodies empty after trailing-newline
+  normalization are rejected before state or execution. Other trailing newlines are canonicalized to
+  agmsg's stored form. An oversized source row is not relayed; a qualified one receives sender-visible
+  non-delivery instead of blocking its stream.
 - **External dependency**: managed Install / Update uses pinned agmsg v1.10.1
   (`baf92040f8083fe55a022bf98c25cf345970424c`). agmsg promises compatibility only for its read API,
   not write scripts; host-tool checks classify version differences without blocking messaging.

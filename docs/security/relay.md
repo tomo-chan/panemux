@@ -22,7 +22,9 @@ description: "Relay deployment and message trust, host-agent write/stream bounda
   hooks.
 - Because `send.sh --force` allows arbitrary `from` names, the Router accepts only rows with a valid
   unqualified sender name read from a Publisher stream. Rows with a qualified sender, `_system` as
-  sender or recipient, another team, or an invalid body are terminal and are not forwarded.
+  sender or recipient, another team, or a NUL/empty body are terminal and are not forwarded. A
+  qualified row whose body exceeds the relay budget is not forwarded either; it receives the
+  sender-visible oversized-body non-delivery outcome instead.
 - The source host is the host panemux connected to (`local` for the in-process stream or
   `ssh:<key>` for that configured connection), never a claim made by the agent or message. A
   forwarded write qualifies its sender as `<original name>@<source host ID>`, so replies can use the
@@ -55,8 +57,10 @@ path:
 - Missing, stopped, protocol-incompatible, or too-old agents are permanent destination-unavailable
   conditions. Treating them as immediate non-delivery is deliberate: a fallback write path would
   escape duplicate suppression.
-- The write RPC caps protobuf messages at 16 MiB in each direction on client and server. Oversized
-  writes fail before the agent executes `send.sh`; do not add chunking or reassembly.
+- Relay bodies are capped at 1 MiB (`internal/relay.MaxBodyBytes`) by validation before state mutation
+  or `send.sh` execution. The write RPC also caps protobuf messages at 16 MiB in each direction on
+  client and server as a transport backstop. Oversized writes fail deterministically before the agent
+  executes `send.sh`; do not add chunking or reassembly.
 - Relay operations are admitted under the host-agent tool lifecycle. A relay stream is one
   long-lived interruptible call: starting an agent lifecycle drain must cancel the stream context,
   then wait for the stream lease to end before installing, enabling, stopping, or removing the
@@ -76,8 +80,9 @@ Write executions (the Sink's transport on each host) must satisfy all of:
   the protocol length bound and without control characters, and require source and write teams to
   match. Validation lives in `internal/relay` and is applied before any state mutation and again by
   the transport before execution.
-- Reject NUL-containing message bodies and bodies empty after trailing-newline normalization before
-  any state or send execution. Canonicalize trailing newlines in exactly one place.
+- Reject message bodies over 1 MiB, NUL-containing message bodies, and bodies empty after
+  trailing-newline normalization before any state or send execution. Canonicalize trailing newlines in
+  exactly one place.
 - Pipe the body to `send.sh --body -` on stdin (never as an option-bearing argument).
 - Record the durable write intent before invoking `send.sh` and record completion only afterward.
   Resolve an uncertain outcome against local agmsg history using the pre-send baseline before a later

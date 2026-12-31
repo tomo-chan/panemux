@@ -119,6 +119,7 @@ func TestValidateWriteRejectsBeforeTransport(t *testing.T) {
 		{name: "body NUL", mutate: func(w *Write) { w.Body = "bad\x00body" }},
 		{name: "body empty", mutate: func(w *Write) { w.Body = "" }},
 		{name: "body only trailing newlines", mutate: func(w *Write) { w.Body = "\n\n" }},
+		{name: "body over relay limit", mutate: func(w *Write) { w.Body = strings.Repeat("x", MaxBodyBytes+1) }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			transport := &fakeTransport{}

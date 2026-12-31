@@ -45,7 +45,7 @@ func relayRowToProto(row relay.OutgoingRow) (*hostagentpb.RelayEnvelope, error) 
 	}
 	return &hostagentpb.RelayEnvelope{Kind: &hostagentpb.RelayEnvelope_Row{Row: &hostagentpb.RelayRow{
 		Seq: row.Seq, RowId: row.Row.ID, Team: row.Row.Team, From: row.Row.From,
-		To: row.Row.To, Body: row.Row.Body, At: at,
+		To: row.Row.To, Body: row.Row.Body, At: at, BodyOversized: row.Row.BodyOversized,
 	}}}, nil
 }
 
@@ -193,6 +193,7 @@ func historyRowFromProto(row *hostagentpb.RelayRow) (relay.HistoryRow, error) {
 	}
 	result := relay.HistoryRow{
 		ID: row.GetRowId(), Team: row.GetTeam(), From: row.GetFrom(), To: row.GetTo(), Body: row.GetBody(),
+		BodyOversized: row.GetBodyOversized(),
 	}
 	if at != nil {
 		result.At = *at

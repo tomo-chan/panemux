@@ -25,6 +25,11 @@ var ErrWriteNotStored = errors.New("relay write was not stored")
 
 const maxOpaqueWriteLength = 1024
 
+// MaxBodyBytes is the relay-wide body budget in bytes. It is deliberately far
+// below the host-agent gRPC message cap so envelope overhead can never turn a
+// permitted body into a transport-level ResourceExhausted failure.
+const MaxBodyBytes = 1 << 20
+
 // Source names the stream position a relay write carries. Host is the relay's
 // host ID for ordinary rows (local or ssh:<key>), or the relay-notice prefix
 // for synthetic non-delivery notices. RowID is opaque: agmsg exposes decimal
@@ -60,9 +65,13 @@ func CanonicalBody(body string) string {
 	return strings.TrimRight(body, "\n")
 }
 
-// ValidateBody rejects bytes the shell-variable based public wrapper cannot
-// represent unchanged, and bodies agmsg would normalize to empty.
+// ValidateBody rejects bodies above the relay budget, bytes the shell-variable
+// based public wrapper cannot represent unchanged, and bodies agmsg would
+// normalize to empty.
 func ValidateBody(body string) error {
+	if len(body) > MaxBodyBytes {
+		return fmt.Errorf("%w: message body exceeds the relay %d-byte limit", ErrInvalidWrite, MaxBodyBytes)
+	}
 	if strings.IndexByte(body, 0) >= 0 {
 		return fmt.Errorf("%w: message body contains unsupported NUL byte", ErrInvalidWrite)
 	}

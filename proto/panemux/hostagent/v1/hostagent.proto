@@ -73,6 +73,10 @@ message RelayRow {
   string to = 5;
   string body = 6;
   google.protobuf.Timestamp at = 7;
+  // body_oversized means body was omitted because the source row exceeds the
+  // relay's 1 MiB body budget. Row metadata still identifies the source row so the
+  // Router can write its terminal non-delivery notice before acking it.
+  bool body_oversized = 8;
 }
 
 message RelayAck {

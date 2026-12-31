@@ -21,6 +21,9 @@ type HistoryRow struct {
 	From string
 	To   string
 	Body string
+	// BodyOversized means the Publisher omitted Body because the source row
+	// exceeded MaxBodyBytes. It is relay transport metadata, not agmsg content.
+	BodyOversized bool
 }
 
 // Writer is the local agmsg write port used by Sink.

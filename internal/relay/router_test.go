@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -161,6 +162,24 @@ func TestRouterAcksTerminalRowsWithoutForwarding(t *testing.T) {
 			}(),
 		},
 		{name: "empty row id", row: func() HistoryRow { row := routerRow("bob@ssh:dev"); row.ID = ""; return row }()},
+		{name: "invalid body", row: func() HistoryRow { row := routerRow("bob@ssh:dev"); row.Body = ""; return row }()},
+		{
+			name: "inconsistent oversized marker",
+			row: func() HistoryRow {
+				row := routerRow("bob@ssh:dev")
+				row.BodyOversized = true
+				return row
+			}(),
+		},
+		{
+			name: "unqualified oversized recipient",
+			row: func() HistoryRow {
+				row := routerRow("bob")
+				row.Body = ""
+				row.BodyOversized = true
+				return row
+			}(),
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			outcome, err := router.HandleRow(context.Background(), "local", test.row)
@@ -202,6 +221,90 @@ func TestRouterWritesImmediateNonDeliveryForIncorrectDestinations(t *testing.T) 
 		})
 	}
 	assert.Empty(t, destination.snapshotWrites(), "incorrect destinations never reach the destination sink")
+}
+
+func TestRouterWritesImmediateNonDeliveryForOversizedRows(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		row  HistoryRow
+	}{
+		{
+			name: "publisher marker",
+			row: func() HistoryRow {
+				row := routerRow("bob@ssh:dev")
+				row.Body = ""
+				row.BodyOversized = true
+				return row
+			}(),
+		},
+		{
+			name: "unmarked oversized body",
+			row: func() HistoryRow {
+				row := routerRow("bob@ssh:dev")
+				row.Body = strings.Repeat("x", MaxBodyBytes+1)
+				return row
+			}(),
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			destination := &fakeDestinationLink{}
+			source := &fakeDestinationLink{}
+			router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination, "local": source}, newManualClock())
+
+			outcome, err := router.HandleRow(context.Background(), "local", test.row)
+			require.NoError(t, err)
+			assert.Equal(t, OutcomeNonDelivery, outcome)
+			assert.Empty(t, destination.snapshotWrites(), "oversized rows never reach the destination sink")
+			writes := source.snapshotWrites()
+			require.Len(t, writes, 1)
+			assert.Equal(t, "incorrect:row-1", writes[0].Source.RowID)
+			assert.Equal(t, SystemID, writes[0].From)
+			assert.Equal(t, "alice", writes[0].To)
+			assert.Contains(t, writes[0].Body, "message body exceeds the relay 1 MiB limit")
+			assert.NotContains(t, writes[0].Body, "payload")
+		})
+	}
+}
+
+func TestRouterOversizedNoticeMustBeWrittenBeforeAck(t *testing.T) {
+	destination := &fakeDestinationLink{}
+	attempts := 0
+	source := &fakeDestinationLink{writeErrFor: func(Write) error {
+		attempts++
+		if attempts == 1 {
+			return errors.New("source down")
+		}
+		return nil
+	}}
+	clock := newManualClock()
+	router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination, "local": source}, clock)
+	row := routerRow("bob@ssh:dev")
+	row.Body = ""
+	row.BodyOversized = true
+	result := make(chan string, 1)
+	go func() {
+		outcome, err := router.HandleRow(context.Background(), "local", row)
+		if err != nil {
+			result <- "error: " + err.Error()
+			return
+		}
+		result <- outcome
+	}()
+
+	waitForRouterTimer(t, clock)
+	select {
+	case outcome := <-result:
+		t.Fatalf("row was acked before its oversized notice was written: %s", outcome)
+	default:
+	}
+	clock.Advance(time.Millisecond)
+	select {
+	case outcome := <-result:
+		assert.Equal(t, OutcomeNonDelivery, outcome)
+	case <-time.After(time.Second):
+		t.Fatal("oversized row was not acked after its notice write succeeded")
+	}
+	assert.Len(t, source.snapshotWrites(), 2, "the first failed notice attempt is retried before ack")
 }
 
 func TestRouterTreatsUnavailableDestinationAsImmediateNonDelivery(t *testing.T) {

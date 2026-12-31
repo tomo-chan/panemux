@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -47,6 +48,177 @@ func relayTestRow() relay.OutgoingRow {
 		At: time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC), ID: "row-1", Team: "panemux",
 		From: "alice", To: "bob@ssh:dev", Body: "payload",
 	}}
+}
+
+type relayStreamTestOutbox struct {
+	rows []relay.HistoryRow
+	mu   sync.Mutex
+}
+
+func (o *relayStreamTestOutbox) Members(context.Context, string) ([]string, error) {
+	return []string{"alice"}, nil
+}
+
+func (o *relayStreamTestOutbox) Send(context.Context, string, string, string, string) error {
+	return nil
+}
+
+func (o *relayStreamTestOutbox) Messages(
+	_ context.Context, _ string, beforeID string, limit int,
+) ([]relay.HistoryRow, error) {
+	o.mu.Lock()
+	rows := append([]relay.HistoryRow(nil), o.rows...)
+	o.mu.Unlock()
+	end := len(rows)
+	if beforeID != "" {
+		anchor := -1
+		for i, row := range rows {
+			if row.ID == beforeID {
+				anchor = i
+			}
+		}
+		if anchor < 0 {
+			return nil, errors.New("missing test before id")
+		}
+		end = anchor
+	}
+	start := end - limit
+	if start < 0 {
+		start = 0
+	}
+	return append([]relay.HistoryRow(nil), rows[start:end]...), nil
+}
+
+type relayStreamTestCursorStore struct {
+	snapshot relay.CursorSnapshot
+	present  bool
+	mu       sync.Mutex
+}
+
+func (s *relayStreamTestCursorStore) Load() (relay.CursorSnapshot, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.snapshot, s.present, nil
+}
+
+func (s *relayStreamTestCursorStore) Save(snapshot relay.CursorSnapshot) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.snapshot = snapshot
+	s.present = true
+	return nil
+}
+
+type relayStreamTestLink struct {
+	writes  chan relay.Write
+	members []string
+}
+
+func (l *relayStreamTestLink) Write(_ context.Context, write relay.Write) error {
+	l.writes <- write
+	return nil
+}
+
+func (l *relayStreamTestLink) Members(context.Context, string) ([]string, error) {
+	return append([]string(nil), l.members...), nil
+}
+
+func oversizedRelayRows() (base, poison, after relay.HistoryRow) {
+	at := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	base = relay.HistoryRow{
+		At: at, ID: "base", Team: "panemux", From: "alice", To: "bob@ssh:dest", Body: "base",
+	}
+	poison = base
+	poison.ID = "poison"
+	poison.Body = strings.Repeat("x", maxMessage)
+	after = base
+	after.ID = "after"
+	after.Body = "after"
+	return base, poison, after
+}
+
+func serveOversizedRelayPublisher(
+	t *testing.T, outbox *relayStreamTestOutbox, store *relayStreamTestCursorStore,
+) (string, func()) {
+	t.Helper()
+	server := NewServer(ServerOptions{
+		Collect:  func(context.Context, bool) domainagent.Observation { return nil },
+		Interval: time.Hour,
+		StartRelay: func(_ context.Context, team string, transport relay.RelayTransport) (RelaySession, error) {
+			return relay.NewPublisher(relay.PublisherConfig{
+				Team: team, Outbox: outbox, Writer: outbox, Transport: transport,
+				Store: store, PageSize: 10, Interval: time.Hour,
+			})
+		},
+	})
+	return serveGRPCTestServer(t, server)
+}
+
+func oversizedRelayRouter(t *testing.T) (*relay.Router, chan relay.Write, chan relay.Write) {
+	t.Helper()
+	notices := make(chan relay.Write, 2)
+	delivered := make(chan relay.Write, 2)
+	source := &relayStreamTestLink{writes: notices}
+	destination := &relayStreamTestLink{writes: delivered, members: []string{"bob"}}
+	router, err := relay.NewRouter(relay.RouterConfig{
+		Team: "panemux",
+		Links: func() map[string]relay.DestinationLink {
+			return map[string]relay.DestinationLink{"ssh:dev": source, "ssh:dest": destination}
+		},
+	})
+	require.NoError(t, err)
+	return router, notices, delivered
+}
+
+func requireRelayWrite(t *testing.T, writes <-chan relay.Write, failure string) relay.Write {
+	t.Helper()
+	select {
+	case write := <-writes:
+		return write
+	case <-time.After(2 * time.Second):
+		t.Fatal(failure)
+		return relay.Write{}
+	}
+}
+
+func TestRelayStreamOversizedRowDoesNotBlockFollowingRows(t *testing.T) {
+	base, poison, after := oversizedRelayRows()
+	outbox := &relayStreamTestOutbox{rows: []relay.HistoryRow{base, poison, after}}
+	store := &relayStreamTestCursorStore{
+		snapshot: relay.CursorSnapshot{Team: "panemux", RowID: base.ID, RowHash: relay.RowFingerprint(base)},
+		present:  true,
+	}
+	address, shutdown := serveOversizedRelayPublisher(t, outbox, store)
+	defer shutdown()
+	client, closeClient := writeTestClient(address, writeClientInput{socket: "/runtime/demo/agent.sock"})
+	defer closeClient()
+	router, notices, delivered := oversizedRelayRouter(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	result := make(chan error, 1)
+	handler := func(rowCtx context.Context, row relay.HistoryRow) (string, error) {
+		return router.HandleRow(rowCtx, "ssh:dev", row)
+	}
+	go func() { result <- client.Relay(ctx, host.Host("dev"), "panemux", handler) }()
+
+	notice := requireRelayWrite(t, notices, "oversized row did not produce a source notice")
+	assert.Equal(t, "incorrect:poison", notice.Source.RowID)
+	assert.Equal(t, relay.SystemID, notice.From)
+	assert.Equal(t, "alice", notice.To)
+	assert.Contains(t, notice.Body, "body")
+	assert.Contains(t, notice.Body, "exceeds")
+
+	write := requireRelayWrite(t, delivered, "row behind the oversized row did not arrive")
+	assert.Equal(t, "after", write.Source.RowID)
+	assert.Equal(t, "after", write.Body)
+	cancel()
+	select {
+	case err := <-result:
+		require.Error(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("relay client did not stop")
+	}
 }
 
 func TestRelayStreamRoundTripCarriesRowAndAck(t *testing.T) {

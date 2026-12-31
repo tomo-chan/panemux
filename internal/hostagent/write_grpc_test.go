@@ -57,7 +57,7 @@ func writeTestRPC(t *testing.T, address string) hostagentpb.HostAgentClient {
 	return hostagentpb.NewHostAgentClient(grpcTestConn(t, address))
 }
 
-func TestWriteRelayMessageCarriesFourMiBBody(t *testing.T) {
+func TestWriteRelayMessageCarriesMaximumBody(t *testing.T) {
 	received := make(chan int, 1)
 	address := serveWriteTestServer(t, func(_ context.Context, write relay.Write) error {
 		received <- len(write.Body)
@@ -66,7 +66,7 @@ func TestWriteRelayMessageCarriesFourMiBBody(t *testing.T) {
 	rpc := writeTestRPC(t, address)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	body := strings.Repeat("x", 4<<20)
+	body := strings.Repeat("x", relay.MaxBodyBytes)
 	_, err := rpc.WriteRelayMessage(ctx, &hostagentpb.RelayWriteRequest{
 		SourceHost: "ssh:build", SourceTeam: "panemux", SourceRowId: "row-1",
 		Team: "panemux", From: "worker@ssh:build", To: "orch", Body: body,
@@ -121,6 +121,9 @@ func TestWriteRelayMessageRejectsInvalidShapeBeforeHandler(t *testing.T) {
 		}},
 		{name: "NUL body", mutate: func(r *hostagentpb.RelayWriteRequest) { r.Body = "bad\x00body" }},
 		{name: "empty body", mutate: func(r *hostagentpb.RelayWriteRequest) { r.Body = "\n" }},
+		{name: "body over relay limit", mutate: func(r *hostagentpb.RelayWriteRequest) {
+			r.Body = strings.Repeat("x", relay.MaxBodyBytes+1)
+		}},
 		{name: "invalid team", mutate: func(r *hostagentpb.RelayWriteRequest) {
 			r.Team = "bad/team"
 			r.SourceTeam = "bad/team"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -198,6 +199,52 @@ func TestPublisherDeliversBacklogAcrossBackwardPagesInSourceOrder(t *testing.T) 
 		assert.Equal(t, uint64(i+1), delivered[i].Seq)
 	}
 	assert.Equal(t, "row-7", store.current().RowID)
+}
+
+func TestPublisherDeliversExactlyMaximumBody(t *testing.T) {
+	base := publisherRow("row-1", "base")
+	row := publisherRow("row-2", strings.Repeat("x", MaxBodyBytes))
+	outbox := &fakeOutbox{rows: []HistoryRow{base, row}}
+	store := &memoryCursorStore{}
+	seedPublisherCursor(store, base)
+	transport := &fakeRelayTransport{}
+	publisher := newTestPublisher(t, outbox, store, transport)
+
+	require.NoError(t, publisher.PublishPending(context.Background()))
+	delivered := transport.delivered()
+	require.Len(t, delivered, 1)
+	assert.False(t, delivered[0].Row.BodyOversized)
+	assert.Len(t, delivered[0].Row.Body, MaxBodyBytes)
+}
+
+func TestPublisherOmitsOversizedBodyAndKeepsOriginalFingerprint(t *testing.T) {
+	base := publisherRow("row-1", "base")
+	oversized := publisherRow("row-2", strings.Repeat("x", MaxBodyBytes+1))
+	after := publisherRow("row-3", "after")
+	outbox := &fakeOutbox{rows: []HistoryRow{base, oversized, after}}
+	store := &memoryCursorStore{}
+	seedPublisherCursor(store, base)
+	transport := &fakeRelayTransport{}
+	publisher := newTestPublisher(t, outbox, store, transport)
+
+	require.NoError(t, publisher.PublishPending(context.Background()))
+	delivered := transport.delivered()
+	require.Len(t, delivered, 2)
+	assert.Equal(t, oversized.ID, delivered[0].Row.ID)
+	assert.Equal(t, oversized.Team, delivered[0].Row.Team)
+	assert.Equal(t, oversized.From, delivered[0].Row.From)
+	assert.Equal(t, oversized.To, delivered[0].Row.To)
+	assert.True(t, delivered[0].Row.BodyOversized)
+	assert.Empty(t, delivered[0].Row.Body)
+	assert.Equal(t, after.ID, delivered[1].Row.ID)
+	assert.False(t, delivered[1].Row.BodyOversized)
+	assert.Equal(t, after.Body, delivered[1].Row.Body)
+	assert.Equal(t, "row-3", store.current().RowID)
+	require.Len(t, store.saves, 2)
+	assert.Equal(
+		t, RowFingerprint(oversized), store.saves[0].RowHash,
+		"the cursor hash covers the original oversized body",
+	)
 }
 
 func TestPublisherStopsAtTransportFailureBeforeCursorAdvance(t *testing.T) {

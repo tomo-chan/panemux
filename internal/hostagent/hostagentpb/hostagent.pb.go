@@ -451,14 +451,18 @@ func (*RelayReady) Descriptor() ([]byte, []int) {
 }
 
 type RelayRow struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
-	RowId         string                 `protobuf:"bytes,2,opt,name=row_id,json=rowId,proto3" json:"row_id,omitempty"`
-	Team          string                 `protobuf:"bytes,3,opt,name=team,proto3" json:"team,omitempty"`
-	From          string                 `protobuf:"bytes,4,opt,name=from,proto3" json:"from,omitempty"`
-	To            string                 `protobuf:"bytes,5,opt,name=to,proto3" json:"to,omitempty"`
-	Body          string                 `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
-	At            *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=at,proto3" json:"at,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Seq   uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	RowId string                 `protobuf:"bytes,2,opt,name=row_id,json=rowId,proto3" json:"row_id,omitempty"`
+	Team  string                 `protobuf:"bytes,3,opt,name=team,proto3" json:"team,omitempty"`
+	From  string                 `protobuf:"bytes,4,opt,name=from,proto3" json:"from,omitempty"`
+	To    string                 `protobuf:"bytes,5,opt,name=to,proto3" json:"to,omitempty"`
+	Body  string                 `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
+	At    *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=at,proto3" json:"at,omitempty"`
+	// body_oversized means body was omitted because the source row exceeds the
+	// relay's 1 MiB body budget. Row metadata still identifies the source row so the
+	// Router can write its terminal non-delivery notice before acking it.
+	BodyOversized bool `protobuf:"varint,8,opt,name=body_oversized,json=bodyOversized,proto3" json:"body_oversized,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -540,6 +544,13 @@ func (x *RelayRow) GetAt() *timestamppb.Timestamp {
 		return x.At
 	}
 	return nil
+}
+
+func (x *RelayRow) GetBodyOversized() bool {
+	if x != nil {
+		return x.BodyOversized
+	}
+	return false
 }
 
 type RelayAck struct {
@@ -1631,7 +1642,7 @@ const file_panemux_hostagent_v1_hostagent_proto_rawDesc = "" +
 	"\bprotocol\x18\x01 \x01(\x05R\bprotocol\x12\x12\n" +
 	"\x04team\x18\x02 \x01(\tR\x04team\"\f\n" +
 	"\n" +
-	"RelayReady\"\xab\x01\n" +
+	"RelayReady\"\xd2\x01\n" +
 	"\bRelayRow\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x15\n" +
 	"\x06row_id\x18\x02 \x01(\tR\x05rowId\x12\x12\n" +
@@ -1639,7 +1650,8 @@ const file_panemux_hostagent_v1_hostagent_proto_rawDesc = "" +
 	"\x04from\x18\x04 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x05 \x01(\tR\x02to\x12\x12\n" +
 	"\x04body\x18\x06 \x01(\tR\x04body\x12*\n" +
-	"\x02at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x02at\"M\n" +
+	"\x02at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12%\n" +
+	"\x0ebody_oversized\x18\b \x01(\bR\rbodyOversized\"M\n" +
 	"\bRelayAck\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x15\n" +
 	"\x06row_id\x18\x02 \x01(\tR\x05rowId\x12\x18\n" +

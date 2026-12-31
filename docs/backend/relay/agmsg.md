@@ -43,9 +43,9 @@ sender wrapper. Panemux calls only agmsg's public scripts and never reads its da
   when the baseline itself is absent at the end of history, abandons an attempt agmsg proves was not
   stored, and retains at most 1024 completed records per source host/team. Completed records carry
   the body's SHA-256 digest and byte length rather than plaintext; within the write log, only an
-  unresolved intent retains the body for retry. The write RPC caps protobuf messages at 16 MiB in
-  each direction; an oversized write fails before the agent executes `send.sh`, with no chunked
-  fallback.
+  unresolved intent retains the body for retry. Relay writes cap bodies at 1 MiB before state or
+  execution; the write RPC also caps protobuf messages at 16 MiB in each direction as a transport
+  backstop. An oversized write fails before the agent executes `send.sh`, with no chunked fallback.
 - **Discovery and fixed path**: relay and managed tooling look for
   `~/.agents/skills/agmsg/scripts/api.sh` expanded against the target user's home. There is no path
   override and no `npx`/`npm` bootstrap. The relay's local transport invokes that fixed installation
@@ -141,11 +141,11 @@ private storage):
   sends never rename caller panes or leave a durable skip mark blocking the sender's next enabled
   action while keeping `HOME`, `PATH`, and agmsg storage settings intact. Review new drivers when
   bumping the pinned version.
-- **Body contract**: NUL (`U+0000`) rejected before execution (no silent alteration). Option-like
-  text (`--force`, `--body`, `--body-file`, `--`, `--help`), shell syntax, Unicode, and embedded
-  newlines pass as stdin via `--body - --force` (`TestAgmsgContract_OptionLikeBodiesRoundTrip`).
-  Trailing newlines follow pinned upstream normalization
-  (`TestAgmsgContract_TrailingNewlinesAreNormalized`).
+- **Body contract**: bodies over the relay's 1 MiB budget, NUL (`U+0000`), and empty normalized
+  bodies are rejected before execution (no silent alteration). Option-like text (`--force`, `--body`,
+  `--body-file`, `--`, `--help`), shell syntax, Unicode, and embedded newlines pass as stdin via
+  `--body - --force` (`TestAgmsgContract_OptionLikeBodiesRoundTrip`). Trailing newlines follow pinned
+  upstream normalization (`TestAgmsgContract_TrailingNewlinesAreNormalized`).
 - **Behavioral assertions**: join assigns requested identity; `--force` preserves qualified names
   (`@`, `:`, `.`) and data bodies; self-naming stays disabled without suppressing future enabled
   renames; reads preserve source order with opaque IDs and never mark consumed; identity claims and

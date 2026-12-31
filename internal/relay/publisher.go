@@ -123,7 +123,7 @@ func (p *Publisher) PublishPending(ctx context.Context) error {
 		}
 		p.seq++
 		seq := p.seq
-		ack, err := p.transport.Deliver(ctx, OutgoingRow{Seq: seq, Row: row})
+		ack, err := p.transport.Deliver(ctx, OutgoingRow{Seq: seq, Row: rowForDelivery(row)})
 		if err != nil {
 			return fmt.Errorf("deliver relay row %q: %w", row.ID, err)
 		}
@@ -137,6 +137,19 @@ func (p *Publisher) PublishPending(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// rowForDelivery removes a body that cannot fit inside the relay budget. The
+// Router still receives the row's addressing metadata and a terminal marker,
+// while the Publisher keeps the original row for fingerprinting and cursor
+// advancement after the Router's ack.
+func rowForDelivery(row HistoryRow) HistoryRow {
+	if len(row.Body) <= MaxBodyBytes {
+		return row
+	}
+	row.Body = ""
+	row.BodyOversized = true
+	return row
 }
 
 // usableCursor returns a syntactically valid cursor for this team, recovering
