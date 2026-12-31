@@ -19,6 +19,7 @@ import (
 
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/hostagent/hostagentpb"
+	"panemux/internal/relay"
 )
 
 const Protocol = 4
@@ -54,7 +55,10 @@ type Message struct {
 }
 
 type ServerOptions struct {
-	Collect     func(context.Context, bool) domainagent.Observation
+	Collect func(context.Context, bool) domainagent.Observation
+	// Write is the agent's board-write sink. Nil means this process cannot
+	// accept board writes; the RPC then reports Unimplemented.
+	Write       func(context.Context, relay.Write) error
 	Interval    time.Duration
 	IdleTimeout time.Duration
 }
@@ -211,6 +215,8 @@ func stopGRPCServerWhen(ctx context.Context, grpcServer *grpc.Server) {
 func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	serverCtx, cancel := context.WithCancel(ctx)
 	grpcServer := grpc.NewServer(
+		grpc.MaxRecvMsgSize(maxMessage),
+		grpc.MaxSendMsgSize(maxMessage),
 		grpc.KeepaliveParams(keepalive.ServerParameters{
 			Time:    agentKeepaliveEvery,
 			Timeout: agentKeepaliveTimeout,
@@ -351,6 +357,32 @@ func (s *hostAgentService) Stop(
 ) (*hostagentpb.StopResponse, error) {
 	go s.stop()
 	return &hostagentpb.StopResponse{Id: req.GetId()}, nil
+}
+
+// WriteBoardMessage accepts one relay write into this host's agmsg store.
+// Shape violations are InvalidArgument because retrying them can never
+// succeed; sink failures are Unavailable because the write may commit on a
+// later attempt (the sink's own dedupe record is what makes that retry safe).
+func (s *hostAgentService) WriteBoardMessage(
+	ctx context.Context, req *hostagentpb.BoardWriteRequest,
+) (*hostagentpb.BoardWriteResponse, error) {
+	if s.server.opts.Write == nil {
+		return nil, statusError(codes.Unimplemented, "agent does not accept board writes")
+	}
+	write := relay.Write{
+		Source: relay.Source{Host: req.GetSourceHost(), Team: req.GetSourceTeam(), RowID: req.GetSourceRowId()},
+		Team:   req.GetTeam(), From: req.GetFrom(), To: req.GetTo(), Body: req.GetBody(),
+	}
+	if err := relay.ValidateWrite(write); err != nil {
+		return nil, statusError(codes.InvalidArgument, err.Error())
+	}
+	if err := s.server.opts.Write(ctx, write); err != nil {
+		if errors.Is(err, relay.ErrInvalidWrite) {
+			return nil, statusError(codes.InvalidArgument, err.Error())
+		}
+		return nil, statusError(codes.Unavailable, err.Error())
+	}
+	return &hostagentpb.BoardWriteResponse{}, nil
 }
 
 func observationMessage(observation domainagent.Observation, host string) Message {

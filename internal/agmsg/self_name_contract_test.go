@@ -9,8 +9,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"panemux/internal/homedir"
-	"panemux/internal/host"
-	"panemux/internal/hostexec"
 )
 
 // Read only the public hook, never copy an install or read its private store.
@@ -21,7 +19,7 @@ func TestAgmsgContract_BoardSendDoesNotSuppressLaterRename(t *testing.T) {
 	}
 	home := t.TempDir()
 	homedir.SetForTest(t, home)
-	fake := t.TempDir()
+	fake := filepath.Join(home, ".agents", "skills", "agmsg")
 	require.NoError(t, os.MkdirAll(filepath.Join(fake, "scripts", "lib"), 0700))
 	for _, file := range []string{"type-registry", "terminal-registry", "role-session", "team-status",
 		"codex-session-index", "safe-poke"} {
@@ -39,10 +37,8 @@ func TestAgmsgContract_BoardSendDoesNotSuppressLaterRename(t *testing.T) {
 	t.Setenv("ENV", "")
 	t.Setenv("TMUX", "/workspace/fake-socket,123,0")
 	t.Setenv("TMUX_PANE", "%7")
-	pool := hostexec.New(hostexec.Options{})
-	t.Cleanup(pool.Close)
-	client := NewRemoteAgmsgClient("local", fake, host.Bind(pool, host.Local))
-	require.NoError(t, client.Send(context.Background(), "team", "sender", "recipient", "body"))
+	transport := LocalRelayTransport{}
+	require.NoError(t, transport.Send(context.Background(), "team", "sender", "recipient", "body"))
 	require.NoFileExists(t, mark, "board calls must not leave a durable skip mark")
 	require.NoFileExists(t, poke, "board calls must not type a rename command")
 	t.Setenv("AGMSG_SELF_NAME", "on")

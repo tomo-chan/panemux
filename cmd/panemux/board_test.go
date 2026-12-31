@@ -18,7 +18,7 @@ import (
 func TestSetupBoardDisabledReturnsNoRelay(t *testing.T) {
 	pool := hostexec.New(hostexec.Options{})
 	t.Cleanup(pool.Close)
-	require.Nil(t, setupBoard(config.Default(), pool, nil))
+	require.Nil(t, setupBoard(config.Default(), pool, nil, nil))
 }
 
 // TestAgmsgPresentOnHostLocal covers the gate that keeps the relay from

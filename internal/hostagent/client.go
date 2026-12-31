@@ -127,7 +127,7 @@ func (c *Client) openConnection(ctx context.Context, h host.Host, path string) (
 			Timeout:             agentKeepaliveTimeout,
 			PermitWithoutStream: true,
 		}),
-		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxMessage)),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxMessage), grpc.MaxCallSendMsgSize(maxMessage)),
 		grpc.WithContextDialer(func(dialCtx context.Context, _ string) (net.Conn, error) {
 			dialCtx, cancel := context.WithTimeout(dialCtx, connectionTimeout)
 			defer cancel()

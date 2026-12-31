@@ -142,15 +142,7 @@ func verifyAgmsgStartup(t *testing.T, pool callerLogin, target host.Host) {
 	for _, name := range []string{"send.sh", "api.sh"} {
 		require.NoError(t, os.Symlink(observer, filepath.Join(root, "scripts", name)))
 	}
-	capture := filepath.Join(t.TempDir(), "argv")
-	t.Setenv("PANEMUX_TEST_CAPTURE", capture)
 	client := NewRemoteAgmsgClient(target.BoardID(), root, host.Bind(pool, target))
-	t.Run("send", func(t *testing.T) {
-		require.NoError(t, client.Send(context.Background(), "team", "from", "to", "body ' $(literal)"))
-		args, readErr := os.ReadFile(capture)
-		require.NoError(t, readErr)
-		require.Equal(t, "team\x00from\x00to\x00--body\x00-\x00--force\x00", string(args))
-	})
 	t.Run("read", func(t *testing.T) {
 		_, readErr := client.Since(context.Background(), "team", "", 100)
 		require.NoError(t, readErr)

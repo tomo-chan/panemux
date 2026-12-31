@@ -196,8 +196,11 @@ type hostAgentClientHandlers struct {
 	subscribe func(
 		context.Context, *hostagentpb.SubscribeRequest, ...grpc.CallOption,
 	) (hostagentpb.HostAgent_SubscribeClient, error)
-	ping func(context.Context, *hostagentpb.PingRequest, ...grpc.CallOption) (*hostagentpb.Pong, error)
-	stop func(context.Context, *hostagentpb.StopRequest, ...grpc.CallOption) (*hostagentpb.StopResponse, error)
+	ping  func(context.Context, *hostagentpb.PingRequest, ...grpc.CallOption) (*hostagentpb.Pong, error)
+	stop  func(context.Context, *hostagentpb.StopRequest, ...grpc.CallOption) (*hostagentpb.StopResponse, error)
+	write func(
+		context.Context, *hostagentpb.BoardWriteRequest, ...grpc.CallOption,
+	) (*hostagentpb.BoardWriteResponse, error)
 }
 
 func (h hostAgentClientHandlers) Hello(
@@ -231,6 +234,15 @@ func (h hostAgentClientHandlers) Stop(
 		return h.stop(ctx, req, opts...)
 	}
 	return nil, errors.New("unexpected stop")
+}
+
+func (h hostAgentClientHandlers) WriteBoardMessage(
+	ctx context.Context, req *hostagentpb.BoardWriteRequest, opts ...grpc.CallOption,
+) (*hostagentpb.BoardWriteResponse, error) {
+	if h.write != nil {
+		return h.write(ctx, req, opts...)
+	}
+	return nil, errors.New("unexpected board write")
 }
 
 func unitHostConnection(t *testing.T, rpc hostagentpb.HostAgentClient) *hostConnection {

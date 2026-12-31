@@ -19,10 +19,11 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	HostAgent_Hello_FullMethodName     = "/panemux.hostagent.v1.HostAgent/Hello"
-	HostAgent_Subscribe_FullMethodName = "/panemux.hostagent.v1.HostAgent/Subscribe"
-	HostAgent_Ping_FullMethodName      = "/panemux.hostagent.v1.HostAgent/Ping"
-	HostAgent_Stop_FullMethodName      = "/panemux.hostagent.v1.HostAgent/Stop"
+	HostAgent_Hello_FullMethodName             = "/panemux.hostagent.v1.HostAgent/Hello"
+	HostAgent_Subscribe_FullMethodName         = "/panemux.hostagent.v1.HostAgent/Subscribe"
+	HostAgent_Ping_FullMethodName              = "/panemux.hostagent.v1.HostAgent/Ping"
+	HostAgent_Stop_FullMethodName              = "/panemux.hostagent.v1.HostAgent/Stop"
+	HostAgent_WriteBoardMessage_FullMethodName = "/panemux.hostagent.v1.HostAgent/WriteBoardMessage"
 )
 
 // HostAgentClient is the client API for HostAgent service.
@@ -37,6 +38,7 @@ type HostAgentClient interface {
 	Subscribe(ctx context.Context, in *SubscribeRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Snapshot], error)
 	Ping(ctx context.Context, in *PingRequest, opts ...grpc.CallOption) (*Pong, error)
 	Stop(ctx context.Context, in *StopRequest, opts ...grpc.CallOption) (*StopResponse, error)
+	WriteBoardMessage(ctx context.Context, in *BoardWriteRequest, opts ...grpc.CallOption) (*BoardWriteResponse, error)
 }
 
 type hostAgentClient struct {
@@ -96,6 +98,16 @@ func (c *hostAgentClient) Stop(ctx context.Context, in *StopRequest, opts ...grp
 	return out, nil
 }
 
+func (c *hostAgentClient) WriteBoardMessage(ctx context.Context, in *BoardWriteRequest, opts ...grpc.CallOption) (*BoardWriteResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BoardWriteResponse)
+	err := c.cc.Invoke(ctx, HostAgent_WriteBoardMessage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // HostAgentServer is the server API for HostAgent service.
 // All implementations must embed UnimplementedHostAgentServer
 // for forward compatibility.
@@ -108,6 +120,7 @@ type HostAgentServer interface {
 	Subscribe(*SubscribeRequest, grpc.ServerStreamingServer[Snapshot]) error
 	Ping(context.Context, *PingRequest) (*Pong, error)
 	Stop(context.Context, *StopRequest) (*StopResponse, error)
+	WriteBoardMessage(context.Context, *BoardWriteRequest) (*BoardWriteResponse, error)
 	mustEmbedUnimplementedHostAgentServer()
 }
 
@@ -129,6 +142,9 @@ func (UnimplementedHostAgentServer) Ping(context.Context, *PingRequest) (*Pong, 
 }
 func (UnimplementedHostAgentServer) Stop(context.Context, *StopRequest) (*StopResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Stop not implemented")
+}
+func (UnimplementedHostAgentServer) WriteBoardMessage(context.Context, *BoardWriteRequest) (*BoardWriteResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method WriteBoardMessage not implemented")
 }
 func (UnimplementedHostAgentServer) mustEmbedUnimplementedHostAgentServer() {}
 func (UnimplementedHostAgentServer) testEmbeddedByValue()                   {}
@@ -216,6 +232,24 @@ func _HostAgent_Stop_Handler(srv interface{}, ctx context.Context, dec func(inte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _HostAgent_WriteBoardMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BoardWriteRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HostAgentServer).WriteBoardMessage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: HostAgent_WriteBoardMessage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HostAgentServer).WriteBoardMessage(ctx, req.(*BoardWriteRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // HostAgent_ServiceDesc is the grpc.ServiceDesc for HostAgent service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -234,6 +268,10 @@ var HostAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Stop",
 			Handler:    _HostAgent_Stop_Handler,
+		},
+		{
+			MethodName: "WriteBoardMessage",
+			Handler:    _HostAgent_WriteBoardMessage_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

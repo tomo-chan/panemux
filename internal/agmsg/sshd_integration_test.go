@@ -2,6 +2,8 @@ package agmsg
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
+	"panemux/internal/relay"
 	"panemux/internal/session"
 )
 
@@ -156,6 +159,62 @@ func installSSHDRelayAgmsg(t *testing.T, pool *hostexec.Pool) string {
 	return resolvedPath
 }
 
+// sshdSinkTransport is the test harness's stand-in for the host agent's
+// in-process write path: production delivers to a remote sink through the
+// agent's write RPC, and the agent executes its local agmsg exactly the way
+// this transport does through the exec channel. The body travels as base64
+// inside a fixed wrapper because host.Runner carries no stdin.
+type sshdSinkTransport struct {
+	runner host.Runner
+	root   string
+}
+
+const sshdSendWrapper = `send="$1"; team="$2"; from="$3"; to="$4"; ` +
+	`body=$(printf '%s' "$5" | base64 -d) && printf '%s' "$body" | "$send" "$team" "$from" "$to" --body - --force`
+
+func (t sshdSinkTransport) Send(ctx context.Context, team, from, to, body string) error {
+	encoded := base64.StdEncoding.EncodeToString([]byte(body))
+	_, err := t.runner.Run(ctx, agmsgExecArguments,
+		"sh", "-c", sshdSendWrapper, "test-send", t.root+"/scripts/send.sh", team, from, to, encoded)
+	return err //nolint:wrapcheck // test transport
+}
+
+func (t sshdSinkTransport) Messages(ctx context.Context, team, beforeID string, limit int) ([]relay.HistoryRow, error) {
+	args := []string{t.root + "/scripts/api.sh", "get", "teams", team, "messages", "--limit", strconv.Itoa(limit)}
+	if beforeID != "" {
+		args = append(args, "--before-id", beforeID)
+	}
+	out, err := t.runner.Run(ctx, agmsgExecArguments, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read sink history: %w", err)
+	}
+	rows := parseAgmsgMessageRows(out, "")
+	result := make([]relay.HistoryRow, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, relay.HistoryRow{ID: row.ID, Team: row.Team, From: row.From, To: row.To, Body: row.Body})
+	}
+	return result, nil
+}
+
+// sshdRelayClient composes the read client with the sink the destination
+// host's agent would own, mirroring the production composite in cmd/panemux.
+type sshdRelayClient struct {
+	*RemoteAgmsgClient
+	sink *relay.Sink
+}
+
+func (c sshdRelayClient) WriteMessage(ctx context.Context, write relay.Write) error {
+	return c.sink.Write(ctx, write) //nolint:wrapcheck // test composite seam
+}
+
+func newSSHDTestClient(t *testing.T, id, root string, runner host.Runner) sshdRelayClient {
+	t.Helper()
+	sink, err := relay.NewFileSink(
+		filepath.Join(t.TempDir(), "relay-writes.json"), sshdSinkTransport{runner: runner, root: root})
+	require.NoError(t, err)
+	return sshdRelayClient{RemoteAgmsgClient: NewRemoteAgmsgClient(id, root, runner), sink: sink}
+}
+
 // The messaging component's end-to-end contract uses no HTTP or WebSocket
 // client: two script adapters, one local and one on real sshd, and the real
 // relay between them.
@@ -166,18 +225,22 @@ func TestSSHDRelayDeliversAcrossHostsWithoutDuplicates(t *testing.T) {
 
 	boundRemote := host.Bind(pool, "remote")
 	remoteID := host.Host("remote").BoardID()
-	remoteClient := NewRemoteAgmsgClient(remoteID, resolvedPath, boundRemote)
+	remoteClient := newSSHDTestClient(t, remoteID, resolvedPath, boundRemote)
 
 	localPool := hostexec.New(hostexec.Options{})
 	t.Cleanup(localPool.Close)
-	localClient := NewRemoteAgmsgClient(host.Local.BoardID(), writeSSHDRelayFixture(t), host.Bind(localPool, host.Local))
+	localRoot := writeSSHDRelayFixture(t)
+	boundLocal := host.Bind(localPool, host.Local)
+	localClient := newSSHDTestClient(t, host.Local.BoardID(), localRoot, boundLocal)
+	localSeeder := sshdSinkTransport{runner: boundLocal, root: localRoot}
+	remoteSeeder := sshdSinkTransport{runner: boundRemote, root: resolvedPath}
 
 	const team = "panemux-relay"
 	relay := board.NewRelay(board.RelayConfig{Team: team, Limit: 100, BackfillLimit: 1000,
 		Clients:   map[string]board.MessageClient{"local": localClient, remoteID: remoteClient},
 		PaneHosts: map[string]string{"local-worker": "local", "remote-worker": remoteID}})
 
-	require.NoError(t, localClient.Send(ctx, team, "local-worker", "remote-worker", "hello remote"))
+	require.NoError(t, localSeeder.Send(ctx, team, "local-worker", "remote-worker", "hello remote"))
 	require.NoError(t, relay.Poll(ctx))
 	remoteRows, err := remoteClient.Since(ctx, team, "", 100)
 	require.NoError(t, err)
@@ -186,7 +249,17 @@ func TestSSHDRelayDeliversAcrossHostsWithoutDuplicates(t *testing.T) {
 	require.Equal(t, "remote-worker", remoteRows[0].To)
 	require.Equal(t, "hello remote", remoteRows[0].Body)
 
-	require.NoError(t, remoteClient.Send(ctx, team, "remote-worker", "local-worker@local", "reply local"))
+	verifySSHDRelayReply(ctx, t, relay, remoteSeeder, localClient, remoteClient, team, remoteID)
+}
+
+// verifySSHDRelayReply seeds the remote reply, then proves steady-state
+// polling duplicates neither the original nor the reply in either store.
+func verifySSHDRelayReply(
+	ctx context.Context, t *testing.T, relay *board.Relay, remoteSeeder sshdSinkTransport,
+	localClient, remoteClient sshdRelayClient, team, remoteID string,
+) {
+	t.Helper()
+	require.NoError(t, remoteSeeder.Send(ctx, team, "remote-worker", "local-worker@local", "reply local"))
 	require.NoError(t, relay.Poll(ctx))
 	localRows, err := localClient.Since(ctx, team, "", 100)
 	require.NoError(t, err)
@@ -202,7 +275,7 @@ func TestSSHDRelayDeliversAcrossHostsWithoutDuplicates(t *testing.T) {
 	localRows, err = localClient.Since(ctx, team, "", 100)
 	require.NoError(t, err)
 	require.Len(t, localRows, 2, "steady-state polling must not duplicate the original or the reply")
-	remoteRows, err = remoteClient.Since(ctx, team, "", 100)
+	remoteRows, err := remoteClient.Since(ctx, team, "", 100)
 	require.NoError(t, err)
 	require.Len(t, remoteRows, 2,
 		"the remote reply belongs in its source store; the forwarded copy must not be relayed back or duplicated")

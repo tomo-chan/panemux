@@ -34,23 +34,46 @@ description: "Deployment and message trust, remote agmsg writes, pinned agmsg in
 
 ## Agent Board remote writes
 
-Only `internal/agmsg` invokes operator-installed agmsg scripts through the shared host execution
-port (per-operation exec channels so cancelling one does not close the shared SSH connection).
-`internal/agmsg` never installs panemux or panemux helper scripts on a remote host.
+Writes and reads take different paths:
 
-Remote agmsg calls must satisfy all of:
+- **Writes** never use the SSH exec channel. A cross-host write is delivered to the destination
+  host's agent through the hostagent write RPC, and the agent's in-process deduplicating sink
+  (`internal/relay`) executes the local agmsg `send.sh` itself. Writes to the panemux host go
+  through the server's own in-process sink with a separate write log. A host whose agent is absent
+  or cannot accept writes is a non-delivery — there is deliberately no second write path, because
+  a fallback outside the sink would escape duplicate suppression. The write RPC caps protobuf
+  messages at 16 MiB in each direction on client and server; oversized writes fail before the agent
+  executes `send.sh`, and there is no chunking or reassembly path.
+- **Reads** (`api.sh`) still run through the shared host execution port (per-operation exec
+  channels so cancelling one does not close the shared SSH connection), because read cursors belong
+  to the endpoint the server's relay polls. `internal/agmsg` never installs panemux or panemux
+  helper scripts on a remote host.
 
-- Pass every value as an argument and quote every argument at the single SSH construction boundary;
-  never interpolate caller data into wrapper or probe script text.
+Write executions (the sink's transport on each host) must satisfy all of:
+
+- Pass every value as a positional argument to a fixed shell literal and quote at the single
+  construction boundary; never interpolate caller data into script text.
 - `team` matches `[A-Za-z0-9_.-]+`; `from`/`to` match that name optionally followed by `@local` or
   `@ssh:<key>` (rejecting qualified `_system`, whitespace, control chars, extra separators, and
-  shell syntax).
-- Reject NUL-containing message bodies before host discovery or send execution (preserving
-  own-send ledger hashes).
-- Base64-encode bodies, validate the encoded alphabet, decode via a fixed wrapper using positional
-  parameters, and pipe to `send.sh --body -` on stdin (never as an option-bearing argument).
-  *(Unverified CodeQL caveat: allowlist-before-exec is structural mitigation; no real CodeQL run
-  has confirmed the taint break.)*
+  shell syntax). Validation lives in `internal/relay` and is applied both by the sink before any
+  state mutation and by the transport before execution.
+- Reject NUL-containing message bodies and bodies empty after trailing-newline normalization before
+  any state or send execution (preserving own-send ledger hashes).
+- Record the durable write intent before invoking `send.sh` and record completion only afterward.
+  An uncertain outcome is resolved against local agmsg history using the pre-send baseline before a
+  later write from the same source stream may proceed; only the exact `(team, from, to, body)`
+  tuple ordered after that baseline is evidence of storage. If the baseline is absent at the end of
+  history, the write remains unproven and is retried rather than blocking the stream permanently.
+  Completed dedupe records are bounded to 1024 per source host/team and store only the body's
+  SHA-256 digest and byte length with the non-body tuple; within the sink write log, plaintext
+  bodies may be retained only in unresolved intents, where retry requires them. Failed certain
+  non-storage may abandon only its own intent.
+- Pipe the body to `send.sh --body -` on stdin (never as an option-bearing argument).
+
+Remote read calls must satisfy all of:
+
+- Pass every value as an argument and quote every argument at the single SSH construction boundary;
+  never interpolate caller data into probe script text.
 - Export compile-time literal `AGMSG_SELF_NAME=off` (never from `os.Getenv`), unset `BASH_ENV` and
   `ENV`, and clear pinned built-in driver pane markers and Codex's thread identity
   ([agmsg contract](../backend/agent-board/agmsg.md#agmsg-compatibility-contract)) before running agmsg scripts or installers,

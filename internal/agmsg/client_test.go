@@ -8,7 +8,6 @@ import (
 	"log"
 	"panemux/internal/agmsg"
 	"panemux/internal/board"
-	"panemux/internal/hostexec"
 	"strings"
 	"sync"
 	"testing"
@@ -60,11 +59,11 @@ func requireHostAgmsgSinceOutcome(t *testing.T, c *agmsg.Client, failure string,
 	}
 }
 
-func TestHostAgmsgClientRetriesProbesAndSends(t *testing.T) {
+func TestHostAgmsgClientRetriesProbes(t *testing.T) {
 	for _, failure := range []string{"home", "presence", "version", "none", "absent"} {
 		t.Run(failure, func(t *testing.T) {
 			logs := captureBoardLog(t)
-			failed, sends := false, 0
+			failed := false
 			runner := hostRunnerFunc(func(_ context.Context, script string, args ...string) ([]byte, error) {
 				requireBoardCallScript(t, script, args)
 				joined := strings.Join(args, " ")
@@ -74,10 +73,6 @@ func TestHostAgmsgClientRetriesProbesAndSends(t *testing.T) {
 					stage = "presence"
 				case strings.Contains(joined, "board-agmsg-version"):
 					stage = "version"
-				case strings.Contains(joined, "board-send"):
-					sends++
-					require.Contains(t, joined, "/remote/home/demo/agmsg/scripts/send.sh")
-					return nil, nil
 				case strings.Contains(joined, "--limit"):
 					return []byte("[]"), nil
 				}
@@ -100,14 +95,8 @@ func TestHostAgmsgClientRetriesProbesAndSends(t *testing.T) {
 			c := agmsg.NewClient(agmsg.ClientConfig{HostID: "ssh:dev", Path: "~/agmsg", Runner: runner})
 			requireHostAgmsgSinceOutcome(t, c, failure, true)
 			requireHostAgmsgSinceOutcome(t, c, failure, false)
-			err := c.Send(context.Background(), "panemux", "pane-a", "pane-b", "hello; $(false)")
 			if failure == "absent" {
-				require.ErrorContains(t, err, "not installed")
 				require.Contains(t, logs.String(), "no agmsg installation")
-				require.Zero(t, sends)
-			} else {
-				require.NoError(t, err)
-				require.Equal(t, 1, sends)
 			}
 
 			if failure == "version" {
@@ -118,7 +107,7 @@ func TestHostAgmsgClientRetriesProbesAndSends(t *testing.T) {
 }
 
 func TestHostAgmsgOperationErrors(t *testing.T) {
-	for _, operation := range []string{"ready", "read", "send"} {
+	for _, operation := range []string{"ready", "read"} {
 		t.Run(operation, func(t *testing.T) {
 			sentinel := errors.New("command failed")
 			runner := hostRunnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
@@ -140,11 +129,8 @@ func TestHostAgmsgOperationErrors(t *testing.T) {
 				require.ErrorIs(t, err, sentinel)
 				require.ErrorContains(t, err, "read host messages")
 			} else {
-				err := c.Send(context.Background(), "panemux", "pane-a", "pane-b", "body")
+				_, err := c.Since(context.Background(), "panemux", "", 10)
 				require.ErrorIs(t, err, sentinel)
-				if operation == "send" {
-					require.ErrorContains(t, err, "send host message")
-				}
 			}
 		})
 	}
@@ -182,51 +168,6 @@ func TestHostAgmsgVersionWarningOnce(t *testing.T) {
 				require.Empty(t, logs.String())
 			}
 		})
-	}
-}
-
-func TestPollDoesNotWaitForSendInitialization(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	defer func() {
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-	}()
-	sender := hostRunnerFunc(func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		if strings.Contains(strings.Join(args, " "), "board-agmsg-presence") {
-			close(started)
-			<-release
-			return []byte(testProbePrefix + "yes"), nil
-		}
-		return nil, nil
-	})
-	poller := hostRunnerFunc(func(context.Context, string, ...string) ([]byte, error) {
-		return nil, hostexec.ErrConnecting
-	})
-	c := agmsg.NewClient(agmsg.ClientConfig{HostID: "ssh:dev", Path: "/opt/agmsg", Runner: poller, SendRunner: sender})
-	sent := make(chan error, 1)
-	go func() { sent <- c.Send(context.Background(), "panemux", "pane-a", "pane-b", "hello") }()
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("send probe did not start")
-	}
-	polled := make(chan error, 1)
-	go func() { _, err := c.Since(context.Background(), "panemux", "", 10); polled <- err }()
-	finished := false
-	select {
-	case err := <-polled:
-		finished = true
-		require.ErrorIs(t, err, hostexec.ErrConnecting)
-	case <-time.After(100 * time.Millisecond):
-		t.Error("poll waited for the send initialization")
-	}
-	close(release)
-	require.NoError(t, <-sent)
-	if !finished {
-		<-polled
 	}
 }
 

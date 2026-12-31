@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"panemux/internal/relay"
 )
 
 // hostOperationTimeout bounds every individual Since/Send call the relay
@@ -507,7 +509,11 @@ func (r *Relay) processRowUsing(
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, r.opTimeout)
 	defer cancel()
-	if err := client.Send(sendCtx, row.Team, from, target.Name, row.Body); err != nil {
+	write := relay.Write{
+		Source: relay.Source{Host: sourceHost, Team: row.Team, RowID: row.ID},
+		Team:   row.Team, From: from, To: target.Name, Body: row.Body,
+	}
+	if err := client.WriteMessage(sendCtx, write); err != nil {
 		log.Printf("agent board relay: relaying to host %q failed: %v", target.Host, err)
 		if failedDestinations != nil && errors.Is(err, context.DeadlineExceeded) {
 			failedDestinations[target.Host] = true
