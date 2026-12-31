@@ -1,0 +1,129 @@
+package relay
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"panemux/internal/fileops"
+	"panemux/internal/homedir"
+)
+
+const writeLogFileMode os.FileMode = 0600
+
+const (
+	// AgentScope is the relay write-log scope owned by panemux-agent.
+	AgentScope = "agent"
+	// ServerScope is the relay write-log scope owned by the panemux server for
+	// its own host. The separate scopes keep one state file from having two
+	// process owners when both programs run on one machine.
+	ServerScope = "server"
+)
+
+// WriteLogPath returns the durable relay write-log path for scope beneath
+// XDG_STATE_HOME, or ~/.local/state when XDG_STATE_HOME is unset.
+func WriteLogPath(scope string) (string, error) {
+	if scope != AgentScope && scope != ServerScope {
+		return "", fmt.Errorf("unknown relay write-log scope %q", scope)
+	}
+	base := os.Getenv("XDG_STATE_HOME")
+	if base == "" {
+		home, err := homedir.Dir()
+		if err != nil {
+			return "", fmt.Errorf("resolving relay state home: %w", err)
+		}
+		base = filepath.Join(home, ".local", "state")
+	}
+	if !filepath.IsAbs(base) {
+		return "", errors.New("relay state home must be absolute")
+	}
+	return filepath.Join(base, "panemux", scope, "relay-writes.json"), nil
+}
+
+// WriteRecord is the destination tuple and source row position of one write.
+type WriteRecord struct {
+	RowID string `json:"row_id"`
+	Team  string `json:"team"`
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Body  string `json:"body"`
+}
+
+// WriteIntent is a write whose agmsg outcome is not yet recorded. BaselineID
+// is the newest destination row visible before the first send attempt.
+type WriteIntent struct {
+	WriteRecord
+	BaselineID string `json:"baseline_id"`
+}
+
+// SourceState is the durable dedupe state for one source host/team stream.
+// Because a source is delivered in order and the sender persists its receive
+// position before the next row, retaining the newest written row plus one
+// unresolved intent is sufficient rather than keeping an unbounded history.
+type SourceState struct {
+	Written *WriteRecord `json:"written,omitempty"`
+	Intent  *WriteIntent `json:"intent,omitempty"`
+}
+
+// WriteLogState is the persisted Sink state. The nested map key shape avoids
+// delimiter collisions in host and team names.
+type WriteLogState struct {
+	Sources map[string]map[string]*SourceState `json:"sources,omitempty"`
+}
+
+func emptyWriteLogState() WriteLogState {
+	return WriteLogState{Sources: map[string]map[string]*SourceState{}}
+}
+
+// WriteLog is the Sink's durable state port.
+type WriteLog interface {
+	Load() (WriteLogState, error)
+	Save(WriteLogState) error
+}
+
+// FileWriteLog stores WriteLogState as one private atomic JSON file.
+type FileWriteLog struct {
+	Path string
+}
+
+func (l FileWriteLog) Load() (WriteLogState, error) {
+	data, err := os.ReadFile(l.Path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return emptyWriteLogState(), nil
+		}
+		return WriteLogState{}, fmt.Errorf("read relay write log: %w", err)
+	}
+	var state WriteLogState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return WriteLogState{}, fmt.Errorf("parse relay write log: %w", err)
+	}
+	if state.Sources == nil {
+		state.Sources = map[string]map[string]*SourceState{}
+	}
+	for _, byTeam := range state.Sources {
+		for _, source := range byTeam {
+			if source == nil {
+				continue
+			}
+			if source.Written != nil {
+				source.Written.Body = CanonicalBody(source.Written.Body)
+			}
+			if source.Intent != nil {
+				source.Intent.Body = CanonicalBody(source.Intent.Body)
+			}
+		}
+	}
+	return state, nil
+}
+
+func (l FileWriteLog) Save(state WriteLogState) error {
+	data, err := json.Marshal(state)
+	//coverage:exempt json.Marshal cannot fail for this state tree of strings and nested maps
+	if err != nil {
+		return fmt.Errorf("encode relay write log: %w", err)
+	}
+	return fileops.AtomicWrite(l.Path, data, writeLogFileMode, "relay write log") //nolint:wrapcheck // preserve file step attribution
+}
