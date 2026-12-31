@@ -60,6 +60,30 @@ func TestLocalRelayTransportSendRoundTrip(t *testing.T) {
 	assert.NotEmpty(t, rows[0].ID)
 }
 
+func TestLocalRelayTransportDisablesSelfNamingAndPaneMarkers(t *testing.T) {
+	home := t.TempDir()
+	observer := `#!/bin/sh
+test "${AGMSG_SELF_NAME:-}" = off
+test -z "${TMUX:-}"
+test -z "${TMUX_PANE:-}"
+test -z "${CLAUDE_CODE_ENTRYPOINT:-}"
+test -z "${CODEX_THREAD_ID:-}"
+cat >/dev/null 2>/dev/null || true
+`
+	writeHomeScript(t, home, "api.sh", observer)
+	writeHomeScript(t, home, "send.sh", observer)
+	t.Setenv("AGMSG_SELF_NAME", "on")
+	t.Setenv("TMUX", "/workspace/fake-socket,123,0")
+	t.Setenv("TMUX_PANE", "%7")
+	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+	t.Setenv("CODEX_THREAD_ID", "thread")
+	transport := fixtureHomeTransport(home)
+
+	require.NoError(t, transport.Send(context.Background(), "panemux", "worker", "orch", "payload"))
+	_, err := transport.Messages(context.Background(), "panemux", "", 10)
+	require.NoError(t, err)
+}
+
 func TestLocalRelayTransportRejectsInvalidInputBeforeExecution(t *testing.T) {
 	transport := fixtureHomeTransport(t.TempDir())
 	require.ErrorIs(t, transport.Send(context.Background(), "bad/team", "from", "to", "body"), relay.ErrInvalidWrite)
