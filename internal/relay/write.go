@@ -51,8 +51,7 @@ var validAgmsgIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 var validIdentityName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 // SystemID is the reserved transport identity whose rows are terminal for
-// relaying. It deliberately matches internal/board's sentinel without making
-// the relay library depend on the package being replaced.
+// relaying.
 const SystemID = "_system"
 
 // CanonicalBody is the body form the pinned agmsg stdin and file interfaces

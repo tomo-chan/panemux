@@ -8,10 +8,9 @@
 #
 # It appends one message_sent JSONL record to the same store api.sh reads.
 # IDs come from a counter file seeded with the install-time epoch second, so
-# a later run's IDs always sort after an earlier run's — panemux persists its
-# relay cursor across restarts (~/.config/panemux/board-relay-cursor.json), and a
-# store that restarted its IDs at 1 would be filtered out entirely as
-# already-seen.
+# a later run's IDs always sort after an earlier run's. That keeps the fixture's
+# pagination monotonic across restarts instead of making a store that restarted
+# its IDs at 1 look entirely already-seen.
 set -eu
 
 team="$1"

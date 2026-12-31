@@ -1,3 +1,5 @@
+// Package agmsg adapts operator-installed agmsg scripts to the local relay
+// transport and to managed install, update, and verification operations.
 package agmsg
 
 import (
@@ -158,6 +160,8 @@ func (t LocalRelayTransport) Messages(
 	}
 	return parseLocalRelayHistoryRows(out), nil
 }
+
+const agmsgMessageSentType = "message_sent"
 
 type localRelayHistoryWireRow struct {
 	Type string `json:"type"`

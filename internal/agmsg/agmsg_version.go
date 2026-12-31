@@ -1,10 +1,7 @@
 package agmsg
 
 import (
-	"context"
-	"errors"
 	"fmt"
-	"panemux/internal/host"
 	"strconv"
 	"strings"
 )
@@ -21,45 +18,6 @@ import (
 // promise, so an agmsg upgrade can change them without that being a bug
 // on agmsg's side.
 const TestedAgmsgVersion = "1.10.1"
-
-// agmsgVersionFile is agmsg's own version marker at its install root.
-const agmsgVersionFile = "VERSION"
-
-// readVersion normalizes a VERSION file's contents. An absent or
-// whitespace-only file reads as "" — unknown, not an error: agmsg installs
-// predating the file exist, and panemux must not treat an install it cannot
-// version as a broken one.
-func readVersion(raw []byte) string {
-	return strings.TrimSpace(string(raw))
-}
-
-// remoteAgmsgVersionProbeScript mirrors remoteAgmsgPresenceProbeScript's
-// shape: fixed script text, with the only variable input arriving as a
-// positional parameter rather than interpolated into the script. It always
-// exits 0 and prints nothing when the file is absent, so a missing VERSION
-// is distinguishable from a transport failure (which surfaces as a non-nil
-// error from Runner.Run) rather than being conflated with it.
-const remoteAgmsgVersionProbeScript = `printf '\n` + probeMarker + `\n'; cat "$1" 2>/dev/null || true`
-const remoteAgmsgVersionProbeScriptName = "board-agmsg-version"
-
-// RemoteAgmsgVersion reads agmsg's VERSION from an install root on the host
-// reached through executor. Returns "" when absent, matching
-// the local execution path.
-func RemoteAgmsgVersion(ctx context.Context, executor host.Runner, agmsgPath string) (string, error) {
-	versionPath := agmsgPath + "/" + agmsgVersionFile
-	args := []string{
-		"sh", "-c", remoteAgmsgVersionProbeScript, remoteAgmsgVersionProbeScriptName, versionPath,
-	}
-	out, err := executor.Run(ctx, execArguments, args...)
-	if err != nil {
-		return "", fmt.Errorf("agmsg: reading remote %s: %w", versionPath, err)
-	}
-	payload, ok := extractProbePayload(out, probeMarker)
-	if !ok {
-		return "", errors.New("agmsg: unrecognized remote VERSION probe response")
-	}
-	return readVersion([]byte(payload)), nil
-}
 
 // agmsgRelease is a parsed major.minor.patch, the only part of an agmsg
 // version string panemux compares.

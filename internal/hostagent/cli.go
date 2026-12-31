@@ -124,7 +124,7 @@ func agentRelaySink() *relay.LazySink {
 func agentRelaySession(_ context.Context, team string, transport relay.RelayTransport) (RelaySession, error) {
 	path, err := relay.OutboxCursorPath(relay.AgentScope)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // transparent state-path contract
+		return nil, fmt.Errorf("resolve relay outbox cursor path: %w", err)
 	}
 	local := agmsg.LocalRelayTransport{}
 	publisher, err := relay.NewPublisher(relay.PublisherConfig{

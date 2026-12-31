@@ -10,9 +10,8 @@ import (
 // files it handed out so the test can assert they were cleaned up.
 //
 // It lives in the production package rather than a _test.go file because the
-// tests that need it are in other packages — internal/board's callers are
-// driven from cmd/panemux's tests — and it imports nothing beyond os and
-// sync, so nothing linking fileops pays for it.
+// tests that need it are in other packages, and it imports nothing beyond
+// os and sync, so nothing linking fileops pays for it.
 //
 // Each real file is genuinely created on disk before the injected failure
 // fires. That is the point: a double that never touched the filesystem could

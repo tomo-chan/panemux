@@ -90,7 +90,7 @@ printf 'owned\n' > "$HOME/.agents/skills/agmsg/.agmsg"
 `
 
 func TestRemoteInstallUsesTheLoginShellPathWhenTheExecChannelLacksNode(t *testing.T) {
-	home, env := loginOnlyHost(t)
+	_, env := loginOnlyHost(t)
 	pool := sshdPool(t, sshdExecConn{env: env})
 	archive := installerFixture(t, loginNodeInstaller)
 	tool := NewTool(ToolOptions{Execution: pool, Input: pool,
@@ -102,11 +102,6 @@ func TestRemoteInstallUsesTheLoginShellPathWhenTheExecChannelLacksNode(t *testin
 	require.NoError(t, err)
 	require.Equal(t, hosttools.Installed, state.Status)
 	require.Equal(t, TestedAgmsgVersion, state.Version)
-
-	client := NewRemoteAgmsgClient("remote", filepath.Join(home, ".agents", "skills", "agmsg"),
-		host.Bind(pool, "remote"))
-	_, err = client.Since(context.Background(), "team", "", 10)
-	require.NoError(t, err, "the relay finds node through the same login PATH")
 }
 
 func TestRemoteInstallStillReportsCommandsMissingEverywhere(t *testing.T) {
@@ -160,7 +155,7 @@ func TestRemoteInstallerFailureKeepsExitAndOutputTail(t *testing.T) {
 		"all-continuation tail empties cleanly without panicking")
 }
 
-func TestRemoteUpdateAndRelayProbesUnderRcBannerAndLoginPath(t *testing.T) {
+func TestRemoteUpdateUnderRcBannerAndLoginPath(t *testing.T) {
 	home, env := loginOnlyHost(t)
 	pool := sshdPool(t, sshdExecConn{env: env, banner: "printf 'rc banner\\n'; "})
 	archive := installerFixture(t, loginNodeInstaller)
@@ -179,17 +174,6 @@ func TestRemoteUpdateAndRelayProbesUnderRcBannerAndLoginPath(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, hosttools.Installed, state.Status)
 	require.Equal(t, TestedAgmsgVersion, state.Version)
-
-	bound := host.Bind(pool, "remote")
-	resolved, err := ResolveRemoteAgmsgPath(context.Background(), bound, "~/.agents/skills/agmsg")
-	require.NoError(t, err)
-	require.Equal(t, filepath.Join(home, ".agents", "skills", "agmsg"), resolved)
-	present, err := RemoteAgmsgPresent(context.Background(), bound, resolved)
-	require.NoError(t, err)
-	require.True(t, present)
-	ver, err := RemoteAgmsgVersion(context.Background(), bound, resolved)
-	require.NoError(t, err)
-	require.Equal(t, TestedAgmsgVersion, ver)
 }
 
 func TestLoginShellPathHandlesEmptyUnsetPathAndCshFallback(t *testing.T) {

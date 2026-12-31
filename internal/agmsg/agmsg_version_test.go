@@ -1,64 +1,12 @@
 package agmsg
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-type fakeVersionExecutor struct {
-	out  []byte
-	err  error
-	args []string
-}
-
-func (f *fakeVersionExecutor) Run(_ context.Context, _ string, args ...string) ([]byte, error) {
-	f.args = args
-	return f.out, f.err
-}
-
-func TestRemoteAgmsgVersion(t *testing.T) {
-	exec := &fakeVersionExecutor{out: []byte("rc banner\n" + probeMarker + "\n1.2.0\n")}
-
-	got, err := RemoteAgmsgVersion(context.Background(), exec, "/remote/home/demo/agmsg")
-
-	require.NoError(t, err)
-	assert.Equal(t, "1.2.0", got)
-	// The path must arrive as a positional parameter, never interpolated
-	// into the script text — the same discipline as the presence probe.
-	assert.Contains(t, exec.args, "/remote/home/demo/agmsg/VERSION")
-	assert.NotContains(t, exec.args[2], "/remote/home/demo",
-		"the probe script itself must carry no caller-supplied data")
-}
-
-func TestRemoteAgmsgVersionMissingFileIsUnknownNotAnError(t *testing.T) {
-	exec := &fakeVersionExecutor{out: []byte("\n" + probeMarker + "\n")}
-
-	got, err := RemoteAgmsgVersion(context.Background(), exec, "/remote/home/demo/agmsg")
-
-	require.NoError(t, err)
-	assert.Empty(t, got)
-}
-
-func TestRemoteAgmsgVersionMissingMarkerIsAnError(t *testing.T) {
-	exec := &fakeVersionExecutor{out: []byte("1.2.0\n")}
-
-	_, err := RemoteAgmsgVersion(context.Background(), exec, "/remote/home/demo/agmsg")
-
-	require.ErrorContains(t, err, "unrecognized")
-}
-
-func TestRemoteAgmsgVersionTransportFailureIsAnError(t *testing.T) {
-	exec := &fakeVersionExecutor{err: errors.New("ssh: connection refused")}
-
-	_, err := RemoteAgmsgVersion(context.Background(), exec, "/remote/home/demo/agmsg")
-
-	require.Error(t, err, "a transport failure must not be reported as an unknown version")
-}
 
 func TestVersionMismatchWarning(t *testing.T) {
 	// Unknown version: no warning. panemux cannot claim a mismatch it did

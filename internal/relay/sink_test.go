@@ -217,8 +217,8 @@ func TestSinkSuppressesReplayedBatchAfterCrashBeforeCursorPersistence(t *testing
 	}
 	require.Equal(t, 3, transport.sendCount())
 
-	// internal/board persists one cursor after the batch, so a crash before that
-	// write can replay every row. Every completed row must still be recognized.
+	// A crash or reconnect can replay a batch whose completion the publisher
+	// could not record. Every completed row must still be recognized.
 	restarted := newTestSink(t, path, transport)
 	for _, row := range batch {
 		require.NoError(t, restarted.Write(context.Background(), row))

@@ -51,14 +51,13 @@ func readFixture(t *testing.T, name string) []byte {
 func TestAgmsgFixture_TeamMessages_ParsesAllRowsInOrder(t *testing.T) {
 	data := readFixture(t, "get_team_messages.jsonl")
 
-	rows := parseAgmsgMessageRows(data, "local")
+	rows := parseLocalRelayHistoryRows(data)
 	require.Len(t, rows, 4)
 
 	assert.Equal(t, fixtureMessages(t)[0].ID, rows[0].ID)
 	assert.Equal(t, "pane-a", rows[0].From)
 	assert.Equal(t, "pane-b", rows[0].To)
 	assert.Equal(t, "please review my latest commit", rows[0].Body)
-	assert.Equal(t, "local", rows[0].Host)
 	assert.Equal(t, "panemux", rows[0].Team)
 	assert.Equal(t, fixtureMessages(t)[0].At, rows[0].At)
 
@@ -76,7 +75,7 @@ func TestAgmsgFixture_QualifiedMessages(t *testing.T) {
 	// This historical capture remains pinned even when the current fixture advances.
 	data, err := os.ReadFile("testdata/agmsg-v1.7.1/get_qualified_messages.jsonl")
 	require.NoError(t, err)
-	rows := parseAgmsgMessageRows(data, "ssh:build.1")
+	rows := parseLocalRelayHistoryRows(data)
 	require.Len(t, rows, 2)
 	assert.Equal(t, "orch.1@local", rows[0].From)
 	assert.Equal(t, "worker.2@ssh:build.1", rows[0].To)
@@ -84,21 +83,10 @@ func TestAgmsgFixture_QualifiedMessages(t *testing.T) {
 	assert.Equal(t, "orch.1@local", rows[1].To)
 	for _, row := range rows {
 		assert.Equal(t, "relay-contract", row.Team)
-		assert.Equal(t, "ssh:build.1", row.Host)
 		assert.Equal(t, "'quoted' $(id) `whoami`\n世界", row.Body)
 		assert.NotEmpty(t, row.ID)
 		assert.False(t, row.At.IsZero())
 	}
-}
-
-func TestAgmsgFixture_TeamMessages_FilterRowsAfterCursor(t *testing.T) {
-	data := readFixture(t, "get_team_messages.jsonl")
-	rows := parseAgmsgMessageRows(data, "local")
-
-	newRows := filterRowsAfter(rows, fixtureMessages(t)[1].ID)
-	require.Len(t, newRows, 2)
-	assert.Equal(t, fixtureMessages(t)[2].ID, newRows[0].ID)
-	assert.Equal(t, fixtureMessages(t)[3].ID, newRows[1].ID)
 }
 
 // TestAgmsgFixture_TeamMessages_IDsAreNotNumeric is the hermetic guard
@@ -107,7 +95,7 @@ func TestAgmsgFixture_TeamMessages_FilterRowsAfterCursor(t *testing.T) {
 // worth noticing deliberately rather than inheriting.
 func TestAgmsgFixture_TeamMessages_IDsAreNotNumeric(t *testing.T) {
 	data := readFixture(t, "get_team_messages.jsonl")
-	rows := parseAgmsgMessageRows(data, "local")
+	rows := parseLocalRelayHistoryRows(data)
 	require.Len(t, rows, 4)
 
 	for _, r := range rows {
@@ -123,7 +111,7 @@ func TestAgmsgFixture_TeamMessages_IDsAreNotNumeric(t *testing.T) {
 func TestAgmsgFixture_TeamMessages_LexicographicOrderDiffersFromReturnedOrder(t *testing.T) {
 	data, err := os.ReadFile("testdata/agmsg-v1.2.0/get_team_messages.jsonl")
 	require.NoError(t, err)
-	rows := parseAgmsgMessageRows(data, "local")
+	rows := parseLocalRelayHistoryRows(data)
 	require.Len(t, rows, 4)
 
 	returned := make([]string, 0, len(rows))

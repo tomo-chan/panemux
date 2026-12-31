@@ -1,3 +1,5 @@
+// Package board retains the own-send ledger while the outbox relay migration
+// is completed.
 package board
 
 import (
