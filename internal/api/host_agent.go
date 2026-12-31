@@ -11,6 +11,7 @@ import (
 	"panemux/internal/app"
 	"panemux/internal/host"
 	"panemux/internal/hosttools"
+	"panemux/internal/relay"
 )
 
 func (h *Handler) dialHostAgent(ctx context.Context, target host.Host, path string) (net.Conn, error) {
@@ -55,6 +56,21 @@ func (h *Handler) observeHostAgent(
 		return app.HostResult{}, nil, fmt.Errorf("observe host agent: %w", err)
 	}
 	return result, list, nil
+}
+
+// WriteBoardMessage delivers one relay write to a host's agent, admitted
+// under the agent tool's lifecycle like observation calls. It is exported
+// for the entry point's relay composition.
+func (h *Handler) WriteBoardMessage(ctx context.Context, name host.Host, write relay.Write) error {
+	release, err := h.hostTools.BeginCall(hosttools.AgentTool, name)
+	if err != nil {
+		return fmt.Errorf("admit host agent call: %w", err)
+	}
+	defer release()
+	if err := h.hostAgent.WriteMessage(ctx, name, write); err != nil {
+		return fmt.Errorf("write host agent board message: %w", err)
+	}
+	return nil
 }
 
 func (h *Handler) GetHostAgent(w http.ResponseWriter, r *http.Request) {

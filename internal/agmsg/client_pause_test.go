@@ -26,8 +26,6 @@ func TestClientPauseRefusesEveryOperationAndInvalidatesAbsence(t *testing.T) {
 	require.NoError(t, err)
 	_, err = c.Since(context.Background(), "team", "", 5)
 	require.ErrorIs(t, err, hosttools.ErrUpdating)
-	err = c.Send(context.Background(), "team", "from", "to", "body")
-	require.ErrorIs(t, err, hosttools.ErrUpdating)
 	resume()
 	revision++
 	client, release, err := c.LeaseMessages()
@@ -60,8 +58,6 @@ func TestAdmittedBoardOperationsDrainWithoutNestedAdmission(t *testing.T) {
 	rows, err := messages.Since(context.Background(), "team", "", 10)
 	require.ErrorIs(t, err, board.ErrMessagesUnavailable)
 	require.Empty(t, rows)
-	err = messages.Send(context.Background(), "team", "from", "to", "body")
-	require.ErrorContains(t, err, "not installed")
 	select {
 	case <-paused:
 		t.Fatal("update began before leases drained")

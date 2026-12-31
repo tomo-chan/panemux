@@ -107,7 +107,7 @@ func TestBoardHostWithoutPanesSharesTaskConnectionAndRecovers(t *testing.T) {
 	t.Cleanup(p.Close)
 	cfg := boardEnabledConfig(paneConfig("local-agent"))
 	cfg.SSHConnections = map[string]config.SSHConnection{"dev": {}}
-	relay := setupBoard(cfg, p, nil)
+	relay := setupBoard(cfg, p, nil, nil)
 	_, err := p.Connect(context.Background(), "dev")
 	require.Error(t, err)
 	relay.Poll(context.Background())
@@ -152,7 +152,7 @@ func TestBoardExcludedPaneWarnsWithConfigurationRemedy(t *testing.T) {
 	cfg := boardEnabledConfig(pane)
 	p := hostexec.New(hostexec.Options{})
 	defer p.Close()
-	relay := setupBoard(cfg, p, nil)
+	relay := setupBoard(cfg, p, nil, nil)
 	require.NotNil(t, relay)
 	require.NotContains(t, configuredBoardPanes(cfg, false), "excluded")
 	assert.Contains(t, logs.String(), "ssh_connections")
@@ -188,7 +188,7 @@ func TestBoardPendingDialDoesNotDelayHealthyHost(t *testing.T) {
 	require.NoError(t, err)
 	cfg := boardEnabledConfig(paneConfig("local-agent"))
 	cfg.SSHConnections = map[string]config.SSHConnection{"a-unused": {}, "b-live": {}}
-	relay := setupBoard(cfg, pool, nil)
+	relay := setupBoard(cfg, pool, nil, nil)
 	for range 2 {
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		started := time.Now()

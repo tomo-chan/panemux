@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"panemux/internal/relay"
 )
 
 // SystemID is the reserved message transport identity used for messages that
@@ -38,10 +40,19 @@ type Row struct {
 // host-local cursors; implementations return rows in source order after afterID.
 // A missing cursor may replay the bounded window. Since reports an expected
 // unavailable transport with ErrMessagesUnavailable rather than as an empty
-// successful read. Sends support identities that are not members of the
-// destination host's roster.
+// successful read. Writes carry the source-shaped relay.Write identity so the
+// destination's sink can suppress duplicates, and support identities that are
+// not members of the destination host's roster.
 type MessageClient interface {
 	HostID() string
-	Send(ctx context.Context, team, from, to, body string) error
+	WriteMessage(ctx context.Context, write relay.Write) error
+	Since(ctx context.Context, team, afterID string, limit int) ([]Row, error)
+}
+
+// MessageReader is the read half of the transport, exposed separately so the
+// agmsg read client — which no longer carries any write path — can be leased
+// for polling without claiming a write capability it does not have.
+type MessageReader interface {
+	HostID() string
 	Since(ctx context.Context, team, afterID string, limit int) ([]Row, error)
 }

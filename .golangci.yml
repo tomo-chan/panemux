@@ -135,6 +135,20 @@ linters:
             - panemux/internal/host
             - panemux/internal/hostexec
             - panemux/internal/hosttools
+            - panemux/internal/relay
+        # The relay library is the cross-host messaging core both binaries
+        # embed. It validates with host connectivity's identifier helpers but
+        # performs no I/O of its own beyond atomic state files, and never
+        # knows configuration, sessions, execution pools, or transports.
+        relay:
+          files:
+            - "**/internal/relay/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - panemux/internal/fileops
+            - panemux/internal/homedir
+            - panemux/internal/host
         agmsg:
           files:
             - "**/internal/agmsg/**"
@@ -148,6 +162,7 @@ linters:
             - panemux/internal/host
             - panemux/internal/hostexec
             - panemux/internal/hosttools
+            - panemux/internal/relay
         # The API is a transport entry. It may use the task application, the
         # domain and ports, plus the not-yet-separated HTTP-adjacent packages
         # it already owns composition for; adapters, the registry catalog, the
@@ -173,6 +188,7 @@ linters:
             - panemux/internal/portforward
             - panemux/internal/ports
             - panemux/internal/preview
+            - panemux/internal/relay
             - panemux/internal/requestsecurity
             - panemux/internal/session
             - panemux/internal/sshconfig
@@ -222,6 +238,7 @@ linters:
             - panemux/internal/hostexec
             - panemux/internal/hosttools
             - panemux/internal/ports
+            - panemux/internal/relay
         # cli.go is panemux-agent's composition root: it assembles the local
         # observation application with hostlink and session validation before
         # serving the hostagent protocol. Keeping that composition in this one
@@ -234,10 +251,12 @@ linters:
             - $gostd
             - panemux/internal/adapters/hostlink
             - panemux/internal/agent
+            - panemux/internal/agmsg
             - panemux/internal/app
             - panemux/internal/domain
             - panemux/internal/hostexec
             - panemux/internal/ports
+            - panemux/internal/relay
             - panemux/internal/session
     dupl:
       threshold: 100

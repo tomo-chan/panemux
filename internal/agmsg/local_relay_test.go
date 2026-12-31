@@ -23,6 +23,7 @@ func installLocalRelayFixture(t *testing.T) string {
 	for _, name := range []string{"api.sh", "send.sh"} {
 		data, err := os.ReadFile(filepath.Join("..", "..", "frontend", "e2e", "fixtures", "agmsg", "scripts", name))
 		require.NoError(t, err)
+		//nolint:gosec // test-owned executable fixture script
 		require.NoError(t, os.WriteFile(filepath.Join(scripts, name), data, 0700))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "next_id"), []byte("100\n"), 0600))
@@ -38,6 +39,7 @@ func writeHomeScript(t *testing.T, home, name, body string) {
 	t.Helper()
 	path := filepath.Join(home, ".agents", "skills", "agmsg", "scripts", name)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+	//nolint:gosec // test-owned executable fixture script
 	require.NoError(t, os.WriteFile(path, []byte(body), 0700))
 }
 
@@ -125,4 +127,20 @@ func TestLocalRelayTransportTrimsTrailingNewlinesLikeAgmsg(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, "payload", rows[0].Body)
 	assert.False(t, strings.HasSuffix(rows[0].Body, "\n"))
+}
+
+func TestLocalRelayTransportSendPassesArgumentsAsData(t *testing.T) {
+	home := t.TempDir()
+	capture := filepath.Join(t.TempDir(), "captured-send-args")
+	t.Setenv("CAPTURE_ARGS", capture)
+	writeHomeScript(t, home, "send.sh", `#!/bin/sh
+printf '%s\n' "$@" > "$CAPTURE_ARGS"
+cat > /dev/null
+`)
+	transport := fixtureHomeTransport(home)
+	require.NoError(t, transport.Send(context.Background(), "panemux", "worker@ssh:build", "orch", "body"))
+	data, err := os.ReadFile(capture)
+	require.NoError(t, err)
+	assert.Equal(t, "panemux\nworker@ssh:build\norch\n--body\n-\n--force\n", string(data),
+		"the body never becomes an argument; option-like bodies stay on stdin")
 }

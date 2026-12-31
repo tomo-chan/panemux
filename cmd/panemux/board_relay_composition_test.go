@@ -207,7 +207,8 @@ func TestRelayConnectionReplacementDoesNotCarryCursorAcrossEndpoints(t *testing.
 	installRelayFixtureAgmsg(t, endpointB.home, 2000)
 	seedRelayFixtureRow(t, endpointA.home, "2001", "worker", "orch@local", "endpoint-a-first")
 
-	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, nil,
+		func(visit func(*config.Config)) { visit(fixture.cfg) })
 	require.NotNil(t, relay)
 	require.NoError(t, relay.Poll(context.Background()))
 	cursor := ""
@@ -269,7 +270,8 @@ func TestRelaySSHConfigEditKeepsPooledConnectionUntilForget(t *testing.T) {
 	installRelayFixtureAgmsg(t, endpointC.home, 3000)
 	seedRelayFixtureRow(t, endpointA.home, "a-first", "worker", "orch@local", "endpoint-a-first")
 
-	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, nil,
+		func(visit func(*config.Config)) { visit(fixture.cfg) })
 	require.NotNil(t, relay)
 	require.NoError(t, relay.Poll(context.Background()))
 	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-a-first"))
@@ -321,7 +323,8 @@ func TestRelayProxyRouteResolutionFailureDoesNotMoveEstablishedEndpoint(t *testi
 	installRelayFixtureAgmsg(t, endpoint.home, 2000)
 	seedRelayFixtureRow(t, endpoint.home, "2001", "worker", "orch@local", "before-proxy-edit")
 
-	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, nil,
+		func(visit func(*config.Config)) { visit(fixture.cfg) })
 	require.NotNil(t, relay)
 	require.NoError(t, relay.Poll(context.Background()))
 	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "before-proxy-edit"))
@@ -350,7 +353,8 @@ func TestRelayReplacementEndpointFirstReadBackfillsBacklog(t *testing.T) {
 	installRelayFixtureAgmsg(t, endpointB.home, 3000)
 	seedRelayFixtureRow(t, endpointA.home, "2001", "worker", "orch@local", "endpoint-a-first")
 
-	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, nil,
+		func(visit func(*config.Config)) { visit(fixture.cfg) })
 	require.NotNil(t, relay)
 	require.NoError(t, relay.Poll(context.Background()))
 	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-a-first"))
@@ -383,7 +387,8 @@ func TestRelayEndpointRoundTripThroughConfigDoesNotReplay(t *testing.T) {
 	installRelayFixtureAgmsg(t, endpointB.home, 3000)
 	seedRelayFixtureRow(t, endpointA.home, "2001", "worker", "orch@local", "endpoint-a-first")
 
-	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, nil,
+		func(visit func(*config.Config)) { visit(fixture.cfg) })
 	require.NotNil(t, relay)
 	require.NoError(t, relay.Poll(context.Background()))
 	require.Equal(t, 1, relayFixtureBodyCount(t, fixture.localHome, "endpoint-a-first"))
@@ -423,7 +428,8 @@ func TestRelayLegacyCursorIsNotAdoptedBeforeEndpointIdentityExists(t *testing.T)
 	fixture.cfg.SSHConnections["dev"] = config.SSHConnection{}
 	writeRelayFixtureLegacyCursor(t, fixture.localHome)
 
-	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, nil,
+		func(visit func(*config.Config)) { visit(fixture.cfg) })
 	require.NotNil(t, relay)
 	_ = relay.Poll(context.Background())
 
@@ -446,7 +452,8 @@ func TestRelayLegacyCursorAdoptionIsDurableAcrossQuietRestart(t *testing.T) {
 	installRelayFixtureAgmsg(t, endpointB.home, 3000)
 	writeRelayFixtureLegacyCursor(t, fixture.localHome)
 
-	first := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	first := setupBoard(fixture.cfg, fixture.pool, fixture.tools, nil,
+		func(visit func(*config.Config)) { visit(fixture.cfg) })
 	require.NotNil(t, first)
 	spy := &fileops.Spy{RenameErr: errors.New("disk full")}
 	fileops.SetOpsForTest(t, spy.Ops())
@@ -477,7 +484,7 @@ func TestRelayLegacyCursorAdoptionIsDurableAcrossQuietRestart(t *testing.T) {
 	} {
 		seedRelayFixtureRow(t, endpointB.home, row.id, "worker", "orch@local", row.body)
 	}
-	restarted := setupBoard(fixture.cfg, fixture.pool, fixture.tools,
+	restarted := setupBoard(fixture.cfg, fixture.pool, fixture.tools, nil,
 		func(visit func(*config.Config)) { visit(fixture.cfg) })
 	require.NotNil(t, restarted)
 	require.Eventually(t, func() bool {
@@ -500,7 +507,8 @@ func TestRelayManualAgmsgInstallFirstReadBackfillsBacklog(t *testing.T) {
 	require.NoError(t, err)
 	endpoint := fixture.endpoints["endpoint-a.invalid"]
 
-	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, nil,
+		func(visit func(*config.Config)) { visit(fixture.cfg) })
 	require.NotNil(t, relay)
 	require.NoError(t, relay.Poll(context.Background()))
 	require.Equal(t, 1, endpoint.presenceProbeCount(), "the first poll should confirm absence exactly once")
@@ -530,7 +538,8 @@ func TestRelayManualAgmsgInstallIsDiscoveredAfterConfirmedAbsence(t *testing.T) 
 	require.NoError(t, err)
 	endpoint := fixture.endpoints["endpoint-a.invalid"]
 
-	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, func(visit func(*config.Config)) { visit(fixture.cfg) })
+	relay := setupBoard(fixture.cfg, fixture.pool, fixture.tools, nil,
+		func(visit func(*config.Config)) { visit(fixture.cfg) })
 	require.NotNil(t, relay)
 	require.NoError(t, relay.Poll(context.Background()))
 	firstProbeCount := endpoint.presenceProbeCount()

@@ -64,7 +64,7 @@ func classifyWriteRPCError(err error) error {
 // ordinary transient failures (everything else).
 func (c *Client) WriteMessage(ctx context.Context, h host.Host, write relay.Write) error {
 	if err := relay.ValidateWrite(write); err != nil {
-		return err
+		return err //nolint:wrapcheck // transparent shared validation contract
 	}
 	startCtx, cancel := context.WithTimeout(ctx, connectionTimeout)
 	path, err := c.tool.start(startCtx, h)

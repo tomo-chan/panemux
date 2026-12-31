@@ -40,6 +40,7 @@ import (
 	"panemux/internal/board"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
+	"panemux/internal/relay"
 )
 
 // agmsgPathEnv names the install under test. Absent means skip: a
@@ -399,8 +400,10 @@ func TestAgmsgContract_JoinUsesThePaneIDVerbatim(t *testing.T) {
 // keep passing after panemux started sending something different, which is
 // half of what this contract exists to detect.
 
-// contractClient returns panemux's own local agmsg client, pointed at a
-// throwaway copy of a real install with a team already joined.
+// contractClient returns panemux's own composite client — reads through the
+// script adapter, writes through the idempotent sink exactly as production
+// does — pointed at a throwaway copy of a real install with a team already
+// joined.
 func contractClient(t *testing.T, team string) (board.MessageClient, string) {
 	t.Helper()
 
@@ -413,7 +416,43 @@ func contractClient(t *testing.T, team string) (board.MessageClient, string) {
 
 	pool := hostexec.New(hostexec.Options{})
 	t.Cleanup(pool.Close)
-	return agmsg.NewRemoteAgmsgClient(host.Local.BoardID(), root, host.Bind(pool, host.Local)), project
+	return contractCompositeClient{
+		RemoteAgmsgClient: agmsg.NewRemoteAgmsgClient(host.Local.BoardID(), root, host.Bind(pool, host.Local)),
+		pool:              pool,
+		root:              root,
+	}, project
+}
+
+// contractCompositeClient pairs panemux's read client with the write shape
+// production now uses everywhere — send.sh invoked with validated positional
+// identities, the body on stdin behind --body - --force. The sink that wraps
+// this transport in production is panemux-internal; the contract being pinned
+// here is the agmsg script boundary itself.
+type contractCompositeClient struct {
+	*agmsg.RemoteAgmsgClient
+	pool *hostexec.Pool
+	root string
+}
+
+func (c contractCompositeClient) WriteMessage(ctx context.Context, write relay.Write) error {
+	script := fmt.Sprintf("%s %s %s %s --body - --force",
+		contractShellQuote(c.root+"/scripts/send.sh"), contractShellQuote(write.Team),
+		contractShellQuote(write.From), contractShellQuote(write.To))
+	_, err := c.pool.RunInput(ctx, host.Local, script, strings.NewReader(write.Body))
+	return err //nolint:wrapcheck // test seam
+}
+
+func contractShellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+// contractWrite sends one body through the production write shape.
+func contractWrite(ctx context.Context, t *testing.T, client board.MessageClient, team, from, to, body string) {
+	t.Helper()
+	require.NoError(t, client.WriteMessage(ctx, relay.Write{
+		Source: relay.Source{Host: "test", Team: team, RowID: "row-contract"},
+		Team:   team, From: from, To: to, Body: body,
+	}))
 }
 
 func contractCtx(t *testing.T) context.Context {
@@ -430,7 +469,7 @@ func TestAgmsgContract_SendThenSinceRoundTrip(t *testing.T) {
 	client, _ := contractClient(t, "contract")
 	ctx := contractCtx(t)
 
-	require.NoError(t, client.Send(ctx, "contract", "pane-a", "pane-b", "please review my latest commit"))
+	contractWrite(ctx, t, client, "contract", "pane-a", "pane-b", "please review my latest commit")
 
 	rows, err := client.Since(ctx, "contract", "", 100)
 	require.NoError(t, err)
@@ -451,7 +490,7 @@ func TestAgmsgContract_QualifiedIdentifiersRoundTrip(t *testing.T) {
 	ctx := contractCtx(t)
 	const body = "'quoted' $(id) `whoami`\n世界"
 	for _, pair := range [][2]string{{"orch.1@local", "worker.2@ssh:build.1"}, {"worker.2@ssh:build.1", "orch.1@local"}} {
-		require.NoError(t, client.Send(ctx, "contract", pair[0], pair[1], body))
+		contractWrite(ctx, t, client, "contract", pair[0], pair[1], body)
 	}
 	rows, err := client.Since(ctx, "contract", "", 100)
 	require.NoError(t, err)
@@ -476,7 +515,7 @@ func TestAgmsgContract_MessageIDsAreOpaque(t *testing.T) {
 	ctx := contractCtx(t)
 
 	for _, body := range []string{"one", "two", "three"} {
-		require.NoError(t, client.Send(ctx, "contract", "pane-a", "pane-b", body))
+		contractWrite(ctx, t, client, "contract", "pane-a", "pane-b", body)
 	}
 
 	rows, err := client.Since(ctx, "contract", "", 100)
@@ -507,7 +546,7 @@ func TestAgmsgContract_SinceCursorAnchorsOnReturnedOrder(t *testing.T) {
 	ctx := contractCtx(t)
 
 	for _, body := range []string{"one", "two"} {
-		require.NoError(t, client.Send(ctx, "contract", "pane-a", "pane-b", body))
+		contractWrite(ctx, t, client, "contract", "pane-a", "pane-b", body)
 	}
 
 	first, err := client.Since(ctx, "contract", "", 100)
@@ -521,7 +560,7 @@ func TestAgmsgContract_SinceCursorAnchorsOnReturnedOrder(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, quiet, "a poll with no new rows must report nothing new")
 
-	require.NoError(t, client.Send(ctx, "contract", "pane-b", "pane-a", "three"))
+	contractWrite(ctx, t, client, "contract", "pane-b", "pane-a", "three")
 
 	next, err := client.Since(ctx, "contract", cursor, 100)
 	require.NoError(t, err)
@@ -538,7 +577,7 @@ func TestAgmsgContract_SinceLimitKeepsTheNewestRows(t *testing.T) {
 	ctx := contractCtx(t)
 
 	for _, body := range []string{"one", "two", "three", "four"} {
-		require.NoError(t, client.Send(ctx, "contract", "pane-a", "pane-b", body))
+		contractWrite(ctx, t, client, "contract", "pane-a", "pane-b", body)
 	}
 
 	rows, err := client.Since(ctx, "contract", "", 2)
@@ -561,7 +600,7 @@ func TestAgmsgContract_ShellMetacharacterBodyRoundTrips(t *testing.T) {
 	// here and the store re-parsed the body as shell or SQL.
 	const hostile = `it's ${HOME}; rm -rf /; $(id) ` + "`whoami`" + ` "quoted" 'single' -- DROP TABLE messages;`
 
-	require.NoError(t, client.Send(ctx, "contract", "pane-a", "pane-b", hostile))
+	contractWrite(ctx, t, client, "contract", "pane-a", "pane-b", hostile)
 
 	rows, err := client.Since(ctx, "contract", "", 100)
 	require.NoError(t, err)
@@ -578,7 +617,7 @@ func TestAgmsgContract_SystemRowRoundTrips(t *testing.T) {
 
 	const body = `{"kind":"board_status","state":"working","cwd":"/tmp/sample-project",` +
 		`"branch":"feature/x","summary":"fixing failing tests"}`
-	require.NoError(t, client.Send(ctx, "contract", "pane-a", board.SystemID, body))
+	contractWrite(ctx, t, client, "contract", "pane-a", board.SystemID, body)
 
 	rows, err := client.Since(ctx, "contract", "", 100)
 	require.NoError(t, err)
@@ -649,7 +688,7 @@ func TestAgmsgContract_InstalledVersionDoesNotFalselyWarn(t *testing.T) {
 func TestAgmsgContract_TrailingNewlinesAreNormalized(t *testing.T) {
 	client, _ := contractClient(t, "contract")
 	ctx := contractCtx(t)
-	require.NoError(t, client.Send(ctx, "contract", "pane-a", "pane-b", "first\n世界\n\n"))
+	contractWrite(ctx, t, client, "contract", "pane-a", "pane-b", "first\n世界\n\n")
 	rows, err := client.Since(ctx, "contract", "", 100)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
@@ -661,7 +700,7 @@ func TestAgmsgContract_OptionLikeBodiesRoundTrip(t *testing.T) {
 	ctx := contractCtx(t)
 	bodies := []string{"--force", "--body", "--body-file", "--", "--help", "--force\n'quoted' $(id) 世界"}
 	for _, body := range bodies {
-		require.NoError(t, client.Send(ctx, "contract", "orch@local", "impl@ssh:build", body))
+		contractWrite(ctx, t, client, "contract", "orch@local", "impl@ssh:build", body)
 	}
 	rows, err := client.Since(ctx, "contract", "", 100)
 	require.NoError(t, err)
@@ -679,7 +718,11 @@ func TestAgmsgContract_SSHKeyCharactersSendAndHistory(t *testing.T) {
 	runScript(t, scripts, "join.sh", "contract", "pane-a", "claude-code", t.TempDir(), "--force")
 	pool := hostexec.New(hostexec.Options{})
 	t.Cleanup(pool.Close)
-	client := agmsg.NewRemoteAgmsgClient("local", root, host.Bind(pool, host.Local))
+	client := contractCompositeClient{
+		RemoteAgmsgClient: agmsg.NewRemoteAgmsgClient("local", root, host.Bind(pool, host.Local)),
+		pool:              pool,
+		root:              root,
+	}
 	for _, key := range []string{"build1", "build.1_x-y", "build+1", "開発機", "開発+1_x-y.dev", "de\u0301v"} {
 		t.Run(key, func(t *testing.T) {
 			remote := "pane-b@ssh:" + key
@@ -691,8 +734,8 @@ func TestAgmsgContract_SSHKeyCharactersSendAndHistory(t *testing.T) {
 			require.Contains(t, history, "public request")
 			require.Contains(t, history, "public reply")
 			t.Logf("public send/history preserve key %q in both directions", key)
-			require.NoError(t, client.Send(contractCtx(t), "contract", remote, "pane-a@local", "client request"))
-			require.NoError(t, client.Send(contractCtx(t), "contract", "pane-a@local", remote, "client reply"))
+			contractWrite(contractCtx(t), t, client, "contract", remote, "pane-a@local", "client request")
+			contractWrite(contractCtx(t), t, client, "contract", "pane-a@local", remote, "client reply")
 			rows, err := client.Since(contractCtx(t), "contract", "", 100)
 			require.NoError(t, err)
 			require.GreaterOrEqual(t, len(rows), 4)

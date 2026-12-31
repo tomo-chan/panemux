@@ -86,15 +86,20 @@ func TestWriteBoardMessageRejectsInvalidShapeBeforeHandler(t *testing.T) {
 	rpc := writeTestRPC(t, address)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	for _, test := range []struct {
+	for _, test := range []struct { //nolint:govet // fieldalignment: test-only table grouped by use
 		name   string
 		mutate func(*hostagentpb.BoardWriteRequest)
 	}{
 		{name: "empty row id", mutate: func(r *hostagentpb.BoardWriteRequest) { r.SourceRowId = "" }},
-		{name: "id team mismatch", mutate: func(r *hostagentpb.BoardWriteRequest) { r.SourceTeam = "other" }},
+		{name: "id team mismatch", mutate: func(r *hostagentpb.BoardWriteRequest) {
+			r.SourceTeam = "other"
+		}},
 		{name: "NUL body", mutate: func(r *hostagentpb.BoardWriteRequest) { r.Body = "bad\x00body" }},
 		{name: "empty body", mutate: func(r *hostagentpb.BoardWriteRequest) { r.Body = "\n" }},
-		{name: "invalid team", mutate: func(r *hostagentpb.BoardWriteRequest) { r.Team = "bad/team"; r.SourceTeam = "bad/team" }},
+		{name: "invalid team", mutate: func(r *hostagentpb.BoardWriteRequest) {
+			r.Team = "bad/team"
+			r.SourceTeam = "bad/team"
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			req := &hostagentpb.BoardWriteRequest{
@@ -110,7 +115,7 @@ func TestWriteBoardMessageRejectsInvalidShapeBeforeHandler(t *testing.T) {
 }
 
 func TestWriteBoardMessageMapsHandlerErrors(t *testing.T) {
-	for _, test := range []struct {
+	for _, test := range []struct { //nolint:govet // fieldalignment: test-only table grouped by use
 		name string
 		err  error
 		code codes.Code
@@ -158,7 +163,9 @@ type writeClientInput struct {
 	missing bool
 }
 
-func (in writeClientInput) run(_ context.Context, _ host.Host, script string, _ io.Reader, _ ...string) ([]byte, error) {
+func (in writeClientInput) run(
+	_ context.Context, _ host.Host, script string, _ io.Reader, _ ...string,
+) ([]byte, error) {
 	switch script {
 	case checkScript:
 		if in.missing {

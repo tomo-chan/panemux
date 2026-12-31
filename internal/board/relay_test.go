@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"panemux/internal/relay"
 )
 
 type sentMessage struct{ Team, From, To, Body string }
@@ -27,6 +29,7 @@ type fakeMessageClient struct {
 	sinceLimits []int
 	sinceAfter  []string
 	sendCalls   []sentMessage
+	writeIDs    []relay.Source
 	mu          sync.Mutex
 }
 
@@ -43,10 +46,11 @@ func (f *fakeMessageClient) Since(_ context.Context, _, afterID string, limit in
 	return fakeRowsAfter(f.sinceRows, afterID), nil
 }
 
-func (f *fakeMessageClient) Send(_ context.Context, team, from, to, body string) error {
+func (f *fakeMessageClient) WriteMessage(_ context.Context, write relay.Write) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.sendCalls = append(f.sendCalls, sentMessage{Team: team, From: from, To: to, Body: body})
+	f.sendCalls = append(f.sendCalls, sentMessage{Team: write.Team, From: write.From, To: write.To, Body: write.Body})
+	f.writeIDs = append(f.writeIDs, write.Source)
 	return f.sendErr
 }
 
@@ -111,6 +115,9 @@ func TestRelay_Poll_ToKnownPaneDifferentHost_RelaysAndAppendsOnce(t *testing.T) 
 	require.Len(t, hostB.sendCalls, 1)
 	want := sentMessage{Team: "panemux", From: "claude-a@local", To: "codex-b", Body: "please review"}
 	assert.Equal(t, want, hostB.sendCalls[0])
+	require.Len(t, hostB.writeIDs, 1)
+	assert.Equal(t, relay.Source{Host: "local", Team: "panemux", RowID: "1"}, hostB.writeIDs[0],
+		"the write identity is the source host, team, and opaque source row ID the sink deduplicates on")
 }
 
 // TestRelay_Poll_RelayedRowNotDoubleCounted is the regression test for the
@@ -540,7 +547,7 @@ func (d *deadlineCheckingMessageClient) Since(ctx context.Context, _, afterID st
 	return fakeRowsAfter(d.rows, afterID), nil
 }
 
-func (d *deadlineCheckingMessageClient) Send(ctx context.Context, _, _, _, _ string) error {
+func (d *deadlineCheckingMessageClient) WriteMessage(ctx context.Context, _ relay.Write) error {
 	return d.record(ctx)
 }
 
@@ -581,7 +588,7 @@ func (b *blockingMessageClient) Since(ctx context.Context, _, _ string, _ int) (
 	return nil, fmt.Errorf("blockingMessageClient: %w", ctx.Err())
 }
 
-func (b *blockingMessageClient) Send(ctx context.Context, _, _, _, _ string) error {
+func (b *blockingMessageClient) WriteMessage(ctx context.Context, _ relay.Write) error {
 	<-ctx.Done()
 	return fmt.Errorf("blockingMessageClient: %w", ctx.Err())
 }

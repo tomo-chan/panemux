@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type fakeTransport struct {
+type fakeTransport struct { //nolint:govet // fieldalignment: test-only fields are grouped by use
 	sendErr     error
 	messagesErr error
 	rows        []HistoryRow
@@ -82,7 +82,7 @@ func newTestSink(t *testing.T, path string, transport *fakeTransport) *Sink {
 }
 
 func TestValidateWriteRejectsBeforeTransport(t *testing.T) {
-	for _, test := range []struct {
+	for _, test := range []struct { //nolint:govet // fieldalignment: test-only table grouped by use
 		name   string
 		mutate func(*Write)
 	}{

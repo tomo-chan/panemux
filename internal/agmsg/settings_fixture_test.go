@@ -31,7 +31,7 @@ func TestSettingsFixtureGoAndBashAgree(t *testing.T) {
 				root := settingsObserverRoot(t)
 				for _, drop := range []bool{false, true} {
 					client := NewRemoteAgmsgClient("local", root, settingsFixtureRunner{drop: drop})
-					err := client.Send(context.Background(), "team", "from", "to", "body")
+					_, err := client.Since(context.Background(), "team", "", 10)
 					if drop {
 						require.Error(t, err, "missing final setting must fail, including an empty value")
 					} else {
@@ -49,6 +49,6 @@ func settingsObserverRoot(t *testing.T) string {
 	require.NoError(t, os.Mkdir(filepath.Join(root, "scripts"), 0700))
 	observer, err := filepath.Abs("testdata/self-name/observer.sh")
 	require.NoError(t, err)
-	require.NoError(t, os.Symlink(observer, filepath.Join(root, "scripts", "send.sh")))
+	require.NoError(t, os.Symlink(observer, filepath.Join(root, "scripts", "api.sh")))
 	return root
 }

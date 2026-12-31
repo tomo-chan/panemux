@@ -80,7 +80,7 @@ func TestSetupBoard_BoardEnabledPane_IsRoutedToItsHost(t *testing.T) {
 
 	pool := hostexec.New(hostexec.Options{})
 	t.Cleanup(pool.Close)
-	relay := setupBoard(cfg, pool, nil)
+	relay := setupBoard(cfg, pool, nil, nil)
 
 	require.NotNil(t, relay)
 	assert.Equal(t, map[string]string{"pane-a": "local"}, configuredBoardPanes(cfg, false))
@@ -95,7 +95,7 @@ func TestSetupBoard_NoAgmsgInstall_KeepsALazyRetryableClient(t *testing.T) {
 
 	pool := hostexec.New(hostexec.Options{})
 	t.Cleanup(pool.Close)
-	relay := setupBoard(cfg, pool, nil)
+	relay := setupBoard(cfg, pool, nil, nil)
 
 	require.NotNil(t, relay)
 	relay.Poll(context.Background())
@@ -119,7 +119,7 @@ func TestSetupBoard_UnparsableCursorFile_LogsAndContinues(t *testing.T) {
 
 	pool := hostexec.New(hostexec.Options{})
 	t.Cleanup(pool.Close)
-	relay := setupBoard(cfg, pool, nil)
+	relay := setupBoard(cfg, pool, nil, nil)
 
 	require.NotNil(t, relay)
 	assert.Contains(t, buf.String(), "loading relay cursor file")
@@ -140,7 +140,7 @@ func TestSetupBoard_ValidPersistedState_IsLoadedIntoTheRelay(t *testing.T) {
 
 	pool := hostexec.New(hostexec.Options{})
 	t.Cleanup(pool.Close)
-	relay := setupBoard(cfg, pool, nil)
+	relay := setupBoard(cfg, pool, nil, nil)
 
 	require.NotNil(t, relay)
 	assert.Equal(t, cursors, relay.Cursors(), "the parsed cursors must reach the relay")

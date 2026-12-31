@@ -112,7 +112,7 @@ func agentBoardSink() *relay.LazySink {
 	return relay.NewLazySink(func() (*relay.Sink, error) {
 		path, err := relay.WriteLogPath(relay.AgentScope)
 		if err != nil {
-			return nil, err
+			return nil, err //nolint:wrapcheck // transparent state-path contract
 		}
 		return relay.NewFileSink(path, agmsg.LocalRelayTransport{})
 	})

@@ -83,34 +83,6 @@ func TestE2EAgmsgFixturePositionalSeedingStillWorks(t *testing.T) {
 	require.Equal(t, body, rows[0].Body)
 }
 
-func TestAgmsgClientsRejectNULBeforeExecution(t *testing.T) {
-	for _, body := range []string{"\x00", "before\x00after", "\x00before", "after\x00", "--force\x00\n"} {
-		for _, mode := range []string{"remote", "lazy", "leased"} {
-			t.Run(mode+"/"+body, func(t *testing.T) {
-				calls := 0
-				runner := hostRunnerFunc(func(context.Context, string, ...string) ([]byte, error) {
-					calls++
-					return nil, nil
-				})
-				var client board.MessageClient = agmsg.NewRemoteAgmsgClient("local", "/opt/agmsg", runner)
-				if mode != "remote" {
-					lazy := agmsg.NewClient(agmsg.ClientConfig{HostID: "local", Path: "/opt/agmsg", Runner: runner})
-					client = lazy
-					if mode == "leased" {
-						leased, release, err := lazy.LeaseMessages()
-						require.NoError(t, err)
-						defer release()
-						client = leased
-					}
-				}
-				err := client.Send(context.Background(), "panemux", "worker", "orch@ssh:build", body)
-				require.ErrorContains(t, err, "NUL")
-				require.Zero(t, calls, "unsupported bytes must fail before discovery or send execution")
-			})
-		}
-	}
-}
-
 // A rejected relay send is logged and retained at its original source, rather
 // than claiming successful delivery of altered bytes.
 func TestRelayNULBodyRejectionIsNotForwarded(t *testing.T) {
@@ -126,8 +98,8 @@ func TestRelayNULBodyRejectionIsNotForwarded(t *testing.T) {
 	})
 	relay := board.NewRelay(board.RelayConfig{Team: "panemux", Limit: 100, BackfillLimit: 1000,
 		Clients: map[string]board.MessageClient{
-			"local":     agmsg.NewRemoteAgmsgClient("local", "/opt/agmsg", source),
-			"ssh:build": agmsg.NewRemoteAgmsgClient("ssh:build", "/opt/agmsg", dest),
+			"local":     newHarnessClient(t, "local", "/opt/agmsg", source),
+			"ssh:build": newHarnessClient(t, "ssh:build", "/opt/agmsg", dest),
 		}})
 	require.NoError(t, relay.Poll(context.Background()))
 	require.Contains(t, logs.String(), "NUL")
@@ -142,14 +114,16 @@ func TestPaneRelaySSHKeySendAndReply(t *testing.T) {
 			pool := hostexec.New(hostexec.Options{})
 			t.Cleanup(pool.Close)
 			runner := host.Bind(pool, host.Local)
-			local := agmsg.NewRemoteAgmsgClient("local", localRoot, runner)
+			local := newHarnessClient(t, "local", localRoot, runner)
 			remoteID := host.Host(key).BoardID()
-			remote := agmsg.NewRemoteAgmsgClient(remoteID, remoteRoot, runner)
+			remote := newHarnessClient(t, remoteID, remoteRoot, runner)
+			localSeed := harnessTransport{runner: runner, root: localRoot}
+			remoteSeed := harnessTransport{runner: runner, root: remoteRoot}
 			relay := board.NewRelay(board.RelayConfig{Team: "panemux-e2e", Limit: 100, BackfillLimit: 1000,
 				Clients:   map[string]board.MessageClient{"local": local, remoteID: remote},
 				PaneHosts: map[string]string{"pane-a": "local", "pane-b": remoteID}})
 			ctx := context.Background()
-			require.NoError(t, local.Send(ctx, "panemux-e2e", "pane-a", "pane-b", "request"))
+			require.NoError(t, localSeed.Send(ctx, "panemux-e2e", "pane-a", "pane-b", "request"))
 			require.NoError(t, relay.Poll(ctx))
 			received, err := remote.Since(ctx, "panemux-e2e", "", 100)
 			require.NoError(t, err)
@@ -157,7 +131,7 @@ func TestPaneRelaySSHKeySendAndReply(t *testing.T) {
 			require.Equal(t, "pane-a@local", received[0].From)
 			require.Equal(t, "pane-b", received[0].To)
 			require.Equal(t, "request", received[0].Body)
-			require.NoError(t, remote.Send(ctx, "panemux-e2e", "pane-b", received[0].From, "reply"))
+			require.NoError(t, remoteSeed.Send(ctx, "panemux-e2e", "pane-b", received[0].From, "reply"))
 			require.NoError(t, relay.Poll(ctx))
 			returned, err := local.Since(ctx, "panemux-e2e", "", 100)
 			require.NoError(t, err)

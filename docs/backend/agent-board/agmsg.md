@@ -25,7 +25,7 @@ files:
 | List teams | `api.sh get teams` |
 | List members | `api.sh get teams <team> members` |
 | Read messages | `api.sh get teams <team> messages [--agent <name>] [--limit N] [--before-id <id>]` |
-| Send | `send.sh <team> <from> <to> --body - --force` (decoded body on stdin) |
+| Send | `send.sh <team> <from> <to> --body - --force` (body on stdin) |
 
 - **Incremental reads**: `api.sh` returns JSONL oldest-first without consuming messages, using
   opaque equality-only IDs. Because agmsg offers backward pagination (`--before-id`) without a
@@ -33,7 +33,10 @@ files:
   cursor. A missing cursor treats the whole window as new (possible replay); bursts exceeding the
   limit drop oldest overflow rows.
 - **Board writes**: every write uses `send.sh --force` because `_system` and remote names are not
-  local roster members. Because `--force` makes `from` forgeable, relay sender validation and the
+  local roster members. Writes are owned by `internal/relay`'s idempotent sink: on the panemux host
+  the server's in-process sink, on remote hosts the host agent's sink behind the write RPC — the
+  server never writes a remote store over the SSH exec channel. Because `--force` makes `from`
+  forgeable, relay sender validation and the
   own-send ledger remain mandatory ([Sender validation](relay.md#addresses-forwarding-and-sender-validation)).
 - **Discovery and fixed path**: detected at `~/.agents/skills/agmsg/scripts/api.sh` (expanded
   against local or remote user home; public path override removed; `npx`/`npm` bootstrap never
@@ -146,8 +149,8 @@ Verifies command construction, escaping, parser, cursor, availability, and captu
 capture and `agmsg-v1.7.1/get_qualified_messages.jsonl` from commit
 `f5898f49eb3d3c079c446dab4bca715b832da313`, never hand-authored). Covers SSH key characters
 (`TestAgmsgContract_SSHKeyCharactersSendAndHistory`, `TestPaneRelaySSHKeySendAndReply`), E2E
-`send.sh` fixture (`--body -` and positional seeding), NUL rejection across direct/lazy/leased
-clients, and Bash startup/pane isolation (`TestAgmsgBashStartupAndPaneIsolation` across `sh`,
+`send.sh` fixture (`--body -` and positional seeding), NUL and empty-body rejection in
+`internal/relay`'s write validation, and Bash startup/pane isolation (`TestAgmsgBashStartupAndPaneIsolation` across `sh`,
 `bash`, `zsh` login shells).
 
 - **Environment audit ledger (pinned to agmsg v1.7.1, `f5898f49eb3d3c079c446dab4bca715b832da313`)**:

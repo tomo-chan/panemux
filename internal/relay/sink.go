@@ -51,7 +51,7 @@ type Sink struct {
 func NewSink(transport Transport, log WriteLog) (*Sink, error) {
 	state, err := log.Load()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load write log: %w", err)
 	}
 	return &Sink{transport: transport, log: log, state: state}, nil
 }

@@ -125,5 +125,6 @@ func (l FileWriteLog) Save(state WriteLogState) error {
 	if err != nil {
 		return fmt.Errorf("encode relay write log: %w", err)
 	}
-	return fileops.AtomicWrite(l.Path, data, writeLogFileMode, "relay write log") //nolint:wrapcheck // preserve file step attribution
+	//nolint:wrapcheck // preserve file step attribution
+	return fileops.AtomicWrite(l.Path, data, writeLogFileMode, "relay write log")
 }

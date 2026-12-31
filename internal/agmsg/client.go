@@ -4,7 +4,6 @@ package agmsg
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"panemux/internal/board"
@@ -26,7 +25,6 @@ type ClientConfig struct {
 	BeginCall        func() (func(), error)
 	Revision         func() uint64
 	Runner           host.Runner
-	SendRunner       host.Runner
 	Now              func() time.Time
 	HostID           string
 	Path             string
@@ -47,10 +45,8 @@ func NewClient(cfg ClientConfig) *Client {
 		absentRetryAfter = DefaultAbsentRetryAfter
 	}
 	return &Client{beginCall: cfg.BeginCall, revision: cfg.Revision, id: cfg.HostID, path: path,
-		runner: cfg.Runner, sendRunner: cfg.SendRunner, now: now, absentRetryAfter: absentRetryAfter}
+		runner: cfg.Runner, now: now, absentRetryAfter: absentRetryAfter}
 }
-
-var _ board.MessageClient = (*Client)(nil)
 
 func resolveHostAgmsgPath(ctx context.Context, runner host.Runner, path string) (string, error) {
 	resolved, err := ResolveRemoteAgmsgPath(ctx, runner, path)
@@ -66,7 +62,6 @@ func resolveHostAgmsgPath(ctx context.Context, runner host.Runner, path string) 
 // probes leave the cache mutex free while doing I/O.
 type Client struct {
 	runner              host.Runner
-	sendRunner          host.Runner
 	absentRetryAt       time.Time
 	beginCall           func() (func(), error)
 	revision            func() uint64
@@ -81,7 +76,7 @@ type Client struct {
 }
 
 func (c *Client) HostID() string { return c.id }
-func (c *Client) ready(ctx context.Context, runner host.Runner) (board.MessageClient, error) {
+func (c *Client) ready(ctx context.Context, runner host.Runner) (*RemoteAgmsgClient, error) {
 	c.mu.Lock()
 	client, known := c.cachedClient(runner)
 	absentRetry := !known && c.absent
@@ -115,7 +110,7 @@ func (c *Client) ready(ctx context.Context, runner host.Runner) (board.MessageCl
 // cachedClient requires mu. The cache records discovery, not the execution lane.
 // A due absence retry is marked before probing so transport failures cannot
 // turn every relay poll into another SSH probe.
-func (c *Client) cachedClient(runner host.Runner) (board.MessageClient, bool) {
+func (c *Client) cachedClient(runner host.Runner) (*RemoteAgmsgClient, bool) {
 	if c.absent {
 		now := c.now()
 		if c.absentProbeInFlight || now.Before(c.absentRetryAt) {
@@ -141,7 +136,7 @@ func (c *Client) endAbsentRetryProbe() {
 // Concurrent successful discoveries publish one cache entry and one warning.
 func (c *Client) finishProbe(
 	runner host.Runner, path string, present bool, version string, versionErr error, absentRetry bool,
-) board.MessageClient {
+) *RemoteAgmsgClient {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if absentRetry {
@@ -184,24 +179,4 @@ func (c *Client) since(ctx context.Context, team, after string, limit int) ([]bo
 		return nil, fmt.Errorf("read host messages: %w", err)
 	}
 	return rows, nil
-}
-func (c *Client) send(ctx context.Context, team, from, to, body string) error {
-	if err := validateMessageBody(body); err != nil {
-		return err
-	}
-	runner := c.sendRunner
-	if runner == nil {
-		runner = c.runner
-	}
-	client, err := c.ready(ctx, runner)
-	if err != nil {
-		return err
-	}
-	if client == nil {
-		return errors.New("agmsg is not installed on host")
-	}
-	if err := client.Send(ctx, team, from, to, body); err != nil {
-		return fmt.Errorf("send host message: %w", err)
-	}
-	return nil
 }
