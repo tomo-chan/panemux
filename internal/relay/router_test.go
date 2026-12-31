@@ -520,6 +520,16 @@ func TestRouterReturnsMalformedNoticeFailure(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidWrite)
 }
 
+func TestRouterReturnsOversizedNoticeFailure(t *testing.T) {
+	source := &fakeDestinationLink{writeErr: ErrInvalidWrite}
+	router := newTestRouter(t, map[string]DestinationLink{"local": source}, newManualClock())
+	row := routerRow("bob@ssh:dev")
+	row.Body = ""
+	row.BodyOversized = true
+	_, err := router.HandleRow(context.Background(), "local", row)
+	require.ErrorIs(t, err, ErrInvalidWrite)
+}
+
 func TestRouterCanceledBeforeDestinationAttempt(t *testing.T) {
 	router := newTestRouter(t, map[string]DestinationLink{}, newManualClock())
 	ctx, cancel := context.WithCancel(context.Background())
