@@ -2,10 +2,12 @@ package relay
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -261,6 +263,30 @@ func TestSinkWrittenRecordsHaveACountBound(t *testing.T) {
 		"the row evicted by the bound is outside the duplicate-suppression window")
 }
 
+func TestSinkCompletedRecordStoresDigestAndLengthInsteadOfBody(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	transport := &fakeTransport{}
+	write := validWrite()
+	write.Body = strings.Repeat("0123456789abcdef", 1024)
+	sink := newTestSink(t, path, transport)
+
+	require.NoError(t, sink.Write(context.Background(), write))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	persisted := string(data)
+	sum := sha256.Sum256([]byte(write.Body))
+	assert.NotContains(t, persisted, write.Body, "completed rows must not become a second plaintext message store")
+	assert.NotContains(t, persisted, `"body":`, "only an unresolved intent may retain the body")
+	assert.Contains(t, persisted, fmt.Sprintf(`"body_sha256":"%x"`, sum))
+	assert.Contains(t, persisted, fmt.Sprintf(`"body_length":%d`, len(write.Body)))
+	assert.Less(t, len(data), len(write.Body),
+		"digest-only completed rows keep the durable file bounded independently of body size")
+
+	restarted := newTestSink(t, path, transport)
+	require.NoError(t, restarted.Write(context.Background(), write))
+	assert.Equal(t, 1, transport.sendCount(), "digest and length must be enough for duplicate suppression")
+}
+
 func TestSinkAbandonsIntentWhenTransportProvesWriteNotStored(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay-writes.json")
 	write := validWrite()
@@ -404,6 +430,25 @@ func TestSinkVerifiesUncertainIntentAgainstHistoryBeforeBaseline(t *testing.T) {
 	assert.Equal(t, 1, transport.sendCount(), "an exact tuple after the baseline proves the uncertain write")
 }
 
+func TestSinkResendsWhenExactTupleIsBeforeBaseline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{
+		sendErr: errors.New("response lost"),
+		rows: []HistoryRow{
+			{ID: "older-copy", Team: write.Team, From: write.From, To: write.To, Body: write.Body},
+			{ID: "baseline", Team: write.Team, From: "someone", To: "orch", Body: "before"},
+		},
+	}
+	sink := newTestSink(t, path, transport)
+	require.Error(t, sink.Write(context.Background(), write))
+
+	transport.sendErr = nil
+	require.NoError(t, sink.Write(context.Background(), write))
+	assert.Equal(t, 2, transport.sendCount(),
+		"an exact tuple older than the baseline is not evidence of the uncertain send")
+}
+
 func TestSinkResendsWhenUncertainIntentIsAbsentBeforeBaseline(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay-writes.json")
 	write := validWrite()
@@ -496,7 +541,7 @@ func TestSinkVerificationFindsCommittedRowOnAnOlderPage(t *testing.T) {
 	assert.Equal(t, 1, transport.sendCount(), "the committed row is found while paging back to the baseline")
 }
 
-func TestSinkVerificationReportsMissingBaseline(t *testing.T) {
+func TestSinkResendsWhenBaselineIsAbsentFromDestinationHistory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay-writes.json")
 	write := validWrite()
 	transport := &fakeTransport{
@@ -505,9 +550,35 @@ func TestSinkVerificationReportsMissingBaseline(t *testing.T) {
 	}
 	sink := newTestSink(t, path, transport)
 	require.Error(t, sink.Write(context.Background(), write))
+
 	transport.rows = []HistoryRow{{ID: "other", Team: write.Team, From: "someone", To: "orch", Body: "other"}}
-	err := sink.Write(context.Background(), write)
-	require.ErrorContains(t, err, "baseline is absent")
+	transport.sendErr = nil
+	require.NoError(t, sink.Write(context.Background(), write))
+	assert.Equal(t, 2, transport.sendCount(),
+		"a missing baseline leaves the write unproven, so duplication is preferable to loss")
+
+	next := writeForRow(write, "row-2", "next")
+	require.NoError(t, sink.Write(context.Background(), next))
+	assert.Equal(t, 3, transport.sendCount(), "settling the unproven write must unblock later rows")
+}
+
+func TestSinkResendsWhenExactTupleIsUnprovenWithoutBaseline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{
+		sendErr: errors.New("response lost"),
+		rows:    []HistoryRow{{ID: "baseline", Team: write.Team, From: "someone", To: "orch", Body: "before"}},
+	}
+	sink := newTestSink(t, path, transport)
+	require.Error(t, sink.Write(context.Background(), write))
+
+	transport.rows = []HistoryRow{{
+		ID: "unproven-copy", Team: write.Team, From: write.From, To: write.To, Body: write.Body,
+	}}
+	transport.sendErr = nil
+	require.NoError(t, sink.Write(context.Background(), write))
+	assert.Equal(t, 2, transport.sendCount(),
+		"without the baseline the same tuple cannot be placed after the send attempt, so it is not proof")
 }
 
 func TestSinkVerificationReportsPaginationWithoutBackwardProgress(t *testing.T) {
@@ -638,7 +709,7 @@ func TestSinkResendsWhenEmptyBaselineHistoryHasOnlyUnprovenPartialPage(t *testin
 		"a partial page without the exact tuple is no proof when the original baseline was empty")
 }
 
-func TestSinkVerificationReportsMissingBaselineWhenHistoryIsEmpty(t *testing.T) {
+func TestSinkResendsWhenBaselineIsAbsentBecauseHistoryIsEmpty(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay-writes.json")
 	write := validWrite()
 	transport := &fakeTransport{
@@ -649,9 +720,9 @@ func TestSinkVerificationReportsMissingBaselineWhenHistoryIsEmpty(t *testing.T) 
 	require.Error(t, sink.Write(context.Background(), write))
 
 	transport.rows = nil
-	err := sink.Write(context.Background(), write)
-	require.ErrorContains(t, err, "baseline is absent")
-	assert.Equal(t, 1, transport.sendCount(), "an empty history cannot prove either the write or its baseline")
+	transport.sendErr = nil
+	require.NoError(t, sink.Write(context.Background(), write))
+	assert.Equal(t, 2, transport.sendCount(), "an empty history cannot prove either the write or its baseline")
 }
 
 func TestLazySinkConstructsOnceAndCachesFailure(t *testing.T) {

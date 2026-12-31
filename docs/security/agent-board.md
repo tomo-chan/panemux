@@ -62,8 +62,12 @@ Write executions (the sink's transport on each host) must satisfy all of:
 - Record the durable write intent before invoking `send.sh` and record completion only afterward.
   An uncertain outcome is resolved against local agmsg history using the pre-send baseline before a
   later write from the same source stream may proceed; only the exact `(team, from, to, body)`
-  tuple is evidence of storage. Completed dedupe records are bounded to 1024 per source host/team,
-  and failed certain non-storage may abandon only its own intent.
+  tuple ordered after that baseline is evidence of storage. If the baseline is absent at the end of
+  history, the write remains unproven and is retried rather than blocking the stream permanently.
+  Completed dedupe records are bounded to 1024 per source host/team and store only the body's
+  SHA-256 digest and byte length with the non-body tuple; within the sink write log, plaintext
+  bodies may be retained only in unresolved intents, where retry requires them. Failed certain
+  non-storage may abandon only its own intent.
 - Pipe the body to `send.sh --body -` on stdin (never as an option-bearing argument).
 
 Remote read calls must satisfy all of:

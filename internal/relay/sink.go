@@ -2,6 +2,8 @@ package relay
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sync"
@@ -90,8 +92,10 @@ func (l *LazySink) Write(ctx context.Context, write Write) error {
 }
 
 func writeRecordOf(write Write) WriteRecord {
+	bodySum := sha256.Sum256([]byte(write.Body))
 	return WriteRecord{
-		RowID: write.Source.RowID, Team: write.Team, From: write.From, To: write.To, Body: write.Body,
+		RowID: write.Source.RowID, Team: write.Team, From: write.From, To: write.To,
+		BodySHA256: hex.EncodeToString(bodySum[:]), BodyLength: len(write.Body),
 	}
 }
 
@@ -167,7 +171,7 @@ func (s *Sink) Write(ctx context.Context, write Write) error {
 	if err != nil {
 		return err
 	}
-	intent := &WriteIntent{WriteRecord: record, BaselineID: baseline}
+	intent := &WriteIntent{WriteRecord: record, Body: write.Body, BaselineID: baseline}
 	source.Intent = intent
 	if err := s.saveLocked(); err != nil {
 		source.Intent = nil
@@ -255,35 +259,41 @@ func (s *Sink) markWrittenLocked(source *SourceState, intent *WriteIntent) error
 }
 
 // verifyIntentWrittenLocked scans backward from the newest page until the
-// baseline recorded before the original send. Exact tuple equality is the only
-// evidence agmsg's public schema can provide; it carries no idempotency key.
+// baseline recorded before the original send. Exact tuple equality is evidence
+// only when the baseline orders it after the send attempt; agmsg carries no
+// idempotency key. If the baseline itself is no longer visible at the end of
+// history, the write remains unproven and the caller retries it, preferring a
+// possible duplicate over silent loss.
 func (s *Sink) verifyIntentWrittenLocked(ctx context.Context, intent *WriteIntent) (bool, error) {
 	beforeID := ""
+	exactTupleSeen := false
 	for {
 		rows, err := s.transport.Messages(ctx, intent.Team, beforeID, writeHistoryPageSize)
 		if err != nil {
 			return false, fmt.Errorf("read relay write history for verification: %w", err)
 		}
 		if len(rows) == 0 {
-			if intent.BaselineID == "" {
-				return false, nil
-			}
-			return false, errors.New("relay write baseline is absent from the destination history")
+			return false, nil
 		}
+		baselineFound := false
 		for i := len(rows) - 1; i >= 0; i-- {
 			row := rows[i]
 			if intent.BaselineID != "" && row.ID == intent.BaselineID {
-				return false, nil
+				baselineFound = true
+				break
 			}
 			if row.Team == intent.Team && row.From == intent.From && row.To == intent.To && row.Body == intent.Body {
-				return true, nil
+				if intent.BaselineID == "" {
+					return true, nil
+				}
+				exactTupleSeen = true
 			}
 		}
+		if baselineFound {
+			return exactTupleSeen, nil
+		}
 		if len(rows) < writeHistoryPageSize {
-			if intent.BaselineID == "" {
-				return false, nil
-			}
-			return false, errors.New("relay write baseline is absent from the destination history")
+			return false, nil
 		}
 		next := rows[0].ID
 		if next == "" || next == beforeID {

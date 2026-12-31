@@ -38,12 +38,15 @@ files:
   the server never writes a remote store over the SSH exec channel. Because `--force` makes `from`
   forgeable, relay sender validation and the own-send ledger remain mandatory
   ([Sender validation](relay.md#addresses-forwarding-and-sender-validation)). agmsg carries no
-  idempotency key in its public schema, so the sink's only evidence is exact tuple equality in
-  destination history. It records an intent plus pre-send baseline before execution, completes or
-  resends an uncertain write by scanning backward to that baseline, abandons an attempt agmsg proves
-  was not stored, and retains at most 1024 completed exact tuples per source host/team. The write
-  RPC caps protobuf messages at 16 MiB in each direction; an oversized write fails before the agent
-  executes `send.sh`, with no chunked fallback.
+  idempotency key in its public schema, so the sink's only evidence is exact tuple equality ordered
+  after the pre-send baseline in destination history. It records an intent plus that baseline before
+  execution, completes or resends an uncertain write by scanning backward to the baseline, resends
+  when the baseline itself is absent at the end of history, abandons an attempt agmsg proves was not
+  stored, and retains at most 1024 completed records per source host/team. Completed records carry
+  the body's SHA-256 digest and byte length rather than plaintext; within the write log, only an
+  unresolved intent retains the body for retry. The write RPC caps protobuf messages at 16 MiB in
+  each direction; an oversized
+  write fails before the agent executes `send.sh`, with no chunked fallback.
 - **Discovery and fixed path**: detected at `~/.agents/skills/agmsg/scripts/api.sh` (expanded
   against local or remote user home; public path override removed; `npx`/`npm` bootstrap never
   used). Remote SSH exec channels start a non-login, non-interactive shell whose `PATH` often omits

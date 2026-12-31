@@ -52,27 +52,32 @@ Panemux never reads or modifies agmsg's database or team files.
 - **Panemux owns**: configuration, host polling, cross-host routing, sender validation, the own-send
   ledger, relay cursor persistence, and the single agmsg script adapter.
 - **Writes are deduplicated sink writes**: every relayed row is written through `internal/relay`'s
-  sink, keyed by its source `(host, team, row ID)` plus the exact destination write tuple
-  `(team, from, to, body)`. Repeating that identical tuple is acknowledged without another send.
-  The same source row ID with different content is deliberately a new write: dropping it could lose
-  a row in a rebuilt source store, and this design prefers a possible duplicate over silent
-  loss. Remote destinations receive the write through the host agent's write RPC; the agent
+  sink, keyed by its source `(host, team, row ID)` plus the destination write tuple
+  `(team, from, to)` and the canonical body. Repeating that identical write is acknowledged without
+  another send. The same source row ID with different content is deliberately a new write: dropping
+  it could lose a row in a rebuilt source store, and this design prefers a possible duplicate over
+  silent loss. Remote destinations receive the write through the host agent's write RPC; the agent
   executes its local agmsg `send.sh` itself. Writes to the panemux host use the server's own
   in-process sink. Both owners keep separate atomic (`0600`) write logs under the panemux state
-  directory (agent scope on the agent host, server scope on the panemux host). Completed tuples are
+  directory (agent scope on the agent host, server scope on the panemux host). Completed records are
   retained oldest-to-newest, at most 1024 per source host/team, plus at most one unresolved intent;
-  rows evicted by that bound are outside the duplicate-suppression window. A host with no
-  write-capable agent is a non-delivery: the retired SSH-exec `send.sh` path does not return,
-  because a second write path would escape duplicate suppression.
+  rows evicted by that bound are outside the duplicate-suppression window. A completed record stores
+  the canonical body only as its SHA-256 digest and byte length, and dedupe compares that digest and
+  length with the non-body tuple; within the write log, the plaintext body is retained only in an
+  unresolved intent, where it is needed for retry. A host with no write-capable agent is a
+  non-delivery: the retired SSH-exec
+  `send.sh` path does not return, because a second write path would escape duplicate suppression.
 - **Write intents settle before reordering**: the sink records a durable intent and the newest
   destination row ID as its baseline before invoking agmsg, then records completion after the send.
   When agmsg proves the row was not stored, the sink abandons the intent. When the outcome is
   uncertain, the next write from the same source stream first scans destination history backward to
-  that baseline. An exact tuple after the baseline completes the intent without resending; absence
-  resends the write. Until the outcome is settled, later writes from that source stream fail rather
-  than overtaking it. This is lazy per-stream recovery, not a source-cursor retry: a single
-  uncertain write with no later write can remain unresolved until another write or restart retry
-  reaches the sink.
+  that baseline. An exact tuple ordered after the baseline completes the intent without resending;
+  absence resends the write. If the scan reaches the end of history without finding the baseline,
+  the write cannot be proven either way and is resent as well, preferring a possible duplicate over
+  silent loss. Until the outcome is settled, later writes from that source stream fail rather than
+  overtaking it. This is lazy per-stream recovery, not a source-cursor retry: a single uncertain
+  write with no later write can remain unresolved until another write or restart retry reaches the
+  sink.
 - **agmsg owns**: team membership, identities, durable message storage, delivery, and script
   behavior.
 - **State & persistence**: the relay is transport-only. It keeps no second message store and does

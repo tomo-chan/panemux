@@ -42,20 +42,26 @@ func WriteLogPath(scope string) (string, error) {
 	return filepath.Join(base, "panemux", scope, "relay-writes.json"), nil
 }
 
-// WriteRecord is the destination tuple and source row position of one write.
+// WriteRecord is the destination tuple and source row position of one
+// completed write. The body is represented by its SHA-256 digest and byte
+// length so the durable dedupe window does not become a second message store.
 type WriteRecord struct {
-	RowID string `json:"row_id"`
-	Team  string `json:"team"`
-	From  string `json:"from"`
-	To    string `json:"to"`
-	Body  string `json:"body"`
+	RowID      string `json:"row_id"`
+	Team       string `json:"team"`
+	From       string `json:"from"`
+	To         string `json:"to"`
+	BodySHA256 string `json:"body_sha256"`
+	BodyLength int    `json:"body_length"`
 }
 
-// WriteIntent is a write whose agmsg outcome is not yet recorded. BaselineID
-// is the newest destination row visible before the first send attempt.
+// WriteIntent is a write whose agmsg outcome is not yet recorded. Body is
+// retained only here because it is needed to retry an unproven write.
+// BaselineID is the newest destination row visible before the first send
+// attempt.
 type WriteIntent struct {
-	WriteRecord
+	Body       string `json:"body"`
 	BaselineID string `json:"baseline_id"`
+	WriteRecord
 }
 
 // writtenRecordLimit bounds the completed rows retained for one source stream.
@@ -113,9 +119,6 @@ func (l FileWriteLog) Load() (WriteLogState, error) {
 		for _, source := range byTeam {
 			if source == nil {
 				continue
-			}
-			for i := range source.Written {
-				source.Written[i].Body = CanonicalBody(source.Written[i].Body)
 			}
 			if source.Intent != nil {
 				source.Intent.Body = CanonicalBody(source.Intent.Body)

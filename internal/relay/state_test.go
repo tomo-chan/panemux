@@ -46,7 +46,9 @@ func TestFileWriteLogRoundTripAndCorruptState(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, state.Sources)
 
-	record := WriteRecord{RowID: "row-1", Team: "panemux", From: "worker@local", To: "orch", Body: "payload"}
+	record := writeRecordOf(Write{
+		Source: Source{RowID: "row-1"}, Team: "panemux", From: "worker@local", To: "orch", Body: "payload",
+	})
 	state.Sources["ssh:build"] = map[string]*SourceState{"panemux": {Written: []WriteRecord{record}}}
 	require.NoError(t, log.Save(state))
 	loaded, err := log.Load()
@@ -59,19 +61,21 @@ func TestFileWriteLogRoundTripAndCorruptState(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestFileWriteLogCanonicalizesPersistedBodies(t *testing.T) {
+func TestFileWriteLogCanonicalizesPersistedIntentBody(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay-writes.json")
-	legacy := `{"sources":{"ssh:build":{"panemux":{` +
-		`"written":[{"row_id":"row-1","team":"panemux","from":"worker@local","to":"orch","body":"payload\n\n"}],` +
+	persisted := `{"sources":{"ssh:build":{"panemux":{` +
+		`"written":[{"row_id":"row-1","team":"panemux","from":"worker@local","to":"orch",` +
+		`"body_sha256":"digest","body_length":7}],` +
 		`"intent":{"row_id":"row-2","team":"panemux","from":"worker@local","to":"orch",` +
-		`"body":"pending\n","baseline_id":"baseline"}}}}}`
-	require.NoError(t, os.WriteFile(path, []byte(legacy), 0600))
+		`"body_sha256":"digest","body_length":7,"body":"pending\n","baseline_id":"baseline"}}}}}`
+	require.NoError(t, os.WriteFile(path, []byte(persisted), 0600))
 	state, err := (FileWriteLog{Path: path}).Load()
 	require.NoError(t, err)
 	source := state.Sources["ssh:build"]["panemux"]
 	require.Len(t, source.Written, 1)
 	require.NotNil(t, source.Intent)
-	assert.Equal(t, "payload", source.Written[0].Body)
+	assert.Equal(t, "digest", source.Written[0].BodySHA256)
+	assert.Equal(t, 7, source.Written[0].BodyLength)
 	assert.Equal(t, "pending", source.Intent.Body)
 }
 
