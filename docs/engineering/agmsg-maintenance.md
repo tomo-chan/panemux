@@ -14,8 +14,9 @@ hermetic `make check` cannot run. Every verified run covers three real installat
 supported floor `v1.3.0` (tag resolution pinned to commit
 `3fc7d2b2512e08fde606a52538a34f8d97b0b85c`), the resolved target version, and a store created at the
 floor then upgraded to the target through `install.sh --update`. The upgraded-store check first
-requires the installed `VERSION` to normalize to the verified target checkout's release, so a
-silently no-oping target installer cannot pass.
+requires the installed `VERSION` to match exactly the provenance `install.sh` derives from the
+verified target checkout (the same git-describe shape for release tags and untagged full-SHA
+targets), so a silently no-oping target installer cannot pass.
 
 - **Daily (06:00 UTC / 15:00 JST)**: Resolves the newest stable `vN.N.N` tag via
   `git ls-remote --tags` (excluding `app-v*` and prereleases, peeling annotated tags with `^{}`).

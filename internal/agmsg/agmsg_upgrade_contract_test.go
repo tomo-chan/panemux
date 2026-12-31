@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"panemux/internal/agmsg"
 	"panemux/internal/board"
 )
 
@@ -67,11 +66,58 @@ func verifyUpgradeSource(t *testing.T, source, expectedSHA string) {
 
 func upgradeSourceVersion(t *testing.T, source string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(source, "VERSION"))
-	require.NoError(t, err, "the verified target checkout must carry agmsg's release VERSION")
-	version := strings.TrimSpace(string(data))
-	require.NotEmpty(t, version, "the verified target checkout must carry agmsg's release VERSION")
+	// install.sh records this exact git-describe provenance when installing
+	// from agmsg's own checkout, falling back to VERSION only for non-git
+	// sources. The upgrade contract's verified source is always a checkout.
+	args := []string{
+		"-C", source, "describe",
+		"--tags", "--always", "--dirty", "--abbrev=7", "--match", "v[0-9]*",
+	}
+	cmd := exec.Command("git", args...) //nolint:gosec // fixed git operands in an opt-in test harness
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "deriving the target provenance the way install.sh does: %s", out)
+	version := strings.TrimSpace(string(out))
+	require.NotEmpty(t, version, "git describe returned empty target provenance")
 	return version
+}
+
+func TestUpgradeSourceVersionUsesInstallerGitDescribeProvenance(t *testing.T) {
+	source := t.TempDir()
+	runGit := func(args ...string) string {
+		t.Helper()
+		argv := append([]string{"-C", source}, args...)
+		cmd := exec.Command("git", argv...) //nolint:gosec // fixed git operands in a test-local repository
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v failed: %s", args, out)
+		return strings.TrimSpace(string(out))
+	}
+	commit := func(message string) {
+		t.Helper()
+		runGit("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", message)
+	}
+
+	runGit("init", "--quiet")
+	require.NoError(t, os.WriteFile(filepath.Join(source, "VERSION"), []byte("1.10.1\n"), 0600))
+	runGit("add", "VERSION")
+	commit("release")
+	runGit("tag", "v1.10.1")
+	require.Equal(t, "v1.10.1", upgradeSourceVersion(t, source),
+		"the installer records git describe provenance, not the bare VERSION file, at a release tag")
+
+	require.NoError(t, os.WriteFile(filepath.Join(source, "after-release.txt"), []byte("after\n"), 0600))
+	runGit("add", "after-release.txt")
+	commit("after release")
+	head := runGit("rev-parse", "HEAD")
+	require.Len(t, head, 40)
+	untagged := "v1.10.1-1-g" + head[:7]
+	require.Equal(t, untagged, upgradeSourceVersion(t, source),
+		"an untagged commit must expect the same provenance install.sh writes")
+
+	require.NoError(t, os.WriteFile(filepath.Join(source, "after-release.txt"), []byte("dirty\n"), 0600))
+	require.Equal(t, untagged+"-dirty", upgradeSourceVersion(t, source),
+		"the expected provenance keeps install.sh's dirty-tree marker")
 }
 
 // isolatedUpgradeEnvironment keeps every installer and script write inside
@@ -171,9 +217,8 @@ func TestAgmsgContract_UpgradedStoreKeepsHistoryAndCursors(t *testing.T) {
 	runUpgradeInstaller(t, targetSource, "--cmd", "agmsg", "--update")
 	installedVersion, err := os.ReadFile(filepath.Join(root, "VERSION"))
 	require.NoError(t, err, "the target installer must leave agmsg's VERSION provenance")
-	require.True(t, agmsg.SameAgmsgRelease(string(installedVersion), expectedTargetVersion),
-		"the upgraded install must run the verified target release: installed %q, target source VERSION %q",
-		strings.TrimSpace(string(installedVersion)), expectedTargetVersion)
+	require.Equal(t, expectedTargetVersion, strings.TrimSpace(string(installedVersion)),
+		"the upgraded install must run the verified target provenance")
 	for _, body := range postBodies {
 		contractWrite(ctx, t, client, "upgrade-contract", "pane-a", "pane-b", body)
 	}
