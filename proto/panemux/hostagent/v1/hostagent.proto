@@ -14,7 +14,26 @@ service HostAgent {
   rpc Subscribe(SubscribeRequest) returns (stream Snapshot);
   rpc Ping(PingRequest) returns (Pong);
   rpc Stop(StopRequest) returns (StopResponse);
+  rpc WriteBoardMessage(BoardWriteRequest) returns (BoardWriteResponse);
 }
+
+// BoardWriteRequest carries one relay write to the host's agmsg store. The
+// source triple is the write's idempotency identity: the host panemux
+// connected to (never the sender's claim), the team, and the opaque source
+// row ID. Team is repeated outside the source because the ID names the
+// source stream position while team/from/to/body are the destination write
+// tuple.
+message BoardWriteRequest {
+  string source_host = 1;
+  string source_team = 2;
+  string source_row_id = 3;
+  string team = 4;
+  string from = 5;
+  string to = 6;
+  string body = 7;
+}
+
+message BoardWriteResponse {}
 
 message HelloRequest {}
 

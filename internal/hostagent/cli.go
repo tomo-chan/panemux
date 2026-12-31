@@ -16,7 +16,10 @@ import (
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/hostexec"
 	"panemux/internal/ports"
+	"panemux/internal/relay"
 	"panemux/internal/session"
+
+	"panemux/internal/agmsg"
 )
 
 const versionCommand = "version"
@@ -102,6 +105,19 @@ func observeApplication(service *app.Service) func(context.Context, bool) domain
 	}
 }
 
+// agentBoardSink composes the agent's idempotent board-write sink lazily so
+// an unresolvable state path cannot prevent the observation service — the
+// agent's other responsibility — from starting at all.
+func agentBoardSink() *relay.LazySink {
+	return relay.NewLazySink(func() (*relay.Sink, error) {
+		path, err := relay.WriteLogPath(relay.AgentScope)
+		if err != nil {
+			return nil, err
+		}
+		return relay.NewFileSink(path, agmsg.LocalRelayTransport{})
+	})
+}
+
 func runCommand(version string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -136,7 +152,10 @@ func runCommand(version string) error {
 			return serviceErr
 		}
 		defer service.Close()
-		err = ServeLocal(ctx, NewServer(ServerOptions{Collect: observeApplication(service)}))
+		err = ServeLocal(ctx, NewServer(ServerOptions{
+			Collect: observeApplication(service),
+			Write:   agentBoardSink().Write,
+		}))
 	default:
 		return errors.New("unknown agent operation")
 	}

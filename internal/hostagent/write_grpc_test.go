@@ -1,0 +1,288 @@
+package hostagent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/host"
+	"panemux/internal/hostagent/hostagentpb"
+	"panemux/internal/relay"
+)
+
+func validBoardWrite() relay.Write {
+	return relay.Write{
+		Source: relay.Source{Host: "ssh:build", Team: "panemux", RowID: "row-1"},
+		Team:   "panemux", From: "worker@ssh:build", To: "orch", Body: "payload",
+	}
+}
+
+func serveWriteTestServer(t *testing.T, write func(context.Context, relay.Write) error) string {
+	t.Helper()
+	server := NewServer(ServerOptions{
+		Collect:  func(context.Context, bool) domainagent.Observation { return nil },
+		Write:    write,
+		Interval: time.Hour,
+	})
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(ctx, listener) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("test agent server did not stop")
+		}
+	})
+	return listener.Addr().String()
+}
+
+func writeTestRPC(t *testing.T, address string) hostagentpb.HostAgentClient {
+	t.Helper()
+	return hostagentpb.NewHostAgentClient(grpcTestConn(t, address))
+}
+
+func TestWriteBoardMessageDeliversValidatedWrite(t *testing.T) {
+	received := make(chan relay.Write, 1)
+	address := serveWriteTestServer(t, func(_ context.Context, write relay.Write) error {
+		received <- write
+		return nil
+	})
+	rpc := writeTestRPC(t, address)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := rpc.WriteBoardMessage(ctx, &hostagentpb.BoardWriteRequest{
+		SourceHost: "ssh:build", SourceTeam: "panemux", SourceRowId: "row-1",
+		Team: "panemux", From: "worker@ssh:build", To: "orch", Body: "payload",
+	})
+	require.NoError(t, err)
+	select {
+	case write := <-received:
+		assert.Equal(t, validBoardWrite(), write)
+	case <-time.After(2 * time.Second):
+		t.Fatal("write handler did not run")
+	}
+}
+
+func TestWriteBoardMessageRejectsInvalidShapeBeforeHandler(t *testing.T) {
+	called := false
+	address := serveWriteTestServer(t, func(context.Context, relay.Write) error {
+		called = true
+		return nil
+	})
+	rpc := writeTestRPC(t, address)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for _, test := range []struct {
+		name   string
+		mutate func(*hostagentpb.BoardWriteRequest)
+	}{
+		{name: "empty row id", mutate: func(r *hostagentpb.BoardWriteRequest) { r.SourceRowId = "" }},
+		{name: "id team mismatch", mutate: func(r *hostagentpb.BoardWriteRequest) { r.SourceTeam = "other" }},
+		{name: "NUL body", mutate: func(r *hostagentpb.BoardWriteRequest) { r.Body = "bad\x00body" }},
+		{name: "empty body", mutate: func(r *hostagentpb.BoardWriteRequest) { r.Body = "\n" }},
+		{name: "invalid team", mutate: func(r *hostagentpb.BoardWriteRequest) { r.Team = "bad/team"; r.SourceTeam = "bad/team" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			req := &hostagentpb.BoardWriteRequest{
+				SourceHost: "ssh:build", SourceTeam: "panemux", SourceRowId: "row-1",
+				Team: "panemux", From: "worker@ssh:build", To: "orch", Body: "payload",
+			}
+			test.mutate(req)
+			_, err := rpc.WriteBoardMessage(ctx, req)
+			require.Equal(t, codes.InvalidArgument, status.Code(err), err)
+		})
+	}
+	assert.False(t, called, "shape violations must never reach the sink")
+}
+
+func TestWriteBoardMessageMapsHandlerErrors(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+		code codes.Code
+	}{
+		{name: "invalid write", err: fmt.Errorf("rejected: %w", relay.ErrInvalidWrite), code: codes.InvalidArgument},
+		{name: "transient sink failure", err: errors.New("send.sh failed"), code: codes.Unavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			address := serveWriteTestServer(t, func(context.Context, relay.Write) error { return test.err })
+			rpc := writeTestRPC(t, address)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_, err := rpc.WriteBoardMessage(ctx, &hostagentpb.BoardWriteRequest{
+				SourceHost: "ssh:build", SourceTeam: "panemux", SourceRowId: "row-1",
+				Team: "panemux", From: "worker@ssh:build", To: "orch", Body: "payload",
+			})
+			require.Equal(t, test.code, status.Code(err), err)
+		})
+	}
+}
+
+func TestWriteBoardMessageWithoutSinkIsUnimplemented(t *testing.T) {
+	server := NewServer(ServerOptions{
+		Collect:  func(context.Context, bool) domainagent.Observation { return nil },
+		Interval: time.Hour,
+	})
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(ctx, listener) }()
+	defer func() { cancel(); <-done }()
+	rpc := writeTestRPC(t, listener.Addr().String())
+	callCtx, cancelCall := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelCall()
+	_, err = rpc.WriteBoardMessage(callCtx, &hostagentpb.BoardWriteRequest{
+		SourceHost: "ssh:build", SourceTeam: "panemux", SourceRowId: "row-1",
+		Team: "panemux", From: "worker@ssh:build", To: "orch", Body: "payload",
+	})
+	require.Equal(t, codes.Unimplemented, status.Code(err), err)
+}
+
+type writeClientInput struct {
+	socket  string
+	missing bool
+}
+
+func (in writeClientInput) run(_ context.Context, _ host.Host, script string, _ io.Reader, _ ...string) ([]byte, error) {
+	switch script {
+	case checkScript:
+		if in.missing {
+			return []byte("::panemux-agent\n{\"missing\":true}\n"), nil
+		}
+		return fmt.Appendf(nil, "::panemux-agent\n{\"version\":\"dev\",\"protocol\":%d}\n", Protocol), nil
+	case startScript:
+		if in.missing {
+			return []byte("::panemux-agent\n{\"missing\":true}\n"), nil
+		}
+		return fmt.Appendf(nil, "::panemux-agent\n{\"socket\":%q}\n", in.socket), nil
+	default:
+		return nil, errors.New("unexpected agent script")
+	}
+}
+
+type inputRunnerFunc func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error)
+
+func (f inputRunnerFunc) RunInput(
+	ctx context.Context, h host.Host, script string, in io.Reader, args ...string,
+) ([]byte, error) {
+	return f(ctx, h, script, in, args...)
+}
+
+func writeTestClient(address string, input writeClientInput) (*Client, func()) {
+	tool := NewTool(inputRunnerFunc(input.run), Source{})
+	client := NewClient(tool, func(ctx context.Context, _ host.Host, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	})
+	return client, client.Close
+}
+
+func TestClientWriteMessageRoundTrip(t *testing.T) {
+	received := make(chan relay.Write, 1)
+	address := serveWriteTestServer(t, func(_ context.Context, write relay.Write) error {
+		received <- write
+		return nil
+	})
+	client, closeClient := writeTestClient(address, writeClientInput{socket: "/runtime/demo/agent.sock"})
+	defer closeClient()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	require.NoError(t, client.WriteMessage(ctx, host.Host("dev"), validBoardWrite()))
+	select {
+	case write := <-received:
+		assert.Equal(t, validBoardWrite(), write)
+	case <-time.After(2*time.Second - 100*time.Millisecond):
+		t.Fatal("write handler did not run")
+	}
+}
+
+func TestClientWriteMessageClassifiesPermanentFailures(t *testing.T) {
+	t.Run("missing agent", func(t *testing.T) {
+		address := serveWriteTestServer(t, func(context.Context, relay.Write) error { return nil })
+		client, closeClient := writeTestClient(address, writeClientInput{missing: true})
+		defer closeClient()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		err := client.WriteMessage(ctx, host.Host("dev"), validBoardWrite())
+		require.ErrorIs(t, err, ErrWriterUnavailable)
+		require.ErrorIs(t, err, ErrMissing)
+	})
+	t.Run("unimplemented write RPC", func(t *testing.T) {
+		server := NewServer(ServerOptions{
+			Collect:  func(context.Context, bool) domainagent.Observation { return nil },
+			Interval: time.Hour,
+		})
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		serveCtx, cancelServe := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- server.Serve(serveCtx, listener) }()
+		defer func() { cancelServe(); <-done }()
+		client, closeClient := writeTestClient(listener.Addr().String(), writeClientInput{socket: "/runtime/demo/agent.sock"})
+		defer closeClient()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		err = client.WriteMessage(ctx, host.Host("dev"), validBoardWrite())
+		require.ErrorIs(t, err, ErrWriterUnavailable)
+	})
+	t.Run("invalid write answer", func(t *testing.T) {
+		address := serveWriteTestServer(t, func(context.Context, relay.Write) error {
+			return fmt.Errorf("store rejected it: %w", relay.ErrInvalidWrite)
+		})
+		client, closeClient := writeTestClient(address, writeClientInput{socket: "/runtime/demo/agent.sock"})
+		defer closeClient()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		err := client.WriteMessage(ctx, host.Host("dev"), validBoardWrite())
+		require.ErrorIs(t, err, relay.ErrInvalidWrite)
+		require.NotErrorIs(t, err, ErrWriterUnavailable)
+	})
+}
+
+func TestClientWriteMessageTransientFailureIsNotWriterUnavailable(t *testing.T) {
+	address := serveWriteTestServer(t, func(context.Context, relay.Write) error {
+		return errors.New("store locked")
+	})
+	client, closeClient := writeTestClient(address, writeClientInput{socket: "/runtime/demo/agent.sock"})
+	defer closeClient()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := client.WriteMessage(ctx, host.Host("dev"), validBoardWrite())
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrWriterUnavailable)
+	require.NotErrorIs(t, err, relay.ErrInvalidWrite)
+}
+
+func TestClientWriteMessageRejectsInvalidInputBeforeDialing(t *testing.T) {
+	dialed := false
+	tool := NewTool(inputRunnerFunc(writeClientInput{socket: "/x"}.run), Source{})
+	client := NewClient(tool, func(ctx context.Context, _ host.Host, _ string) (net.Conn, error) {
+		dialed = true
+		return nil, errors.New("unexpected dial")
+	})
+	defer client.Close()
+	write := validBoardWrite()
+	write.Body = "bad\x00body"
+	err := client.WriteMessage(context.Background(), host.Host("dev"), write)
+	require.ErrorIs(t, err, relay.ErrInvalidWrite)
+	assert.False(t, dialed, "invalid input must be rejected before any connection attempt")
+}
+
+func TestAgentBoardSinkCompositionConstructsLazily(t *testing.T) {
+	sink := agentBoardSink()
+	require.NotNil(t, sink)
+}
