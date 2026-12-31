@@ -386,8 +386,8 @@ describe('usePaneSettings restart policy', () => {
   }
 
   // Restarting kills the shell running in the pane, so it must happen only
-  // when something about the session itself changed. Board settings, the
-  // title and the chrome toggles do not.
+  // when something about the session itself changed. The title and the
+  // chrome toggles do not.
 
 
   it('does not restart when only the title changed', async () => {

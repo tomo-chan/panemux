@@ -168,7 +168,7 @@ Agents send and receive through their own agmsg memberships. When Agent Board is
 `internal/board` polls every configured host for the server lifetime — with or without panes or a
 browser — validates rows, forwards cross-host recipients, and persists opaque cursors. It does not
 interpret status-shaped bodies or keep a UI projection. The browser has no Board route; it reads only
-`agent_board_enabled` from `GET /api/session`. Only `internal/agmsg` invokes agmsg scripts, through
+`relay_enabled` from `GET /api/session`. Only `internal/agmsg` invokes agmsg scripts, through
 `host.Runner`; board logic uses its message port. Full detail is in
 [Agent Board architecture](backend/agent-board/relay.md#architecture-and-ownership).
 
@@ -272,11 +272,11 @@ Their lifetime is independent of terminal sessions. See [Split preview](backend/
 - [Quality gates](engineering/quality-gates.md) — how architectural contracts are verified.
 - [Decision log](decisions/index.md) — tradeoffs and superseded approaches removed from this guide.
 
-Agent Board enablement is instance-wide; delivery mode is deprecated and ignored. Its relay accepts valid unqualified
+Relay enablement is instance-wide. It accepts valid unqualified
 agmsg names on their source hosts without pane or roster prerequisites, rejects qualified senders
-and wrong-host configured pane IDs, and routes qualified recipients by BoardID. The relay has no UI,
+and wrong-host configured pane IDs, and routes qualified recipients by host ID. The relay has no UI,
 no REST surface, and no participation projection: it runs in the server
-whether or not a browser is open, and the dashboard's only Agent Board control is agmsg in the host
+whether or not a browser is open, and the dashboard's only relay control is agmsg in the host
 menu ([Agent Board UI](ui/agent-board.md)).
 The agmsg installation location is fixed per host. Host tool management coordinates manual
 Install / Update and instance-wide automatic updates with board call leases and discovery revisions.

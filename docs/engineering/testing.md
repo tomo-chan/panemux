@@ -128,12 +128,12 @@ Tests must protect these observable contracts rather than internal structure:
 - **Execution and security**: Shell-safe remote args on reads/writes; arbitrary body round-trip;
   `--force` writes compensated by sender validation; non-loopback requires explicit token;
   every `/api` and `/ws` route token-gated except the one-time login-code exchange.
-- **Lifecycle and dependencies**: No Board path ever calls `Session.Write`; home-path expansion
-  before commands; missing installs are cached only until a managed tool revision change; legacy mode
-  is validated, warned once, ignored, and omitted on save; an enabled relay runs for the server
-  lifetime without a browser or task-observation consumer.
+- **Lifecycle and dependencies**: No relay path ever calls `Session.Write`; home-path expansion
+  before commands; missing installs are cached only until a managed tool revision change; a legacy
+  top-level `agent_board` block is warned once, ignored, and omitted on save; an enabled relay runs
+  for the server lifetime without a browser or task-observation consumer.
 - **Frontend**: the agmsg host tool appears only while `GET /api/session` reports
-  `agent_board_enabled`.
+  `relay_enabled`.
 
 Real external scripts are verified separately by the
 [agmsg compatibility contract](../backend/agent-board/agmsg.md#agmsg-compatibility-contract).

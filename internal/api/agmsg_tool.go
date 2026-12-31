@@ -12,10 +12,10 @@ import (
 
 func (h *Handler) agmsgToolEnabled(w http.ResponseWriter) bool {
 	h.cfgMu.RLock()
-	enabled := h.cfg.AgentBoard.Enabled
+	enabled := h.cfg.Relay.Enabled
 	h.cfgMu.RUnlock()
 	if !enabled {
-		http.Error(w, "Agent Board is disabled", http.StatusNotFound)
+		http.Error(w, "Relay is disabled", http.StatusNotFound)
 	}
 	return enabled
 }
@@ -88,11 +88,11 @@ func (h *Handler) PostAgmsgAutoUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.cfgMu.Lock()
-	before := h.cfg.AgentBoard.AgmsgAutoUpdate
-	h.cfg.AgentBoard.AgmsgAutoUpdate = *req.Enabled
+	before := h.cfg.Relay.AgmsgAutoUpdate
+	h.cfg.Relay.AgmsgAutoUpdate = *req.Enabled
 	err := h.cfg.SaveWorkspaces()
 	if err != nil {
-		h.cfg.AgentBoard.AgmsgAutoUpdate = before
+		h.cfg.Relay.AgmsgAutoUpdate = before
 	}
 	h.cfgMu.Unlock()
 	if err != nil {
@@ -108,5 +108,5 @@ func (h *Handler) PostAgmsgAutoUpdate(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) agmsgAutoEnabled() bool {
 	h.cfgMu.RLock()
 	defer h.cfgMu.RUnlock()
-	return h.cfg.AgentBoard.Enabled && h.cfg.AgentBoard.AgmsgAutoUpdate
+	return h.cfg.Relay.Enabled && h.cfg.Relay.AgmsgAutoUpdate
 }

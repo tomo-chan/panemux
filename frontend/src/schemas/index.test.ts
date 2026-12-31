@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import {
   DisplayConfigSchema,
-  AgentBoardConfigSchema,
+  RelayConfigSchema,
   HostSessionNameSchema,
   HostTerminalSchema,
   GitInfoSchema,
@@ -1024,14 +1024,12 @@ describe('WSControlMessageSchema error message length limit', () => {
   })
 })
 
-describe('global board configuration', () => {
-  it('validates the global settings and rejects unknown modes and nonboolean flags', () => {
-    const config = { enabled: true, team: 'panemux', mode: 'monitor', agmsg_auto_update: false }
-    for (const mode of ['monitor', 'turn', 'both', 'off']) {
-      expect(AgentBoardConfigSchema.safeParse({ ...config, mode }).success).toBe(true)
-    }
-    for (const invalid of [{ mode: 'watch' }, { enabled: 'yes' }, { agmsg_auto_update: 1 }]) {
-      expect(AgentBoardConfigSchema.safeParse({ ...config, ...invalid }).success).toBe(false)
+describe('global relay configuration', () => {
+  it('validates the global settings and rejects nonboolean flags and nonstring teams', () => {
+    const config = { enabled: true, team: 'panemux', agmsg_auto_update: false }
+    expect(RelayConfigSchema.safeParse(config).success).toBe(true)
+    for (const invalid of [{ enabled: 'yes' }, { agmsg_auto_update: 1 }, { team: 3 }]) {
+      expect(RelayConfigSchema.safeParse({ ...config, ...invalid }).success).toBe(false)
     }
   })
   it('does not round trip removed pane-level settings', () => {

@@ -651,7 +651,7 @@ var apiCases = map[string]apiCase{
 	"GET /api/hosts/agmsg": {run: func(t *testing.T, e *apiEnv) {
 		rr := e.do(t, http.MethodGet, "/api/hosts/agmsg?host=", "")
 		assert.Equal(t, http.StatusNotFound, rr.Code)
-		e.cfg.AgentBoard.Enabled = true
+		e.cfg.Relay.Enabled = true
 		rr = e.do(t, http.MethodGet, "/api/hosts/agmsg?host=", "")
 		assert.Equal(t, http.StatusOK, rr.Code)
 		assert.Contains(t, rr.Body.String(), "missing")
@@ -661,7 +661,7 @@ var apiCases = map[string]apiCase{
 	"POST /api/hosts/agmsg/auto-update": {run: func(t *testing.T, e *apiEnv) {
 		rr := e.do(t, http.MethodPost, "/api/hosts/agmsg/auto-update", `{"enabled":false}`)
 		require.Equal(t, 404, rr.Code)
-		e.cfg.AgentBoard.Enabled = true
+		e.cfg.Relay.Enabled = true
 		rr = e.do(t, http.MethodPost, "/api/hosts/agmsg/auto-update", `{"enabled":false}`)
 		require.Equal(t, 200, rr.Code, rr.Body.String())
 		assert.JSONEq(t, `{"auto_update":false}`, rr.Body.String())
@@ -675,7 +675,7 @@ var apiCases = map[string]apiCase{
 		run: func(t *testing.T, e *apiEnv) {
 			rr := e.do(t, http.MethodPost, "/api/hosts/agmsg", `{"host":""}`)
 			assert.Equal(t, http.StatusNotFound, rr.Code)
-			e.cfg.AgentBoard.Enabled = true
+			e.cfg.Relay.Enabled = true
 			rr = e.do(t, http.MethodPost, "/api/hosts/agmsg", `{"host":"not-configured"}`)
 			assert.Equal(t, http.StatusNotFound, rr.Code)
 			rr = e.do(t, http.MethodPost, "/api/hosts/agmsg", `{"host":"","command":"unsafe"}`)

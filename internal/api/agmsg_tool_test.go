@@ -34,7 +34,7 @@ func (t manualAgmsgTool) Check(context.Context, host.Host) hosttools.State {
 
 func TestAgmsgAutoSettingPersistsGloballyAndRollsBackFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	require.NoError(t, os.WriteFile(path, []byte("server:\n  port: 8080\nagent_board:\n  enabled: true\n"), 0600))
+	require.NoError(t, os.WriteFile(path, []byte("server:\n  port: 8080\nrelay:\n  enabled: true\n"), 0600))
 	cfg, err := config.Load(path)
 	require.NoError(t, err)
 	h := newTestHandler(cfg, session.NewManager())
@@ -73,14 +73,14 @@ func TestAgmsgAutoSettingPersistsGloballyAndRollsBackFailure(t *testing.T) {
 	}
 	loaded, err := config.Load(path)
 	require.NoError(t, err)
-	require.True(t, loaded.AgentBoard.AgmsgAutoUpdate)
+	require.True(t, loaded.Relay.AgmsgAutoUpdate)
 	w = post(`{"host":"build-box","enabled":false}`)
 	require.Equal(t, 400, w.Code)
 	fileops.SetOpsForTest(t, (&fileops.Spy{WriteErr: errors.New("disk full")}).Ops())
 	w = post(`{"enabled":false}`)
 	require.Equal(t, 500, w.Code)
-	require.True(t, cfg.AgentBoard.AgmsgAutoUpdate)
-	cfg.AgentBoard.Enabled = false
+	require.True(t, cfg.Relay.AgmsgAutoUpdate)
+	cfg.Relay.Enabled = false
 	w = post(`{"enabled":true}`)
 	require.Equal(t, 404, w.Code)
 }
@@ -92,7 +92,7 @@ func TestAgmsgToolInstallResponseAndFailure(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		h := newTestHandler(&config.Config{}, session.NewManager())
 		t.Cleanup(h.Close)
-		h.cfg.AgentBoard.Enabled = true
+		h.cfg.Relay.Enabled = true
 		h.hostTools.Close()
 		tool := manualAgmsgTool{}
 		if fail {
@@ -120,7 +120,7 @@ func TestAgmsgToolRoutesEnabledAndPause(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.GetAgmsgTool(w, r)
 	require.Equal(t, 404, w.Code)
-	h.cfg.AgentBoard.Enabled = true
+	h.cfg.Relay.Enabled = true
 	h.hostTools = hosttools.New(hosttools.Options{Tools: map[hosttools.ID]hosttools.Tool{
 		hosttools.AgmsgTool: updatingHookTool{},
 	}})

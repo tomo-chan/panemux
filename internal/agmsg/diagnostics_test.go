@@ -116,7 +116,6 @@ func TestNonReleaseProvenanceIsNotInstalledOrSilentlyDowngraded(t *testing.T) {
 			return nil, nil
 		}})
 		require.Equal(t, "unknown", string(tool.Check(context.Background(), host.Local).Status))
-		require.NotEmpty(t, VersionMismatchWarning("sample", version))
 		_, err := tool.Install(context.Background(), host.Local)
 		require.Error(t, err)
 		require.Zero(t, e.inputs)

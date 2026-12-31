@@ -12,18 +12,13 @@ export const DisplayConfigSchema = z.object({
 
 export type DisplayConfig = z.infer<typeof DisplayConfigSchema>
 
-export const BoardModeSchema = z.enum(['monitor', 'turn', 'both', 'off'])
-
-export type BoardMode = z.infer<typeof BoardModeSchema>
-
-export const AgentBoardConfigSchema = z.object({
+export const RelayConfigSchema = z.object({
   enabled: z.boolean(),
-  mode: BoardModeSchema,
   agmsg_auto_update: z.boolean(),
   team: z.string(),
 })
 
-export type AgentBoardConfig = z.infer<typeof AgentBoardConfigSchema>
+export type RelayConfig = z.infer<typeof RelayConfigSchema>
 
 // Every field the backend's config.PaneConfig carries must appear here.
 // Zod strips unknown keys, and the layout tree is read, parsed, and PUT back
@@ -262,7 +257,7 @@ export type DirectoryBrowserResponse = z.infer<typeof DirectoryBrowserResponseSc
 // GET /api/session: which optional features this instance runs. The token
 // itself never appears in it; see docs/security/auth.md.
 export const SessionResponseSchema = z.object({
-  agent_board_enabled: z.boolean(),
+  relay_enabled: z.boolean(),
 })
 
 export type SessionResponse = z.infer<typeof SessionResponseSchema>

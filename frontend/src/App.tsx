@@ -14,7 +14,7 @@ import { useTaskEvents, type TaskEventChange } from './hooks/useTaskEvents'
 import { useBrowserNotificationPermission } from './hooks/useBrowserNotificationPermission'
 import { useSessionsOverview } from './hooks/useSessionsOverview'
 import { useGitInfoSnapshotMap } from './hooks/useGitInfo'
-import { useAgentBoardEnabled } from './hooks/useAgentBoardEnabled'
+import { useRelayEnabled } from './hooks/useRelayEnabled'
 import { useTasks, type HostTerminalType } from './hooks/useTasks'
 import { DisplayConfig } from './types'
 import { TERMINAL_FONT_FAMILY } from './utils/fonts'
@@ -162,7 +162,7 @@ export const App: React.FC = () => {
   const [movePaneError, setMovePaneError] = useState<string | null>(null)
   const [pendingFocusedPaneId, setPendingFocusedPaneId] = useState<string | null>(null)
   const sessionsById = useSessionsOverview(Boolean(workspaces))
-  const agentBoardEnabled = useAgentBoardEnabled()
+  const relayEnabled = useRelayEnabled()
   const [layer, setLayer] = useState<Layer>('workspaces')
   const tasksState = useTasks(layer === 'tasks')
   const [flashPaneId, setFlashPaneId] = useState<string | null>(null)
@@ -835,7 +835,7 @@ export const App: React.FC = () => {
           <TaskDashboard
             viewState={taskDashboardViewState}
             onViewStateChange={setTaskDashboardViewState}
-            agentBoardEnabled={agentBoardEnabled}
+            relayEnabled={relayEnabled}
             tasksState={dashboardTasksState}
             workspaces={workspaces?.items ?? []}
             onOpenTask={handleOpenTask}

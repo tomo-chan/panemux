@@ -416,7 +416,7 @@ var contractFixtures = map[string]contractFixture{
 	// A reachable agmsg install newer than the pin preserves status and version.
 	"host-agmsg": {capture: func(t *testing.T) ([]byte, map[string]string) {
 		e := newAPIEnv(t)
-		e.cfg.AgentBoard.Enabled = true
+		e.cfg.Relay.Enabled = true
 		root := filepath.Join(e.home, ".agents", "skills", "agmsg")
 		require.NoError(t, os.MkdirAll(filepath.Join(root, "scripts"), 0700))
 		require.NoError(t, os.WriteFile(filepath.Join(root, "scripts", "api.sh"), []byte("#!/bin/sh\n"), 0600))
@@ -436,7 +436,7 @@ var contractFixtures = map[string]contractFixture{
 
 	"host-agmsg-auto-update": {capture: func(t *testing.T) ([]byte, map[string]string) {
 		e := newAPIEnv(t)
-		e.cfg.AgentBoard.Enabled = true
+		e.cfg.Relay.Enabled = true
 		rr := e.do(t, http.MethodPost, "/api/hosts/agmsg/auto-update", `{"enabled":false}`)
 		require.Equal(t, 200, rr.Code, rr.Body.String())
 		return rr.Body.Bytes(), nil
@@ -821,7 +821,7 @@ func rawJSONID(t *testing.T, row json.RawMessage) string {
 // seedRichLayout replaces the starting single-pane layout with one that
 // exercises every field PaneConfigSchema and LayoutChildSchema allow: a
 // nested split, all four pane types' distinguishing fields, the optional
-// per-pane header/status-bar overrides, and agent_board. A fixture built
+// per-pane header/status-bar overrides. A fixture built
 // from the default layout would validate a schema against three fields and
 // report the contract as covered.
 func seedRichLayout(cfg *config.Config) {

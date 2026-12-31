@@ -109,16 +109,16 @@ func (h *Handler) PostAuthExchange(w http.ResponseWriter, r *http.Request) {
 }
 
 type sessionResponse struct {
-	AgentBoardEnabled bool `json:"agent_board_enabled"`
+	RelayEnabled bool `json:"relay_enabled"`
 }
 
 // GetSession tells an authenticated dashboard which optional features this
 // instance runs.
 func (h *Handler) GetSession(w http.ResponseWriter, _ *http.Request) {
 	h.cfgMu.RLock()
-	agentBoardEnabled := h.cfg.AgentBoard.Enabled
+	relayEnabled := h.cfg.Relay.Enabled
 	h.cfgMu.RUnlock()
 	writeJSON(w, sessionResponse{
-		AgentBoardEnabled: agentBoardEnabled,
+		RelayEnabled: relayEnabled,
 	})
 }

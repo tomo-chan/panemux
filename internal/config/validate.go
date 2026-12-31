@@ -55,7 +55,7 @@ func (c *Data) validate(sshConfigPath string) error {
 		errs = append(errs, "server."+err.Error())
 	}
 
-	errs = append(errs, validateAgentBoard(c.AgentBoard)...)
+	errs = append(errs, validateRelay(c.Relay)...)
 	errs = append(errs, validateDisplay(c.Display)...)
 	errs = append(errs, validateTaskDashboard(c.TaskDashboard)...)
 
@@ -283,15 +283,10 @@ func validatePane(p *PaneConfig, sshConns map[string]SSHConnection) []string {
 	return errs
 }
 
-func validateAgentBoard(ab AgentBoardConfig) []string {
+func validateRelay(relay RelayConfig) []string {
 	var errs []string
-	if ab.Team == reservedSystemID {
-		errs = append(errs, "agent_board.team must not be the reserved id _system")
-	}
-	switch ab.Mode {
-	case "", agentBoardModeMonitor, agentBoardModeTurn, agentBoardModeBoth, agentBoardModeOff:
-	default:
-		errs = append(errs, "agent_board.mode must be monitor, turn, both, or off")
+	if relay.Team == reservedSystemID {
+		errs = append(errs, "relay.team must not be the reserved id _system")
 	}
 	return errs
 }

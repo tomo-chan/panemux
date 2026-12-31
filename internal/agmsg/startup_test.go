@@ -115,7 +115,7 @@ func loadPreservedAgmsgSettings(t *testing.T, path string) {
 func TestAgmsgBashStartupAndPaneIsolation(t *testing.T) {
 	for _, shell := range []string{"sh", "bash", "zsh"} {
 		for _, target := range []host.Host{host.Local, "remote"} {
-			t.Run(shell+"/"+target.BoardID(), func(t *testing.T) {
+			t.Run(shell+"/"+target.HostID(), func(t *testing.T) {
 				path, err := exec.LookPath(shell)
 				if err != nil {
 					t.Skip(shell + " unavailable")

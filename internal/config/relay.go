@@ -14,12 +14,7 @@ import (
 )
 
 const (
-	defaultAgentBoardTeam = "panemux"
-
-	agentBoardModeMonitor = "monitor"
-	agentBoardModeTurn    = "turn"
-	agentBoardModeBoth    = "both"
-	agentBoardModeOff     = "off"
+	defaultRelayTeam = "panemux"
 
 	// reservedSystemID is the sentinel identity panemux's own relay uses as
 	// its message from/to. It is deliberately not
@@ -32,21 +27,17 @@ const (
 
 const authTokenFileMode os.FileMode = 0600
 
-// AgentBoardConfig holds the instance-wide agent_board settings for the relay
-// and its agmsg host tool.
-type AgentBoardConfig struct {
-	Mode            string `yaml:"mode,omitempty" json:"mode"`
+// RelayConfig holds the instance-wide relay settings and the preference for
+// automatically updating the agmsg installation relaying depends on.
+type RelayConfig struct {
 	Team            string `yaml:"team,omitempty" json:"team"`
 	Enabled         bool   `yaml:"enabled" json:"enabled"`
 	AgmsgAutoUpdate bool   `yaml:"agmsg_auto_update" json:"agmsg_auto_update"`
 }
 
-func (c *Data) normalizeAgentBoard() {
-	if c.AgentBoard.Team == "" {
-		c.AgentBoard.Team = defaultAgentBoardTeam
-	}
-	if c.AgentBoard.Mode == "" {
-		c.AgentBoard.Mode = agentBoardModeMonitor
+func (c *Data) normalizeRelay() {
+	if c.Relay.Team == "" {
+		c.Relay.Team = defaultRelayTeam
 	}
 }
 

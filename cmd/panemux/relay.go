@@ -57,7 +57,7 @@ func setupRelay(
 	writeViaAgent relayWriteFunc, rosterViaAgent relayRosterFunc, streamViaAgent relayStreamFunc,
 	readers ...func(func(*config.Config)),
 ) *relayService {
-	if !cfg.AgentBoard.Enabled {
+	if !cfg.Relay.Enabled {
 		return nil
 	}
 	readConfig := func(visit func(*config.Config)) { visit(cfg) }
@@ -67,7 +67,7 @@ func setupRelay(
 	localTransport := agmsg.LocalRelayTransport{}
 	localSink := serverLocalSink()
 	router, err := relay.NewRouter(relay.RouterConfig{
-		Team: cfg.AgentBoard.Team,
+		Team: cfg.Relay.Team,
 		Links: func() map[string]relay.DestinationLink {
 			return relayDestinationLinks(readConfig, writeViaAgent, rosterViaAgent, localSink, localTransport)
 		},
@@ -77,7 +77,7 @@ func setupRelay(
 		return nil
 	}
 	service := &relayService{
-		team: cfg.AgentBoard.Team, router: router, readConfig: readConfig, stream: streamViaAgent,
+		team: cfg.Relay.Team, router: router, readConfig: readConfig, stream: streamViaAgent,
 		retryInterval: defaultRelayRetryInterval, scanInterval: defaultRelayScanInterval,
 	}
 	cursorPath, err := relay.OutboxCursorPath(relay.ServerScope)
@@ -86,8 +86,8 @@ func setupRelay(
 		return service
 	}
 	publisher, err := relay.NewPublisher(relay.PublisherConfig{
-		Team: cfg.AgentBoard.Team, Outbox: localTransport, Writer: localTransport,
-		Transport: relay.InProcessTransport{Router: router, SourceHost: host.Local.BoardID()},
+		Team: cfg.Relay.Team, Outbox: localTransport, Writer: localTransport,
+		Transport: relay.InProcessTransport{Router: router, SourceHost: host.Local.HostID()},
 		Store:     relay.FileCursorStore{Path: cursorPath},
 	})
 	if err != nil {
@@ -160,12 +160,12 @@ func relayDestinationLinks(
 	localSink *relay.LazySink, localTransport agmsg.LocalRelayTransport,
 ) map[string]relay.DestinationLink {
 	links := map[string]relay.DestinationLink{
-		host.Local.BoardID(): localDestinationLink{sink: localSink, transport: localTransport},
+		host.Local.HostID(): localDestinationLink{sink: localSink, transport: localTransport},
 	}
 	readConfig(func(current *config.Config) {
 		for name := range current.SSHConnections {
 			target := host.Host(name)
-			links[target.BoardID()] = remoteDestinationLink{target: target, write: write, roster: roster}
+			links[target.HostID()] = remoteDestinationLink{target: target, write: write, roster: roster}
 		}
 	})
 	return links
@@ -268,13 +268,13 @@ func (s *relayService) superviseRemoteStream(ctx context.Context, target host.Ho
 	}
 	for {
 		err := s.stream(ctx, target, s.team, func(rowCtx context.Context, row relay.HistoryRow) (string, error) {
-			return s.router.HandleRow(rowCtx, target.BoardID(), row) //nolint:wrapcheck // transparent router seam
+			return s.router.HandleRow(rowCtx, target.HostID(), row) //nolint:wrapcheck // transparent router seam
 		})
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
-			log.Printf("Warning: relay: host %q stream: %v", target.BoardID(), err)
+			log.Printf("Warning: relay: host %q stream: %v", target.HostID(), err)
 		}
 		if !waitRelayRetry(ctx, s.retryInterval) {
 			return

@@ -23,7 +23,7 @@ which the server echoes. Missing or wrong credentials return `401` before routin
 |---|---|
 | `POST /api/auth/codes` | Token required. Returns `{"code": "<32 hex>"}`, a one-time login code valid for 60 seconds. `panemux login-url` calls it. |
 | `POST /api/auth/exchange` | No token. Body `{"code": "..."}`. Returns `{"token": "..."}` once per code; `400` without a code, `401` for an unknown, used, or expired one. |
-| `GET /api/session` | Returns `{"agent_board_enabled": bool}` (`agent_board.enabled`); the frontend offers the agmsg host tool only when it is true. It never contains the token. |
+| `GET /api/session` | Returns `{"relay_enabled": bool}` (`relay.enabled`); the frontend offers the agmsg host tool only when it is true. It never contains the token. |
 
 How a browser obtains and keeps the token is in
 [Signing a browser in](../security/auth.md#signing-a-browser-in).

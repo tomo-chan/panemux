@@ -12,7 +12,7 @@ import (
 )
 
 // Read only the public hook, never copy an install or read its private store.
-func TestAgmsgContract_BoardSendDoesNotSuppressLaterRename(t *testing.T) {
+func TestAgmsgContract_RelaySendDoesNotSuppressLaterRename(t *testing.T) {
 	source := os.Getenv("PANEMUX_AGMSG_PATH")
 	if source == "" {
 		t.Skip("PANEMUX_AGMSG_PATH not set: public upstream hook contract is opt-in")
@@ -39,8 +39,8 @@ func TestAgmsgContract_BoardSendDoesNotSuppressLaterRename(t *testing.T) {
 	t.Setenv("TMUX_PANE", "%7")
 	transport := LocalRelayTransport{}
 	require.NoError(t, transport.Send(context.Background(), "team", "sender", "recipient", "body"))
-	require.NoFileExists(t, mark, "board calls must not leave a durable skip mark")
-	require.NoFileExists(t, poke, "board calls must not type a rename command")
+	require.NoFileExists(t, mark, "relay calls must not leave a durable skip mark")
+	require.NoFileExists(t, poke, "relay calls must not type a rename command")
 	t.Setenv("AGMSG_SELF_NAME", "on")
 	t.Setenv("AGMSG_SELF_RENAME", "on")
 	//nolint:gosec // fixed repository observer, fake dependencies, opt-in public hook

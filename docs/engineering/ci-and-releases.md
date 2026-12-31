@@ -144,8 +144,8 @@ For runtime version pins and local toolchain behavior, see
   monthly lockfile maintenance runs before 09:00 on the 1st. Covers Go modules, npm dependencies,
   GitHub Actions, and `GOLANGCI_LINT_VERSION` in `Makefile`. Keep automerge disabled unless policy
   changes.
-- **Agent Board tools**: Instance-wide enablement and automatic-update settings live in
-  `config.yaml`; `TestedAgmsgVersion` and `TestedAgmsgCommit` must stay paired
+- **Relay tools**: Instance-wide enablement and automatic-update settings live in
+  `config.yaml` under `relay`; `TestedAgmsgVersion` and `TestedAgmsgCommit` must stay paired
   ([agmsg maintenance](agmsg-maintenance.md#bumping-the-pinned-agmsg-version),
   [agmsg automatic updating](../backend/agent-board/agmsg.md#global-automatic-updating-post-apihostsagmsgauto-update)).
 - **OpenSSH integration job (`sshd`)**: `ci.yml` runs `make test-sshd` on `ubuntu-24.04` against a

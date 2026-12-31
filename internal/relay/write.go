@@ -83,7 +83,7 @@ func ValidateIdentifier(label, value string) error {
 // ValidHostID checks the relay protocol host identifier without normalizing
 // the key. Connection keys share configuration's existing validation.
 func ValidHostID(raw string) bool {
-	if raw == host.Local.BoardID() {
+	if raw == host.Local.HostID() {
 		return true
 	}
 	key, qualified := strings.CutPrefix(raw, "ssh:")

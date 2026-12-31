@@ -3,8 +3,7 @@
 export type {
   DisplayConfig,
   PaneConfig,
-  AgentBoardConfig,
-  BoardMode,
+  RelayConfig,
   LayoutChild,
   LayoutNode,
   TabPosition,

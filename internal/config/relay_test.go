@@ -226,51 +226,33 @@ func TestValidate_ReservedSystemPaneID_AlongsideValidPanes_Error(t *testing.T) {
 	assert.Contains(t, err.Error(), "_system")
 }
 
-func TestValidate_AgentBoardMode_InvalidValue_Error(t *testing.T) {
+func TestValidate_RelayTeam_ReservedSystemID_Error(t *testing.T) {
 	cfg := validConfig()
-	cfg.AgentBoard.Mode = "bogus"
+	cfg.Relay.Team = "_system"
 	err := cfg.Validate()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "agent_board.mode")
-}
-
-func TestValidate_AgentBoardMode_ValidValues_NoError(t *testing.T) {
-	for _, mode := range []string{"monitor", "turn", "both", "off", ""} {
-		t.Run(mode, func(t *testing.T) {
-			cfg := validConfig()
-			cfg.AgentBoard.Mode = mode
-			assert.NoError(t, cfg.Validate())
-		})
-	}
-}
-
-func TestValidate_AgentBoardTeam_ReservedSystemID_Error(t *testing.T) {
-	cfg := validConfig()
-	cfg.AgentBoard.Team = "_system"
-	err := cfg.Validate()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "agent_board.team")
+	assert.Contains(t, err.Error(), "relay.team")
 	assert.Contains(t, err.Error(), "_system")
 }
 
-func TestValidate_AgentBoardTeam_Empty_NoError(t *testing.T) {
+func TestValidate_RelayTeam_Empty_NoError(t *testing.T) {
 	cfg := validConfig()
-	cfg.AgentBoard.Team = ""
+	cfg.Relay.Team = ""
 	assert.NoError(t, cfg.Validate())
 }
 
-func TestValidate_AgentBoardTeam_NonReserved_NoError(t *testing.T) {
+func TestValidate_RelayTeam_NonReserved_NoError(t *testing.T) {
 	cfg := validConfig()
-	cfg.AgentBoard.Team = "my-team"
+	cfg.Relay.Team = "my-team"
 	assert.NoError(t, cfg.Validate())
 }
 
-func TestNormalizeAgentBoard_PreservesExplicitTeam(t *testing.T) {
+func TestNormalizeRelay_PreservesExplicitTeam(t *testing.T) {
 	content := `
 server:
   port: 8080
   host: "127.0.0.1"
-agent_board:
+relay:
   team: "custom-team"
 layout:
   direction: horizontal
@@ -283,12 +265,14 @@ layout:
 	tokenPath := filepath.Join(t.TempDir(), "token")
 	cfg, err := loadWithAuthTokenPath(t, content, tokenPath)
 	require.NoError(t, err)
-	assert.Equal(t, "custom-team", cfg.AgentBoard.Team)
+	assert.Equal(t, "custom-team", cfg.Relay.Team)
 }
 
-func TestDefault_SetsAgentBoardDefaultsAndLeavesTokenEmpty(t *testing.T) {
+func TestDefault_SetsRelayDefaultsAndLeavesTokenEmpty(t *testing.T) {
 	cfg := Default()
-	assert.Equal(t, "panemux", cfg.AgentBoard.Team)
+	assert.Equal(t, "panemux", cfg.Relay.Team)
+	assert.False(t, cfg.Relay.Enabled)
+	assert.False(t, cfg.Relay.AgmsgAutoUpdate)
 
 	// Default() must never touch the real filesystem for a token — see
 	// finishLoad's doc comment. AuthToken is only ever populated by an

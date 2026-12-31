@@ -8,9 +8,8 @@ server:
     host: 127.0.0.1
     port: 4180
     auth_token: panemux-e2e-token
-agent_board:
+relay:
     enabled: true
-    mode: monitor
     agmsg_auto_update: false
     team: panemux-screenshots
     # The runner places the stub under the fixed path in its fake HOME.

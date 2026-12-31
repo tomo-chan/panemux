@@ -19,8 +19,8 @@ import (
 
 func relayTestConfig() *config.Config {
 	cfg := config.Default()
-	cfg.AgentBoard.Enabled = true
-	cfg.AgentBoard.Team = "panemux"
+	cfg.Relay.Enabled = true
+	cfg.Relay.Team = "panemux"
 	cfg.SSHConnections = map[string]config.SSHConnection{}
 	return cfg
 }
@@ -28,9 +28,9 @@ func relayTestConfig() *config.Config {
 func TestSetupRelayDisabledAndEnabledComposition(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	cfg := relayTestConfig()
-	cfg.AgentBoard.Enabled = false
+	cfg.Relay.Enabled = false
 	assert.Nil(t, setupRelay(cfg, nil, nil, nil, nil, nil))
-	cfg.AgentBoard.Enabled = true
+	cfg.Relay.Enabled = true
 
 	cfg.SSHConnections["dev"] = config.SSHConnection{Host: "dev.example"}
 	service := setupRelay(cfg, nil, nil,

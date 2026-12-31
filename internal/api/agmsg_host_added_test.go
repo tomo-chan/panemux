@@ -42,18 +42,18 @@ func TestAddedHostGetsGlobalAutoCheckOnlyAfterSuccessfulSave(t *testing.T) {
 	for _, tc := range []struct {
 		name                                 string
 		status                               hosttools.Status
-		board, auto, saveFail, check, update bool
+		relay, auto, saveFail, check, update bool
 	}{
 		{"older", hosttools.Outdated, true, true, false, true, true},
 		{"missing", hosttools.Missing, true, true, false, true, false},
 		{"auto off", hosttools.Outdated, true, false, false, false, false},
-		{"board off", hosttools.Outdated, false, true, false, false, false},
+		{"relay off", hosttools.Outdated, false, true, false, false, false},
 		{"save failure", hosttools.Outdated, true, true, true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newSSHConnectionsEnv(t, fromSSHConfigBlock).h
 			t.Cleanup(h.Close)
-			h.cfg.AgentBoard.Enabled, h.cfg.AgentBoard.AgmsgAutoUpdate = tc.board, tc.auto
+			h.cfg.Relay.Enabled, h.cfg.Relay.AgmsgAutoUpdate = tc.relay, tc.auto
 			h.hostTools.Close()
 			tool := &addedHostTool{status: tc.status}
 			h.hostTools = hosttools.New(hosttools.Options{

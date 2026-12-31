@@ -1,7 +1,6 @@
 package agmsg
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 )
@@ -55,66 +54,4 @@ func parseAgmsgRelease(raw string) (agmsgRelease, bool) {
 		nums[i] = n
 	}
 	return agmsgRelease{major: nums[0], minor: nums[1], patch: nums[2]}, true
-}
-
-// SameAgmsgRelease reports whether two version strings normalize to the same
-// stable release. Non-release provenance is unknown rather than equal.
-func SameAgmsgRelease(installed, expected string) bool {
-	got, ok := parseAgmsgRelease(installed)
-	if !ok {
-		return false
-	}
-	want, ok := parseAgmsgRelease(expected)
-	return ok && got == want
-}
-
-// VersionMismatchWarning returns the operator-facing warning for an agmsg
-// install panemux has no coverage for, or "" when there is nothing to warn
-// about.
-//
-// A mismatch is deliberately a warning and never a failure. Agent Board is
-// additive, never load-bearing (see docs/backend/agent-board/relay.md), and
-// refusing to run against an untested agmsg would turn a possible
-// incompatibility into a certain outage. What this buys is the difference
-// between a pane that silently stops communicating and a log line naming the
-// version that changed — the failure mode docs/backend/agent-board/agmsg.md's
-// compatibility contract exists to avoid.
-//
-// Release comparison normalizes install provenance but now warns for every
-// release different from the pinned release, including newer patches.
-func VersionMismatchWarning(host, installed string) string {
-	// Unknown version: panemux does not claim a mismatch it could not
-	// observe. agmsg installs predating the VERSION file exist.
-	if strings.TrimSpace(installed) == "" {
-		return ""
-	}
-	if coveredByTestedVersion(installed) {
-		return ""
-	}
-	return fmt.Sprintf(
-		"agent board: host %q has agmsg %s, but panemux was tested against %s; "+
-			"board messaging may misbehave if agmsg's script interface changed",
-		host, strings.TrimSpace(installed), TestedAgmsgVersion,
-	)
-}
-
-// coveredByTestedVersion reports whether an installed version string is one
-// this repository has coverage for. A version neither side can parse is
-// never covered.
-func coveredByTestedVersion(installed string) bool {
-	got, ok := parseAgmsgRelease(installed)
-	if !ok {
-		return false
-	}
-	want, ok := parseAgmsgRelease(TestedAgmsgVersion)
-	//coverage:exempt the tested-version pin is a valid build-time constant; malformed installed versions are tested
-	if !ok {
-		return false
-	}
-	return releaseCovered(got, want)
-}
-
-// releaseCovered compares the normalized release with the tested pin.
-func releaseCovered(got, want agmsgRelease) bool {
-	return got == want
 }

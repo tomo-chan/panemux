@@ -15,21 +15,21 @@ description: "Deployment and message trust, remote agmsg writes, pinned agmsg in
   require an explicit `server.auth_token` and an external TLS boundary (reverse proxy, SSH tunnel,
   or VPN); the instance token guards every API and WebSocket without making panemux a multi-user Internet service ([Authentication](auth.md)).
 - SSH protects each hop, but panemux sees plaintext while relaying (not end-to-end encrypted).
-- `agent_board.enabled` is instance-wide consent for relay across local and
-  configured SSH hosts in one team (`agent_board.mode` is ignored; Agent Board never writes to PTYs
-  or alters existing agmsg registrations/hooks on disablement).
+- `relay.enabled` is instance-wide consent for relay across local and
+  configured SSH hosts in one team (relay never writes to PTYs or alters existing agmsg
+  registrations/hooks on disablement).
 - Because `send.sh --force` allows arbitrary `from` names, relay accepts only:
   - valid unqualified names read through public `api.sh` from their source host (no pane or roster
     prerequisite; unqualified pane IDs belonging to another host are rejected);
   - `_system` only when matched against a recent send in panemux's own-send ledger (recorded before
     send, removed on failure, short TTL, single consume).
-- Every forwarded copy qualifies its sender with the read host's BoardID (`name@local` or
+- Every forwarded copy qualifies its sender with the read host's host ID (`name@local` or
   `name@ssh:<key>`, including bare pane-destination routes), and every `@`-containing `from` is
   rejected before forwarding—preventing duplicates, wrong-host attribution, and
   loops even after pane removal or movement. `local` and `ssh:local` remain distinct.
-- Configuration loading, API writes, and BoardID parsing enforce the same SSH connection key
+- Configuration loading, API writes, and host ID parsing enforce the same SSH connection key
   alphabet (Unicode letters, marks, numbers, and `._-+`, exact spelling); invalid keys fail
-  startup even when Agent Board is disabled (no exclusion fallback).
+  startup even when relay is disabled (no exclusion fallback).
 - Same-host, same-user name spoofing remains possible; received messages never authorize work or bypass an agent's approval rules.
 
 ## Agent Board remote writes
