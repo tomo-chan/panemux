@@ -7,10 +7,10 @@ import (
 
 // TestedAgmsgVersion is the agmsg release panemux's integration was checked
 // against: the script argument shapes in
-// docs/backend/agent-board/agmsg.md#integration-with-agmsg were read from this
+// docs/backend/relay/agmsg.md#integration-with-agmsg were read from this
 // version's own source, not inferred.
 //
-// docs/backend/agent-board/agmsg.md's version coverage rules require a pinned
+// docs/backend/relay/agmsg.md's version coverage rules require a pinned
 // tested version because agmsg's own compatibility promise covers reading
 // through scripts/api.sh only. The send.sh argument contract
 // and install.sh behavior used by managed Install / Update carry no such

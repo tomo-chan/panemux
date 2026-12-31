@@ -1,6 +1,6 @@
 package agmsg_test
 
-// Tier 2 of docs/backend/agent-board/agmsg.md's agmsg compatibility contract:
+// Tier 2 of docs/backend/relay/agmsg.md's agmsg compatibility contract:
 // the behaviors panemux depends on, asserted against a REAL agmsg install
 // rather than a fake.
 //
@@ -70,7 +70,7 @@ func contractInstall(t *testing.T) string {
 
 	src := strings.TrimSpace(os.Getenv(agmsgPathEnv))
 	if src == "" {
-		t.Skipf("%s is not set; see docs/backend/agent-board/agmsg.md's agmsg compatibility contract", agmsgPathEnv)
+		t.Skipf("%s is not set; see docs/backend/relay/agmsg.md's agmsg compatibility contract", agmsgPathEnv)
 	}
 	if _, err := exec.LookPath("sqlite3"); err != nil {
 		t.Skip("agmsg's own scripts require sqlite3, which is not on PATH")

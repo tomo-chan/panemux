@@ -26,7 +26,7 @@ structure, [Backend specifications](backend/index.md) for runtime contracts, or 
 - Browser notifications and attention indicators when a coding agent starts waiting for the
   operator, from a stream of the agents' state changes that the server publishes.
 - Loopback OAuth callback forwarding for CLI login flows running in SSH-backed panes.
-- Optional UI-less Agent Board relay of agmsg messages between agents on different hosts.
+- Optional UI-less relay of agmsg messages between agents on different hosts.
 - A self-contained CLI binary with the React frontend embedded at build time.
 
 ## System at a glance
@@ -42,7 +42,7 @@ Go server -------- REST APIs -------- browser workspace
     |     +-- SSH shell                    +-- task dashboard and host tools
     |     +-- local tmux
     |     `-- tmux over SSH
-    +-- shared host execution (tasks and Agent Board relay; one SSH connection per host)
+    +-- shared host execution (tasks, host tools, and relay transport; one SSH connection per host)
     |
     `------------ WebSocket terminal streams ---------^
 ```
@@ -59,8 +59,8 @@ backend and UI are released together.
   server.
 - Local and SSH-backed panes expose the same browser interaction model even when process control
   and filesystem inspection happen on different hosts.
-- Agent Board is additive. Terminal sessions continue to work when agmsg is absent or board
-  integration is disabled.
+- Relay is additive. Terminal sessions continue to work when agmsg or a remote host agent is absent,
+  or when relay is disabled.
 
 ## Current boundaries
 
@@ -94,7 +94,7 @@ backend and UI are released together.
 ## Where to continue
 
 - [Architecture](architecture.md) — components, ownership, and trust boundaries.
-- [Backend specifications](backend/index.md) — startup, configuration, sessions, tasks, Agent Board, and agent registry.
+- [Backend specifications](backend/index.md) — startup, configuration, sessions, tasks, relay, and agent registry.
 - [Security overview](security/overview.md) — implementation requirements by sensitive sink.
 - [UI overview](ui/overview.md) — interaction, frontend runtime, and presentation rules.
 - [API contracts](api/index.md) — REST and WebSocket wire specifications.

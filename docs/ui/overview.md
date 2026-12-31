@@ -9,7 +9,7 @@ description: "Shared UI principles, color palette, modal keyboard rules, and fro
 Split, close, maximize, settings, new panes, workspace add/rename/delete, and pane moves are
 available during terminal work without a separate edit mode. Domain-specific surfaces live in
 [Workspace UI](workspace.md), [Task Dashboard and Attention UI](tasks.md), and
-[Agent Board UI](agent-board.md); HTTP and WebSocket wire contracts live in [API](../api/index.md).
+[Relay UI](relay.md); HTTP and WebSocket wire contracts live in [API](../api/index.md).
 
 ## Design principles
 

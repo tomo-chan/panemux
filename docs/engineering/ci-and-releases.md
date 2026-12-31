@@ -147,7 +147,7 @@ For runtime version pins and local toolchain behavior, see
 - **Relay tools**: Instance-wide enablement and automatic-update settings live in
   `config.yaml` under `relay`; `TestedAgmsgVersion` and `TestedAgmsgCommit` must stay paired
   ([agmsg maintenance](agmsg-maintenance.md#bumping-the-pinned-agmsg-version),
-  [agmsg automatic updating](../backend/agent-board/agmsg.md#global-automatic-updating-post-apihostsagmsgauto-update)).
+  [agmsg automatic updating](../backend/relay/agmsg.md#global-automatic-updating-post-apihostsagmsgauto-update)).
 - **OpenSSH integration job (`sshd`)**: `ci.yml` runs `make test-sshd` on `ubuntu-24.04` against a
   Docker container (`internal/agmsg/testdata/sshd/Dockerfile`) with real `openssh-server`, `dash` as
   `/bin/sh`, a chatty `~/.bashrc`, and `node` only on the login profile `PATH`. Locally the Go tests

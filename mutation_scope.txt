@@ -60,8 +60,8 @@ internal/codexhook
 internal/preview
 internal/preview/urlopen
 
-# Agent Board trust state, relay transport/write validation, and the pinned
-# agmsg install (docs/security/agent-board.md).
+# Own-send ledger pilot state, relay transport/write validation, and the pinned
+# agmsg install (docs/security/relay.md).
 internal/board
 internal/agmsg
 internal/relay

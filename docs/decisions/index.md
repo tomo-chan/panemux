@@ -9,7 +9,7 @@ repeating them.
 * [Architecture decisions](architecture.md) - Configuration ownership, filesystem seams, and remote callback forwarding.
 * [Workspace and runtime decisions](workspace.md) - Browser authority boundaries, layout normalization, command-center stream frames, remote tmux shims, and split preview isolation.
 * [Task dashboard decisions](tasks.md) - Session observation, launch/resume, records, summaries, notifications, and host management tradeoffs.
-* [Agent Board decisions](agent-board.md) - Transport boundaries, agmsg installation and updates, pane-independent relay, identities, and command-center isolation.
+* [Agent Board and relay decisions](agent-board.md) - Transport boundaries, agmsg installation and updates, relay migration, identities, and command-center isolation.
 * [Agent Registry decisions](agent-registry.md) - Static declarations, capability adapters, process rules, and tagged-build extensibility verification.
 * [Quality gateway decisions](quality-gateway.md) - Decisions D1–D16, verification ownership, mutation verdicts, lint cache/binary acquisition, and worktree-aware hooks.
 * [Engineering and maintenance decisions](engineering.md) - Documentation structure, screenshot capture tradeoffs, Codex hook management, agmsg pin proposals, and release recovery.

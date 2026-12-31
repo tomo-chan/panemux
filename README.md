@@ -176,12 +176,13 @@ per-tab deduplication rules across reloads and reconnects.
 
 ## Relay
 
-Relay lets coding agents on different hosts message each other through agmsg. agmsg is
-host-local; panemux reads each host's agmsg and forwards a message addressed to `<name>@local` or
-`<name>@ssh:<key>` to that host. It has no panel of its own: the task dashboard's host menu
-installs and updates agmsg.
+Relay lets coding agents on different hosts message each other through agmsg. agmsg is host-local;
+a Publisher on each host reads that host's agmsg outbox, panemux's Router forwards a message
+addressed to `<name>@local` or `<name>@ssh:<key>`, and a Sink on the destination host writes it to
+that host's agmsg. It has no panel of its own: the task dashboard's host menu installs and updates
+agmsg.
 
-Full design lives in the [relay backend documentation](docs/backend/agent-board/index.md).
+Full design lives in the [relay backend documentation](docs/backend/relay/index.md).
 
 ### Prerequisites
 
@@ -189,22 +190,22 @@ Relay uses the panemux host and every `ssh_connections` key. It needs no pane or
 the host. **Reconnect** in the task dashboard's host menu clears a failed connection's wait.
 
 **[agmsg](https://github.com/fujibee/agmsg) must be installed** on every host that relays
-messages — including remote `ssh_connections` hosts with no panes. panemux supports stable agmsg
-releases from v1.3.0 through the latest release; v1.3.0 is the floor because panemux sends message
-bodies through `send.sh --body -`. panemux is tested against the
+messages — including remote `ssh_connections` hosts with no panes. A remote host also needs a
+compatible, running `panemux-agent`; panemux does not read or write that host's agmsg over SSH exec.
+panemux supports stable agmsg releases from v1.3.0 through the latest release; v1.3.0 is the floor
+because panemux sends message bodies through `send.sh --body -`. panemux is tested against the
 [pinned agmsg version and commit](docs/engineering/agmsg-maintenance.md#bumping-the-pinned-agmsg-version).
 agmsg promises compatibility only for reading through `scripts/api.sh`, while panemux also
 depends on `send.sh` for messaging and `install.sh` for managed Install / Update, so panemux verifies
 the public behaviors it relies on rather than treating a version mismatch as a hard failure.
 The host menu can Install / Update the tested fixed-SHA source, with one optional automatic-update
 preference for older installed copies on all hosts. Discovery looks for `scripts/api.sh` under the
-fixed `~/.agents/skills/agmsg` location. If it isn't there, panemux logs one warning naming the host and the path it looked in,
-and skips that host — that host is left out of relaying, and nothing else about its panes changes.
+fixed `~/.agents/skills/agmsg` location.
 
-Remote hosts run these scripts over the SSH exec channel, which starts as a non-interactive shell.
-When a required command (`bash`, `node`, `sqlite3`) is missing there, panemux reads the user's
-login-shell `PATH` and appends the marked result as data, so an `nvm`/`asdf` installation visible
-only after login can still be found.
+Managed remote installation and probes still use the SSH exec channel, which starts as a
+non-interactive shell. When a required command (`bash`, `node`, `sqlite3`) is missing there, panemux
+reads the user's login-shell `PATH` and appends the marked result as data, so an `nvm`/`asdf`
+installation visible only after login can still be found.
 
 ### Configuration
 
@@ -219,7 +220,7 @@ relay:
 Set enablement in the top-level YAML block. Pane Settings has no relay controls.
 With relay enabled, each task-board host menu can Install / Update the tested agmsg source.
 Dependencies must already be installed. The menu explains installer effects and restart guidance;
-newer versions are kept unchanged. See [manual installation](docs/backend/agent-board/agmsg.md#manual-install--update-get-and-post-apihostsagmsg).
+newer versions are kept unchanged. See [manual installation](docs/backend/relay/agmsg.md#manual-install--update-get-and-post-apihostsagmsg).
 Enabling relay authorizes host-to-host delivery while the server runs, whether or not a browser is open.
 It never writes instructions into terminal panes or changes agent delivery settings.
 
@@ -235,22 +236,25 @@ or write to a terminal. Use agmsg's official participation, identity, and delive
 the configured `relay.team` on each host. Existing registrations and delivery hooks are left
 untouched.
 
-A message whose recipient is `<name>@local` or `<name>@ssh:<key>` is forwarded to that host, with the
-sender qualified by its source host. An unqualified recipient stays local.
-See [agmsg integration](docs/backend/agent-board/agmsg.md#integration-with-agmsg).
+A message whose recipient is `<name>@local` or `<name>@ssh:<key>` is forwarded to that host when the
+recipient is in that host's agmsg roster. The sender is qualified by its source host. An unqualified
+recipient stays local; pane names have no routing meaning.
+See [agmsg integration](docs/backend/relay/agmsg.md#integration-with-agmsg).
 
 ### Checking that it worked
 
 Send a message from one host's agent to `<name>@ssh:<key>`; it reaches the other host's agent.
 Nothing arriving? In order of likelihood:
 
-- **agmsg isn't where panemux looked.** The startup log carries one
-  `no agmsg installation at "<path>" on host "<host>"` warning per affected host. Confirm
-  `~/.agents/skills/agmsg/scripts/api.sh` exists there.
+- **agmsg isn't where panemux looked.** Confirm `~/.agents/skills/agmsg/scripts/api.sh` exists on
+  both hosts. Check panemux's log for publisher, stream, write, or roster errors naming the affected
+  host.
+- **The remote `panemux-agent` is missing, stopped, or too old.** Use the task dashboard's host
+  menu to install, enable, or update it. There is no SSH-exec fallback for relay delivery.
 - **The recipient or team is wrong.** Cross-host delivery needs `<name>@local` or
-  `<name>@ssh:<key>` in the configured `relay.team`; unqualified recipients stay local.
-  See the joining section above.
-- **Remote `PATH`.** See the prerequisites above.
+  `<name>@ssh:<key>` in the configured `relay.team`, and the recipient must be in the destination
+  host's roster; unqualified recipients stay local. See the joining section above.
+- **Remote installer `PATH`.** See the prerequisites above.
 
 A relayed message is an ordinary message to the receiving agent, not a pre-authorized command. That
 agent's own confirmation behavior still applies, so "sent" is not "done".

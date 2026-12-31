@@ -282,7 +282,7 @@ share this presentation:
 [Opening a host](../backend/tasks/lifecycle.md#opening-a-host) owns chip availability, session
 naming, `Open` / `Type in pane` effects, dismissal, and focus restoration including connectivity
 loss. Remote chips carry a terminal icon and `aria-haspopup="dialog"` / `aria-expanded`; the local
-chip omits the terminal icon and opens tool items (including agmsg when Agent Board is enabled).
+chip omits the terminal icon and opens tool items (including agmsg when relay is enabled).
 The remote popover shows host title, `Connection` radios (`ssh`, `ssh_tmux`), monospace generated
 tmux name or red `"Could not name the tmux session: …"`, and `Cancel`, `Open`, `Type in pane` (the
 latter two interactive blue with accessible names `Open: <host>` and `Type in pane: <host>`).
@@ -369,7 +369,7 @@ scanning terminal output for prompts; Codex command-approval waits require the h
 
 ## Resident host-agent controls
 
-Each host menu includes **Host agent** independently of Agent Board enablement. It shows the
+Each host menu includes **Host agent** independently of relay enablement. It shows the
 installed version, Install/Update when needed, and any SSH exec fallback reason. Installed copies
 also offer separate **Update**, **Enable**, **Stop**, and **Remove** actions. Enable resumes
 observation without acquiring or replacing the binary. Installation enables on-demand observation;

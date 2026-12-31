@@ -21,19 +21,19 @@ cross-cutting concern.
 ## 2. Layer-specific documentation
 
 Organized by architectural layer, aligned along the same domain axis (`workspace`, `tasks`,
-`agent-board`):
+`relay`):
 
-| Layer | Entrance | `workspace` | `tasks` | `agent-board` | Shared |
+| Layer | Entrance | `workspace` | `tasks` | `relay` | Shared |
 |---|---|---|---|---|---|
-| **UI** | [ui/](ui/) | [workspace.md](ui/workspace.md) | [tasks.md](ui/tasks.md) | [agent-board.md](ui/agent-board.md) | [overview.md](ui/overview.md) |
+| **UI** | [ui/](ui/) | [workspace.md](ui/workspace.md) | [tasks.md](ui/tasks.md) | [relay.md](ui/relay.md) | [overview.md](ui/overview.md) |
 | **API** | [api/](api/) | [workspace.md](api/workspace.md) | [tasks.md](api/tasks.md) | — | — |
-| **Backend** | [backend/](backend/) | [workspace/](backend/workspace/) | [tasks/](backend/tasks/) | [agent-board/](backend/agent-board/) | [agent-registry.md](backend/agent-registry.md) |
+| **Backend** | [backend/](backend/) | [workspace/](backend/workspace/) | [tasks/](backend/tasks/) | [relay/](backend/relay/) | [agent-registry.md](backend/agent-registry.md) |
 
 ## 3. Cross-cutting concerns
 
 | Concern | Entrance | Scope |
 |---|---|---|
-| **Security** | [security/overview.md](security/overview.md), [security/](security/) | Invariants, auth/browser guard, process/SSH, tasks, Agent Board, and split preview/URL-open boundaries |
+| **Security** | [security/overview.md](security/overview.md), [security/](security/) | Invariants, auth/browser guard, process/SSH, tasks, relay, and split preview/URL-open boundaries |
 | **Engineering** | [engineering/](engineering/) | Quality gates, testing contracts, runtimes, sandboxes, Codex verification, screenshots, CI, releases, and agmsg maintenance |
 | **Decisions** | [decisions/](decisions/) | Historical design rationale and rejected alternatives grouped into one topic file per domain |
 
@@ -45,7 +45,7 @@ Organized by architectural layer, aligned along the same domain axis (`workspace
 * [Scenario Coverage](scenarios.md) - User-facing acceptance scenarios and the automated or manual verification for each.
 * [ui/](ui/) - Shared UI principles, frontend runtime, and domain screen contracts.
 * [api/](api/) - REST API and WebSocket wire contracts grouped by domain.
-* [backend/](backend/) - Server-side runtime behavior, configuration, sessions, tasks, Agent Board, and agent registry.
+* [backend/](backend/) - Server-side runtime behavior, configuration, sessions, tasks, relay, and agent registry.
 * [security/](security/) - Security requirements grouped by execution sink and trust boundary.
 * [engineering/](engineering/) - Quality gates, testing contracts, runtimes, sandboxes, screenshots, CI, releases, and agmsg maintenance.
 * [decisions/](decisions/) - Design decisions grouped into topic documents.

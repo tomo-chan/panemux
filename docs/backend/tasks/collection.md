@@ -531,7 +531,7 @@ reconnects, `GET /api/tasks`, and `/ws/events` ([The wait ID](events.md#the-wait
 A Codex `PermissionRequest` hook (`internal/codexhook/codex_permission_hook.sh`, POSIX `sh`) records
 approval waits so sessions enter `wait` and trigger [notifications](events.md). Installed per host
 from the host menu and trusted manually in Codex `/hooks`. Host tool updates share
-[update coordination](../agent-board/agmsg.md#update-coordination); security rules live in
+[update coordination](../relay/agmsg.md#update-coordination); security rules live in
 [Codex permission hook security](../../security/tasks.md#codex-permission-hook).
 
 - **Host menu check (`GET /api/tasks/codex-hook`)**:

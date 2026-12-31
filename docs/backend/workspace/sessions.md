@@ -35,11 +35,11 @@ sessions.
 
 ## Configuration rules
 
-The YAML config defines `server` (`host`, `port`, `auth_token`), `ssh_connections` (shared by both
-boards through the host execution port; name-only entries inherit from `~/.ssh/config`),
+The YAML config defines `server` (`host`, `port`, `auth_token`), `ssh_connections` (shared by task
+observation, host tools, and relay transport; name-only entries inherit from `~/.ssh/config`),
 `workspaces` (active ID, `tab_position`, `vertical_bar_width`, recursive layouts), optional
 `display`, `url_open`, `task_dashboard` (`autolinks`, `summary.enabled` defaulting to `false` and
-written back only when set), and `agent_board`. Legacy top-level `layout` is
+written back only when set), and `relay`. Legacy top-level `layout` is
 accepted at load time, normalized to one `default` workspace, and saved in `workspaces` shape on the
 next write. `~/` in SSH key paths and pane working directories is expanded at load time.
 

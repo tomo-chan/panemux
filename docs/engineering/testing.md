@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: "Testing and formal verification"
-description: "Test granularity, injectable filesystem seams, API contract fixtures, browser fixture isolation, state-machine model checking, and Agent Board verification contracts."
+description: "Test granularity, injectable filesystem seams, API contract fixtures, browser fixture isolation, state-machine model checking, and relay verification contracts."
 ---
 
 # Testing and formal verification
@@ -42,7 +42,7 @@ non-parallel tests** ([filesystem seams decision](../decisions/architecture.md#f
 - **`internal/cachedir`**: `cachedir.Dir()`, overridden with `cachedir.SetForTest` / `SetFailingForTest`
   (kept separate because `os.UserCacheDir` has distinct macOS/Unix semantics).
 - **`internal/fileops`**: `fileops.AtomicWrite` for persisted files (`config.yaml`, auth token,
-  relay cursor, task records/summaries) and `Chmod` for an existing `config.yaml`. Override with
+  relay state files, task records/summaries) and `Chmod` for an existing `config.yaml`. Override with
   `fileops.SetOpsForTest(t, (&fileops.Spy{...}).Ops())` to inject post-creation `Write`/`Close`/`Chmod`
   failures and assert cleanup via `spy.Files()`. Resolve symlinks at callers (`resolveWriteTarget`)
   before `AtomicWrite` when an operator may symlink a config file.
@@ -114,29 +114,44 @@ TLA_TOOLS_JAR=/tmp/tla2tools.jar make model-check        # check spec and diff t
 TLA_TOOLS_JAR=/tmp/tla2tools.jar make model-check-write  # regenerate table
 ```
 
-## Agent Board testing plan
+## Relay testing plan
 
 Tests must protect these observable contracts rather than internal structure:
 
-- **Message and relay semantics**: Opaque host-local agmsg IDs and bodies;
-  replay on cursor loss, no retry after cursor advance, bounded-loss overflow; pane-free unqualified
-  senders accepted while qualified senders, wrong-host pane senders, and unmatched `_system` senders
-  are rejected; qualified forwarding strips recipient host and qualifies every sender (delayed
-  copies rejected after pane removal, movement, or restart); SSH key alphabet matrix (`._-+`,
-  Unicode, rejecting whitespace/`@`/control chars regardless of Board enablement); multiset ledger
-  expiry/rollback; NUL-body rejection before host execution; E2E fixture stdin/positional body parity.
-- **Execution and security**: Shell-safe remote args on reads/writes; arbitrary body round-trip;
-  `--force` writes compensated by sender validation; non-loopback requires explicit token;
-  every `/api` and `/ws` route token-gated except the one-time login-code exchange.
-- **Lifecycle and dependencies**: No relay path ever calls `Session.Write`; home-path expansion
-  before commands; missing installs are cached only until a managed tool revision change; a legacy
-  top-level `agent_board` block is warned once, ignored, and omitted on save; an enabled relay runs
-  for the server lifetime without a browser or task-observation consumer.
+- **Message and relay semantics**: opaque host-local agmsg IDs and bodies; one unacknowledged row at
+  a time per source stream; ack only after the Router reaches a terminal outcome; cursor persistence
+  before the next row; replay after a crash or failed stream before cursor advance; cursor mismatch
+  recovery notices without replaying older history; valid pane-free unqualified senders accepted
+  while qualified senders, `_system` rows, wrong teams, malformed destinations, and invalid bodies
+  are terminal; qualified forwarding strips the recipient host, qualifies every sender by its
+  connection-established source host, requires destination roster membership, and treats
+  `local`/`ssh:local` as distinct; SSH key alphabet matrix (`._-+`, Unicode, rejecting
+  whitespace/`@`/control characters regardless of relay enablement); NUL-body rejection before
+  state mutation or host execution; E2E fixture stdin/positional body parity.
+- **Delivery failure behavior**: permanent unknown/recipient/writer failures produce immediate
+  non-delivery notices; transient failures retry without cursor advance; ten-minute warnings and
+  twenty-four-hour final non-delivery are written to the source host; retry backlog appears in
+  `relay.DeliveryStatus` as count and oldest age only.
+- **Stream and Sink behavior**: relay streams send ready before rows, reject sequence/team/row-ID
+  violations without ack, and admit one active stream per team; the Sink records intent before
+  `send.sh`, suppresses exact replay, bounds completed records, stores only digest/length for
+  completed bodies, settles uncertain writes against post-baseline history, and prefers a possible
+  duplicate over silent loss when the baseline is absent.
+- **Execution and security**: shell-safe local script arguments; no server-side remote agmsg reads
+  or writes over SSH exec; host-agent write, roster, and relay-stream RPCs are the only remote relay
+  surface; arbitrary body round-trip; `--force` writes compensated by sender validation;
+  non-loopback requires explicit token; every `/api` and `/ws` route token-gated except the
+  one-time login-code exchange.
+- **Lifecycle and dependencies**: no relay path ever calls `Session.Write`; home-path expansion
+  before commands; a missing agmsg installation makes only that host unable to publish or sink and
+  is retried by the stream/publisher supervision; a legacy top-level `agent_board` block is warned
+  once, ignored, and omitted on save; an enabled relay runs for the server lifetime without a
+  browser or task-observation consumer.
 - **Frontend**: the agmsg host tool appears only while `GET /api/session` reports
   `relay_enabled`.
 
 Real external scripts are verified separately by the
-[agmsg compatibility contract](../backend/agent-board/agmsg.md#agmsg-compatibility-contract).
+[agmsg compatibility contract](../backend/relay/agmsg.md#agmsg-compatibility-contract).
 Remote OpenSSH exec-channel behavior (non-login `PATH`, rc banners, and stderr propagation) is
 verified against a real `sshd` container via `make test-sshd` (`scripts/test-sshd.sh` and
 `internal/agmsg/testdata/sshd/`); the Go tests skip when `PANEMUX_SSHD_ADDR` is unset.

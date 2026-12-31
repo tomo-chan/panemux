@@ -1,12 +1,12 @@
 ---
 type: Decision
 title: "Agent Board decisions"
-description: "Design rationale for agmsg transport isolation, installer coordination, pane-independent relay, observed identities, and command-center security."
+description: "Design rationale for agmsg transport isolation, installer coordination, the outbox relay migration, observed identities, and command-center security."
 ---
 
 # Agent Board decisions
 
-Current contracts live in [Agent Board](../backend/agent-board/index.md) and [Agent Board and command center security](../security/agent-board.md).
+Current contracts live in [relay](../backend/relay/index.md) and [relay security](../security/relay.md).
 
 ## Agent Board uses agmsg only (2026-08-08, PR #162)
 
@@ -120,7 +120,7 @@ checks run side-effect-free before acquiring forwarding leases.
 Remote message bodies still cross the shell boundary as base64-encoded positional arguments (PR #162
 wrapper), and the decoded body is piped to pinned `send.sh --body - --force` via stdin so
 option-like bodies are preserved.
-See [Relay](../backend/agent-board/relay.md) and [agmsg contract](../backend/agent-board/agmsg.md#agmsg-compatibility-contract).
+See [Relay](../backend/relay/relay.md) and [agmsg contract](../backend/relay/agmsg.md#agmsg-compatibility-contract).
 
 ## Validate SSH connection keys at load and API boundaries (2026-11-15, issues #495, #505, PR #540)
 
@@ -142,3 +142,20 @@ generations per host prevent stale snapshots from overwriting newer failures or 
 connection edits invalidate pooled connections, clear observations, and advance the watermark under
 the same configuration lock. History keeps existing bounded rows and source `host`/`from`/`to`
 without adding a resolved-recipient cache.
+
+## Transactional outbox relay and legacy configuration handling (2027-01-01)
+
+The relay switched from server-polled remote agmsg reads and server-side receive cursors to a
+transactional-outbox shape: each host's agmsg messages table is the outbox, a Publisher resident on
+that host owns its receive position, panemux's Router resolves destinations, and a Sink resident on
+the destination host consumes idempotently. This supersedes the relay's own-send-ledger sender
+validation; the ledger remains only as the model-checking pilot until its separate removal.
+
+A legacy top-level `agent_board` block warns and is ignored rather than failing startup because it
+was valid configuration in earlier releases; making it an error would prevent operators from
+starting panemux long enough to move the settings. Moving them to `relay` is the explicit action
+that makes them effective.
+
+Pane-addressed forwarding was removed with the Agent Board participation model. Relay routing now
+uses only agmsg names plus `<name>@<host ID>` destinations and destination roster membership, so
+pane creation, movement, or deletion cannot change where a message goes.

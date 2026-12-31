@@ -79,14 +79,6 @@ does not inherit editor stdout/stderr or wait for editor lifetime.
 
 ## SSH execution
 
-### Relay endpoint identity
-
-Agent Board may use an SSH endpoint identity only after the ordinary `known_hosts` host-key
-callback has accepted the final target's key. The observer must not replace, weaken, or bypass that
-verification. ProxyJump hop keys authenticate their own connections but never identify the final
-endpoint; cursor-owning relay execution is bound to the endpoint identity of the connection it
-confirmed, so a replacement pooled connection is rejected rather than reused under the old cursor.
-
 ### Remote path arguments (SSH working directory)
 
 User-supplied SSH `cwd` values reaching `cd <cwd> && exec $SHELL` must pass `validRemotePath`
@@ -179,10 +171,10 @@ provenance.
 
 ## Resident host agent
 
-The optional observation daemon is user-owned and exposes only its Hello, observation Subscribe,
-Ping and graceful Stop gRPC methods on a private Unix socket. It accepts no scripts, arbitrary exec
-requests, TCP listeners or terminal input. The gRPC channel carries no additional authentication or
-TLS: local trust comes from the private socket checks below, and remote trust from the authenticated
+The optional host agent is user-owned and exposes only its Hello, observation Subscribe, Ping,
+graceful Stop, relay write, relay roster, and relay stream gRPC methods on a private Unix socket.
+It accepts no scripts, arbitrary exec requests, TCP listeners or terminal input. The gRPC channel
+carries no additional authentication or TLS: local trust comes from the private socket checks below, and remote trust from the authenticated
 SSH transport. Never rebind the service to TCP or expose it as a plaintext network listener.
 
 The SSH client uses only `CommandConn` direct-streamlocal channels; disabled streamlocal
