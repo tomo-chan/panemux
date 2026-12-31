@@ -241,6 +241,7 @@ func (s *Sink) markWrittenLocked(source *SourceState, intent *WriteIntent) error
 	previousIntent := source.Intent
 	previousWritten := append([]WriteRecord(nil), source.Written...)
 	source.Written = append(source.Written, intent.WriteRecord)
+	//mutation:exempt[CONDITIONALS_BOUNDARY] EQUIVALENT: slicing at the limit is the identity
 	if len(source.Written) > writtenRecordLimit {
 		source.Written = append([]WriteRecord(nil), source.Written[len(source.Written)-writtenRecordLimit:]...)
 	}

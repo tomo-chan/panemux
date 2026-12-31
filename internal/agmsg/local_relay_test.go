@@ -2,6 +2,7 @@ package agmsg
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,6 +109,25 @@ JSONL
 	assert.Equal(t, "payload", rows[0].Body)
 	assert.Equal(t, "3", rows[1].ID)
 	assert.Equal(t, "reply", rows[1].Body)
+}
+
+func TestLocalRelayTransportPropagatesHomeResolutionError(t *testing.T) {
+	homeErr := errors.New("home unavailable")
+	transport := LocalRelayTransport{Home: func() (string, error) { return "", homeErr }}
+	err := transport.Send(context.Background(), "team", "from", "to", "body")
+	require.ErrorIs(t, err, relay.ErrWriteNotStored)
+	require.ErrorIs(t, err, homeErr)
+	_, err = transport.Messages(context.Background(), "team", "", 10)
+	require.ErrorIs(t, err, homeErr)
+}
+
+func TestLocalRelayTransportMessagesReportsCommandFailure(t *testing.T) {
+	home := t.TempDir()
+	writeHomeScript(t, home, "api.sh", "#!/bin/sh\nprintf '%s\n' 'api failed' >&2\nexit 7\n")
+	transport := fixtureHomeTransport(home)
+	_, err := transport.Messages(context.Background(), "panemux", "", 10)
+	require.ErrorContains(t, err, "api.sh")
+	require.ErrorContains(t, err, "api failed")
 }
 
 func TestLocalRelayTransportRequiresAbsoluteHome(t *testing.T) {

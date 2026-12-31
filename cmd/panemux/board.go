@@ -144,6 +144,7 @@ func (c *relayHostClient) Since(ctx context.Context, team, after string, limit i
 }
 
 func (c *relayHostClient) WriteMessage(ctx context.Context, write relay.Write) error {
+	//coverage:exempt an empty closure body has no statements for Go coverage to count
 	release := func() {}
 	if c.begin != nil {
 		var err error

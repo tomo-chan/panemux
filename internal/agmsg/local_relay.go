@@ -57,6 +57,7 @@ func (t LocalRelayTransport) resolveHome() (string, error) {
 // HOME entries a shell reads the first, which is the unsubstituted process
 // environment — the opposite of the substitution the seam exists for.
 func localRelayEnv(home string) []string {
+	//mutation:exempt[ARITHMETIC_BASE] EQUIVALENT: capacity affects allocation slack only
 	env := make([]string, 0, len(os.Environ())+1)
 	for _, entry := range os.Environ() {
 		if strings.HasPrefix(entry, "HOME=") {
@@ -94,6 +95,7 @@ func (t LocalRelayTransport) Send(ctx context.Context, team, from, to, body stri
 	if err := cmd.Run(); err != nil {
 		wrapped := fmt.Errorf("agmsg send.sh (local): %w: %s", err, strings.TrimSpace(stderr.String()))
 		var exitErr *exec.ExitError
+		//mutation:exempt[CONDITIONALS_BOUNDARY] EQUIVALENT: Cmd.Run never returns ExitError for exit code 0 here
 		if errors.As(err, &exitErr) && exitErr.ExitCode() >= 0 {
 			// send.sh's contract for an ordinary non-zero exit is that its storage
 			// write did not commit. A signal or cancellation is different: the

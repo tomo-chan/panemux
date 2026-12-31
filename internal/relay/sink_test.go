@@ -542,6 +542,118 @@ func TestSinkPropagatesHistoryReadFailureDuringRecovery(t *testing.T) {
 	require.ErrorContains(t, err, "history")
 }
 
+func TestSinkInitialNotStoredFailureReportsAbandonSaveFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	transport := &fakeTransport{sendErr: fmt.Errorf("send.sh refused before storing: %w", ErrWriteNotStored)}
+	log := &flakyWriteLog{path: path, failOnSave: 2}
+	sink, err := NewSink(transport, log)
+	require.NoError(t, err)
+
+	err = sink.Write(context.Background(), validWrite())
+	require.ErrorIs(t, err, ErrWriteNotStored)
+	require.ErrorContains(t, err, "abandoning the certainly unstored intent also failed")
+	sink.mu.Lock()
+	intent := sink.state.Sources[validWrite().Source.Host][validWrite().Source.Team].Intent
+	sink.mu.Unlock()
+	require.NotNil(t, intent, "a failed abandon must restore the durable in-memory intent")
+}
+
+func TestSinkRetryAbandonsIntentWhenTransportProvesWriteNotStored(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{sendErr: errors.New("response lost")}
+	sink := newTestSink(t, path, transport)
+	require.Error(t, sink.Write(context.Background(), write))
+
+	transport.sendErr = fmt.Errorf("send.sh refused before storing: %w", ErrWriteNotStored)
+	err := sink.Write(context.Background(), write)
+	require.ErrorIs(t, err, ErrWriteNotStored)
+	assert.Equal(t, 2, transport.sendCount())
+	sink.mu.Lock()
+	intent := sink.state.Sources[write.Source.Host][write.Source.Team].Intent
+	sink.mu.Unlock()
+	assert.Nil(t, intent, "a certainly unstored retry unblocks later rows once abandonment is durable")
+
+	transport.sendErr = nil
+	next := writeForRow(write, "row-2", "next")
+	require.NoError(t, sink.Write(context.Background(), next))
+	assert.Equal(t, 3, transport.sendCount())
+}
+
+func TestSinkRetryNotStoredFailureReportsAbandonSaveFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{sendErr: errors.New("response lost")}
+	log := &flakyWriteLog{path: path}
+	sink, err := NewSink(transport, log)
+	require.NoError(t, err)
+	require.Error(t, sink.Write(context.Background(), write))
+
+	transport.sendErr = fmt.Errorf("send.sh refused before storing: %w", ErrWriteNotStored)
+	log.failOnSave = 2
+	err = sink.Write(context.Background(), write)
+	require.ErrorIs(t, err, ErrWriteNotStored)
+	require.ErrorContains(t, err, "abandoning the certainly unstored intent also failed")
+	assert.Equal(t, 2, transport.sendCount())
+	sink.mu.Lock()
+	intent := sink.state.Sources[write.Source.Host][write.Source.Team].Intent
+	sink.mu.Unlock()
+	require.NotNil(t, intent, "the unresolved row must remain blocking when its abandonment cannot persist")
+}
+
+func TestSinkRecoveryCompletionSaveFailureKeepsIntentUnresolved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{sendErr: errors.New("response lost")}
+	log := &flakyWriteLog{path: path}
+	sink, err := NewSink(transport, log)
+	require.NoError(t, err)
+	require.Error(t, sink.Write(context.Background(), write))
+
+	transport.rows = append(transport.rows, HistoryRow{
+		ID: "written", Team: write.Team, From: write.From, To: write.To, Body: write.Body,
+	})
+	transport.sendErr = nil
+	log.failOnSave = 2
+	err = sink.Write(context.Background(), write)
+	require.ErrorContains(t, err, "record completed relay write")
+	assert.Equal(t, 1, transport.sendCount(), "history proved the write, so the failure is in completion persistence")
+	sink.mu.Lock()
+	intent := sink.state.Sources[write.Source.Host][write.Source.Team].Intent
+	sink.mu.Unlock()
+	require.NotNil(t, intent, "a completion that cannot persist still blocks later rows")
+}
+
+func TestSinkResendsWhenEmptyBaselineHistoryHasOnlyUnprovenPartialPage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{sendErr: errors.New("response lost")}
+	sink := newTestSink(t, path, transport)
+	require.Error(t, sink.Write(context.Background(), write))
+
+	transport.rows = []HistoryRow{{ID: "other", Team: write.Team, From: "someone", To: "orch", Body: "other"}}
+	transport.sendErr = nil
+	require.NoError(t, sink.Write(context.Background(), write))
+	assert.Equal(t, 2, transport.sendCount(),
+		"a partial page without the exact tuple is no proof when the original baseline was empty")
+}
+
+func TestSinkVerificationReportsMissingBaselineWhenHistoryIsEmpty(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-writes.json")
+	write := validWrite()
+	transport := &fakeTransport{
+		sendErr: errors.New("response lost"),
+		rows:    []HistoryRow{{ID: "baseline", Team: write.Team, From: "someone", To: "orch", Body: "before"}},
+	}
+	sink := newTestSink(t, path, transport)
+	require.Error(t, sink.Write(context.Background(), write))
+
+	transport.rows = nil
+	err := sink.Write(context.Background(), write)
+	require.ErrorContains(t, err, "baseline is absent")
+	assert.Equal(t, 1, transport.sendCount(), "an empty history cannot prove either the write or its baseline")
+}
+
 func TestLazySinkConstructsOnceAndCachesFailure(t *testing.T) {
 	calls := 0
 	transport := &fakeTransport{}

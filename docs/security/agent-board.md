@@ -37,11 +37,13 @@ description: "Deployment and message trust, remote agmsg writes, pinned agmsg in
 Writes and reads take different paths:
 
 - **Writes** never use the SSH exec channel. A cross-host write is delivered to the destination
-  host's agent through the hostagent write RPC, and the agent's in-process idempotent sink
+  host's agent through the hostagent write RPC, and the agent's in-process deduplicating sink
   (`internal/relay`) executes the local agmsg `send.sh` itself. Writes to the panemux host go
   through the server's own in-process sink with a separate write log. A host whose agent is absent
   or cannot accept writes is a non-delivery — there is deliberately no second write path, because
-  a fallback outside the sink would escape duplicate suppression.
+  a fallback outside the sink would escape duplicate suppression. The write RPC caps protobuf
+  messages at 16 MiB in each direction on client and server; oversized writes fail before the agent
+  executes `send.sh`, and there is no chunking or reassembly path.
 - **Reads** (`api.sh`) still run through the shared host execution port (per-operation exec
   channels so cancelling one does not close the shared SSH connection), because read cursors belong
   to the endpoint the server's relay polls. `internal/agmsg` never installs panemux or panemux
@@ -57,6 +59,11 @@ Write executions (the sink's transport on each host) must satisfy all of:
   state mutation and by the transport before execution.
 - Reject NUL-containing message bodies and bodies empty after trailing-newline normalization before
   any state or send execution (preserving own-send ledger hashes).
+- Record the durable write intent before invoking `send.sh` and record completion only afterward.
+  An uncertain outcome is resolved against local agmsg history using the pre-send baseline before a
+  later write from the same source stream may proceed; only the exact `(team, from, to, body)`
+  tuple is evidence of storage. Completed dedupe records are bounded to 1024 per source host/team,
+  and failed certain non-storage may abandon only its own intent.
 - Pipe the body to `send.sh --body -` on stdin (never as an option-bearing argument).
 
 Remote read calls must satisfy all of:

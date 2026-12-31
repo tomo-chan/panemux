@@ -18,6 +18,7 @@ import (
 	"panemux/internal/hostagent/hostagentpb"
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
+	"panemux/internal/relay"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -42,6 +43,20 @@ func (c *acceptingAgentConn) DialUnix(context.Context, string) (net.Conn, error)
 	return local, nil
 }
 
+func writeAdmissionAgentTool() *hostagent.Tool {
+	return hostagent.NewTool(agentInputFunc(func(_ context.Context, _ host.Host, script string, _ io.Reader,
+		_ ...string) ([]byte, error) {
+		switch {
+		case strings.Contains(script, `"$bin" version`):
+			return fmt.Appendf(nil, "::panemux-agent\n{\"version\":\"dev\",\"protocol\":%d}", hostagent.Protocol), nil
+		case strings.Contains(script, `"$bin" start`):
+			return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
+		default:
+			return nil, errors.New("unexpected agent script")
+		}
+	}), hostagent.Source{})
+}
+
 func TestAgentDialAndObservationPorts(t *testing.T) {
 	pool := hostexec.New(hostexec.Options{Hosts: func() []string { return []string{"remote"} },
 		Dial: func(string) (hostexec.Conn, error) { return &stubTaskConn{}, nil }})
@@ -60,17 +75,7 @@ func TestAgentDialAndObservationPorts(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, stream.Close())
 	require.NoError(t, good.peer.Close())
-	tool := hostagent.NewTool(agentInputFunc(func(_ context.Context, _ host.Host, script string, _ io.Reader,
-		_ ...string) ([]byte, error) {
-		switch {
-		case strings.Contains(script, `"$bin" version`):
-			return fmt.Appendf(nil, "::panemux-agent\n{\"version\":\"dev\",\"protocol\":%d}", hostagent.Protocol), nil
-		case strings.Contains(script, `"$bin" start`):
-			return []byte("::panemux-agent\n{\"socket\":\"/runtime/demo/agent.sock\"}"), nil
-		default:
-			return nil, errors.New("unexpected agent script")
-		}
-	}), hostagent.Source{})
+	tool := writeAdmissionAgentTool()
 	h.hostTools = hosttools.New(hosttools.Options{Hosts: func() []string { return []string{"remote"} },
 		Tools: map[hosttools.ID]hosttools.Tool{hosttools.AgentTool: tool}})
 	defer h.hostTools.Close()
@@ -140,6 +145,12 @@ func (observationAgentRPCs) Ping(_ context.Context, req *hostagentpb.PingRequest
 	return &hostagentpb.Pong{Id: req.GetId(), ObservedAt: timestamppb.Now()}, nil
 }
 
+func (observationAgentRPCs) WriteBoardMessage(
+	context.Context, *hostagentpb.BoardWriteRequest,
+) (*hostagentpb.BoardWriteResponse, error) {
+	return &hostagentpb.BoardWriteResponse{}, nil
+}
+
 func serveObservationAgentRPCs(t *testing.T) *agentPipeListener {
 	t.Helper()
 	listener := newAgentPipeListener()
@@ -157,6 +168,31 @@ func serveObservationAgentRPCs(t *testing.T) *agentPipeListener {
 		}
 	})
 	return listener
+}
+
+func TestWriteBoardMessageAdmissionAndDelivery(t *testing.T) {
+	tool := writeAdmissionAgentTool()
+	service := hosttools.New(hosttools.Options{Hosts: func() []string { return []string{"remote"} },
+		Tools: map[hosttools.ID]hosttools.Tool{hosttools.AgentTool: tool}})
+	defer service.Close()
+	listener := serveObservationAgentRPCs(t)
+	client := hostagent.NewClient(tool, listener.dial)
+	defer client.Close()
+	h := &Handler{hostTools: service, hostAgent: client}
+	write := relay.Write{
+		Source: relay.Source{Host: "ssh:build", Team: "panemux", RowID: "row-1"},
+		Team:   "panemux", From: "worker@ssh:build", To: "orch", Body: "payload",
+	}
+
+	err := h.WriteBoardMessage(context.Background(), host.Host("absent"), write)
+	require.ErrorContains(t, err, "admit host agent call")
+
+	invalid := write
+	invalid.Body = ""
+	err = h.WriteBoardMessage(context.Background(), host.Host("remote"), invalid)
+	require.ErrorContains(t, err, "write host agent board message")
+
+	require.NoError(t, h.WriteBoardMessage(context.Background(), host.Host("remote"), write))
 }
 
 type failingAgentTool struct {

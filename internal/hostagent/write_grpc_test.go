@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	domainagent "panemux/internal/domain/agent"
+	"panemux/internal/homedir"
 	"panemux/internal/host"
 	"panemux/internal/hostagent/hostagentpb"
 	"panemux/internal/relay"
@@ -313,7 +314,51 @@ func TestClientWriteMessageRejectsInvalidInputBeforeDialing(t *testing.T) {
 	assert.False(t, dialed, "invalid input must be rejected before any connection attempt")
 }
 
+func TestClientWriteMessageTransientStartFailureIsNotWriterUnavailable(t *testing.T) {
+	tool := NewTool(inputRunnerFunc(func(context.Context, host.Host, string, io.Reader, ...string) ([]byte, error) {
+		return nil, errors.New("agent control unavailable")
+	}), Source{})
+	client := NewClient(tool, func(context.Context, host.Host, string) (net.Conn, error) {
+		return nil, errors.New("unexpected dial")
+	})
+	defer client.Close()
+
+	err := client.WriteMessage(context.Background(), host.Host("dev"), validBoardWrite())
+	require.ErrorContains(t, err, "agent control unavailable")
+	require.NotErrorIs(t, err, ErrWriterUnavailable)
+}
+
+func TestClientWriteMessageConnectionFailureIsNotWriterUnavailable(t *testing.T) {
+	tool := NewTool(inputRunnerFunc(writeClientInput{socket: "/runtime/demo/agent.sock"}.run), Source{})
+	client := NewClient(tool, func(context.Context, host.Host, string) (net.Conn, error) {
+		return nil, errors.New("agent socket unavailable")
+	})
+	defer client.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	err := client.WriteMessage(ctx, host.Host("dev"), validBoardWrite())
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrWriterUnavailable)
+}
+
 func TestAgentBoardSinkCompositionConstructsLazily(t *testing.T) {
-	sink := agentBoardSink()
-	require.NotNil(t, sink)
+	t.Run("construction succeeds", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", "")
+		homedir.SetForTest(t, t.TempDir())
+		sink := agentBoardSink()
+		require.NotNil(t, sink)
+		err := sink.Write(context.Background(), relay.Write{})
+		require.ErrorIs(t, err, relay.ErrInvalidWrite,
+			"validation after construction proves the lazy file sink was built without invoking its transport")
+	})
+
+	t.Run("state path failure is cached as the construction error", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", "")
+		homedir.SetFailingForTest(t, errors.New("home unavailable"))
+		sink := agentBoardSink()
+		require.NotNil(t, sink)
+		err := sink.Write(context.Background(), validBoardWrite())
+		require.ErrorContains(t, err, "home unavailable")
+	})
 }

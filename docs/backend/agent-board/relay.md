@@ -51,14 +51,28 @@ Panemux never reads or modifies agmsg's database or team files.
 
 - **Panemux owns**: configuration, host polling, cross-host routing, sender validation, the own-send
   ledger, relay cursor persistence, and the single agmsg script adapter.
-- **Writes are idempotent sink writes**: every relayed row is written exactly once per destination
-  through `internal/relay`'s sink, keyed by its source `(host, team, row ID)` plus the destination
-  write tuple. Remote destinations receive the write through the host agent's write RPC; the agent
+- **Writes are deduplicated sink writes**: every relayed row is written through `internal/relay`'s
+  sink, keyed by its source `(host, team, row ID)` plus the exact destination write tuple
+  `(team, from, to, body)`. Repeating that identical tuple is acknowledged without another send.
+  The same source row ID with different content is deliberately a new write: dropping it could lose
+  a row in a rebuilt source store, and this design prefers a possible duplicate over silent
+  loss. Remote destinations receive the write through the host agent's write RPC; the agent
   executes its local agmsg `send.sh` itself. Writes to the panemux host use the server's own
   in-process sink. Both owners keep separate atomic (`0600`) write logs under the panemux state
-  directory (agent scope on the agent host, server scope on the panemux host). A host with no
+  directory (agent scope on the agent host, server scope on the panemux host). Completed tuples are
+  retained oldest-to-newest, at most 1024 per source host/team, plus at most one unresolved intent;
+  rows evicted by that bound are outside the duplicate-suppression window. A host with no
   write-capable agent is a non-delivery: the retired SSH-exec `send.sh` path does not return,
   because a second write path would escape duplicate suppression.
+- **Write intents settle before reordering**: the sink records a durable intent and the newest
+  destination row ID as its baseline before invoking agmsg, then records completion after the send.
+  When agmsg proves the row was not stored, the sink abandons the intent. When the outcome is
+  uncertain, the next write from the same source stream first scans destination history backward to
+  that baseline. An exact tuple after the baseline completes the intent without resending; absence
+  resends the write. Until the outcome is settled, later writes from that source stream fail rather
+  than overtaking it. This is lazy per-stream recovery, not a source-cursor retry: a single
+  uncertain write with no later write can remain unresolved until another write or restart retry
+  reaches the sink.
 - **agmsg owns**: team membership, identities, durable message storage, delivery, and script
   behavior.
 - **State & persistence**: the relay is transport-only. It keeps no second message store and does
@@ -216,16 +230,21 @@ attribution is not same-user authentication: any same-user process on `H` can im
   `~/.ssh/config`-only panes are excluded unless listed in `ssh_connections`; editing
   `~/.ssh/config` externally does not retarget an established shared command connection, so the new
   resolution is used only after that connection drops or is forgotten/reconnected, or after restart.
-- **Delivery guarantees**: cross-host forwarding is best-effort (failed sends advance the cursor and
-  never retry); a crash between forward and cursor persist re-attempts the write, which the
-  destination sink deduplicates by source identity when the first attempt actually landed; bursts exceeding the poll
-  window drop oldest overflow rows; there are no message claim/lease semantics; same-user
-  impersonation is possible on a host; panemux is always in the data path (no peer-to-peer host
-  connections). Endpoint identity follows SSH's host-key model: rotating a host key makes the
-  endpoint new even if its agmsg store survived, so the bounded backfill can duplicate rows there;
-  more than eight newer endpoint identities can also evict an older cursor and replay that
-  endpoint's backfill window. The tradeoff is deliberate because reusing host-local opaque IDs
-  across the wrong store can instead skip messages permanently.
+- **Delivery guarantees**: cross-host forwarding is best-effort at the relay-cursor level (a failed
+  write advances the source cursor and that row is not read again); recovery of an uncertain agmsg
+  outcome is the destination sink's lazy per-stream intent settlement described above, so a stream
+  with no later write can leave an uncertain outcome unsettled. A crash between forward and cursor
+  persist re-attempts the write, which the destination sink deduplicates only while its exact tuple
+  remains within the newest 1024 completed rows for that source stream; eviction beyond that bound
+  can duplicate. Bursts exceeding the poll window drop
+  oldest overflow rows; there are no message claim/lease semantics; same-user impersonation is
+  possible on a host; panemux is always in the data path (no peer-to-peer host connections).
+  Endpoint identity follows SSH's host-key model: rotating a host key makes the endpoint new even if
+  its agmsg store survived, so the bounded backfill is read again. The sink normally prevents copies
+  while those exact tuples remain in its 1024-record window; older evicted rows can duplicate. More
+  than eight newer endpoint identities can also evict an older cursor and replay that endpoint's
+  backfill window under the same sink bound. The tradeoff is deliberate because reusing host-local
+  opaque IDs across the wrong store can instead skip messages permanently.
 - **External dependency**: NUL-containing bodies (`U+0000`) are rejected by the write validation in
   `internal/relay` before any state or execution (never silently altered), and bodies empty after
   trailing-newline normalization are rejected as well. The sink canonicalizes trailing newlines
