@@ -14,7 +14,7 @@ import (
 
 const updateFlag = "--update"
 
-const TestedAgmsgCommit = "baf92040f8083fe55a022bf98c25cf345970424c"
+const TestedAgmsgCommit = "d5160e2b694788001f54b64ef804d8daa56a30f1"
 
 // The .agmsg marker matches v1.2.0 install.sh's own alternate-install
 // discovery. The answer follows probeMarker, so what a remote rc file prints
