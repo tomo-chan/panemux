@@ -22,6 +22,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -381,4 +383,59 @@ func TestAgentLifecycleHTTPFailures(t *testing.T) {
 	h.PostHostAgent(w, httptest.NewRequest("POST", "/api/hosts/agent",
 		strings.NewReader(`{"host":"remote","action":"stop"}`)))
 	require.Equal(t, 502, w.Code, "host removed during stop must not report a successful status check")
+}
+
+type rosterAgentRPCs struct { //nolint:govet // fieldalignment: test-only RPC fake groups behavior by use
+	observationAgentRPCs
+	members []string
+	err     error
+}
+
+func (s rosterAgentRPCs) Roster(context.Context, *hostagentpb.RosterRequest) (*hostagentpb.RosterResponse, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return &hostagentpb.RosterResponse{Members: s.members}, nil
+}
+
+func relayAPIHandler(t *testing.T, rpc hostagentpb.HostAgentServer) *Handler {
+	t.Helper()
+	tool := writeAdmissionAgentTool()
+	service := hosttools.New(hosttools.Options{Hosts: func() []string { return []string{"remote"} },
+		Tools: map[hosttools.ID]hosttools.Tool{hosttools.AgentTool: tool}})
+	t.Cleanup(service.Close)
+	listener := serveHostAgentRPCs(t, rpc)
+	client := hostagent.NewClient(tool, listener.dial)
+	t.Cleanup(client.Close)
+	return &Handler{hostTools: service, hostAgent: client}
+}
+
+func TestRelayStreamAdmissionFailure(t *testing.T) {
+	tool := writeAdmissionAgentTool()
+	service := hosttools.New(hosttools.Options{Hosts: func() []string { return []string{"remote"} },
+		Tools: map[hosttools.ID]hosttools.Tool{hosttools.AgentTool: tool}})
+	defer service.Close()
+	h := &Handler{hostTools: service}
+	err := h.RelayStream(context.Background(), host.Host("absent"), "panemux", relayLifecycleRowHandler)
+	require.ErrorContains(t, err, "admit host agent call")
+}
+
+func TestRelayRosterAdmissionRPCFailureAndSuccess(t *testing.T) {
+	t.Run("admission", func(t *testing.T) {
+		h := relayAPIHandler(t, rosterAgentRPCs{})
+		_, err := h.RelayRoster(context.Background(), host.Host("absent"), "panemux")
+		require.ErrorContains(t, err, "admit host agent call")
+	})
+	t.Run("rpc failure", func(t *testing.T) {
+		h := relayAPIHandler(t, rosterAgentRPCs{err: status.Error(codes.Unavailable, "roster unavailable")})
+		_, err := h.RelayRoster(context.Background(), host.Host("remote"), "panemux")
+		require.ErrorContains(t, err, "read host agent relay roster")
+		require.ErrorContains(t, err, "roster unavailable")
+	})
+	t.Run("success", func(t *testing.T) {
+		h := relayAPIHandler(t, rosterAgentRPCs{members: []string{"alice", "bob"}})
+		members, err := h.RelayRoster(context.Background(), host.Host("remote"), "panemux")
+		require.NoError(t, err)
+		require.Equal(t, []string{"alice", "bob"}, members)
+	})
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -214,4 +215,340 @@ func TestClassifyRelayDestinationErrorLeavesTransientErrors(t *testing.T) {
 	transient := errors.New("ssh unavailable")
 	assert.Equal(t, transient, classifyRelayDestinationError(transient))
 	assert.NoError(t, classifyRelayDestinationError(nil))
+}
+
+func TestRelayServiceStatusHandlesMissingRouter(t *testing.T) {
+	var nilService *relayService
+	assert.Empty(t, nilService.Status().ByDestination)
+	assert.Empty(t, (&relayService{}).Status().ByDestination)
+	router, err := relay.NewRouter(relay.RouterConfig{
+		Team: "panemux", Links: func() map[string]relay.DestinationLink { return nil },
+	})
+	require.NoError(t, err)
+	assert.Empty(t, (&relayService{router: router}).Status().ByDestination)
+}
+
+func TestSetupRelayUsesInjectedConfigReader(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg := relayTestConfig()
+	readerCfg := relayTestConfig()
+	readerCfg.SSHConnections["reader"] = config.SSHConnection{Host: "reader.example"}
+	reader := func(visit func(*config.Config)) { visit(readerCfg) }
+	service := setupRelay(cfg, nil, nil,
+		func(context.Context, host.Host, relay.Write) error { return nil },
+		func(context.Context, host.Host, string) ([]string, error) { return nil, nil },
+		func(context.Context, host.Host, string, hostagent.RelayRowHandler) error { return nil },
+		reader,
+	)
+	require.NotNil(t, service)
+	links := relayDestinationLinks(service.readConfig, nil, nil, serverLocalSink(), agmsg.LocalRelayTransport{})
+	assert.Contains(t, links, "ssh:reader")
+	assert.NotContains(t, links, "ssh:dev")
+}
+
+func TestSetupRelayCompositionFailures(t *testing.T) {
+	t.Run("invalid team", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		cfg := relayTestConfig()
+		cfg.Relay.Team = "bad/team"
+		assert.Nil(t, setupRelay(cfg, nil, nil, nil, nil, nil))
+	})
+	t.Run("cursor path", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", "relative-state")
+		cfg := relayTestConfig()
+		service := setupRelay(cfg, nil, nil, nil, nil, nil)
+		require.NotNil(t, service)
+		require.Error(t, service.localErr)
+		assert.Nil(t, service.localPublisher)
+	})
+}
+
+func TestServerLocalSinkConstructsLazily(t *testing.T) {
+	t.Run("construction succeeds", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		err := serverLocalSink().Write(context.Background(), relay.Write{})
+		require.ErrorIs(t, err, relay.ErrInvalidWrite)
+	})
+	t.Run("state path failure", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", "relative-state")
+		err := serverLocalSink().Write(context.Background(), relay.Write{})
+		require.ErrorContains(t, err, "absolute")
+	})
+}
+
+func TestLocalDestinationLinkDelegatesWriteAndRoster(t *testing.T) {
+	constructionErr := errors.New("construction failed")
+	sink := relay.NewLazySink(func() (*relay.Sink, error) { return nil, constructionErr })
+	homeErr := errors.New("home unavailable")
+	link := localDestinationLink{
+		sink:      sink,
+		transport: agmsg.LocalRelayTransport{Home: func() (string, error) { return "", homeErr }},
+	}
+	require.ErrorIs(t, link.Write(context.Background(), relay.Write{}), constructionErr)
+	_, err := link.Members(context.Background(), "panemux")
+	require.ErrorIs(t, err, homeErr)
+}
+
+type relayServiceTestOutbox struct {
+	membersErr   error
+	membersCalls chan struct{}
+}
+
+func (o *relayServiceTestOutbox) Members(context.Context, string) ([]string, error) {
+	if o.membersCalls != nil {
+		o.membersCalls <- struct{}{}
+	}
+	return nil, o.membersErr
+}
+
+func (o *relayServiceTestOutbox) Messages(context.Context, string, string, int) ([]relay.HistoryRow, error) {
+	return nil, nil
+}
+
+func (o *relayServiceTestOutbox) Send(context.Context, string, string, string, string) error {
+	return nil
+}
+
+type relayServiceCursorStore struct {
+	present bool
+}
+
+func (s relayServiceCursorStore) Load() (relay.CursorSnapshot, bool, error) {
+	return relay.CursorSnapshot{Team: "panemux", EmptyHistory: true}, s.present, nil
+}
+
+func (s relayServiceCursorStore) Save(relay.CursorSnapshot) error { return nil }
+
+type relayServiceTransport struct{}
+
+func (relayServiceTransport) Deliver(_ context.Context, row relay.OutgoingRow) (relay.Ack, error) {
+	return relay.Ack{Seq: row.Seq, RowID: row.Row.ID}, nil
+}
+
+func newRelayServiceTestPublisher(t *testing.T, outbox *relayServiceTestOutbox, present bool) *relay.Publisher {
+	t.Helper()
+	publisher, err := relay.NewPublisher(relay.PublisherConfig{
+		Team: "panemux", Outbox: outbox, Writer: outbox, Transport: relayServiceTransport{},
+		Store: relayServiceCursorStore{present: present},
+	})
+	require.NoError(t, err)
+	return publisher
+}
+
+func emptyRelayConfigReader(cfg *config.Config) func(func(*config.Config)) {
+	return func(visit func(*config.Config)) { visit(cfg) }
+}
+
+func TestRelayServiceRunHandlesNilServiceAndLocalPublisher(t *testing.T) {
+	var nilService *relayService
+	nilService.Run(context.Background())
+
+	cfg := relayTestConfig()
+	t.Run("local publisher unavailable", func(t *testing.T) {
+		service := &relayService{
+			team: "panemux", readConfig: emptyRelayConfigReader(cfg), localErr: errors.New("no publisher"),
+			retryInterval: time.Hour, scanInterval: time.Hour,
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { service.Run(ctx); close(done) }()
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("relay service did not stop")
+		}
+	})
+
+	t.Run("local publisher supervised", func(t *testing.T) {
+		outbox := &relayServiceTestOutbox{membersErr: errors.New("roster unavailable"), membersCalls: make(chan struct{}, 2)}
+		service := &relayService{
+			team: "panemux", readConfig: emptyRelayConfigReader(cfg),
+			localPublisher: newRelayServiceTestPublisher(t, outbox, false),
+			retryInterval:  time.Hour, scanInterval: time.Hour,
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { service.Run(ctx); close(done) }()
+		select {
+		case <-outbox.membersCalls:
+		case <-time.After(time.Second):
+			t.Fatal("local publisher did not run")
+		}
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("relay service did not stop")
+		}
+	})
+}
+
+func TestSuperviseLocalPublisherRetriesFailuresAndStops(t *testing.T) {
+	outbox := &relayServiceTestOutbox{membersErr: errors.New("roster unavailable"), membersCalls: make(chan struct{}, 4)}
+	service := &relayService{
+		localPublisher: newRelayServiceTestPublisher(t, outbox, false), retryInterval: time.Millisecond,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { service.superviseLocalPublisher(ctx); close(done) }()
+	for range 2 {
+		select {
+		case <-outbox.membersCalls:
+		case <-time.After(time.Second):
+			t.Fatal("local publisher did not retry")
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("local publisher supervisor did not stop")
+	}
+}
+
+func TestSuperviseLocalPublisherStopsWhenRetryWaitIsCanceled(t *testing.T) {
+	outbox := &relayServiceTestOutbox{membersErr: errors.New("roster unavailable"), membersCalls: make(chan struct{}, 1)}
+	service := &relayService{
+		localPublisher: newRelayServiceTestPublisher(t, outbox, false), retryInterval: time.Hour,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { service.superviseLocalPublisher(ctx); close(done) }()
+	select {
+	case <-outbox.membersCalls:
+	case <-time.After(time.Second):
+		t.Fatal("local publisher did not run")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("local publisher supervisor did not stop")
+	}
+}
+
+func TestSuperviseLocalPublisherReturnsWhenContextAlreadyDone(t *testing.T) {
+	outbox := &relayServiceTestOutbox{}
+	service := &relayService{
+		localPublisher: newRelayServiceTestPublisher(t, outbox, true), retryInterval: time.Hour,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	service.superviseLocalPublisher(ctx)
+}
+
+func TestRelayServiceKeepsExistingWorkerAcrossReconcile(t *testing.T) {
+	cfg := relayTestConfig()
+	cfg.SSHConnections["dev"] = config.SSHConnection{Host: "dev.example"}
+	var reads atomic.Int32
+	readConfig := func(visit func(*config.Config)) {
+		reads.Add(1)
+		visit(cfg)
+	}
+	var streamCalls atomic.Int32
+	stream := func(ctx context.Context, _ host.Host, _ string, _ hostagent.RelayRowHandler) error {
+		streamCalls.Add(1)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	router, err := relay.NewRouter(relay.RouterConfig{
+		Team: "panemux", Links: func() map[string]relay.DestinationLink { return nil },
+	})
+	require.NoError(t, err)
+	service := &relayService{
+		team: "panemux", router: router, readConfig: readConfig, stream: stream,
+		retryInterval: time.Hour, scanInterval: time.Millisecond,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { service.Run(ctx); close(done) }()
+	require.Eventually(t, func() bool { return streamCalls.Load() == 1 }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return reads.Load() >= 3 }, time.Second, time.Millisecond)
+	assert.Equal(t, int32(1), streamCalls.Load(), "reconciliation must not duplicate an existing worker")
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("relay service did not stop")
+	}
+}
+
+func TestSuperviseRemoteStreamHandlesNilContextFailureAndRetry(t *testing.T) {
+	service := &relayService{}
+	service.superviseRemoteStream(context.Background(), host.Host("dev"))
+
+	t.Run("context already done", func(t *testing.T) {
+		called := false
+		service := &relayService{
+			team: "panemux",
+			stream: func(context.Context, host.Host, string, hostagent.RelayRowHandler) error {
+				called = true
+				return nil
+			},
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		service.superviseRemoteStream(ctx, host.Host("dev"))
+		assert.True(t, called)
+	})
+
+	t.Run("stream failure retries", func(t *testing.T) {
+		calls := make(chan struct{}, 4)
+		service := &relayService{
+			team: "panemux", retryInterval: time.Millisecond,
+			stream: func(context.Context, host.Host, string, hostagent.RelayRowHandler) error {
+				calls <- struct{}{}
+				return errors.New("stream unavailable")
+			},
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { service.superviseRemoteStream(ctx, host.Host("dev")); close(done) }()
+		for range 2 {
+			select {
+			case <-calls:
+			case <-time.After(time.Second):
+				t.Fatal("remote stream did not retry")
+			}
+		}
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("remote stream supervisor did not stop")
+		}
+	})
+}
+
+func TestSuperviseRemoteStreamStopsWhenRetryWaitIsCanceled(t *testing.T) {
+	calls := make(chan struct{}, 1)
+	service := &relayService{
+		team: "panemux", retryInterval: time.Hour,
+		stream: func(context.Context, host.Host, string, hostagent.RelayRowHandler) error {
+			calls <- struct{}{}
+			return errors.New("stream unavailable")
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { service.superviseRemoteStream(ctx, host.Host("dev")); close(done) }()
+	select {
+	case <-calls:
+	case <-time.After(time.Second):
+		t.Fatal("remote stream did not run")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("remote stream supervisor did not stop")
+	}
+}
+
+func TestWaitRelayRetry(t *testing.T) {
+	assert.True(t, waitRelayRetry(context.Background(), time.Millisecond))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.False(t, waitRelayRetry(ctx, time.Hour))
 }

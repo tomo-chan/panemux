@@ -327,3 +327,10 @@ func callTestContext(t *testing.T) context.Context {
 	t.Cleanup(cancel)
 	return ctx
 }
+
+func TestBeginInterruptibleCallRejectsUnknownHostBeforeAdmission(t *testing.T) {
+	s := New(Options{Hosts: func() []string { return []string{"remote"} }})
+	defer s.Close()
+	_, err := s.BeginInterruptibleCall(AgentTool, "unknown", func() {})
+	require.Error(t, err)
+}

@@ -53,12 +53,13 @@ func (c *manualClock) timerCount() int {
 }
 
 type fakeDestinationLink struct {
-	membersErr error
-	writeErr   error
-	members    []string
-	writes     []Write
-	writeCalls int
-	mu         sync.Mutex
+	membersErr  error
+	writeErr    error
+	writeErrFor func(Write) error
+	members     []string
+	writes      []Write
+	writeCalls  int
+	mu          sync.Mutex
 }
 
 func (l *fakeDestinationLink) Write(_ context.Context, write Write) error {
@@ -66,6 +67,11 @@ func (l *fakeDestinationLink) Write(_ context.Context, write Write) error {
 	defer l.mu.Unlock()
 	l.writeCalls++
 	l.writes = append(l.writes, write)
+	if l.writeErrFor != nil {
+		if err := l.writeErrFor(write); err != nil {
+			return err
+		}
+	}
 	if l.writeErr != nil {
 		return l.writeErr
 	}
@@ -394,4 +400,97 @@ func TestRouterNoticeWriteFailureKeepsRowUnacked(t *testing.T) {
 	cancel()
 	require.Error(t, <-result)
 	assert.Empty(t, router.Status().ByDestination)
+}
+
+func TestRouterConstructorValidation(t *testing.T) {
+	links := func() map[string]DestinationLink { return nil }
+	_, err := NewRouter(RouterConfig{Team: "bad/team", Links: links})
+	require.Error(t, err)
+	_, err = NewRouter(RouterConfig{Team: "panemux"})
+	require.ErrorContains(t, err, "requires destination links")
+}
+
+func TestRouterReturnsMalformedNoticeFailure(t *testing.T) {
+	source := &fakeDestinationLink{writeErr: ErrInvalidWrite}
+	router := newTestRouter(t, map[string]DestinationLink{"local": source}, newManualClock())
+	_, err := router.HandleRow(context.Background(), "local", routerRow("bob@not a host"))
+	require.ErrorIs(t, err, ErrInvalidWrite)
+}
+
+func TestRouterCanceledBeforeDestinationAttempt(t *testing.T) {
+	router := newTestRouter(t, map[string]DestinationLink{}, newManualClock())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := router.HandleRow(ctx, "local", routerRow("bob@ssh:dev"))
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestRouterDestinationAttemptClassifiesRosterAndWriteFailures(t *testing.T) {
+	row := routerRow("bob@ssh:dev")
+	t.Run("transient roster failure", func(t *testing.T) {
+		destination := &fakeDestinationLink{membersErr: errors.New("roster unavailable")}
+		router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination}, newManualClock())
+		delivered, permanent, transient := router.tryDestination(context.Background(), "local", row, "bob", "ssh:dev")
+		assert.False(t, delivered)
+		assert.Empty(t, permanent)
+		require.ErrorContains(t, transient, "roster unavailable")
+	})
+	for _, test := range []struct {
+		name      string
+		err       error
+		permanent string
+		transient bool
+	}{
+		{name: "destination unavailable", err: ErrDestinationUnavailable, permanent: "cannot accept relayed messages"},
+		{name: "invalid relayed write", err: ErrInvalidWrite, permanent: "rejected as invalid"},
+		{name: "ordinary write failure", err: errors.New("write failed"), transient: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			destination := &fakeDestinationLink{members: []string{"bob"}, writeErr: test.err}
+			router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination}, newManualClock())
+			delivered, permanent, transient := router.tryDestination(context.Background(), "local", row, "bob", "ssh:dev")
+			assert.False(t, delivered)
+			assert.Contains(t, permanent, test.permanent)
+			if test.transient {
+				require.ErrorContains(t, transient, "write failed")
+			} else {
+				assert.NoError(t, transient)
+			}
+		})
+	}
+}
+
+func TestRouterNoticeSourceLookupFailures(t *testing.T) {
+	router := newTestRouter(t, map[string]DestinationLink{}, newManualClock())
+	_, err := router.sourceLink("ssh:missing")
+	require.ErrorContains(t, err, "not configured")
+	err = router.writeNoticeOnce(context.Background(), "ssh:missing", routerRow("bob@ssh:dev"), "incorrect", "body")
+	require.ErrorContains(t, err, "not configured")
+}
+
+func TestRouterReturnsFailedTerminalNotices(t *testing.T) {
+	for _, prefix := range []string{"warning", "final"} {
+		t.Run(prefix, func(t *testing.T) {
+			destination := &fakeDestinationLink{members: []string{"bob"}, writeErr: errors.New("ssh down")}
+			source := &fakeDestinationLink{writeErrFor: func(write Write) error {
+				if write.Source.RowID == prefix+":row-1" {
+					return ErrInvalidWrite
+				}
+				return nil
+			}}
+			clock := newManualClock()
+			router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination, "local": source}, clock)
+			result := make(chan error, 1)
+			go func() {
+				_, err := router.HandleRow(context.Background(), "local", routerRow("bob@ssh:dev"))
+				result <- err
+			}()
+			require.Eventually(t, func() bool { return destination.writesCount() == 1 }, time.Second, time.Millisecond)
+			waitForRouterTimer(t, clock)
+			clock.Advance(10 * time.Minute)
+			waitForRouterTimer(t, clock)
+			clock.Advance(23*time.Hour + 50*time.Minute)
+			require.ErrorIs(t, <-result, ErrInvalidWrite)
+		})
+	}
 }

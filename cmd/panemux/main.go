@@ -247,6 +247,7 @@ func runServer(
 		if err != nil {
 			log.Fatalf("Server error: %v", err)
 		}
+	//coverage:exempt sending the process a real termination signal cannot run inside the coverage-measured test process
 	case <-sigCh:
 		log.Println("Shutting down...")
 		cancelRelay()

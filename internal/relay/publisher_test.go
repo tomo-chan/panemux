@@ -46,13 +46,14 @@ func (s *memoryCursorStore) current() CursorSnapshot {
 }
 
 type fakeOutbox struct {
-	membersErr  error
-	messagesErr error
-	sendErr     error
-	members     []string
-	rows        []HistoryRow
-	sends       []HistoryRow
-	mu          sync.Mutex
+	membersErr   error
+	messagesErr  error
+	sendErr      error
+	messagesFunc func(beforeID string, limit int) ([]HistoryRow, error)
+	members      []string
+	rows         []HistoryRow
+	sends        []HistoryRow
+	mu           sync.Mutex
 }
 
 func (f *fakeOutbox) Members(context.Context, string) ([]string, error) {
@@ -79,6 +80,9 @@ func (f *fakeOutbox) Messages(_ context.Context, _ string, beforeID string, limi
 	defer f.mu.Unlock()
 	if f.messagesErr != nil {
 		return nil, f.messagesErr
+	}
+	if f.messagesFunc != nil {
+		return f.messagesFunc(beforeID, limit)
 	}
 	rows := append([]HistoryRow(nil), f.rows...)
 	end := len(rows)
@@ -326,4 +330,269 @@ func TestRowFingerprintUsesCanonicalBodyAndUTCTime(t *testing.T) {
 	changed := base
 	changed.Body = "other"
 	assert.NotEqual(t, RowFingerprint(base), RowFingerprint(changed))
+}
+
+func TestPublisherConstructorValidationAndDefaults(t *testing.T) {
+	outbox := &fakeOutbox{}
+	store := &memoryCursorStore{}
+	transport := &fakeRelayTransport{}
+	_, err := NewPublisher(PublisherConfig{
+		Team: "bad/team", Outbox: outbox, Writer: outbox, Transport: transport, Store: store,
+	})
+	require.Error(t, err)
+	_, err = NewPublisher(PublisherConfig{Team: "panemux"})
+	require.ErrorContains(t, err, "requires outbox, writer, transport, and cursor store")
+
+	publisher, err := NewPublisher(PublisherConfig{
+		Team: "panemux", Outbox: outbox, Writer: outbox, Transport: transport, Store: store,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, RealClock, publisher.clock)
+	assert.Equal(t, defaultPublisherPageSize, publisher.pageSize)
+	assert.Equal(t, defaultPublisherInterval, publisher.interval)
+}
+
+func TestPublisherRunPublishesUntilContextEnds(t *testing.T) {
+	outbox := &fakeOutbox{}
+	store := &memoryCursorStore{
+		snapshot: CursorSnapshot{Team: "panemux", EmptyHistory: true}, present: true,
+	}
+	transport := &fakeRelayTransport{}
+	clock := newManualClock()
+	publisher, err := NewPublisher(PublisherConfig{
+		Team: "panemux", Outbox: outbox, Writer: outbox, Transport: transport, Store: store,
+		Clock: clock, PageSize: 3, Interval: time.Millisecond,
+	})
+	require.NoError(t, err)
+	published := make(chan struct{}, 4)
+	outbox.messagesFunc = func(string, int) ([]HistoryRow, error) {
+		published <- struct{}{}
+		return nil, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- publisher.Run(ctx) }()
+
+	select {
+	case <-published:
+	case <-time.After(time.Second):
+		t.Fatal("publisher did not make its first pass")
+	}
+	require.Eventually(t, func() bool { return clock.timerCount() == 1 }, time.Second, time.Millisecond)
+	clock.Advance(time.Millisecond)
+	select {
+	case <-published:
+	case <-time.After(time.Second):
+		t.Fatal("publisher did not make its interval pass")
+	}
+	cancel()
+	require.ErrorIs(t, <-done, context.Canceled)
+}
+
+func TestPublisherRunReturnsPublishFailure(t *testing.T) {
+	outbox := &fakeOutbox{membersErr: errors.New("roster unavailable")}
+	publisher := newTestPublisher(t, outbox, &memoryCursorStore{}, &fakeRelayTransport{})
+	require.ErrorContains(t, publisher.Run(context.Background()), "roster unavailable")
+}
+
+func TestPublisherReturnsInitialHistoryFailure(t *testing.T) {
+	row := publisherRow("row-1", "one")
+	outbox := &fakeOutbox{messagesErr: errors.New("history unavailable")}
+	store := &memoryCursorStore{}
+	seedPublisherCursor(store, row)
+	publisher := newTestPublisher(t, outbox, store, &fakeRelayTransport{})
+	require.ErrorContains(t, publisher.PublishPending(context.Background()), "history unavailable")
+}
+
+func TestPublisherReturnsRecoveryRosterFailure(t *testing.T) {
+	row := publisherRow("row-1", "one")
+	outbox := &fakeOutbox{membersErr: errors.New("roster unavailable")}
+	store := &memoryCursorStore{}
+	seedPublisherCursor(store, row)
+	publisher := newTestPublisher(t, outbox, store, &fakeRelayTransport{})
+	require.ErrorContains(t, publisher.PublishPending(context.Background()), "read relay recovery roster")
+}
+
+func TestPublisherReturnsPostRecoveryHistoryFailure(t *testing.T) {
+	row := publisherRow("row-1", "one")
+	calls := 0
+	outbox := &fakeOutbox{members: []string{"alice"}}
+	outbox.messagesFunc = func(string, int) ([]HistoryRow, error) {
+		calls++
+		switch calls {
+		case 1:
+			return nil, nil
+		case 2:
+			return []HistoryRow{row}, nil
+		default:
+			return nil, errors.New("post-recovery history unavailable")
+		}
+	}
+	store := &memoryCursorStore{
+		snapshot: CursorSnapshot{Team: "panemux", RowID: "missing", RowHash: "digest"}, present: true,
+	}
+	publisher := newTestPublisher(t, outbox, store, &fakeRelayTransport{})
+	require.ErrorContains(t, publisher.PublishPending(context.Background()), "post-recovery history unavailable")
+}
+
+func TestPublisherFailsWhenRecoveredCursorIsAbsent(t *testing.T) {
+	row := publisherRow("row-1", "one")
+	calls := 0
+	outbox := &fakeOutbox{members: []string{"alice"}}
+	outbox.messagesFunc = func(string, int) ([]HistoryRow, error) {
+		calls++
+		if calls == 2 {
+			return []HistoryRow{row}, nil
+		}
+		return nil, nil
+	}
+	store := &memoryCursorStore{
+		snapshot: CursorSnapshot{Team: "panemux", RowID: "missing", RowHash: "digest"}, present: true,
+	}
+	publisher := newTestPublisher(t, outbox, store, &fakeRelayTransport{})
+	require.ErrorContains(t, publisher.PublishPending(context.Background()), "recovered cursor is absent")
+}
+
+func TestPublisherCanceledBeforeDelivery(t *testing.T) {
+	rows := []HistoryRow{publisherRow("row-1", "one"), publisherRow("row-2", "two")}
+	outbox := &fakeOutbox{rows: rows}
+	store := &memoryCursorStore{}
+	seedPublisherCursor(store, rows[0])
+	publisher := newTestPublisher(t, outbox, store, &fakeRelayTransport{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.ErrorIs(t, publisher.PublishPending(ctx), context.Canceled)
+	assert.Empty(t, transportDeliveries(publisher.transport))
+}
+
+func transportDeliveries(transport RelayTransport) []OutgoingRow {
+	fake, ok := transport.(*fakeRelayTransport)
+	if !ok {
+		return nil
+	}
+	return fake.delivered()
+}
+
+func TestPublisherReturnsCursorSaveFailureAfterAck(t *testing.T) {
+	rows := []HistoryRow{publisherRow("row-1", "one"), publisherRow("row-2", "two")}
+	outbox := &fakeOutbox{rows: rows}
+	store := &memoryCursorStore{saveErr: errors.New("state unavailable")}
+	seedPublisherCursor(store, rows[0])
+	publisher := newTestPublisher(t, outbox, store, &fakeRelayTransport{})
+	require.ErrorContains(t, publisher.PublishPending(context.Background()), "save relay outbox cursor")
+}
+
+func TestPublisherReturnsRecoveryPositionAndSaveFailures(t *testing.T) {
+	t.Run("position", func(t *testing.T) {
+		outbox := &fakeOutbox{members: []string{"alice"}, messagesErr: errors.New("position unavailable")}
+		publisher := newTestPublisher(t, outbox, &memoryCursorStore{}, &fakeRelayTransport{})
+		require.ErrorContains(t, publisher.PublishPending(context.Background()), "read relay recovery position")
+	})
+	t.Run("save", func(t *testing.T) {
+		outbox := &fakeOutbox{members: []string{"alice"}}
+		store := &memoryCursorStore{saveErr: errors.New("state unavailable")}
+		publisher := newTestPublisher(t, outbox, store, &fakeRelayTransport{})
+		require.ErrorContains(t, publisher.PublishPending(context.Background()), "save recovered relay outbox cursor")
+	})
+}
+
+func TestPublisherEmptyHistoryPaginationStopsWhenOlderPagesEnd(t *testing.T) {
+	rows := []HistoryRow{
+		publisherRow("row-1", "one"), publisherRow("row-2", "two"), publisherRow("row-3", "three"),
+		publisherRow("row-4", "four"), publisherRow("row-5", "five"), publisherRow("row-6", "six"),
+	}
+	outbox := &fakeOutbox{rows: rows}
+	store := &memoryCursorStore{
+		snapshot: CursorSnapshot{Team: "panemux", EmptyHistory: true}, present: true,
+	}
+	transport := &fakeRelayTransport{}
+	publisher := newTestPublisher(t, outbox, store, transport)
+	require.NoError(t, publisher.PublishPending(context.Background()))
+	require.Len(t, transport.delivered(), 6)
+	assert.Equal(t, "row-1", transport.delivered()[0].Row.ID)
+	assert.Equal(t, "row-6", transport.delivered()[5].Row.ID)
+}
+
+func TestPublisherEmptyHistoryPaginationReturnsReadFailure(t *testing.T) {
+	rows := []HistoryRow{
+		publisherRow("row-1", "one"), publisherRow("row-2", "two"), publisherRow("row-3", "three"),
+	}
+	outbox := &fakeOutbox{}
+	outbox.messagesFunc = func(beforeID string, _ int) ([]HistoryRow, error) {
+		if beforeID == "" {
+			return rows, nil
+		}
+		return nil, errors.New("older page unavailable")
+	}
+	store := &memoryCursorStore{
+		snapshot: CursorSnapshot{Team: "panemux", EmptyHistory: true}, present: true,
+	}
+	publisher := newTestPublisher(t, outbox, store, &fakeRelayTransport{})
+	require.ErrorContains(t, publisher.PublishPending(context.Background()), "older page unavailable")
+}
+
+func TestPublisherCursorPaginationReturnsReadFailure(t *testing.T) {
+	rows := []HistoryRow{
+		publisherRow("row-1", "one"), publisherRow("row-2", "two"), publisherRow("row-3", "three"),
+	}
+	outbox := &fakeOutbox{}
+	outbox.messagesFunc = func(beforeID string, _ int) ([]HistoryRow, error) {
+		if beforeID == "" {
+			return rows, nil
+		}
+		return nil, errors.New("older page unavailable")
+	}
+	store := &memoryCursorStore{
+		snapshot: CursorSnapshot{Team: "panemux", RowID: "missing", RowHash: "digest"}, present: true,
+	}
+	publisher := newTestPublisher(t, outbox, store, &fakeRelayTransport{})
+	require.ErrorContains(t, publisher.PublishPending(context.Background()), "older page unavailable")
+}
+
+func TestPublisherCursorPaginationRecoversWhenOlderPagesEnd(t *testing.T) {
+	rows := []HistoryRow{
+		publisherRow("row-1", "one"), publisherRow("row-2", "two"), publisherRow("row-3", "three"),
+	}
+	outbox := &fakeOutbox{members: []string{"alice"}, rows: rows}
+	store := &memoryCursorStore{
+		snapshot: CursorSnapshot{Team: "panemux", RowID: "missing", RowHash: "digest"}, present: true,
+	}
+	publisher := newTestPublisher(t, outbox, store, &fakeRelayTransport{})
+	require.NoError(t, publisher.PublishPending(context.Background()))
+	assert.Equal(t, "row-3", store.current().RowID)
+}
+
+func TestPublisherOlderPageRejectsEmptyAnchorAndNoProgress(t *testing.T) {
+	outbox := &fakeOutbox{}
+	publisher := newTestPublisher(t, outbox, &memoryCursorStore{}, &fakeRelayTransport{})
+	_, err := publisher.olderPage(context.Background(), []HistoryRow{{ID: ""}})
+	require.ErrorContains(t, err, "empty id")
+
+	outbox.messagesErr = errors.New("page unavailable")
+	_, err = publisher.olderPage(context.Background(), []HistoryRow{{ID: "row-1"}})
+	require.ErrorContains(t, err, "page unavailable")
+
+	outbox.messagesErr = nil
+	outbox.messagesFunc = func(beforeID string, _ int) ([]HistoryRow, error) {
+		return []HistoryRow{{ID: beforeID}}, nil
+	}
+	_, err = publisher.olderPage(context.Background(), []HistoryRow{{ID: "row-1"}})
+	require.ErrorContains(t, err, "no backward progress")
+}
+
+func TestPublisherEmptyHistoryPaginationStopsOnPartialOlderPage(t *testing.T) {
+	rows := []HistoryRow{
+		publisherRow("row-1", "one"), publisherRow("row-2", "two"),
+		publisherRow("row-3", "three"), publisherRow("row-4", "four"),
+	}
+	outbox := &fakeOutbox{rows: rows}
+	store := &memoryCursorStore{
+		snapshot: CursorSnapshot{Team: "panemux", EmptyHistory: true}, present: true,
+	}
+	transport := &fakeRelayTransport{}
+	publisher := newTestPublisher(t, outbox, store, transport)
+	require.NoError(t, publisher.PublishPending(context.Background()))
+	require.Len(t, transport.delivered(), 4)
+	assert.Equal(t, "row-1", transport.delivered()[0].Row.ID)
+	assert.Equal(t, "row-4", transport.delivered()[3].Row.ID)
 }

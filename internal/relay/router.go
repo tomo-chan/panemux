@@ -149,6 +149,7 @@ func (r *Router) deliverRowWithRetries(
 			}
 			return OutcomeNonDelivery, nil
 		}
+		//coverage:exempt tryDestination always returns delivered, a permanent reason, or a transient error
 		if transient == nil {
 			return "", errors.New("relay router: destination attempt produced no result")
 		}

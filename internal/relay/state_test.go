@@ -161,3 +161,24 @@ func TestCursorSnapshotValidShapes(t *testing.T) {
 	assert.False(t, CursorSnapshot{Team: "panemux", EmptyHistory: true, RowID: "row"}.valid())
 	assert.False(t, CursorSnapshot{RowID: "row", RowHash: "hash"}.valid())
 }
+
+func TestFileCursorStoreLoadPropagatesReadFailure(t *testing.T) {
+	_, _, err := (FileCursorStore{Path: t.TempDir()}).Load()
+	require.ErrorContains(t, err, "read relay outbox cursor")
+}
+
+func TestOutboxCursorPathPropagatesHomeFailure(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", "")
+	homedir.SetFailingForTest(t, errors.New("no home"))
+	_, err := OutboxCursorPath(ServerScope)
+	require.ErrorContains(t, err, "no home")
+}
+
+func TestOutboxCursorPathUsesHomeStateFallback(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", "")
+	homedir.SetForTest(t, home)
+	path, err := OutboxCursorPath(AgentScope)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(home, ".local", "state", "panemux", "agent", "relay-outbox.json"), path)
+}

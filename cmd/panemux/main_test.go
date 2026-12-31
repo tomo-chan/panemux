@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -445,4 +447,16 @@ func TestLoadConfig_RefusesATokenFileTheBrowserCannotSend(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "auth token")
+}
+
+func TestBuildServerServicesComposesServerAndRelay(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg := relayTestConfig()
+	manager := session.NewManager()
+	srv, relayService := buildServerServices(cfg, manager)
+	require.NotNil(t, srv)
+	require.NotNil(t, relayService)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	require.NoError(t, srv.Shutdown(ctx))
 }

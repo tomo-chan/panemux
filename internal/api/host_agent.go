@@ -92,6 +92,7 @@ func (h *Handler) RelayStream(
 	if err := h.hostAgent.Relay(streamCtx, name, team, handler); err != nil {
 		return fmt.Errorf("host agent relay stream: %w", err)
 	}
+	//coverage:exempt relay streams have no successful termination path; receiveRelayRows only returns errors
 	return nil
 }
 

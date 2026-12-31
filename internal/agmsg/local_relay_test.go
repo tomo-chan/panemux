@@ -245,3 +245,37 @@ func TestLocalRelayTransportMessagesParsesTimestamp(t *testing.T) {
 	assert.Equal(t, 12, int(rows[0].At.Month()))
 	assert.Equal(t, 34, rows[0].At.Minute())
 }
+
+func TestLocalRelayTransportMembersExecutesAndPropagatesFailures(t *testing.T) {
+	t.Run("validation", func(t *testing.T) {
+		transport := fixtureHomeTransport(t.TempDir())
+		_, err := transport.Members(context.Background(), "bad/team")
+		require.ErrorIs(t, err, relay.ErrInvalidWrite)
+	})
+	t.Run("success", func(t *testing.T) {
+		home := t.TempDir()
+		writeHomeScript(t, home, "api.sh", `#!/bin/sh
+cat <<'JSONL'
+{"name":"alice"}
+{"name":"bob"}
+JSONL
+`)
+		transport := fixtureHomeTransport(home)
+		members, err := transport.Members(context.Background(), "panemux")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"alice", "bob"}, members)
+	})
+	t.Run("command failure", func(t *testing.T) {
+		home := t.TempDir()
+		writeHomeScript(t, home, "api.sh", "#!/bin/sh\nprintf '%s\n' 'members failed' >&2\nexit 7\n")
+		transport := fixtureHomeTransport(home)
+		_, err := transport.Members(context.Background(), "panemux")
+		require.ErrorContains(t, err, "api.sh members")
+		require.ErrorContains(t, err, "members failed")
+	})
+}
+
+func TestLocalRelayTransportMembersParserSkipsBlankLines(t *testing.T) {
+	members := parseLocalRelayMembers([]byte("\n{\"name\":\"alice\"}\n  \n{\"name\":\"bob\"}\n"))
+	assert.Equal(t, []string{"alice", "bob"}, members)
+}

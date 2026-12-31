@@ -209,6 +209,10 @@ type hostAgentClientHandlers struct {
 	write func(
 		context.Context, *hostagentpb.RelayWriteRequest, ...grpc.CallOption,
 	) (*hostagentpb.RelayWriteResponse, error)
+	roster func(
+		context.Context, *hostagentpb.RosterRequest, ...grpc.CallOption,
+	) (*hostagentpb.RosterResponse, error)
+	relay func(context.Context, ...grpc.CallOption) (hostagentpb.HostAgent_RelayClient, error)
 }
 
 func (h hostAgentClientHandlers) Hello(
@@ -254,14 +258,20 @@ func (h hostAgentClientHandlers) WriteRelayMessage(
 }
 
 func (h hostAgentClientHandlers) Roster(
-	context.Context, *hostagentpb.RosterRequest, ...grpc.CallOption,
+	ctx context.Context, req *hostagentpb.RosterRequest, opts ...grpc.CallOption,
 ) (*hostagentpb.RosterResponse, error) {
+	if h.roster != nil {
+		return h.roster(ctx, req, opts...)
+	}
 	return nil, errors.New("unexpected roster")
 }
 
 func (h hostAgentClientHandlers) Relay(
-	context.Context, ...grpc.CallOption,
+	ctx context.Context, opts ...grpc.CallOption,
 ) (hostagentpb.HostAgent_RelayClient, error) {
+	if h.relay != nil {
+		return h.relay(ctx, opts...)
+	}
 	return nil, errors.New("unexpected relay")
 }
 

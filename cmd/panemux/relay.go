@@ -90,6 +90,7 @@ func setupRelay(
 		Transport: relay.InProcessTransport{Router: router, SourceHost: host.Local.HostID()},
 		Store:     relay.FileCursorStore{Path: cursorPath},
 	})
+	//coverage:exempt NewRouter already rejects an invalid team and every dependency above is non-nil
 	if err != nil {
 		service.localErr = err
 		return service
