@@ -74,11 +74,16 @@ def resolve_tag(tag):
     return sha
 
 
-def verify_minimum():
+def resolve_verified_minimum():
     validate(MINIMUM_SUPPORTED_TAG, MINIMUM_SUPPORTED_SHA)
     resolved = resolve_tag(MINIMUM_SUPPORTED_TAG)
     if resolved != MINIMUM_SUPPORTED_SHA:
         raise ValueError(f"{MINIMUM_SUPPORTED_TAG} resolves to {resolved}, not the pinned supported floor {MINIMUM_SUPPORTED_SHA}")
+    return resolved
+
+
+def verify_minimum():
+    return resolve_verified_minimum()
 
 
 def latest_release(refs):
@@ -107,13 +112,14 @@ def pins(root):
 
 def scope(root, event, base, dispatch):
     version, sha = pins(root)
+    minimum_ref = resolve_verified_minimum()
     result = {
         "run": "true",
         "agmsg_ref": sha,
         "agmsg_tag": "v" + version,
         "base_version": version,
         "cache_key": "",
-        "minimum_ref": MINIMUM_SUPPORTED_SHA,
+        "minimum_ref": minimum_ref,
         "minimum_tag": MINIMUM_SUPPORTED_TAG,
     }
     if event == "schedule":
@@ -121,7 +127,7 @@ def scope(root, event, base, dispatch):
         result.update(
             agmsg_tag=tag,
             agmsg_ref=sha,
-            cache_key=f"agmsg-contract-v3-{tag}-{sha}-floor-{MINIMUM_SUPPORTED_SHA}",
+            cache_key=f"agmsg-contract-v3-{tag}-{sha}-floor-{minimum_ref}",
         )
     elif event == "workflow_dispatch":
         if dispatch:

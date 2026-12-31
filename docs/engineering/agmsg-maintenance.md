@@ -13,7 +13,9 @@ description: "Running the agmsg compatibility workflow and reviewing automated p
 hermetic `make check` cannot run. Every verified run covers three real installation shapes: the
 supported floor `v1.3.0` (tag resolution pinned to commit
 `3fc7d2b2512e08fde606a52538a34f8d97b0b85c`), the resolved target version, and a store created at the
-floor then upgraded to the target through `install.sh --update`.
+floor then upgraded to the target through `install.sh --update`. The upgraded-store check first
+requires the installed `VERSION` to normalize to the verified target checkout's release, so a
+silently no-oping target installer cannot pass.
 
 - **Daily (06:00 UTC / 15:00 JST)**: Resolves the newest stable `vN.N.N` tag via
   `git ls-remote --tags` (excluding `app-v*` and prereleases, peeling annotated tags with `^{}`).
@@ -29,7 +31,9 @@ floor then upgraded to the target through `install.sh --update`.
 
 Successful verification is cached by **target tag, target commit SHA, and supported-floor SHA**
 (moved tags recheck; failures are never cached; cached successes still retry proposal creation after
-transient GitHub errors; proposal runs only after contract success). The PR trigger intentionally
+transient GitHub errors; proposal runs only after contract success). Before that cache lookup,
+`scope` resolves the floor tag upstream on every run and fails when it no longer matches the pinned
+floor commit; the cache key embeds the resolved floor SHA. The PR trigger intentionally
 has no `paths:` filter—`scope` and
 `contract` always run and report real success/failure (never `skipped`) so `agmsg-contract /
 contract` can be configured as a required branch-protection check.

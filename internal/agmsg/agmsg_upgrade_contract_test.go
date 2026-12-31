@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"panemux/internal/agmsg"
 	"panemux/internal/board"
 )
 
@@ -62,6 +63,15 @@ func verifyUpgradeSource(t *testing.T, source, expectedSHA string) {
 	require.NoError(t, err, "verifying the upstream source commit: %s", out)
 	require.Equal(t, expectedSHA, strings.TrimSpace(string(out)),
 		"the upgrade contract must run against the commit its workflow resolved")
+}
+
+func upgradeSourceVersion(t *testing.T, source string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(source, "VERSION"))
+	require.NoError(t, err, "the verified target checkout must carry agmsg's release VERSION")
+	version := strings.TrimSpace(string(data))
+	require.NotEmpty(t, version, "the verified target checkout must carry agmsg's release VERSION")
+	return version
 }
 
 // isolatedUpgradeEnvironment keeps every installer and script write inside
@@ -157,7 +167,13 @@ func TestAgmsgContract_UpgradedStoreKeepsHistoryAndCursors(t *testing.T) {
 	cursor := preRows[len(preRows)-1].ID
 	require.NotEmpty(t, cursor)
 
+	expectedTargetVersion := upgradeSourceVersion(t, targetSource)
 	runUpgradeInstaller(t, targetSource, "--cmd", "agmsg", "--update")
+	installedVersion, err := os.ReadFile(filepath.Join(root, "VERSION"))
+	require.NoError(t, err, "the target installer must leave agmsg's VERSION provenance")
+	require.True(t, agmsg.SameAgmsgRelease(string(installedVersion), expectedTargetVersion),
+		"the upgraded install must run the verified target release: installed %q, target source VERSION %q",
+		strings.TrimSpace(string(installedVersion)), expectedTargetVersion)
 	for _, body := range postBodies {
 		contractWrite(ctx, t, client, "upgrade-contract", "pane-a", "pane-b", body)
 	}

@@ -208,9 +208,12 @@ installation shapes:
 - the resolved target — `agmsg.TestedAgmsgCommit` on a relevant PR, or the latest stable release on
   the daily canary;
 - a store first created by the floor installer and then upgraded to the target with
-  `install.sh --update` (`make test-agmsg-contract-upgrade`), asserting only public `api.sh`
-  behavior: send order, distinct IDs, cursor continuity across the upgrade, `--limit` keeping the
-  newest rows in oldest-first output, and a repeated body as a new row.
+  `install.sh --update` (`make test-agmsg-contract-upgrade`). Before any post-upgrade behavior
+  assertion, the installed `VERSION` must normalize with panemux's release parser to the target
+  checkout's release, proving the update installed the verified target rather than silently no-oping.
+  The behavioral assertions use only public `api.sh` behavior: send order, distinct IDs, cursor
+  continuity across the upgrade, `--limit` keeping the newest rows in oldest-first output, and a
+  repeated body as a new row.
 
 The daily target run proposes a pin bump PR on success; see
 [agmsg maintenance](../../engineering/agmsg-maintenance.md#bumping-the-pinned-agmsg-version).
