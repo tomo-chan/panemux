@@ -79,9 +79,11 @@ and agmsg routes share this layer):
   (`502`), while status checks return `200` / `unknown` without invoking the tool; other tools and
   hosts remain unaffected.
 - Failed prerequisites report every failed name and reason (dependencies are never installed
-  automatically). Relay operations on a remote host are admitted as `panemux-agent` calls: the whole
-  relay stream, each write, and each roster lookup drains before an agent update. Relay processes do
-  not use the agmsg tool's call gate for their local script invocations.
+  automatically). Relay operations on a remote host are admitted as `panemux-agent` calls: writes
+  and roster lookups drain as ordinary short calls, while an active relay stream is cancelable so
+  its lease can end before an agent lifecycle operation. Cancellation never synthesizes an ack,
+  and the stream worker reconnects after the pause lifts. Relay processes do not use the agmsg
+  tool's call gate for their local script invocations.
 - Success, failure, and cancellation all lift the pause. Installer attempts advance the tool revision
   used by status/discovery consumers.
 

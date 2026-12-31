@@ -151,11 +151,11 @@ func (observationAgentRPCs) WriteRelayMessage(
 	return &hostagentpb.RelayWriteResponse{}, nil
 }
 
-func serveObservationAgentRPCs(t *testing.T) *agentPipeListener {
+func serveHostAgentRPCs(t *testing.T, service hostagentpb.HostAgentServer) *agentPipeListener {
 	t.Helper()
 	listener := newAgentPipeListener()
 	server := grpc.NewServer()
-	hostagentpb.RegisterHostAgentServer(server, observationAgentRPCs{})
+	hostagentpb.RegisterHostAgentServer(server, service)
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
 	t.Cleanup(func() {
@@ -168,6 +168,11 @@ func serveObservationAgentRPCs(t *testing.T) *agentPipeListener {
 		}
 	})
 	return listener
+}
+
+func serveObservationAgentRPCs(t *testing.T) *agentPipeListener {
+	t.Helper()
+	return serveHostAgentRPCs(t, observationAgentRPCs{})
 }
 
 func TestWriteRelayMessageAdmissionAndDelivery(t *testing.T) {
@@ -193,6 +198,150 @@ func TestWriteRelayMessageAdmissionAndDelivery(t *testing.T) {
 	require.ErrorContains(t, err, "write host agent relay message")
 
 	require.NoError(t, h.WriteRelayMessage(context.Background(), host.Host("remote"), write))
+}
+
+type idleRelayAgentRPCs struct {
+	observationAgentRPCs
+	started chan<- struct{}
+}
+
+func (s *idleRelayAgentRPCs) Relay(stream hostagentpb.HostAgent_RelayServer) error {
+	first, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	if first.GetOpen() == nil {
+		return errors.New("first relay frame must be open")
+	}
+	if err := stream.Send(&hostagentpb.RelayEnvelope{
+		Kind: &hostagentpb.RelayEnvelope_Ready{Ready: &hostagentpb.RelayReady{}},
+	}); err != nil {
+		return err
+	}
+	select {
+	case s.started <- struct{}{}:
+	default:
+	}
+	<-stream.Context().Done()
+	return nil
+}
+
+type recordingAgentLifecycleTool struct {
+	calls []string
+	mu    sync.Mutex
+}
+
+func (t *recordingAgentLifecycleTool) record(call string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.calls = append(t.calls, call)
+}
+
+func (t *recordingAgentLifecycleTool) recorded() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]string(nil), t.calls...)
+}
+
+func (*recordingAgentLifecycleTool) Check(context.Context, host.Host) hosttools.State {
+	return hosttools.State{Status: hosttools.Installed}
+}
+func (t *recordingAgentLifecycleTool) Install(context.Context, host.Host) (hosttools.State, error) {
+	t.record(agentInstallAction)
+	return hosttools.State{Status: hosttools.Installed}, nil
+}
+func (t *recordingAgentLifecycleTool) Enable(context.Context, host.Host) (hosttools.State, error) {
+	t.record(agentEnableAction)
+	return hosttools.State{Status: hosttools.Installed}, nil
+}
+func (t *recordingAgentLifecycleTool) Stop(context.Context, host.Host) error {
+	t.record(agentStopAction)
+	return nil
+}
+func (t *recordingAgentLifecycleTool) Remove(context.Context, host.Host) error {
+	t.record(agentRemoveAction)
+	return nil
+}
+
+func relayLifecycleRowHandler(context.Context, relay.HistoryRow) (string, error) {
+	return relay.OutcomeDelivered, nil
+}
+
+func startRelayLifecycleStream(ctx context.Context, h *Handler) chan error {
+	done := make(chan error, 1)
+	go func() {
+		done <- h.RelayStream(ctx, host.Host("remote"), "panemux", relayLifecycleRowHandler)
+	}()
+	return done
+}
+
+func runAgentLifecycleAction(ctx context.Context, service *hosttools.Service, action string) error {
+	target := host.Host("remote")
+	switch action {
+	case agentInstallAction:
+		_, err := service.Install(ctx, hosttools.AgentTool, target)
+		return err
+	case agentEnableAction:
+		_, err := service.EnableAgent(ctx, target)
+		return err
+	case agentStopAction:
+		return service.StopAgent(ctx, target)
+	case agentRemoveAction:
+		return service.RemoveAgent(ctx, target)
+	default:
+		return errors.New("unknown agent lifecycle action")
+	}
+}
+
+func TestIdleRelayStreamDoesNotBlockAgentLifecycle(t *testing.T) {
+	for _, action := range []string{agentInstallAction, agentEnableAction, agentStopAction, agentRemoveAction} {
+		t.Run(action, func(t *testing.T) {
+			agentTool := writeAdmissionAgentTool()
+			lifecycleTool := &recordingAgentLifecycleTool{}
+			service := hosttools.New(hosttools.Options{Hosts: func() []string { return []string{"remote"} },
+				Tools: map[hosttools.ID]hosttools.Tool{hosttools.AgentTool: lifecycleTool}})
+			defer service.Close()
+			started := make(chan struct{}, 1)
+			listener := serveHostAgentRPCs(t, &idleRelayAgentRPCs{started: started})
+			client := hostagent.NewClient(agentTool, listener.dial)
+			defer client.Close()
+			h := &Handler{hostTools: service, hostAgent: client}
+			streamDone := startRelayLifecycleStream(context.Background(), h)
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("idle relay stream did not open")
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+			defer cancel()
+			require.NoError(t, runAgentLifecycleAction(ctx, service, action))
+			require.Equal(t, []string{action}, lifecycleTool.recorded())
+
+			select {
+			case streamErr := <-streamDone:
+				require.Error(t, streamErr)
+			case <-time.After(2 * time.Second):
+				t.Fatal("lifecycle drain did not end the idle relay stream")
+			}
+
+			reconnectCtx, stopReconnect := context.WithCancel(context.Background())
+			defer stopReconnect()
+			reconnected := startRelayLifecycleStream(reconnectCtx, h)
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("relay stream did not reconnect after the lifecycle operation")
+			}
+			stopReconnect()
+			select {
+			case streamErr := <-reconnected:
+				require.Error(t, streamErr)
+			case <-time.After(2 * time.Second):
+				t.Fatal("reconnected relay stream did not stop")
+			}
+		})
+	}
 }
 
 type failingAgentTool struct {

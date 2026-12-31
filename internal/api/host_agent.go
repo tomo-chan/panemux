@@ -75,17 +75,21 @@ func (h *Handler) WriteRelayMessage(ctx context.Context, name host.Host, write r
 }
 
 // RelayStream connects one host's relay stream under the agent tool call
-// lifecycle. The lease intentionally covers the whole stream: it is one
-// long-lived agent operation, and ending it is what lets an agent update drain.
+// lifecycle. The lease intentionally covers the whole stream and is enrolled
+// as interruptible: cancellation never acks a row, while ending the lease is
+// what lets an agent lifecycle drain finish.
 func (h *Handler) RelayStream(
 	ctx context.Context, name host.Host, team string, handler hostagent.RelayRowHandler,
 ) error {
-	release, err := h.hostTools.BeginCall(hosttools.AgentTool, name)
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	release, err := h.hostTools.BeginInterruptibleCall(hosttools.AgentTool, name, cancelStream)
 	if err != nil {
+		cancelStream()
 		return fmt.Errorf("admit host agent call: %w", err)
 	}
 	defer release()
-	if err := h.hostAgent.Relay(ctx, name, team, handler); err != nil {
+	defer cancelStream()
+	if err := h.hostAgent.Relay(streamCtx, name, team, handler); err != nil {
 		return fmt.Errorf("host agent relay stream: %w", err)
 	}
 	return nil

@@ -371,32 +371,6 @@ func (s *hostAgentService) Stop(
 	return &hostagentpb.StopResponse{Id: req.GetId()}, nil
 }
 
-// WriteRelayMessage accepts one relay write into this host's agmsg store.
-// Shape violations are InvalidArgument because retrying them can never
-// succeed; sink failures are Unavailable because the write may commit on a
-// later attempt (the sink's own dedupe record is what makes that retry safe).
-func (s *hostAgentService) WriteRelayMessage(
-	ctx context.Context, req *hostagentpb.RelayWriteRequest,
-) (*hostagentpb.RelayWriteResponse, error) {
-	if s.server.opts.Write == nil {
-		return nil, statusError(codes.Unimplemented, "agent does not accept relay writes")
-	}
-	write := relay.Write{
-		Source: relay.Source{Host: req.GetSourceHost(), Team: req.GetSourceTeam(), RowID: req.GetSourceRowId()},
-		Team:   req.GetTeam(), From: req.GetFrom(), To: req.GetTo(), Body: req.GetBody(),
-	}
-	if err := relay.ValidateWrite(write); err != nil {
-		return nil, statusError(codes.InvalidArgument, err.Error())
-	}
-	if err := s.server.opts.Write(ctx, write); err != nil {
-		if errors.Is(err, relay.ErrInvalidWrite) {
-			return nil, statusError(codes.InvalidArgument, err.Error())
-		}
-		return nil, statusError(codes.Unavailable, err.Error())
-	}
-	return &hostagentpb.RelayWriteResponse{}, nil
-}
-
 func observationMessage(observation domainagent.Observation, host string) Message {
 	result, list := observation.Snapshot(host)
 	msg := Message{Host: result, Tasks: list, BoardAgents: result.BoardAgents,

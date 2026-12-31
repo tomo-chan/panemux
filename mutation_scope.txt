@@ -60,8 +60,11 @@ internal/codexhook
 internal/preview
 internal/preview/urlopen
 
-# Own-send ledger pilot state, relay transport/write validation, and the pinned
-# agmsg install (docs/security/relay.md).
+# Own-send ledger pilot state, relay transport/write validation, the host-agent
+# relay protocol boundary, and the pinned agmsg install (docs/security/relay.md).
 internal/board
 internal/agmsg
 internal/relay
+internal/hostagent/relay_client.go
+internal/hostagent/relay_stream.go
+internal/hostagent/write.go

@@ -158,7 +158,9 @@ text) passing trusted script text, positional operands, and arbitrary stdin sepa
   archive stdout.
 - Tool management (`internal/hosttools`) drains admitted calls before running prerequisites or
   installation, rejects new calls while paused, and resumes on error/cancel. Consumers must hold
-  their admission lease for the entire operation.
+  their admission lease for the entire operation. Only operations explicitly enrolled as
+  interruptible may be canceled when the drain starts; the drain still waits for their leases, and
+  ordinary calls are never canceled by the gate.
 
 ## Launching the operator's browser (`--open`)
 

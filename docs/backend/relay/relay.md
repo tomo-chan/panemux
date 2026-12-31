@@ -114,9 +114,10 @@ relay:
   agmsg_auto_update: false # update older installed copies on all hosts
 ```
 
-- Enablement, `team`, and `agmsg_auto_update` are instance-wide. `team` defaults to `panemux`; the
-  reserved identity `_system` is rejected. Removed pane-level `agent_board` blocks produce migration
-  errors because relay has no pane-level settings.
+- Enablement, `team`, and `agmsg_auto_update` are instance-wide. `team` defaults to `panemux` and
+  uses the relay identifier alphabet `[A-Za-z0-9_.-]+`; the reserved identity `_system` is rejected.
+  Configuration validation applies those rules whether relay is enabled or disabled. Removed
+  pane-level `agent_board` blocks produce migration errors because relay has no pane-level settings.
 - A legacy top-level `agent_board` block is not read. Configuration loading logs one warning per load
   saying that the block is ignored and that its settings must move to `relay`; unrelated saves do not
   write the legacy block back. This warning is deliberately not a startup error.
@@ -130,9 +131,13 @@ relay:
   removed hosts' workers stop without waiting for other hosts.
 - The shared SSH connection-key rule is enforced even when relay is disabled, so every configured
   host can appear in a host ID. `local` and `ssh:local` remain distinct host IDs.
-- Relay operations on a remote host use the host-agent tool's call lifecycle. An agent update drains
-  the whole relay stream as one long-lived call. Missing, stopped, incompatible, or too-old agents
-  are permanent destination-unavailable conditions; there is no fallback write path outside the Sink.
+- Relay operations on a remote host use the host-agent tool's call lifecycle. A relay stream is one
+  long-lived interruptible call: when an agent lifecycle operation starts its drain, the stream's
+  context is canceled and the drain waits for its lease to end before the lifecycle operation runs.
+  Cancellation never synthesizes an ack, so the remote Publisher retries any unacknowledged row after
+  the supervised worker reconnects. Writes and roster lookups are short ordinary calls and drain
+  without cancellation. Missing, stopped, incompatible, or too-old agents are permanent
+  destination-unavailable conditions; there is no fallback write path outside the Sink.
 
 ## Relay stream and RPC contract
 

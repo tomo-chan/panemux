@@ -216,8 +216,9 @@ relay:
     agmsg_auto_update: false           # update older installed copies on all hosts
 ```
 
-`relay.team` names the shared agmsg team. `_system` is reserved and rejected at config validation.
-Set enablement in the top-level YAML block. Pane Settings has no relay controls.
+`relay.team` names the shared agmsg team. It may contain only ASCII letters, digits, `_`, `.`, and
+`-`; `_system` is reserved. Invalid team names are rejected at config validation whether relay is
+enabled or disabled. Set enablement in the top-level YAML block. Pane Settings has no relay controls.
 With relay enabled, each task-board host menu can Install / Update the tested agmsg source.
 Dependencies must already be installed. The menu explains installer effects and restart guidance;
 newer versions are kept unchanged. See [manual installation](docs/backend/relay/agmsg.md#manual-install--update-get-and-post-apihostsagmsg).

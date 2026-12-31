@@ -48,7 +48,6 @@ type Write struct {
 }
 
 var validAgmsgIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
-var validIdentityName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 // SystemID is the reserved transport identity whose rows are terminal for
 // relaying.
@@ -73,8 +72,14 @@ func ValidateBody(body string) error {
 	return nil
 }
 
+// ValidIdentifier reports whether value uses the agmsg identifier alphabet
+// shared by team names and relay protocol participants.
+func ValidIdentifier(value string) bool {
+	return validAgmsgIdentifier.MatchString(value)
+}
+
 func ValidateIdentifier(label, value string) error {
-	if !validAgmsgIdentifier.MatchString(value) {
+	if !ValidIdentifier(value) {
 		return fmt.Errorf("%w: invalid %s %q: must match %s", ErrInvalidWrite, label, value, validAgmsgIdentifier)
 	}
 	return nil
@@ -95,7 +100,7 @@ func ValidHostID(raw string) bool {
 // terminal and must never be written as though another agent sent them.
 func ValidateIdentity(label, raw string) error {
 	name, hostID, qualified := strings.Cut(raw, "@")
-	if !validIdentityName.MatchString(name) || (qualified && (name == SystemID || !ValidHostID(hostID))) {
+	if !ValidIdentifier(name) || (qualified && (name == SystemID || !ValidHostID(hostID))) {
 		return fmt.Errorf("%w: invalid %s %q", ErrInvalidWrite, label, raw)
 	}
 	return nil

@@ -235,6 +235,21 @@ func TestValidate_RelayTeam_ReservedSystemID_Error(t *testing.T) {
 	assert.Contains(t, err.Error(), "_system")
 }
 
+func TestValidate_RelayTeam_Alphabet_ErrorWhetherEnabledOrDisabled(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(map[bool]string{false: "disabled", true: "enabled"}[enabled], func(t *testing.T) {
+			cfg := validConfig()
+			cfg.Relay.Enabled = enabled
+			cfg.Relay.Team = "bad/team"
+			err := cfg.Validate()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "relay.team")
+			assert.Contains(t, err.Error(), "bad/team")
+			assert.Contains(t, err.Error(), "a-z A-Z 0-9 - _ .")
+		})
+	}
+}
+
 func TestValidate_RelayTeam_Empty_NoError(t *testing.T) {
 	cfg := validConfig()
 	cfg.Relay.Team = ""

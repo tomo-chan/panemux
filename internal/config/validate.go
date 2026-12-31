@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"panemux/internal/relay"
 	"panemux/internal/sshconfig"
 )
 
@@ -283,10 +284,19 @@ func validatePane(p *PaneConfig, sshConns map[string]SSHConnection) []string {
 	return errs
 }
 
-func validateRelay(relay RelayConfig) []string {
+func validateRelay(settings RelayConfig) []string {
 	var errs []string
-	if relay.Team == reservedSystemID {
+	if settings.Team == reservedSystemID {
 		errs = append(errs, "relay.team must not be the reserved id _system")
+	}
+	if settings.Team != "" && !relay.ValidIdentifier(settings.Team) {
+		errs = append(
+			errs,
+			fmt.Sprintf(
+				"relay.team %q contains invalid characters (allowed: a-z A-Z 0-9 - _ .)",
+				settings.Team,
+			),
+		)
 	}
 	return errs
 }

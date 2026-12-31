@@ -197,7 +197,7 @@ func (r *Router) writeIncorrectNoticeUntilDone(
 // would multiply relayed copies back into the network.
 func (r *Router) terminalRowReason(row HistoryRow) (bool, string) {
 	if row.Team != r.team || row.ID == "" || row.From == SystemID || row.To == SystemID ||
-		strings.Contains(row.From, "@") || !validIdentityName.MatchString(row.From) ||
+		strings.Contains(row.From, "@") || !ValidIdentifier(row.From) ||
 		ValidateBody(row.Body) != nil {
 
 		return true, OutcomeTerminal
@@ -217,7 +217,7 @@ func (r *Router) terminalRowReason(row HistoryRow) (bool, string) {
 // qualified rows instead produce sender-visible non-delivery.
 func parseRelayRecipient(raw string) (name, hostID, malformed string) {
 	name, hostID, qualified := strings.Cut(raw, "@")
-	if !qualified || !validIdentityName.MatchString(name) || name == SystemID || !ValidHostID(hostID) {
+	if !qualified || !ValidIdentifier(name) || name == SystemID || !ValidHostID(hostID) {
 		return "", "", "the destination is not a valid name@host address"
 	}
 	return name, hostID, ""

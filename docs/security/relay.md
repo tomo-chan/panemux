@@ -58,7 +58,10 @@ path:
 - The write RPC caps protobuf messages at 16 MiB in each direction on client and server. Oversized
   writes fail before the agent executes `send.sh`; do not add chunking or reassembly.
 - Relay operations are admitted under the host-agent tool lifecycle. A relay stream is one
-  long-lived call and must be drained as a whole before an agent update.
+  long-lived interruptible call: starting an agent lifecycle drain must cancel the stream context,
+  then wait for the stream lease to end before installing, enabling, stopping, or removing the
+  agent. Cancellation must never synthesize an ack or advance a receive position; the supervised
+  worker reconnects after the lifecycle pause lifts.
 
 ## Local agmsg writes and relay state files
 

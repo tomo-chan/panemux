@@ -17,16 +17,19 @@ type callKey struct {
 }
 
 type callSlot struct {
-	idle     chan struct{}
-	active   int
-	revision uint64
-	updating bool
+	idle       chan struct{}
+	interrupts map[uint64]context.CancelFunc
+	active     int
+	revision   uint64
+	nextLease  uint64
+	updating   bool
 }
 
 // CallGate coordinates calls and updates per tool and host. Its zero value is
 // ready for use. A lease must cover an entire operation, including probes; a
-// refused operation must not advance a relay cursor. No agent-owned calls can
-// be stopped by this gate.
+// refused operation must not advance a relay cursor. Ordinary calls are never
+// stopped by this gate; only operations explicitly enrolled as interruptible
+// are canceled when a drain starts.
 type CallGate struct {
 	slots map[callKey]*callSlot
 	mu    sync.Mutex
@@ -45,6 +48,21 @@ func (g *CallGate) slot(key callKey) *callSlot {
 // Begin refuses promptly once an update has been announced. The returned
 // release is idempotent and must be called after the operation finishes.
 func (g *CallGate) Begin(id ID, h host.Host) (func(), error) {
+	return g.begin(id, h, nil)
+}
+
+// beginInterruptible admits an operation whose protocol can safely resume
+// after cancellation. Pause cancels that operation after refusing new calls,
+// then still waits for its lease so the lifecycle operation starts only after
+// the interrupted operation has fully ended.
+func (g *CallGate) beginInterruptible(id ID, h host.Host, cancel context.CancelFunc) (func(), error) {
+	if cancel == nil {
+		return nil, errors.New("interruptible call requires cancellation")
+	}
+	return g.begin(id, h, cancel)
+}
+
+func (g *CallGate) begin(id ID, h host.Host, cancel context.CancelFunc) (func(), error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	s := g.slot(callKey{id, h})
@@ -55,9 +73,18 @@ func (g *CallGate) Begin(id ID, h host.Host) (func(), error) {
 		s.idle = make(chan struct{})
 	}
 	s.active++
+	s.nextLease++
+	lease := s.nextLease
+	if cancel != nil {
+		if s.interrupts == nil {
+			s.interrupts = map[uint64]context.CancelFunc{}
+		}
+		s.interrupts[lease] = cancel
+	}
 	return sync.OnceFunc(func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
+		delete(s.interrupts, lease)
 		s.active--
 		if s.active == 0 {
 			close(s.idle)
@@ -81,7 +108,14 @@ func (g *CallGate) Pause(ctx context.Context, id ID, h host.Host) (func(), error
 	}
 	s.updating = true
 	active, idle := s.active, s.idle
+	interrupts := make([]context.CancelFunc, 0, len(s.interrupts))
+	for _, interrupt := range s.interrupts {
+		interrupts = append(interrupts, interrupt)
+	}
 	g.mu.Unlock()
+	for _, interrupt := range interrupts {
+		interrupt()
+	}
 	resume := sync.OnceFunc(func() { g.mu.Lock(); s.updating = false; g.mu.Unlock() })
 	if active > 0 {
 		select {
@@ -109,6 +143,16 @@ func (s *Service) BeginCall(id ID, h host.Host) (func(), error) {
 		return nil, err
 	}
 	return s.calls.Begin(id, h)
+}
+
+// BeginInterruptibleCall admits one consumer operation whose owner has
+// arranged for cancellation to be safe. Lifecycle drains cancel it through
+// cancel, then wait for the returned lease like any other call.
+func (s *Service) BeginInterruptibleCall(id ID, h host.Host, cancel context.CancelFunc) (func(), error) {
+	if _, err := s.tool(id, h); err != nil {
+		return nil, err
+	}
+	return s.calls.beginInterruptible(id, h, cancel)
 }
 
 func (s *Service) Updating(id ID, h host.Host) bool { return s.calls.Updating(id, h) }
