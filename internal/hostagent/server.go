@@ -56,9 +56,15 @@ type Message struct {
 
 type ServerOptions struct {
 	Collect func(context.Context, bool) domainagent.Observation
-	// Write is the agent's board-write sink. Nil means this process cannot
-	// accept board writes; the RPC then reports Unimplemented.
-	Write       func(context.Context, relay.Write) error
+	// Write is the agent's relay-write sink. Nil means this process cannot
+	// accept relay writes; the RPC then reports Unimplemented.
+	Write func(context.Context, relay.Write) error
+	// Members is the agent's local agmsg roster port. Nil makes Roster
+	// report Unimplemented.
+	Members func(context.Context, string) ([]string, error)
+	// StartRelay composes one team relay session over transport. Nil makes
+	// the relay stream report Unimplemented.
+	StartRelay  RelaySessionFactory
 	Interval    time.Duration
 	IdleTimeout time.Duration
 }
@@ -78,6 +84,7 @@ type Server struct {
 	lanes         [2]observationLane
 	idleSince     time.Time
 	subscriptions map[string]subscriptionState
+	relaySessions map[string]bool
 	opts          ServerOptions
 	collectors    sync.WaitGroup
 	clients       int
@@ -91,7 +98,7 @@ func NewServer(opts ServerOptions) *Server {
 	if opts.IdleTimeout <= 0 {
 		opts.IdleTimeout = 5 * time.Minute
 	}
-	return &Server{opts: opts, idleSince: time.Now(), subscriptions: map[string]subscriptionState{}}
+	return &Server{opts: opts, idleSince: time.Now(), subscriptions: map[string]subscriptionState{}, relaySessions: map[string]bool{}}
 }
 
 func (s *Server) subscribe(ctx context.Context, full bool) (<-chan domainagent.Observation, func()) {
@@ -359,15 +366,15 @@ func (s *hostAgentService) Stop(
 	return &hostagentpb.StopResponse{Id: req.GetId()}, nil
 }
 
-// WriteBoardMessage accepts one relay write into this host's agmsg store.
+// WriteRelayMessage accepts one relay write into this host's agmsg store.
 // Shape violations are InvalidArgument because retrying them can never
 // succeed; sink failures are Unavailable because the write may commit on a
 // later attempt (the sink's own dedupe record is what makes that retry safe).
-func (s *hostAgentService) WriteBoardMessage(
-	ctx context.Context, req *hostagentpb.BoardWriteRequest,
-) (*hostagentpb.BoardWriteResponse, error) {
+func (s *hostAgentService) WriteRelayMessage(
+	ctx context.Context, req *hostagentpb.RelayWriteRequest,
+) (*hostagentpb.RelayWriteResponse, error) {
 	if s.server.opts.Write == nil {
-		return nil, statusError(codes.Unimplemented, "agent does not accept board writes")
+		return nil, statusError(codes.Unimplemented, "agent does not accept relay writes")
 	}
 	write := relay.Write{
 		Source: relay.Source{Host: req.GetSourceHost(), Team: req.GetSourceTeam(), RowID: req.GetSourceRowId()},
@@ -382,7 +389,7 @@ func (s *hostAgentService) WriteBoardMessage(
 		}
 		return nil, statusError(codes.Unavailable, err.Error())
 	}
-	return &hostagentpb.BoardWriteResponse{}, nil
+	return &hostagentpb.RelayWriteResponse{}, nil
 }
 
 func observationMessage(observation domainagent.Observation, host string) Message {

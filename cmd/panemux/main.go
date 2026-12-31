@@ -18,7 +18,6 @@ import (
 	"panemux/internal/adapters/paneagents"
 	"panemux/internal/agent"
 	"panemux/internal/api"
-	"panemux/internal/board"
 	"panemux/internal/config"
 	"panemux/internal/hosttools"
 	"panemux/internal/preview/urlopen"
@@ -80,7 +79,7 @@ func main() {
 	}
 
 	//coverage:exempt CLI process boundary; buildServerServices tests the wiring without the OS signal loop
-	srv, boardRelay := buildServerServices(cfg, manager)
+	srv, relayService := buildServerServices(cfg, manager)
 	log.Printf("Listening on http://%s", srv.Addr())
 	log.Printf("Sign a browser in with: panemux %s", loginURLSubcommand)
 
@@ -100,7 +99,7 @@ func main() {
 	}
 
 	//coverage:exempt process entry point; runServer owns the process-lifetime signal loop
-	runServer(srv, manager, boardRelay)
+	runServer(srv, manager, relayService)
 }
 
 // configurePaneComposition composes the adjacent preview/URL and
@@ -125,15 +124,15 @@ func matchInteractivePaneAgent(command string) (string, bool) {
 // buildServerServices composes the process services before serving requests.
 func buildServerServices(
 	cfg *config.Config, manager *session.Manager,
-) (*server.Server, *board.Relay) {
+) (*server.Server, *relayService) {
 	handler := server.ComposeAPIHandler(cfg, manager)
-	boardRelay := setupBoard(
-		cfg, handler.HostExecution(), handler.HostTools(), handler.WriteBoardMessage, handler.ReadBoardConfig,
+	relay := setupRelay(
+		cfg, handler.HostExecution(), handler.HostTools(), handler.WriteRelayMessage, handler.RelayRoster, handler.RelayStream, handler.ReadRelayConfig,
 	)
 	handler.HostTools().StartAutoUpdates(hosttools.AgmsgTool)
 
 	srv := server.New(cfg, manager, frontend.Assets, handler)
-	return srv, boardRelay
+	return srv, relay
 }
 
 // parseOptions parses args (os.Args[1:] in production) into cliOptions.
@@ -217,19 +216,19 @@ func loadConfig(opts cliOptions, loader configLoader) (*config.Config, error) {
 }
 
 func runServer(
-	srv *server.Server, manager *session.Manager, boardRelay *board.Relay,
+	srv *server.Server, manager *session.Manager, relayService *relayService,
 ) { //coverage:exempt process-lifetime signal loop; buildServerServices tests the wiring
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 
-	boardCtx, cancelBoard := context.WithCancel(context.Background())
-	defer cancelBoard()
-	// The relay is composed only when Agent Board is enabled. Once composed it
-	// keeps polling for the server's lifetime: its clients are lazy, so an SSH
-	// host that is unreachable at startup can still join later without a browser.
-	//coverage:exempt process-lifetime goroutine wiring; composition tests pin when boardRelay exists
-	if boardRelay != nil {
-		go boardRelay.Run(boardCtx, defaultBoardPollInterval)
+	relayCtx, cancelRelay := context.WithCancel(context.Background())
+	defer cancelRelay()
+	// The relay is composed only when relaying is enabled. Once composed it
+	// supervises publishers and streams for the server's lifetime: host agents
+	// that are unreachable at startup can still join later without a browser.
+	//coverage:exempt process-lifetime goroutine wiring; composition tests pin when relayService exists
+	if relayService != nil {
+		go relayService.Run(relayCtx)
 	}
 
 	errCh := make(chan error, 1)
@@ -244,7 +243,7 @@ func runServer(
 		}
 	case <-sigCh:
 		log.Println("Shutting down...")
-		cancelBoard()
+		cancelRelay()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(ctx); err != nil {

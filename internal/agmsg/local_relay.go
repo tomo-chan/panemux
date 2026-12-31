@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"panemux/internal/homedir"
 	"panemux/internal/relay"
@@ -32,6 +33,8 @@ type LocalRelayTransport struct {
 
 const localRelaySendScript = agmsgEnvironment +
 	`exec "$HOME/.agents/skills/agmsg/scripts/send.sh" "$1" "$2" "$3" --body - --force`
+const localRelayMembersScript = agmsgEnvironment + `exec "$HOME/.agents/skills/agmsg/scripts/api.sh" get teams "$1" members`
+
 const localRelayMessagesScript = agmsgEnvironment + `if [ -n "$3" ]; then
   exec "$HOME/.agents/skills/agmsg/scripts/api.sh" get teams "$1" messages --limit "$2" --before-id "$3"
 else
@@ -107,6 +110,28 @@ func (t LocalRelayTransport) Send(ctx context.Context, team, from, to, body stri
 	return nil
 }
 
+// Members returns the unqualified names in one local agmsg team roster. The
+// api.sh members verb emits one JSON object per line rather than an array.
+func (t LocalRelayTransport) Members(ctx context.Context, team string) ([]string, error) {
+	if err := relay.ValidateIdentifier("team", team); err != nil {
+		return nil, err //nolint:wrapcheck // transparent shared validation contract
+	}
+	home, err := t.resolveHome()
+	if err != nil {
+		return nil, err
+	}
+	//nolint:gosec // literal shell plus validated positional data
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", localRelayMembersScript, "panemux-relay-members", team)
+	cmd.Env = localRelayEnv(home)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("agmsg api.sh members (local): %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return parseLocalRelayMembers(out), nil
+}
+
 func (t LocalRelayTransport) Messages(
 	ctx context.Context, team, beforeID string, limit int,
 ) ([]relay.HistoryRow, error) {
@@ -140,6 +165,27 @@ type localRelayHistoryWireRow struct {
 	From string `json:"from"`
 	To   string `json:"to"`
 	Body string `json:"body"`
+	At   string `json:"at"`
+}
+
+type localRelayMemberWireRow struct {
+	Name string `json:"name"`
+}
+
+func parseLocalRelayMembers(data []byte) []string {
+	var members []string
+	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		var raw localRelayMemberWireRow
+		if err := json.Unmarshal(line, &raw); err != nil || raw.Name == "" {
+			continue
+		}
+		members = append(members, raw.Name)
+	}
+	return members
 }
 
 func parseLocalRelayHistoryRows(data []byte) []relay.HistoryRow {
@@ -153,7 +199,8 @@ func parseLocalRelayHistoryRows(data []byte) []relay.HistoryRow {
 		if err := json.Unmarshal(line, &raw); err != nil || raw.Type != agmsgMessageSentType {
 			continue
 		}
-		rows = append(rows, relay.HistoryRow{ID: raw.ID, Team: raw.Team, From: raw.From, To: raw.To, Body: raw.Body})
+		at, _ := time.Parse(time.RFC3339, raw.At)
+		rows = append(rows, relay.HistoryRow{At: at, ID: raw.ID, Team: raw.Team, From: raw.From, To: raw.To, Body: raw.Body})
 	}
 	return rows
 }

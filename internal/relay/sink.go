@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 )
 
 const writeHistoryPageSize = 200
@@ -14,6 +15,7 @@ const writeHistoryPageSize = 200
 // HistoryRow is one destination agmsg row used while recovering an uncertain
 // write. IDs remain opaque and equality-only.
 type HistoryRow struct {
+	At   time.Time
 	ID   string
 	Team string
 	From string

@@ -115,3 +115,49 @@ func TestFileWriteLogLoadToleratesNullSourceEntries(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, state.Sources["ssh:build"]["panemux"])
 }
+
+func TestOutboxCursorPathUsesXDGStateHomeAndRejectsBadInput(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	path, err := OutboxCursorPath(AgentScope)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(state, "panemux", "agent", "relay-outbox.json"), path)
+	path, err = OutboxCursorPath(ServerScope)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(state, "panemux", "server", "relay-outbox.json"), path)
+	_, err = OutboxCursorPath("other")
+	require.Error(t, err)
+	t.Setenv("XDG_STATE_HOME", "relative")
+	_, err = OutboxCursorPath(AgentScope)
+	require.Error(t, err)
+}
+
+func TestFileCursorStoreRoundTripMissingCorruptAndMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay-outbox.json")
+	store := FileCursorStore{Path: path}
+	snapshot, present, err := store.Load()
+	require.NoError(t, err)
+	assert.False(t, present)
+
+	want := CursorSnapshot{Team: "panemux", RowID: "row-1", RowHash: "digest"}
+	require.NoError(t, store.Save(want))
+	snapshot, present, err = store.Load()
+	require.NoError(t, err)
+	assert.True(t, present)
+	assert.Equal(t, want, snapshot)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
+
+	require.NoError(t, os.WriteFile(path, []byte("not-json"), 0600))
+	_, _, err = store.Load()
+	require.ErrorContains(t, err, "parse relay outbox cursor")
+}
+
+func TestCursorSnapshotValidShapes(t *testing.T) {
+	assert.True(t, CursorSnapshot{Team: "panemux", EmptyHistory: true}.valid())
+	assert.True(t, CursorSnapshot{Team: "panemux", RowID: "row", RowHash: "hash"}.valid())
+	assert.False(t, CursorSnapshot{Team: "panemux"}.valid())
+	assert.False(t, CursorSnapshot{Team: "panemux", EmptyHistory: true, RowID: "row"}.valid())
+	assert.False(t, CursorSnapshot{RowID: "row", RowHash: "hash"}.valid())
+}

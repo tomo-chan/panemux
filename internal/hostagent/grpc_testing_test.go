@@ -109,6 +109,7 @@ type hostAgentRPCHandlers struct {
 	subscribe func(*hostagentpb.SubscribeRequest, hostagentpb.HostAgent_SubscribeServer) error
 	ping      func(context.Context, *hostagentpb.PingRequest) (*hostagentpb.Pong, error)
 	stop      func(context.Context, *hostagentpb.StopRequest) (*hostagentpb.StopResponse, error)
+	relay     func(hostagentpb.HostAgent_RelayServer) error
 }
 
 func (h hostAgentRPCHandlers) Hello(
@@ -143,6 +144,13 @@ func (h hostAgentRPCHandlers) Stop(
 		return h.stop(ctx, req)
 	}
 	return h.UnimplementedHostAgentServer.Stop(ctx, req)
+}
+
+func (h hostAgentRPCHandlers) Relay(stream hostagentpb.HostAgent_RelayServer) error {
+	if h.relay != nil {
+		return h.relay(stream)
+	}
+	return h.UnimplementedHostAgentServer.Relay(stream)
 }
 
 func serveHostAgentRPCs(t *testing.T, handlers hostAgentRPCHandlers) string {
@@ -199,8 +207,8 @@ type hostAgentClientHandlers struct {
 	ping  func(context.Context, *hostagentpb.PingRequest, ...grpc.CallOption) (*hostagentpb.Pong, error)
 	stop  func(context.Context, *hostagentpb.StopRequest, ...grpc.CallOption) (*hostagentpb.StopResponse, error)
 	write func(
-		context.Context, *hostagentpb.BoardWriteRequest, ...grpc.CallOption,
-	) (*hostagentpb.BoardWriteResponse, error)
+		context.Context, *hostagentpb.RelayWriteRequest, ...grpc.CallOption,
+	) (*hostagentpb.RelayWriteResponse, error)
 }
 
 func (h hostAgentClientHandlers) Hello(
@@ -236,13 +244,25 @@ func (h hostAgentClientHandlers) Stop(
 	return nil, errors.New("unexpected stop")
 }
 
-func (h hostAgentClientHandlers) WriteBoardMessage(
-	ctx context.Context, req *hostagentpb.BoardWriteRequest, opts ...grpc.CallOption,
-) (*hostagentpb.BoardWriteResponse, error) {
+func (h hostAgentClientHandlers) WriteRelayMessage(
+	ctx context.Context, req *hostagentpb.RelayWriteRequest, opts ...grpc.CallOption,
+) (*hostagentpb.RelayWriteResponse, error) {
 	if h.write != nil {
 		return h.write(ctx, req, opts...)
 	}
 	return nil, errors.New("unexpected board write")
+}
+
+func (h hostAgentClientHandlers) Roster(
+	context.Context, *hostagentpb.RosterRequest, ...grpc.CallOption,
+) (*hostagentpb.RosterResponse, error) {
+	return nil, errors.New("unexpected roster")
+}
+
+func (h hostAgentClientHandlers) Relay(
+	context.Context, ...grpc.CallOption,
+) (hostagentpb.HostAgent_RelayClient, error) {
+	return nil, errors.New("unexpected relay")
 }
 
 func unitHostConnection(t *testing.T, rpc hostagentpb.HostAgentClient) *hostConnection {

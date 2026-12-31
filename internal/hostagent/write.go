@@ -19,15 +19,15 @@ import (
 // non-delivery condition — the delivery must fail immediately rather than
 // falling back to any other write path, because a second write path would
 // escape the sink's duplicate suppression.
-var ErrWriterUnavailable = errors.New("host agent cannot accept board writes")
+var ErrWriterUnavailable = errors.New("host agent cannot accept relay operations")
 
 // writeRPCTimeout bounds one write call. A write can wait on the destination
 // agmsg store briefly, but a wedged store must not pin the relay's per-host
 // operation budget forever.
 const writeRPCTimeout = RPCTimeout
 
-func boardWriteToProto(write relay.Write) *hostagentpb.BoardWriteRequest {
-	return &hostagentpb.BoardWriteRequest{
+func relayWriteToProto(write relay.Write) *hostagentpb.RelayWriteRequest {
+	return &hostagentpb.RelayWriteRequest{
 		SourceHost: write.Source.Host, SourceTeam: write.Source.Team, SourceRowId: write.Source.RowID,
 		Team: write.Team, From: write.From, To: write.To, Body: write.Body,
 	}
@@ -78,7 +78,7 @@ func (c *Client) WriteMessage(ctx context.Context, h host.Host, write relay.Writ
 	}
 	defer conn.release()
 	writeCtx, cancelWrite := context.WithTimeout(ctx, writeRPCTimeout)
-	_, err = conn.rpc.WriteBoardMessage(writeCtx, boardWriteToProto(write))
+	_, err = conn.rpc.WriteRelayMessage(writeCtx, relayWriteToProto(write))
 	cancelWrite()
 	return classifyWriteRPCError(err)
 }

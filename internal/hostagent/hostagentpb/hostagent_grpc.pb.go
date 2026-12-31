@@ -23,7 +23,9 @@ const (
 	HostAgent_Subscribe_FullMethodName         = "/panemux.hostagent.v1.HostAgent/Subscribe"
 	HostAgent_Ping_FullMethodName              = "/panemux.hostagent.v1.HostAgent/Ping"
 	HostAgent_Stop_FullMethodName              = "/panemux.hostagent.v1.HostAgent/Stop"
-	HostAgent_WriteBoardMessage_FullMethodName = "/panemux.hostagent.v1.HostAgent/WriteBoardMessage"
+	HostAgent_WriteRelayMessage_FullMethodName = "/panemux.hostagent.v1.HostAgent/WriteRelayMessage"
+	HostAgent_Roster_FullMethodName            = "/panemux.hostagent.v1.HostAgent/Roster"
+	HostAgent_Relay_FullMethodName             = "/panemux.hostagent.v1.HostAgent/Relay"
 )
 
 // HostAgentClient is the client API for HostAgent service.
@@ -38,7 +40,9 @@ type HostAgentClient interface {
 	Subscribe(ctx context.Context, in *SubscribeRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Snapshot], error)
 	Ping(ctx context.Context, in *PingRequest, opts ...grpc.CallOption) (*Pong, error)
 	Stop(ctx context.Context, in *StopRequest, opts ...grpc.CallOption) (*StopResponse, error)
-	WriteBoardMessage(ctx context.Context, in *BoardWriteRequest, opts ...grpc.CallOption) (*BoardWriteResponse, error)
+	WriteRelayMessage(ctx context.Context, in *RelayWriteRequest, opts ...grpc.CallOption) (*RelayWriteResponse, error)
+	Roster(ctx context.Context, in *RosterRequest, opts ...grpc.CallOption) (*RosterResponse, error)
+	Relay(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RelayEnvelope, RelayEnvelope], error)
 }
 
 type hostAgentClient struct {
@@ -98,15 +102,38 @@ func (c *hostAgentClient) Stop(ctx context.Context, in *StopRequest, opts ...grp
 	return out, nil
 }
 
-func (c *hostAgentClient) WriteBoardMessage(ctx context.Context, in *BoardWriteRequest, opts ...grpc.CallOption) (*BoardWriteResponse, error) {
+func (c *hostAgentClient) WriteRelayMessage(ctx context.Context, in *RelayWriteRequest, opts ...grpc.CallOption) (*RelayWriteResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(BoardWriteResponse)
-	err := c.cc.Invoke(ctx, HostAgent_WriteBoardMessage_FullMethodName, in, out, cOpts...)
+	out := new(RelayWriteResponse)
+	err := c.cc.Invoke(ctx, HostAgent_WriteRelayMessage_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
+
+func (c *hostAgentClient) Roster(ctx context.Context, in *RosterRequest, opts ...grpc.CallOption) (*RosterResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RosterResponse)
+	err := c.cc.Invoke(ctx, HostAgent_Roster_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *hostAgentClient) Relay(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RelayEnvelope, RelayEnvelope], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &HostAgent_ServiceDesc.Streams[1], HostAgent_Relay_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[RelayEnvelope, RelayEnvelope]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type HostAgent_RelayClient = grpc.BidiStreamingClient[RelayEnvelope, RelayEnvelope]
 
 // HostAgentServer is the server API for HostAgent service.
 // All implementations must embed UnimplementedHostAgentServer
@@ -120,7 +147,9 @@ type HostAgentServer interface {
 	Subscribe(*SubscribeRequest, grpc.ServerStreamingServer[Snapshot]) error
 	Ping(context.Context, *PingRequest) (*Pong, error)
 	Stop(context.Context, *StopRequest) (*StopResponse, error)
-	WriteBoardMessage(context.Context, *BoardWriteRequest) (*BoardWriteResponse, error)
+	WriteRelayMessage(context.Context, *RelayWriteRequest) (*RelayWriteResponse, error)
+	Roster(context.Context, *RosterRequest) (*RosterResponse, error)
+	Relay(grpc.BidiStreamingServer[RelayEnvelope, RelayEnvelope]) error
 	mustEmbedUnimplementedHostAgentServer()
 }
 
@@ -143,8 +172,14 @@ func (UnimplementedHostAgentServer) Ping(context.Context, *PingRequest) (*Pong, 
 func (UnimplementedHostAgentServer) Stop(context.Context, *StopRequest) (*StopResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Stop not implemented")
 }
-func (UnimplementedHostAgentServer) WriteBoardMessage(context.Context, *BoardWriteRequest) (*BoardWriteResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method WriteBoardMessage not implemented")
+func (UnimplementedHostAgentServer) WriteRelayMessage(context.Context, *RelayWriteRequest) (*RelayWriteResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method WriteRelayMessage not implemented")
+}
+func (UnimplementedHostAgentServer) Roster(context.Context, *RosterRequest) (*RosterResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Roster not implemented")
+}
+func (UnimplementedHostAgentServer) Relay(grpc.BidiStreamingServer[RelayEnvelope, RelayEnvelope]) error {
+	return status.Error(codes.Unimplemented, "method Relay not implemented")
 }
 func (UnimplementedHostAgentServer) mustEmbedUnimplementedHostAgentServer() {}
 func (UnimplementedHostAgentServer) testEmbeddedByValue()                   {}
@@ -232,23 +267,48 @@ func _HostAgent_Stop_Handler(srv interface{}, ctx context.Context, dec func(inte
 	return interceptor(ctx, in, info, handler)
 }
 
-func _HostAgent_WriteBoardMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(BoardWriteRequest)
+func _HostAgent_WriteRelayMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RelayWriteRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(HostAgentServer).WriteBoardMessage(ctx, in)
+		return srv.(HostAgentServer).WriteRelayMessage(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: HostAgent_WriteBoardMessage_FullMethodName,
+		FullMethod: HostAgent_WriteRelayMessage_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(HostAgentServer).WriteBoardMessage(ctx, req.(*BoardWriteRequest))
+		return srv.(HostAgentServer).WriteRelayMessage(ctx, req.(*RelayWriteRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
+
+func _HostAgent_Roster_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RosterRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HostAgentServer).Roster(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: HostAgent_Roster_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HostAgentServer).Roster(ctx, req.(*RosterRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _HostAgent_Relay_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(HostAgentServer).Relay(&grpc.GenericServerStream[RelayEnvelope, RelayEnvelope]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type HostAgent_RelayServer = grpc.BidiStreamingServer[RelayEnvelope, RelayEnvelope]
 
 // HostAgent_ServiceDesc is the grpc.ServiceDesc for HostAgent service.
 // It's only intended for direct use with grpc.RegisterService,
@@ -270,8 +330,12 @@ var HostAgent_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _HostAgent_Stop_Handler,
 		},
 		{
-			MethodName: "WriteBoardMessage",
-			Handler:    _HostAgent_WriteBoardMessage_Handler,
+			MethodName: "WriteRelayMessage",
+			Handler:    _HostAgent_WriteRelayMessage_Handler,
+		},
+		{
+			MethodName: "Roster",
+			Handler:    _HostAgent_Roster_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
@@ -279,6 +343,12 @@ var HostAgent_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "Subscribe",
 			Handler:       _HostAgent_Subscribe_Handler,
 			ServerStreams: true,
+		},
+		{
+			StreamName:    "Relay",
+			Handler:       _HostAgent_Relay_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
 		},
 	},
 	Metadata: "panemux/hostagent/v1/hostagent.proto",

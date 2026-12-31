@@ -201,3 +201,21 @@ func TestLocalRelayTransportClassifiesPreExecutionFailureAsNotStored(t *testing.
 	err := transport.Send(context.Background(), "team", "from", "to", "body")
 	require.ErrorIs(t, err, relay.ErrWriteNotStored)
 }
+
+func TestLocalRelayTransportMembersParsesJSONL(t *testing.T) {
+	members := parseLocalRelayMembers([]byte(`{"name":"alice","types":["codex"]}
+not-json
+{"name":"bob"}
+{"types":["missing-name"]}
+`))
+	assert.Equal(t, []string{"alice", "bob"}, members)
+}
+
+func TestLocalRelayTransportMessagesParsesTimestamp(t *testing.T) {
+	rows := parseLocalRelayHistoryRows([]byte(`{"type":"message_sent","id":"1","team":"panemux","from":"a","to":"b","body":"body","at":"2026-12-31T12:34:56Z"}
+`))
+	require.Len(t, rows, 1)
+	assert.Equal(t, 2026, rows[0].At.Year())
+	assert.Equal(t, 12, int(rows[0].At.Month()))
+	assert.Equal(t, 34, rows[0].At.Minute())
+}

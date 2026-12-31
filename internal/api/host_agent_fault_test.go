@@ -145,10 +145,10 @@ func (observationAgentRPCs) Ping(_ context.Context, req *hostagentpb.PingRequest
 	return &hostagentpb.Pong{Id: req.GetId(), ObservedAt: timestamppb.Now()}, nil
 }
 
-func (observationAgentRPCs) WriteBoardMessage(
-	context.Context, *hostagentpb.BoardWriteRequest,
-) (*hostagentpb.BoardWriteResponse, error) {
-	return &hostagentpb.BoardWriteResponse{}, nil
+func (observationAgentRPCs) WriteRelayMessage(
+	context.Context, *hostagentpb.RelayWriteRequest,
+) (*hostagentpb.RelayWriteResponse, error) {
+	return &hostagentpb.RelayWriteResponse{}, nil
 }
 
 func serveObservationAgentRPCs(t *testing.T) *agentPipeListener {
@@ -170,7 +170,7 @@ func serveObservationAgentRPCs(t *testing.T) *agentPipeListener {
 	return listener
 }
 
-func TestWriteBoardMessageAdmissionAndDelivery(t *testing.T) {
+func TestWriteRelayMessageAdmissionAndDelivery(t *testing.T) {
 	tool := writeAdmissionAgentTool()
 	service := hosttools.New(hosttools.Options{Hosts: func() []string { return []string{"remote"} },
 		Tools: map[hosttools.ID]hosttools.Tool{hosttools.AgentTool: tool}})
@@ -184,15 +184,15 @@ func TestWriteBoardMessageAdmissionAndDelivery(t *testing.T) {
 		Team:   "panemux", From: "worker@ssh:build", To: "orch", Body: "payload",
 	}
 
-	err := h.WriteBoardMessage(context.Background(), host.Host("absent"), write)
+	err := h.WriteRelayMessage(context.Background(), host.Host("absent"), write)
 	require.ErrorContains(t, err, "admit host agent call")
 
 	invalid := write
 	invalid.Body = ""
-	err = h.WriteBoardMessage(context.Background(), host.Host("remote"), invalid)
-	require.ErrorContains(t, err, "write host agent board message")
+	err = h.WriteRelayMessage(context.Background(), host.Host("remote"), invalid)
+	require.ErrorContains(t, err, "write host agent relay message")
 
-	require.NoError(t, h.WriteBoardMessage(context.Background(), host.Host("remote"), write))
+	require.NoError(t, h.WriteRelayMessage(context.Background(), host.Host("remote"), write))
 }
 
 type failingAgentTool struct {

@@ -10,6 +10,7 @@ import (
 
 	"panemux/internal/app"
 	"panemux/internal/host"
+	"panemux/internal/hostagent"
 	"panemux/internal/hosttools"
 	"panemux/internal/relay"
 )
@@ -58,19 +59,49 @@ func (h *Handler) observeHostAgent(
 	return result, list, nil
 }
 
-// WriteBoardMessage delivers one relay write to a host's agent, admitted
+// WriteRelayMessage delivers one relay write to a host's agent, admitted
 // under the agent tool's lifecycle like observation calls. It is exported
 // for the entry point's relay composition.
-func (h *Handler) WriteBoardMessage(ctx context.Context, name host.Host, write relay.Write) error {
+func (h *Handler) WriteRelayMessage(ctx context.Context, name host.Host, write relay.Write) error {
 	release, err := h.hostTools.BeginCall(hosttools.AgentTool, name)
 	if err != nil {
 		return fmt.Errorf("admit host agent call: %w", err)
 	}
 	defer release()
 	if err := h.hostAgent.WriteMessage(ctx, name, write); err != nil {
-		return fmt.Errorf("write host agent board message: %w", err)
+		return fmt.Errorf("write host agent relay message: %w", err)
 	}
 	return nil
+}
+
+// RelayStream connects one host's relay stream under the agent tool call
+// lifecycle. The lease intentionally covers the whole stream: it is one
+// long-lived agent operation, and ending it is what lets an agent update drain.
+func (h *Handler) RelayStream(ctx context.Context, name host.Host, team string, handler hostagent.RelayRowHandler) error {
+	release, err := h.hostTools.BeginCall(hosttools.AgentTool, name)
+	if err != nil {
+		return fmt.Errorf("admit host agent call: %w", err)
+	}
+	defer release()
+	if err := h.hostAgent.Relay(ctx, name, team, handler); err != nil {
+		return fmt.Errorf("host agent relay stream: %w", err)
+	}
+	return nil
+}
+
+// RelayRoster reads one host's agmsg roster through its agent, admitted under
+// the same lifecycle as the other agent operations.
+func (h *Handler) RelayRoster(ctx context.Context, name host.Host, team string) ([]string, error) {
+	release, err := h.hostTools.BeginCall(hosttools.AgentTool, name)
+	if err != nil {
+		return nil, fmt.Errorf("admit host agent call: %w", err)
+	}
+	defer release()
+	members, err := h.hostAgent.Roster(ctx, name, team)
+	if err != nil {
+		return nil, fmt.Errorf("read host agent relay roster: %w", err)
+	}
+	return members, nil
 }
 
 func (h *Handler) GetHostAgent(w http.ResponseWriter, r *http.Request) {
