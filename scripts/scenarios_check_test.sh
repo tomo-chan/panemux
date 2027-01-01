@@ -54,7 +54,7 @@ expect() {
 
 # A row naming things that really exist.
 expect 0 "a row naming a real file and a real test passes" \
-	'| X1 | Something | Works | `auto`: `scripts/scenarios_check.sh`, `internal/config` — `TestValidate_AgentBoardMode_InvalidValue_Error` |'
+	'| X1 | Something | Works | `auto`: `scripts/scenarios_check.sh`, `internal/config` — `TestValidate_RelayTeam_ReservedSystemID_Error` |'
 
 expect 1 "a row naming a file that does not exist fails" \
 	'| X2 | Something | Works | `auto`: `internal/nonesuch/missing_test.go` |'
@@ -64,13 +64,13 @@ expect 1 "a row naming a Go test that does not exist fails" \
 
 # The wildcard and "..." shorthands the real ledger uses.
 expect 0 "a trailing-wildcard test family resolves" \
-	'| X4 | Something | Works | `auto`: `TestValidate_AgentBoard*` |'
+	'| X4 | Something | Works | `auto`: `TestValidate_Relay*` |'
 
 expect 1 "a trailing-wildcard family with no members fails" \
 	'| X5 | Something | Works | `auto`: `TestNothingStartsWithThis*` |'
 
 expect 0 "the ... suffix shorthand resolves" \
-	'| X6 | Something | Works | `auto`: `..._AgentBoardMode_InvalidValue_Error` |'
+	'| X6 | Something | Works | `auto`: `..._RelayTeam_ReservedSystemID_Error` |'
 
 expect 1 "the ... suffix shorthand fails when nothing matches" \
 	'| X7 | Something | Works | `auto`: `..._NoTestEndsLikeThisAtAll` |'
@@ -157,10 +157,10 @@ expect 0 "a path relative to the test that uses it resolves" \
 # and a row naming the old name is exactly the rot this gate exists to catch.
 # Without the wildcard, the match has to be exact.
 expect 1 "an exact test name that only matches by prefix fails" \
-	'| X14 | Something | Works | `auto`: `TestValidate_AgentBoardMode_InvalidValue` |'
+	'| X14 | Something | Works | `auto`: `TestValidate_RelayTeam_ReservedSystemID` |'
 
 expect 0 "...and the wildcard form of that same name still resolves" \
-	'| X15 | Something | Works | `auto`: `TestValidate_AgentBoardMode_InvalidValue*` |'
+	'| X15 | Something | Works | `auto`: `TestValidate_RelayTeam_ReservedSystemID*` |'
 
 # The gate used to collect its findings in $TMPDIR. A redirect that cannot be
 # opened left the findings empty, and empty is how this script says "clean" —

@@ -6,7 +6,7 @@ release and dependency maintenance procedures.
 ## Quality and verification
 
 * [Quality gates](quality-gates.md) - Quality model, implementation principles (P1–P5), gates (G0–G6), coverage, mutation, red-check, pre-push selection, and accessibility ceilings.
-* [Testing and formal verification](testing.md) - Test granularity, injectable filesystem seams, API contract fixtures, browser fixture isolation, state-machine model checking, and Agent Board verification contracts.
+* [Testing and formal verification](testing.md) - Test granularity, injectable filesystem seams, API contract fixtures, browser fixture isolation, state-machine model checking, and relay verification contracts.
 
 ## Local environment and capture
 

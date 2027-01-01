@@ -1,6 +1,6 @@
 package agmsg_test
 
-// Tier 2 of docs/backend/agent-board/agmsg.md's agmsg compatibility contract:
+// Tier 2 of docs/backend/relay/agmsg.md's agmsg compatibility contract:
 // the behaviors panemux depends on, asserted against a REAL agmsg install
 // rather than a fake.
 //
@@ -37,9 +37,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"panemux/internal/board"
-	"panemux/internal/host"
-	"panemux/internal/hostexec"
 	"panemux/internal/relay"
 )
 
@@ -73,7 +70,7 @@ func contractInstall(t *testing.T) string {
 
 	src := strings.TrimSpace(os.Getenv(agmsgPathEnv))
 	if src == "" {
-		t.Skipf("%s is not set; see docs/backend/agent-board/agmsg.md's agmsg compatibility contract", agmsgPathEnv)
+		t.Skipf("%s is not set; see docs/backend/relay/agmsg.md's agmsg compatibility contract", agmsgPathEnv)
 	}
 	if _, err := exec.LookPath("sqlite3"); err != nil {
 		t.Skip("agmsg's own scripts require sqlite3, which is not on PATH")
@@ -394,17 +391,17 @@ func TestAgmsgContract_JoinUsesThePaneIDVerbatim(t *testing.T) {
 
 // ── The read/write path: send.sh and api.sh ──────────────────────────────
 //
-// Everything below drives panemux's OWN client — board.LocalAgmsgClient —
+// Everything below drives panemux's OWN local relay transport
 // against the real install, rather than re-deriving the invocations here.
 // That is deliberate: a test that rebuilt the command strings itself would
 // keep passing after panemux started sending something different, which is
 // half of what this contract exists to detect.
 
-// contractClient returns panemux's own composite client — reads through the
-// script adapter, writes through the idempotent sink exactly as production
-// does — pointed at a throwaway copy of a real install with a team already
-// joined.
-func contractClient(t *testing.T, team string) (board.MessageClient, string) {
+// contractClient returns panemux's own local relay transport pointed at a
+// throwaway copy of a real install with a team already joined. Production
+// wraps this transport in the relay sink; the contract being pinned here is
+// the agmsg script boundary itself.
+func contractClient(t *testing.T, team string) (contractTransportClient, string) {
 	t.Helper()
 
 	root := contractInstall(t)
@@ -417,49 +414,38 @@ func contractClient(t *testing.T, team string) (board.MessageClient, string) {
 	return contractClientAtRoot(t, root), project
 }
 
-// contractClientAtRoot points panemux's composite client at an existing
-// contract install root without copying or resetting its store.
-func contractClientAtRoot(t *testing.T, root string) contractCompositeClient {
+type contractTransportClient struct {
+	transport agmsg.LocalRelayTransport
+}
+
+// contractClientAtRoot points panemux's local relay transport at an existing
+// contract install root without copying or resetting its store. The transport
+// deliberately knows only the operator-install layout beneath HOME, so the
+// test places a symlink to the throwaway copy in that layout.
+func contractClientAtRoot(t *testing.T, root string) contractTransportClient {
 	t.Helper()
-	pool := hostexec.New(hostexec.Options{})
-	t.Cleanup(pool.Close)
-	return contractCompositeClient{
-		RemoteAgmsgClient: agmsg.NewRemoteAgmsgClient(host.Local.BoardID(), root, host.Bind(pool, host.Local)),
-		pool:              pool,
-		root:              root,
+	home := t.TempDir()
+	skills := filepath.Join(home, ".agents", "skills")
+	require.NoError(t, os.MkdirAll(skills, 0700))
+	require.NoError(t, os.Symlink(root, filepath.Join(skills, "agmsg")))
+	t.Setenv("HOME", home)
+	return contractTransportClient{transport: agmsg.LocalRelayTransport{Home: func() (string, error) { return home, nil }}}
+}
+
+func (c contractTransportClient) Messages(
+	ctx context.Context, team, beforeID string, limit int,
+) ([]relay.HistoryRow, error) {
+	rows, err := c.transport.Messages(ctx, team, beforeID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read contract messages: %w", err)
 	}
-}
-
-// contractCompositeClient pairs panemux's read client with the write shape
-// production now uses everywhere — send.sh invoked with validated positional
-// identities, the body on stdin behind --body - --force. The sink that wraps
-// this transport in production is panemux-internal; the contract being pinned
-// here is the agmsg script boundary itself.
-type contractCompositeClient struct {
-	*agmsg.RemoteAgmsgClient
-	pool *hostexec.Pool
-	root string
-}
-
-func (c contractCompositeClient) WriteMessage(ctx context.Context, write relay.Write) error {
-	script := fmt.Sprintf("%s %s %s %s --body - --force",
-		contractShellQuote(c.root+"/scripts/send.sh"), contractShellQuote(write.Team),
-		contractShellQuote(write.From), contractShellQuote(write.To))
-	_, err := c.pool.RunInput(ctx, host.Local, script, strings.NewReader(write.Body))
-	return err //nolint:wrapcheck // test seam
-}
-
-func contractShellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+	return rows, nil
 }
 
 // contractWrite sends one body through the production write shape.
-func contractWrite(ctx context.Context, t *testing.T, client board.MessageClient, team, from, to, body string) {
+func contractWrite(ctx context.Context, t *testing.T, client contractTransportClient, team, from, to, body string) {
 	t.Helper()
-	require.NoError(t, client.WriteMessage(ctx, relay.Write{
-		Source: relay.Source{Host: "test", Team: team, RowID: "row-contract"},
-		Team:   team, From: from, To: to, Body: body,
-	}))
+	require.NoError(t, client.transport.Send(ctx, team, from, to, body))
 }
 
 func contractCtx(t *testing.T) context.Context {
@@ -469,16 +455,16 @@ func contractCtx(t *testing.T) context.Context {
 	return ctx
 }
 
-// TestAgmsgContract_SendThenSinceRoundTrip is the core of the read/write
+// TestAgmsgContract_SendThenMessagesRoundTrip is the core of the read/write
 // contract: what panemux writes through send.sh must come back out of
 // api.sh in the shape panemux parses, with every field intact.
-func TestAgmsgContract_SendThenSinceRoundTrip(t *testing.T) {
+func TestAgmsgContract_SendThenMessagesRoundTrip(t *testing.T) {
 	client, _ := contractClient(t, "contract")
 	ctx := contractCtx(t)
 
 	contractWrite(ctx, t, client, "contract", "pane-a", "pane-b", "please review my latest commit")
 
-	rows, err := client.Since(ctx, "contract", "", 100)
+	rows, err := client.Messages(ctx, "contract", "", 100)
 	require.NoError(t, err)
 	require.Len(t, rows, 1, "api.sh must return exactly the row send.sh wrote")
 
@@ -486,10 +472,9 @@ func TestAgmsgContract_SendThenSinceRoundTrip(t *testing.T) {
 	assert.Equal(t, "pane-a", rows[0].From)
 	assert.Equal(t, "pane-b", rows[0].To)
 	assert.Equal(t, "please review my latest commit", rows[0].Body)
-	assert.Equal(t, "local", rows[0].Host)
 	assert.NotEmpty(t, rows[0].ID, "every row must carry agmsg's own id")
 	assert.False(t, rows[0].At.IsZero(),
-		"the at timestamp must parse as RFC3339 — parseAgmsgMessageRows silently zeroes it otherwise")
+		"the at timestamp must parse as RFC3339 — the relay history parser silently zeroes it otherwise")
 }
 
 func TestAgmsgContract_QualifiedIdentifiersRoundTrip(t *testing.T) {
@@ -499,7 +484,7 @@ func TestAgmsgContract_QualifiedIdentifiersRoundTrip(t *testing.T) {
 	for _, pair := range [][2]string{{"orch.1@local", "worker.2@ssh:build.1"}, {"worker.2@ssh:build.1", "orch.1@local"}} {
 		contractWrite(ctx, t, client, "contract", pair[0], pair[1], body)
 	}
-	rows, err := client.Since(ctx, "contract", "", 100)
+	rows, err := client.Messages(ctx, "contract", "", 100)
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
 	assert.Equal(t, "orch.1@local", rows[0].From)
@@ -525,7 +510,7 @@ func TestAgmsgContract_MessageIDsAreOpaque(t *testing.T) {
 		contractWrite(ctx, t, client, "contract", "pane-a", "pane-b", body)
 	}
 
-	rows, err := client.Since(ctx, "contract", "", 100)
+	rows, err := client.Messages(ctx, "contract", "", 100)
 	require.NoError(t, err)
 	require.Len(t, rows, 3)
 
@@ -543,43 +528,38 @@ func TestAgmsgContract_MessageIDsAreOpaque(t *testing.T) {
 	}
 }
 
-// TestAgmsgContract_SinceCursorAnchorsOnReturnedOrder walks the relay's
-// actual poll cycle against a real store: read, remember the last id, read
-// again with it, and get only what arrived in between. This is the test
-// that fails against a real install if panemux ever goes back to comparing
-// ids — and the one the hand-written integer fixtures could not express.
-func TestAgmsgContract_SinceCursorAnchorsOnReturnedOrder(t *testing.T) {
+// TestAgmsgContract_BeforeIDPagesBackwardInReturnedOrder walks the relay
+// publisher's pagination primitive against a real store: the newest page is
+// newest-bounded and oldest-first, and --before-id returns the rows before
+// that page's anchor without repeating it. IDs remain opaque; only position
+// in api.sh's returned order means anything.
+func TestAgmsgContract_BeforeIDPagesBackwardInReturnedOrder(t *testing.T) {
 	client, _ := contractClient(t, "contract")
 	ctx := contractCtx(t)
 
-	for _, body := range []string{"one", "two"} {
+	for _, body := range []string{"one", "two", "three"} {
 		contractWrite(ctx, t, client, "contract", "pane-a", "pane-b", body)
 	}
 
-	first, err := client.Since(ctx, "contract", "", 100)
+	latest, err := client.Messages(ctx, "contract", "", 2)
 	require.NoError(t, err)
-	require.Len(t, first, 2)
-	cursor := first[len(first)-1].ID
+	require.Len(t, latest, 2)
+	assert.Equal(t, []string{"two", "three"}, []string{latest[0].Body, latest[1].Body},
+		"the first page must contain the newest rows in source order")
+	anchor := latest[0].ID
+	require.NotEmpty(t, anchor)
 
-	// A poll with nothing new in between must be silent. Before the fix
-	// this returned the whole window again, on every tick, forever.
-	quiet, err := client.Since(ctx, "contract", cursor, 100)
+	older, err := client.Messages(ctx, "contract", anchor, 2)
 	require.NoError(t, err)
-	assert.Empty(t, quiet, "a poll with no new rows must report nothing new")
-
-	contractWrite(ctx, t, client, "contract", "pane-b", "pane-a", "three")
-
-	next, err := client.Since(ctx, "contract", cursor, 100)
-	require.NoError(t, err)
-	require.Len(t, next, 1, "only the row written after the cursor may come back")
-	assert.Equal(t, "three", next[0].Body)
+	require.Len(t, older, 1, "--before-id must page backward without repeating its anchor")
+	assert.Equal(t, "one", older[0].Body)
 }
 
-// TestAgmsgContract_SinceLimitKeepsTheNewestRows pins the bound the relay's
+// TestAgmsgContract_MessagesLimitKeepsTheNewestRows pins the bound the relay's
 // truncation tradeoff rests on: --limit returns the NEWEST n rows, oldest
 // first. If agmsg ever returned the oldest n instead, the relay would stall
 // on ancient rows and never reach current traffic.
-func TestAgmsgContract_SinceLimitKeepsTheNewestRows(t *testing.T) {
+func TestAgmsgContract_MessagesLimitKeepsTheNewestRows(t *testing.T) {
 	client, _ := contractClient(t, "contract")
 	ctx := contractCtx(t)
 
@@ -587,7 +567,7 @@ func TestAgmsgContract_SinceLimitKeepsTheNewestRows(t *testing.T) {
 		contractWrite(ctx, t, client, "contract", "pane-a", "pane-b", body)
 	}
 
-	rows, err := client.Since(ctx, "contract", "", 2)
+	rows, err := client.Messages(ctx, "contract", "", 2)
 	require.NoError(t, err)
 	require.Len(t, rows, 2, "--limit must bound the response")
 	assert.Equal(t, []string{"three", "four"}, []string{rows[0].Body, rows[1].Body},
@@ -595,8 +575,7 @@ func TestAgmsgContract_SinceLimitKeepsTheNewestRows(t *testing.T) {
 }
 
 // TestAgmsgContract_ShellMetacharacterBodyRoundTrips is the real-install
-// counterpart of the escaping unit tests in local_client_test.go /
-// remote_client_test.go. Those assert the command string panemux builds;
+// counterpart of the escaping unit tests in local_relay_test.go. Those assert the command string panemux builds;
 // this asserts what agmsg actually stores and returns, which is the half a
 // fake can never answer.
 func TestAgmsgContract_ShellMetacharacterBodyRoundTrips(t *testing.T) {
@@ -609,7 +588,7 @@ func TestAgmsgContract_ShellMetacharacterBodyRoundTrips(t *testing.T) {
 
 	contractWrite(ctx, t, client, "contract", "pane-a", "pane-b", hostile)
 
-	rows, err := client.Since(ctx, "contract", "", 100)
+	rows, err := client.Messages(ctx, "contract", "", 100)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, hostile, rows[0].Body,
@@ -624,23 +603,23 @@ func TestAgmsgContract_SystemRowRoundTrips(t *testing.T) {
 
 	const body = `{"kind":"board_status","state":"working","cwd":"/tmp/sample-project",` +
 		`"branch":"feature/x","summary":"fixing failing tests"}`
-	contractWrite(ctx, t, client, "contract", "pane-a", board.SystemID, body)
+	contractWrite(ctx, t, client, "contract", "pane-a", relay.SystemID, body)
 
-	rows, err := client.Since(ctx, "contract", "", 100)
+	rows, err := client.Messages(ctx, "contract", "", 100)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	assert.Equal(t, board.SystemID, rows[0].To,
+	assert.Equal(t, relay.SystemID, rows[0].To,
 		"the _system sentinel must survive agmsg's own agent-name handling verbatim")
 
 	assert.Equal(t, body, rows[0].Body, "a status-shaped body is opaque transport content")
 }
 
-// TestAgmsgContract_SinceOnEmptyTeamIsEmptyNotAnError covers the cold-start
+// TestAgmsgContract_MessagesOnEmptyTeamIsEmptyNotAnError covers the cold-start
 // read every panemux instance performs before any pane has said anything.
-func TestAgmsgContract_SinceOnEmptyTeamIsEmptyNotAnError(t *testing.T) {
+func TestAgmsgContract_MessagesOnEmptyTeamIsEmptyNotAnError(t *testing.T) {
 	client, _ := contractClient(t, "contract")
 
-	rows, err := client.Since(contractCtx(t), "contract", "", 100)
+	rows, err := client.Messages(contractCtx(t), "contract", "", 100)
 	require.NoError(t, err, "reading a team with no messages must not be an error")
 	assert.Empty(t, rows)
 }
@@ -651,16 +630,10 @@ func TestAgmsgContract_SinceOnEmptyTeamIsEmptyNotAnError(t *testing.T) {
 //
 // agmsg's repository carries a bare "1.2.0", but install.sh writes a
 // provenance string into the install root instead — "v1.2.0" from a
-// checkout on the tag, "v1.2.0-6-g1a2b3c4" past it. panemux compared that
-// to its pin verbatim, so a correctly-pinned install was warned as
-// untested on every startup. A hermetic test can only assert the forms
-// someone believed install.sh emits; this one reads what it actually did.
-//
-// The canary deliberately runs against agmsg's LATEST tag, which is
-// normally outside the pinned line, so a warning there is correct rather
-// than a failure — the assertion applies only when the install under test
-// is one the pin claims to cover.
-func TestAgmsgContract_InstalledVersionDoesNotFalselyWarn(t *testing.T) {
+// checkout on the tag, "v1.2.0-6-g1a2b3c4" past it. The coverage judgment
+// lives in this test because no production caller needs it: exact stable
+// releases of the pin are covered, describe/dirty provenance is not.
+func TestAgmsgContract_InstalledVersionCoverageMatchesPin(t *testing.T) {
 	root := contractInstall(t)
 
 	data, err := os.ReadFile(filepath.Join(root, "VERSION"))
@@ -671,24 +644,24 @@ func TestAgmsgContract_InstalledVersionDoesNotFalselyWarn(t *testing.T) {
 	t.Logf("install root VERSION reads %q; agmsg.TestedAgmsgVersion pins %q",
 		installed, agmsg.TestedAgmsgVersion)
 
-	// Strip only the decoration install.sh adds — a leading "v" and a
-	// `git describe` "-<commits>-g<sha>[-dirty]" tail — and see what
-	// release is underneath. This is deliberately a few lines of the test's
-	// own rather than a call into the parser under test: the claim being
-	// made is about what the real installer wrote, not about how panemux
-	// reads it.
+	covered := coveredByTestedAgmsgVersionForContract(installed, agmsg.TestedAgmsgVersion)
 	bare := strings.TrimPrefix(installed, "v")
 	if i := strings.Index(bare, "-"); i >= 0 {
 		bare = bare[:i]
 	}
 	if bare != agmsg.TestedAgmsgVersion {
-		t.Skipf("install is %s, not the pinned %s; this assertion is about the pinned version's own provenance forms",
+		assert.False(t, covered, "a non-pin release or unordered provenance is outside the tested pin")
+		t.Skipf("install is %s, not the pinned %s; the positive half applies to the pinned version's own provenance forms",
 			installed, agmsg.TestedAgmsgVersion)
 	}
+	assert.True(t, covered,
+		"an install of the pinned version remains inside the tested pin whatever provenance form install.sh wrote")
+}
 
-	assert.Empty(t, agmsg.VersionMismatchWarning("host-a", installed),
-		"an install of the pinned version must not be warned about, "+
-			"whatever provenance form install.sh wrote into VERSION (found %q)", installed)
+func coveredByTestedAgmsgVersionForContract(installed, pin string) bool {
+	normalized := strings.TrimSpace(installed)
+	normalized = strings.TrimPrefix(normalized, "v")
+	return normalized == strings.TrimSpace(pin)
 }
 
 //efficacy:exempt documents the pinned upstream transport's existing trailing-newline normalization
@@ -696,7 +669,7 @@ func TestAgmsgContract_TrailingNewlinesAreNormalized(t *testing.T) {
 	client, _ := contractClient(t, "contract")
 	ctx := contractCtx(t)
 	contractWrite(ctx, t, client, "contract", "pane-a", "pane-b", "first\n世界\n\n")
-	rows, err := client.Since(ctx, "contract", "", 100)
+	rows, err := client.Messages(ctx, "contract", "", 100)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, "first\n世界", rows[0].Body)
@@ -709,7 +682,7 @@ func TestAgmsgContract_OptionLikeBodiesRoundTrip(t *testing.T) {
 	for _, body := range bodies {
 		contractWrite(ctx, t, client, "contract", "orch@local", "impl@ssh:build", body)
 	}
-	rows, err := client.Since(ctx, "contract", "", 100)
+	rows, err := client.Messages(ctx, "contract", "", 100)
 	require.NoError(t, err)
 	require.Len(t, rows, len(bodies))
 	for i, row := range rows {
@@ -723,13 +696,7 @@ func TestAgmsgContract_SSHKeyCharactersSendAndHistory(t *testing.T) {
 	root := contractInstall(t)
 	scripts := filepath.Join(root, "scripts")
 	runScript(t, scripts, "join.sh", "contract", "pane-a", "claude-code", t.TempDir(), "--force")
-	pool := hostexec.New(hostexec.Options{})
-	t.Cleanup(pool.Close)
-	client := contractCompositeClient{
-		RemoteAgmsgClient: agmsg.NewRemoteAgmsgClient("local", root, host.Bind(pool, host.Local)),
-		pool:              pool,
-		root:              root,
-	}
+	client := contractClientAtRoot(t, root)
 	for _, key := range []string{"build1", "build.1_x-y", "build+1", "開発機", "開発+1_x-y.dev", "de\u0301v"} {
 		t.Run(key, func(t *testing.T) {
 			remote := "pane-b@ssh:" + key
@@ -743,7 +710,7 @@ func TestAgmsgContract_SSHKeyCharactersSendAndHistory(t *testing.T) {
 			t.Logf("public send/history preserve key %q in both directions", key)
 			contractWrite(contractCtx(t), t, client, "contract", remote, "pane-a@local", "client request")
 			contractWrite(contractCtx(t), t, client, "contract", "pane-a@local", remote, "client reply")
-			rows, err := client.Since(contractCtx(t), "contract", "", 100)
+			rows, err := client.Messages(contractCtx(t), "contract", "", 100)
 			require.NoError(t, err)
 			require.GreaterOrEqual(t, len(rows), 4)
 			require.Equal(t, remote, rows[len(rows)-2].From)

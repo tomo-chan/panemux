@@ -1,3 +1,5 @@
+// Package board retains the own-send ledger while the outbox relay migration
+// is completed.
 package board
 
 import (
@@ -8,10 +10,10 @@ import (
 )
 
 // defaultOwnSendLedgerTTL is how long a recorded Send stays matchable
-// against a later-observed row. "A few poll intervals" per
-// docs/backend/agent-board/relay.md — the relay this ledger
-// backs polls every few seconds, so this comfortably covers a handful of
-// poll cycles without accumulating stale entries indefinitely.
+// against a later-observed row. The ledger is retained only as the
+// model-checking pilot; the outbox relay no longer consumes it. The TTL keeps
+// the pilot's live window bounded without accumulating stale entries
+// indefinitely.
 const defaultOwnSendLedgerTTL = 30 * time.Second
 
 // ownSendKey identifies one Send call for own-send-ledger matching purposes.
@@ -25,12 +27,12 @@ type ownSendKey struct {
 }
 
 // ownSendLedger is a short-lived, in-memory record of Send calls panemux
-// itself has issued through the messaging component, used
-// only to verify a row the relay later observes with From == SystemID
-// actually corresponds to one of panemux's own sends — the message transport
-// never checks From against a roster, so an ordinary board pane could
-// otherwise forge that identity. See docs/backend/agent-board/relay.md and
-// docs/security/agent-board.md.
+// itself issued in the retired polling relay design. That design used it to
+// verify that a later-observed row with From == SystemID corresponded to one
+// of panemux's own sends rather than a forged local sender. The current
+// outbox relay treats every `_system` row as terminal instead of consuming
+// this ledger; the ledger remains only as the model-checking pilot. See
+// docs/backend/relay/relay.md and docs/security/relay.md.
 //
 // entries is a multiset, not a set: it holds one expiry per occurrence of a
 // key, not one expiry per distinct key. Two sends with the identical

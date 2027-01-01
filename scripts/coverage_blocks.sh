@@ -5,10 +5,9 @@
 # `make coverage-go` gates on a statement percentage over a set of packages.
 # That number cannot see an entire `if err != nil { ... }` body that no test
 # ever enters, because the happy path around it carries the function well past
-# the threshold on its own. Issue #164 found 28 such branches by hand in
-# `internal/board` and `internal/server/board.go`, none of which the 80% gate
-# had anything to say about. This script formalises the technique that found
-# them:
+# the threshold on its own. Issue #164 found 28 such branches by hand in the
+# pre-outbox board relay, none of which the 80% gate had anything to say about.
+# This script formalises the technique that found them:
 #
 #   Parse coverage.out, sum the execution count per unique block, and report
 #   every block whose summed count is zero.

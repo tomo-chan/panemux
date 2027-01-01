@@ -511,7 +511,7 @@ func (s *Service) ForgetHost(name string) {
 }
 
 // Close stops probes and summaries. Composition retains ownership of the
-// injected execution adapter, which may be shared with Agent Board.
+// injected execution adapter, which may be shared with the relay.
 func (s *Service) Close() {
 	s.summaryCancel()
 	s.observer.CancelProbes()

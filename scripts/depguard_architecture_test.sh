@@ -139,41 +139,21 @@ EOF
 	cat > "$tree/internal/board/board.go" <<'EOF'
 package board
 
-import (
-	"panemux/internal/cachedir"
-	"panemux/internal/fileops"
-	"panemux/internal/homedir"
-	"panemux/internal/hostexec"
-	"panemux/internal/hosttools"
-)
-
-var (
-	_ = cachedir.Cache{}
-	_ = fileops.Files{}
-	_ = homedir.Home{}
-	_ = hostexec.Executor{}
-	_ = hosttools.Tools{}
-)
-
-type Relay struct{}
+type Ledger struct{}
 EOF
 
 	cat > "$tree/internal/agmsg/agmsg.go" <<'EOF'
 package agmsg
 
 import (
-	"panemux/internal/board"
 	"panemux/internal/cachedir"
-	"panemux/internal/fileops"
 	"panemux/internal/homedir"
 	"panemux/internal/hostexec"
 	"panemux/internal/hosttools"
 )
 
 var (
-	_ = board.Relay{}
 	_ = cachedir.Cache{}
-	_ = fileops.Files{}
 	_ = homedir.Home{}
 	_ = hostexec.Executor{}
 	_ = hosttools.Tools{}
@@ -769,8 +749,10 @@ check_case app-imports-adapter app panemux/internal/adapters/store
 check_case api-imports-adapter api panemux/internal/adapters/store
 check_case board-imports-ports board panemux/internal/ports
 check_case board-imports-session board panemux/internal/session
+check_case board-imports-fileops board panemux/internal/fileops
 check_case agmsg-imports-ports agmsg panemux/internal/ports
 check_case agmsg-imports-api agmsg panemux/internal/api
+check_case agmsg-imports-board agmsg panemux/internal/board
 check_case api-imports-os-exec api os/exec
 check_case hostagent-imports-app hostagent panemux/internal/app
 check_case hostagent-imports-session hostagent panemux/internal/session

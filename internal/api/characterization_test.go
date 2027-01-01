@@ -205,7 +205,7 @@ var routeCases = []routeCase{
 	{http.MethodGet, "/api/hosts/agent?host=nope", "", "", http.StatusNotFound},
 	{http.MethodPost, "/api/hosts/agent", "{", "", http.StatusBadRequest},
 	{http.MethodGet, "/api/hosts/agmsg?host=nope", "", "", http.StatusNotFound},
-	// The agmsg routes answer 404 while agent_board is not enabled.
+	// The agmsg routes answer 404 while relay is not enabled.
 	{http.MethodPost, "/api/hosts/agmsg", "{", "", http.StatusNotFound},
 	{http.MethodPost, "/api/hosts/agmsg/auto-update", "{", "", http.StatusNotFound},
 	{http.MethodPut, "/api/tasks/records", "{", "", http.StatusBadRequest},

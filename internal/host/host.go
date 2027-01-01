@@ -11,8 +11,8 @@ type Host string
 
 const Local Host = ""
 
-// BoardID preserves the board protocol identity, including aliases named local.
-func (h Host) BoardID() string {
+// HostID is the relay protocol identity: local for the panemux host, ssh:<key> otherwise.
+func (h Host) HostID() string {
 	if h == Local {
 		return "local"
 	}

@@ -12,17 +12,16 @@ server:
   # is not a loopback address.
   auth_token: ""
 
-# ── Agent Board ───────────────────────────────────────────────────────────────
+# ── Relay ───────────────────────────────────────────────────────────────────────
 # Relays agmsg messages between the panemux host and every `ssh_connections`
-# host. Optional: omit this whole block and panemux behaves exactly as it did
-# without it. See the README's "Agent Board" section for the
-# setup steps. With the board enabled, each task-board host menu can Install / Update
-# panemux's tested agmsg source; dependencies must be installed separately.
-agent_board:
+# host. Optional: omit this whole block and relaying stays disabled. See the
+# README's relay section for the setup steps. With relaying enabled, each
+# task-board host menu can Install / Update panemux's tested agmsg source;
+# dependencies must be installed separately.
+relay:
   enabled: false
-  # mode is deprecated and ignored (one warning per config load)
+  team: "panemux"           # shared agmsg team for relayed agents
   agmsg_auto_update: false  # update older installed copies on all hosts
-  team: "panemux"                      # shared agmsg team for all participating panes
 
 # ── Display ───────────────────────────────────────────────────────────────────
 # Global defaults for all panes. Individual panes can override these values.

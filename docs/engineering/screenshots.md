@@ -25,7 +25,7 @@ repository at `/tmp/sample-project`, a private tmux socket, a stub agmsg store, 
 `/api/tasks` fixture so real developer sessions are never exposed. Panes inherit logical
 `/tmp/sample-project` as `PWD` so prompts display the placeholder path.
 
-The stub agmsg store exists only so the Agent Board relay that `showcase.yml` enables has
+The stub agmsg store exists only so the relay that `showcase.yml` enables has
 something to read; no image shows a relayed message. The agmsg host-tool image answers
 `/api/hosts/agmsg` with a fixture rather than probing a host.
 

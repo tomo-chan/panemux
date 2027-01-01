@@ -150,9 +150,9 @@ func NewHandler(
 	return h
 }
 
-// ReadBoardConfig lets composition derive board routing under the config lock.
+// ReadRelayConfig lets composition derive relay routing under the config lock.
 // The visitor must not retain pointers or call another Handler method.
-func (h *Handler) ReadBoardConfig(visit func(*config.Config)) {
+func (h *Handler) ReadRelayConfig(visit func(*config.Config)) {
 	h.cfgMu.RLock()
 	defer h.cfgMu.RUnlock()
 	visit(h.cfg)

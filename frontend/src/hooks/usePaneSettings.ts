@@ -74,11 +74,10 @@ export function usePaneSettings(
         setSaveError(null)
         // Restarting kills whatever is running in the pane, so it happens
         // only when the session itself would come back different. Renaming a
-        // pane, toggling its chrome, or putting it on the agent board are
-        // config-only changes; restarting for those threw away the user's
-        // shell, and — because bootstrap eligibility is keyed on the session
-        // object — made every settings save re-write agmsg's onboarding
-        // instruction into the pane.
+        // pane or toggling its chrome are config-only changes; restarting
+        // for those threw away the user's shell, and — because bootstrap
+        // eligibility is keyed on the session object — made every settings
+        // save re-write agmsg's onboarding instruction into the pane.
         if (needsRestart(currentPane, updated)) {
           // Best-effort; failure is non-fatal.
           apiFetch(`/api/sessions/${updated.id}/restart`, { method: 'POST' }).catch(() => {})

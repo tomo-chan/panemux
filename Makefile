@@ -169,8 +169,7 @@ test-screenshots-check:
 # Performance efficiency is one of the two ISO 25010 characteristics
 # docs/engineering/quality-gates.md records as measurement-only. These benchmarks
 # are the first measurement of it: terminal output throughput and replay-buffer
-# cost (internal/session), the relay's continuous polling cost
-# (internal/board), and one live host-task collection script run
+# cost (internal/session), and one live host-task collection script run
 # (internal/adapters/hostlink).
 #
 # Deliberately NOT in `make check` and deliberately asserting nothing. Roadmap
@@ -188,7 +187,7 @@ test-screenshots-check:
 #   make bench BENCH_ARGS='-benchtime 3s -count 5'   # slower, steadier
 BENCH_ARGS ?=
 bench:
-	go test ./internal/session/ ./internal/board/ ./internal/adapters/hostlink/ -run '^$$' -bench . -benchmem $(BENCH_ARGS)
+	go test ./internal/session/ ./internal/adapters/hostlink/ -run '^$$' -bench . -benchmem $(BENCH_ARGS)
 
 # ── Scenario ledger (gates G0 / G5) ───────────────────────────────────────────
 #
@@ -416,14 +415,16 @@ test-octocov-ci:
 test-hooks:
 	sh .claude/hooks/hooks_test.sh
 
-# Tier 2 of docs/backend/agent-board/agmsg.md's agmsg compatibility contract: asserts the
+# Tier 2 of docs/backend/relay/agmsg.md's agmsg compatibility contract: asserts the
 # agmsg script behaviors panemux depends on against a REAL agmsg install.
 # Deliberately outside `make check`, which must stay hermetic — the tests
 # skip themselves when AGMSG_PATH is unset.
 #
 #   make test-agmsg-contract AGMSG_PATH=~/.agents/skills/agmsg
 AGMSG_PATH ?=
-test-sshd:
+# cmd/panemux embeds frontend/dist, so compiling the relay end-to-end test
+# requires the same frontend build as the other whole-module Go gates.
+test-sshd: build-frontend
 	bash scripts/test-sshd.sh
 
 test-agmsg-contract:

@@ -16,7 +16,7 @@ startup reads `~/.config/panemux/token` or generates a token there with mode `06
 into `config.yaml`); startup refuses to serve without a token. A token may contain only RFC 7230
 token characters, because the browser sends it as a WebSocket subprotocol. Panemux does not
 terminate TLS: non-loopback deployments require a TLS-terminating reverse proxy, SSH tunnel, or VPN
-to prevent token replay and tampering ([Agent Board deployment boundary](agent-board.md#deployment-and-message-trust)).
+to prevent token replay and tampering ([relay deployment boundary](relay.md#deployment-and-message-trust)).
 
 ### Every API and WebSocket requires the token
 

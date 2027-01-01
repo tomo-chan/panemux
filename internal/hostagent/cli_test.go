@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"panemux/internal/homedir"
+	"panemux/internal/relay"
 )
 
 func TestCommandVersionAndFailures(t *testing.T) {
@@ -85,4 +88,38 @@ func TestLifecycleCommandsHaveIndependentFiveSecondBudgets(t *testing.T) {
 		os.Args = []string{"panemux-agent", command}
 		require.ErrorIs(t, runCommand("dev"), failure)
 	}
+}
+
+type testRelayTransportFunc func(context.Context, relay.OutgoingRow) (relay.Ack, error)
+
+func (f testRelayTransportFunc) Deliver(ctx context.Context, row relay.OutgoingRow) (relay.Ack, error) {
+	return f(ctx, row)
+}
+
+func TestAgentRelaySessionComposition(t *testing.T) {
+	transport := testRelayTransportFunc(func(_ context.Context, row relay.OutgoingRow) (relay.Ack, error) {
+		return relay.Ack{Seq: row.Seq, RowID: row.Row.ID}, nil
+	})
+	t.Run("success", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		session, err := agentRelaySession(context.Background(), "panemux", transport)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+	})
+	t.Run("state path failure", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", "relative-state")
+		_, err := agentRelaySession(context.Background(), "panemux", transport)
+		require.ErrorContains(t, err, "resolve relay outbox cursor path")
+	})
+	t.Run("invalid team", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		_, err := agentRelaySession(context.Background(), "bad/team", transport)
+		require.ErrorContains(t, err, "compose relay publisher")
+	})
+}
+
+func TestAgentRelayMembersDelegatesToLocalTransport(t *testing.T) {
+	homedir.SetFailingForTest(t, errors.New("home unavailable"))
+	_, err := agentRelayMembers(context.Background(), "panemux")
+	require.ErrorContains(t, err, "home unavailable")
 }

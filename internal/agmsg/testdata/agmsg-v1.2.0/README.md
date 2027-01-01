@@ -1,7 +1,7 @@
 # agmsg v1.2.0 fixtures — captured from a real install
 
 Tier 1 of the [agmsg compatibility
-contract](../../../../docs/backend/agent-board/agmsg.md#agmsg-compatibility-contract):
+contract](../../../../docs/backend/relay/agmsg.md#agmsg-compatibility-contract):
 frozen output that panemux's own parsing is asserted against, hermetically,
 on every `make check`.
 
@@ -27,7 +27,7 @@ rule.
 ## What replacing the hand-written fixtures changed
 
 An earlier `agmsg-unpinned-handwritten/` directory held fixtures written
-from prose in `docs/backend/agent-board/agmsg.md`, in a session that had neither `sqlite3`
+from prose in `docs/backend/relay/agmsg.md`, in a session that had neither `sqlite3`
 nor network access to agmsg. Its own README asked for exactly this
 replacement.
 
@@ -48,8 +48,8 @@ capture is what surfaced it.
 Note also that all four rows here were written in the same millisecond and
 so share the `01a02760-c340` prefix, differing only in random bits: their
 lexicographic order is **not** the order `api.sh` returned them in. That is
-why panemux now treats the id as an opaque token and anchors its cursor on
-the response's own order — see `filterRowsAfter` in `../../agmsg_parse.go`.
+why panemux treats the id as an opaque token and matches paginated history by
+response position rather than by numeric ordering.
 
 ## Files
 
@@ -63,6 +63,6 @@ the response's own order — see `filterRowsAfter` in `../../agmsg_parse.go`.
 
 Tier 1 cannot detect that agmsg changed; it only pins panemux against a
 fixed shape. That is [Tier
-2](../../../../docs/backend/agent-board/agmsg.md#agmsg-compatibility-contract)'s job —
+2](../../../../docs/backend/relay/agmsg.md#agmsg-compatibility-contract)'s job —
 `make test-agmsg-contract`, run in CI by
 `.github/workflows/agmsg-contract.yml`.

@@ -107,7 +107,7 @@ export const INITIAL_TASK_DASHBOARD_VIEW_STATE: TaskDashboardViewState = {
 export interface TaskDashboardProps {
   viewState: TaskDashboardViewState
   onViewStateChange: React.Dispatch<React.SetStateAction<TaskDashboardViewState>>
-  agentBoardEnabled?: boolean
+  relayEnabled?: boolean
   tasksState: TasksState
   /**
    * The hosts the dashboard collects from (ssh_connections), for the Hosts…
@@ -155,7 +155,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
   tasksState,
   viewState,
   onViewStateChange,
-  agentBoardEnabled = false,
+  relayEnabled = false,
   hostsState,
   workspaces,
   onOpenTask,
@@ -501,7 +501,7 @@ export const TaskDashboard: React.FC<TaskDashboardProps> = ({
                   hostInput.open(host.name, type, tmuxSession, chip)
                 },
                 sessionName: tasksState.hostSessionName,
-                agmsgEnabled: agentBoardEnabled,
+                agmsgEnabled: relayEnabled,
                 codexHook: tasksState.codexHook,
                 installCodexHook: tasksState.installCodexHook,
                 setCodexHookAuto: tasksState.setCodexHookAuto,

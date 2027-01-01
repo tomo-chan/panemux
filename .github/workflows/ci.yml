@@ -73,6 +73,14 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+
+      - name: Install dependencies
+        run: make install-deps-ci
+
       - name: Test against OpenSSH
         run: make test-sshd
 

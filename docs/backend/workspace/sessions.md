@@ -24,7 +24,7 @@ connection resolution, and live pane Git/PR metadata. Wire contracts live in
 4. Create the in-memory session manager.
 5. Traverse every configured workspace layout and start each pane session, including panes in
    inactive workspaces.
-6. Start the enabled Agent Board relay for the server lifetime.
+6. Start the enabled relay for the server lifetime.
 7. Schedule enabled global agmsg automatic-update checks across hosts, then start the HTTP server
    and serve the embedded frontend. With `--open`, print a one-time login URL to the terminal and open the browser on the plain
    address.
@@ -35,11 +35,11 @@ sessions.
 
 ## Configuration rules
 
-The YAML config defines `server` (`host`, `port`, `auth_token`), `ssh_connections` (shared by both
-boards through the host execution port; name-only entries inherit from `~/.ssh/config`),
+The YAML config defines `server` (`host`, `port`, `auth_token`), `ssh_connections` (shared by task
+observation, host tools, and relay transport; name-only entries inherit from `~/.ssh/config`),
 `workspaces` (active ID, `tab_position`, `vertical_bar_width`, recursive layouts), optional
 `display`, `url_open`, `task_dashboard` (`autolinks`, `summary.enabled` defaulting to `false` and
-written back only when set), and `agent_board`. Legacy top-level `layout` is
+written back only when set), and `relay`. Legacy top-level `layout` is
 accepted at load time, normalized to one `default` workspace, and saved in `workspaces` shape on the
 next write. `~/` in SSH key paths and pane working directories is expanded at load time.
 
@@ -85,8 +85,8 @@ next write. `~/` in SSH key paths and pane working directories is expanded at lo
 
 Connection keys must be non-empty and contain only Unicode letters, combining marks, numbers, or
 `._-+`, preserving exact spelling without normalization (rejecting whitespace, `@`, control
-characters, and other punctuation—matching BoardID addresses like `worker@ssh:開発+1`). Config load
-validates every key even with Agent Board disabled and fails startup with an error quoting the key
+characters, and other punctuation—matching host ID addresses like `worker@ssh:開発+1`). Config load
+validates every key even with relay disabled and fails startup with an error quoting the key
 and allowed characters; API create/edit share the exact validator (the Hosts dialog delegates
 character validation to the server). This rule applies to `ssh_connections` keys, not unrelated
 OpenSSH `Host` aliases.
@@ -113,7 +113,7 @@ with explicit `host` still connect while name-only entries include the read erro
 name-only entries as `name: {}` and omits unset fields.
 
 `ssh_connections` is also the host list for [task collection](../tasks/collection.md#hosts-and-connections)
-and Agent Board; hosts present only in `~/.ssh/config` work in panes but are not collected until
+and relay; hosts present only in `~/.ssh/config` work in panes but are not collected until
 added under `ssh_connections`. Entries are editable via the Hosts dialog
 ([`/api/config/ssh-connections`](../../api/workspace.md#apiconfigssh-connections)): saved passwords
 are never returned, empty password keeps the existing one, entries cannot be renamed, and deletion

@@ -172,7 +172,7 @@ type Data struct { //nolint:govet
 	Workspaces     WorkspacesConfig         `yaml:"workspaces,omitempty" json:"workspaces"`
 	Layout         LayoutNode               `yaml:"layout,omitempty"`
 	Display        DisplayConfig            `yaml:"display,omitempty" json:"display"`
-	AgentBoard     AgentBoardConfig         `yaml:"agent_board,omitempty" json:"agent_board"`
+	Relay          RelayConfig              `yaml:"relay,omitempty" json:"relay"`
 	TaskDashboard  TaskDashboardConfig      `yaml:"task_dashboard,omitempty" json:"task_dashboard"`
 	URLOpen        URLOpenConfig            `yaml:"url_open,omitempty" json:"url_open"`
 }
@@ -202,7 +202,8 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("reading config: %w", err)
 	}
 
-	if err := rejectRemovedBoardSettings(data); err != nil {
+	warnIgnoredLegacyAgentBoard(data)
+	if err := rejectRemovedLegacyPaneSettings(data); err != nil {
 		return nil, err
 	}
 	var cfg Config
@@ -246,7 +247,7 @@ func Load(path string) (*Config, error) {
 // one having been silently generated for them.
 func (c *Config) finishLoad() error {
 	c.normalizeWorkspaces()
-	c.normalizeAgentBoard()
+	c.normalizeRelay()
 	c.expandPaths()
 
 	if err := c.Validate(); err != nil {
@@ -279,7 +280,7 @@ func Default() *Config {
 			},
 		},
 	}}
-	cfg.normalizeAgentBoard()
+	cfg.normalizeRelay()
 	return cfg
 }
 
@@ -522,10 +523,6 @@ func (c *Config) write() error {
 	// on every save with nothing to notice. The adjustments the file
 	// needs are made on a copy, so the in-memory config is untouched.
 	out := c.Data
-
-	// Legacy delivery mode is ignored. Keep its API default in memory,
-	// but never regenerate a deprecated key when saving configuration.
-	out.AgentBoard.Mode = ""
 
 	// The top-level layout mirrors the active workspace's layout for
 	// in-memory readers; workspaces own the persisted copy, so clearing it

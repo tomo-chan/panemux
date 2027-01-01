@@ -56,9 +56,15 @@ type Message struct {
 
 type ServerOptions struct {
 	Collect func(context.Context, bool) domainagent.Observation
-	// Write is the agent's board-write sink. Nil means this process cannot
-	// accept board writes; the RPC then reports Unimplemented.
-	Write       func(context.Context, relay.Write) error
+	// Write is the agent's relay-write sink. Nil means this process cannot
+	// accept relay writes; the RPC then reports Unimplemented.
+	Write func(context.Context, relay.Write) error
+	// Members is the agent's local agmsg roster port. Nil makes Roster
+	// report Unimplemented.
+	Members func(context.Context, string) ([]string, error)
+	// StartRelay composes one team relay session over transport. Nil makes
+	// the relay stream report Unimplemented.
+	StartRelay  RelaySessionFactory
 	Interval    time.Duration
 	IdleTimeout time.Duration
 }
@@ -75,13 +81,15 @@ type subscriptionState struct {
 }
 
 type Server struct {
-	lanes         [2]observationLane
-	idleSince     time.Time
-	subscriptions map[string]subscriptionState
-	opts          ServerOptions
-	collectors    sync.WaitGroup
-	clients       int
-	mu            sync.Mutex
+	lanes           [2]observationLane
+	idleSince       time.Time
+	subscriptions   map[string]subscriptionState
+	relaySessions   map[string]bool
+	opts            ServerOptions
+	collectors      sync.WaitGroup
+	clients         int
+	currentProtocol int32
+	mu              sync.Mutex
 }
 
 func NewServer(opts ServerOptions) *Server {
@@ -91,7 +99,13 @@ func NewServer(opts ServerOptions) *Server {
 	if opts.IdleTimeout <= 0 {
 		opts.IdleTimeout = 5 * time.Minute
 	}
-	return &Server{opts: opts, idleSince: time.Now(), subscriptions: map[string]subscriptionState{}}
+	return &Server{
+		currentProtocol: Protocol,
+		opts:            opts,
+		idleSince:       time.Now(),
+		subscriptions:   map[string]subscriptionState{},
+		relaySessions:   map[string]bool{},
+	}
 }
 
 func (s *Server) subscribe(ctx context.Context, full bool) (<-chan domainagent.Observation, func()) {
@@ -267,7 +281,7 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 }
 
 func (s *hostAgentService) Hello(context.Context, *hostagentpb.HelloRequest) (*hostagentpb.HelloResponse, error) {
-	return &hostagentpb.HelloResponse{Protocol: Protocol, ServerTime: timestamppb.Now()}, nil
+	return &hostagentpb.HelloResponse{Protocol: s.server.currentProtocol, ServerTime: timestamppb.Now()}, nil
 }
 
 func (s *hostAgentService) registerSubscription(id string) bool {
@@ -357,32 +371,6 @@ func (s *hostAgentService) Stop(
 ) (*hostagentpb.StopResponse, error) {
 	go s.stop()
 	return &hostagentpb.StopResponse{Id: req.GetId()}, nil
-}
-
-// WriteBoardMessage accepts one relay write into this host's agmsg store.
-// Shape violations are InvalidArgument because retrying them can never
-// succeed; sink failures are Unavailable because the write may commit on a
-// later attempt (the sink's own dedupe record is what makes that retry safe).
-func (s *hostAgentService) WriteBoardMessage(
-	ctx context.Context, req *hostagentpb.BoardWriteRequest,
-) (*hostagentpb.BoardWriteResponse, error) {
-	if s.server.opts.Write == nil {
-		return nil, statusError(codes.Unimplemented, "agent does not accept board writes")
-	}
-	write := relay.Write{
-		Source: relay.Source{Host: req.GetSourceHost(), Team: req.GetSourceTeam(), RowID: req.GetSourceRowId()},
-		Team:   req.GetTeam(), From: req.GetFrom(), To: req.GetTo(), Body: req.GetBody(),
-	}
-	if err := relay.ValidateWrite(write); err != nil {
-		return nil, statusError(codes.InvalidArgument, err.Error())
-	}
-	if err := s.server.opts.Write(ctx, write); err != nil {
-		if errors.Is(err, relay.ErrInvalidWrite) {
-			return nil, statusError(codes.InvalidArgument, err.Error())
-		}
-		return nil, statusError(codes.Unavailable, err.Error())
-	}
-	return &hostagentpb.BoardWriteResponse{}, nil
 }
 
 func observationMessage(observation domainagent.Observation, host string) Message {

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Stub stand-in for agmsg's own scripts/api.sh, used only by panemux's e2e
 # harness. agmsg (github.com/fujibee/agmsg) is a separate, operator-installed
-# tool that panemux never installs itself (see docs/security/agent-board.md), so a
-# machine running this suite has no real installation to read from. This stub
+# tool outside this repository (see docs/security/relay.md), so the suite must
+# not depend on a machine's real installation. This stub
 # implements just the one read call panemux's agmsg client makes:
 #
 #   api.sh get teams <team> messages --limit <n>

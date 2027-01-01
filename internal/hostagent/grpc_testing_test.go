@@ -81,7 +81,9 @@ func directHostConnection(t *testing.T, address string) *hostConnection {
 	serverTime, err := wireTime(hello.GetServerTime())
 	require.NoError(t, err)
 	connCtx, stop := context.WithCancel(context.Background())
-	result := &hostConnection{rpc: rpc, grpcConn: grpcConn, cancel: stop, ctx: connCtx}
+	result := &hostConnection{
+		rpc: rpc, agentProtocol: hello.GetProtocol(), grpcConn: grpcConn, cancel: stop, ctx: connCtx,
+	}
 	if serverTime != nil {
 		result.clockOffset = time.Since(*serverTime)
 	}
@@ -109,6 +111,7 @@ type hostAgentRPCHandlers struct {
 	subscribe func(*hostagentpb.SubscribeRequest, hostagentpb.HostAgent_SubscribeServer) error
 	ping      func(context.Context, *hostagentpb.PingRequest) (*hostagentpb.Pong, error)
 	stop      func(context.Context, *hostagentpb.StopRequest) (*hostagentpb.StopResponse, error)
+	relay     func(hostagentpb.HostAgent_RelayServer) error
 }
 
 func (h hostAgentRPCHandlers) Hello(
@@ -143,6 +146,13 @@ func (h hostAgentRPCHandlers) Stop(
 		return h.stop(ctx, req)
 	}
 	return h.UnimplementedHostAgentServer.Stop(ctx, req)
+}
+
+func (h hostAgentRPCHandlers) Relay(stream hostagentpb.HostAgent_RelayServer) error {
+	if h.relay != nil {
+		return h.relay(stream)
+	}
+	return h.UnimplementedHostAgentServer.Relay(stream)
 }
 
 func serveHostAgentRPCs(t *testing.T, handlers hostAgentRPCHandlers) string {
@@ -199,8 +209,12 @@ type hostAgentClientHandlers struct {
 	ping  func(context.Context, *hostagentpb.PingRequest, ...grpc.CallOption) (*hostagentpb.Pong, error)
 	stop  func(context.Context, *hostagentpb.StopRequest, ...grpc.CallOption) (*hostagentpb.StopResponse, error)
 	write func(
-		context.Context, *hostagentpb.BoardWriteRequest, ...grpc.CallOption,
-	) (*hostagentpb.BoardWriteResponse, error)
+		context.Context, *hostagentpb.RelayWriteRequest, ...grpc.CallOption,
+	) (*hostagentpb.RelayWriteResponse, error)
+	roster func(
+		context.Context, *hostagentpb.RosterRequest, ...grpc.CallOption,
+	) (*hostagentpb.RosterResponse, error)
+	relay func(context.Context, ...grpc.CallOption) (hostagentpb.HostAgent_RelayClient, error)
 }
 
 func (h hostAgentClientHandlers) Hello(
@@ -236,13 +250,31 @@ func (h hostAgentClientHandlers) Stop(
 	return nil, errors.New("unexpected stop")
 }
 
-func (h hostAgentClientHandlers) WriteBoardMessage(
-	ctx context.Context, req *hostagentpb.BoardWriteRequest, opts ...grpc.CallOption,
-) (*hostagentpb.BoardWriteResponse, error) {
+func (h hostAgentClientHandlers) WriteRelayMessage(
+	ctx context.Context, req *hostagentpb.RelayWriteRequest, opts ...grpc.CallOption,
+) (*hostagentpb.RelayWriteResponse, error) {
 	if h.write != nil {
 		return h.write(ctx, req, opts...)
 	}
 	return nil, errors.New("unexpected board write")
+}
+
+func (h hostAgentClientHandlers) Roster(
+	ctx context.Context, req *hostagentpb.RosterRequest, opts ...grpc.CallOption,
+) (*hostagentpb.RosterResponse, error) {
+	if h.roster != nil {
+		return h.roster(ctx, req, opts...)
+	}
+	return nil, errors.New("unexpected roster")
+}
+
+func (h hostAgentClientHandlers) Relay(
+	ctx context.Context, opts ...grpc.CallOption,
+) (hostagentpb.HostAgent_RelayClient, error) {
+	if h.relay != nil {
+		return h.relay(ctx, opts...)
+	}
+	return nil, errors.New("unexpected relay")
 }
 
 func unitHostConnection(t *testing.T, rpc hostagentpb.HostAgentClient) *hostConnection {
@@ -251,7 +283,7 @@ func unitHostConnection(t *testing.T, rpc hostagentpb.HostAgentClient) *hostConn
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
-	conn := &hostConnection{rpc: rpc, grpcConn: grpcConn, cancel: cancel, ctx: ctx, refs: 1}
+	conn := &hostConnection{rpc: rpc, agentProtocol: Protocol, grpcConn: grpcConn, cancel: cancel, ctx: ctx, refs: 1}
 	t.Cleanup(conn.forceClose)
 	return conn
 }
@@ -264,7 +296,7 @@ func closingUnitHostConnection(t *testing.T, rpc hostagentpb.HostAgentClient) (*
 	ctx, cancel := context.WithCancel(context.Background())
 	closed := make(chan struct{})
 	var once sync.Once
-	conn := &hostConnection{rpc: rpc, grpcConn: grpcConn, ctx: ctx, refs: 1, cancel: func() {
+	conn := &hostConnection{rpc: rpc, agentProtocol: Protocol, grpcConn: grpcConn, ctx: ctx, refs: 1, cancel: func() {
 		once.Do(func() { close(closed) })
 		cancel()
 	}}

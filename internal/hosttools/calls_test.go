@@ -62,6 +62,61 @@ func TestCallGateDrainsAndRefusesNewCalls(t *testing.T) {
 	release()
 }
 
+func TestCallGatePauseInterruptsOnlyInterruptibleCalls(t *testing.T) {
+	var gate CallGate
+	interrupted := make(chan struct{})
+	secondInterrupted := make(chan struct{})
+	interruptible, err := gate.beginInterruptible("tool", host.Local, context.CancelFunc(func() { close(interrupted) }))
+	require.NoError(t, err)
+	secondInterruptible, err := gate.beginInterruptible(
+		"tool", host.Local, context.CancelFunc(func() { close(secondInterrupted) }),
+	)
+	require.NoError(t, err)
+	ordinary, err := gate.Begin("tool", host.Local)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	paused := make(chan func(), 1)
+	go func() {
+		resume, pauseErr := gate.Pause(ctx, "tool", host.Local)
+		if pauseErr == nil {
+			paused <- resume
+		}
+	}()
+	require.Eventually(t, func() bool { return gate.Updating("tool", host.Local) }, time.Second, time.Millisecond)
+	for name, channel := range map[string]chan struct{}{"first": interrupted, "second": secondInterrupted} {
+		select {
+		case <-channel:
+		case <-time.After(time.Second):
+			t.Fatalf("pause did not cancel the %s interruptible call", name)
+		}
+	}
+	interruptible()
+	secondInterruptible()
+	select {
+	case <-paused:
+		t.Fatal("pause must still drain ordinary calls")
+	default:
+	}
+	ordinary()
+	var resume func()
+	select {
+	case resume = <-paused:
+	case <-ctx.Done():
+		t.Fatal("drain did not finish after both calls ended")
+	}
+	resume()
+}
+
+func TestCallGateInterruptibleCallRequiresCancellation(t *testing.T) {
+	var gate CallGate
+	_, err := gate.beginInterruptible("tool", host.Local, nil)
+	require.Error(t, err)
+	release, err := gate.Begin("tool", host.Local)
+	require.NoError(t, err)
+	release()
+}
+
 func TestCallGateCanceledDrainResumesCalls(t *testing.T) {
 	for _, active := range []bool{false, true} {
 		var gate CallGate
@@ -271,4 +326,11 @@ func callTestContext(t *testing.T) context.Context {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	t.Cleanup(cancel)
 	return ctx
+}
+
+func TestBeginInterruptibleCallRejectsUnknownHostBeforeAdmission(t *testing.T) {
+	s := New(Options{Hosts: func() []string { return []string{"remote"} }})
+	defer s.Close()
+	_, err := s.BeginInterruptibleCall(AgentTool, "unknown", func() {})
+	require.Error(t, err)
 }

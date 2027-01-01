@@ -14,6 +14,13 @@ func TestValidateBodyRejectsNULAtFirstByte(t *testing.T) {
 	assert.Contains(t, err.Error(), "NUL")
 }
 
+func TestValidateBodyRelayLimitBoundary(t *testing.T) {
+	require.NoError(t, ValidateBody(strings.Repeat("x", MaxBodyBytes)))
+	err := ValidateBody(strings.Repeat("x", MaxBodyBytes+1))
+	require.ErrorIs(t, err, ErrInvalidWrite)
+	assert.Contains(t, err.Error(), "relay 1048576-byte limit")
+}
+
 func TestValidHostIDBoundaries(t *testing.T) {
 	assert.True(t, ValidHostID("local"))
 	assert.True(t, ValidHostID("ssh:build"))

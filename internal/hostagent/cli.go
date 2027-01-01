@@ -105,10 +105,10 @@ func observeApplication(service *app.Service) func(context.Context, bool) domain
 	}
 }
 
-// agentBoardSink composes the agent's idempotent board-write sink lazily so
+// agentRelaySink composes the agent's idempotent relay-write sink lazily so
 // an unresolvable state path cannot prevent the observation service — the
 // agent's other responsibility — from starting at all.
-func agentBoardSink() *relay.LazySink {
+func agentRelaySink() *relay.LazySink {
 	return relay.NewLazySink(func() (*relay.Sink, error) {
 		path, err := relay.WriteLogPath(relay.AgentScope)
 		if err != nil {
@@ -116,6 +116,29 @@ func agentBoardSink() *relay.LazySink {
 		}
 		return relay.NewFileSink(path, agmsg.LocalRelayTransport{})
 	})
+}
+
+// agentRelaySession composes the host-owned Publisher for one relay stream.
+// Its cursor is agent-scoped even when panemux also runs on this machine; the
+// server's own-host publisher uses the separate server scope.
+func agentRelaySession(_ context.Context, team string, transport relay.RelayTransport) (RelaySession, error) {
+	path, err := relay.OutboxCursorPath(relay.AgentScope)
+	if err != nil {
+		return nil, fmt.Errorf("resolve relay outbox cursor path: %w", err)
+	}
+	local := agmsg.LocalRelayTransport{}
+	publisher, err := relay.NewPublisher(relay.PublisherConfig{
+		Team: team, Outbox: local, Writer: local, Transport: transport,
+		Store: relay.FileCursorStore{Path: path},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("compose relay publisher: %w", err)
+	}
+	return publisher, nil
+}
+
+func agentRelayMembers(ctx context.Context, team string) ([]string, error) {
+	return (agmsg.LocalRelayTransport{}).Members(ctx, team) //nolint:wrapcheck // transparent composition seam
 }
 
 func runCommand(version string) error {
@@ -153,8 +176,10 @@ func runCommand(version string) error {
 		}
 		defer service.Close()
 		err = ServeLocal(ctx, NewServer(ServerOptions{
-			Collect: observeApplication(service),
-			Write:   agentBoardSink().Write,
+			Collect:    observeApplication(service),
+			Write:      agentRelaySink().Write,
+			Members:    agentRelayMembers,
+			StartRelay: agentRelaySession,
 		}))
 	default:
 		return errors.New("unknown agent operation")

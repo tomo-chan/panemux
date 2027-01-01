@@ -14,16 +14,18 @@ service HostAgent {
   rpc Subscribe(SubscribeRequest) returns (stream Snapshot);
   rpc Ping(PingRequest) returns (Pong);
   rpc Stop(StopRequest) returns (StopResponse);
-  rpc WriteBoardMessage(BoardWriteRequest) returns (BoardWriteResponse);
+  rpc WriteRelayMessage(RelayWriteRequest) returns (RelayWriteResponse);
+  rpc Roster(RosterRequest) returns (RosterResponse);
+  rpc Relay(stream RelayEnvelope) returns (stream RelayEnvelope);
 }
 
-// BoardWriteRequest carries one relay write to the host's agmsg store. The
+// RelayWriteRequest carries one relay write to the host's agmsg store. The
 // source triple is the write's idempotency identity: the host panemux
 // connected to (never the sender's claim), the team, and the opaque source
 // row ID. Team is repeated outside the source because the ID names the
 // source stream position while team/from/to/body are the destination write
 // tuple.
-message BoardWriteRequest {
+message RelayWriteRequest {
   string source_host = 1;
   string source_team = 2;
   string source_row_id = 3;
@@ -33,7 +35,55 @@ message BoardWriteRequest {
   string body = 7;
 }
 
-message BoardWriteResponse {}
+message RelayWriteResponse {}
+
+message RosterRequest {
+  string team = 1;
+}
+
+message RosterResponse {
+  repeated string members = 1;
+}
+
+// RelayEnvelope is the one bidirectional relay-stream frame. The client opens
+// exactly one team session, the server answers ready, then the server sends
+// rows and the client returns terminal acks. A sequence jump, team mismatch,
+// or empty row ID is a protocol violation and closes the stream without ack.
+message RelayEnvelope {
+  oneof kind {
+    RelayOpen open = 1;
+    RelayReady ready = 2;
+    RelayRow row = 3;
+    RelayAck ack = 4;
+  }
+}
+
+message RelayOpen {
+  int32 protocol = 1;
+  string team = 2;
+}
+
+message RelayReady {}
+
+message RelayRow {
+  uint64 seq = 1;
+  string row_id = 2;
+  string team = 3;
+  string from = 4;
+  string to = 5;
+  string body = 6;
+  google.protobuf.Timestamp at = 7;
+  // body_oversized means body was omitted because the source row exceeds the
+  // relay's 1 MiB body budget. Row metadata still identifies the source row so the
+  // Router can write its terminal non-delivery notice before acking it.
+  bool body_oversized = 8;
+}
+
+message RelayAck {
+  uint64 seq = 1;
+  string row_id = 2;
+  string outcome = 3;
+}
 
 message HelloRequest {}
 

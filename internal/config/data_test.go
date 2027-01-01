@@ -92,7 +92,7 @@ func TestWriteKeepsSectionOrderStable(t *testing.T) {
 
 	var order []int
 	sections := []string{
-		"server:", "ssh_connections:", "workspaces:", "display:", "agent_board:",
+		"server:", "ssh_connections:", "workspaces:", "display:", "relay:",
 	}
 	for _, key := range sections {
 		idx := strings.Index(string(written), "\n"+key)

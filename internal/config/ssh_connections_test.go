@@ -173,7 +173,7 @@ func TestLoadSSHConnectionKeyAlphabet(t *testing.T) {
 				content := fmt.Sprintf(`server: {port: 8080, host: 127.0.0.1}
 ssh_connections:
   %q: {host: example.invalid}
-agent_board: {enabled: %t}
+relay: {enabled: %t}
 layout:
   direction: horizontal
   children:
@@ -187,7 +187,7 @@ layout:
 					require.NoError(t, err)
 					require.Contains(t, cfg.SSHConnections, key, "keep the exact spelling")
 				default:
-					require.Error(t, err, "an invalid key must prevent startup even without Agent Board")
+					require.Error(t, err, "an invalid key must prevent startup even without relay")
 					require.Contains(t, err.Error(), strconv.Quote(key))
 					require.Contains(t, err.Error(), "Unicode")
 					require.Contains(t, err.Error(), "._-+")

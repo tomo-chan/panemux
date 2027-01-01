@@ -193,7 +193,7 @@ describe('PaneSettingsDialog', () => {
   })
 })
 
-describe('PaneSettingsDialog agent board', () => {
+describe('PaneSettingsDialog relay', () => {
   const basePane = { id: 'api', type: 'local' as const, title: 'API' }
 
   function renderDialog(pane: PaneConfig, onSave = vi.fn()) {
@@ -201,9 +201,9 @@ describe('PaneSettingsDialog agent board', () => {
     return onSave
   }
 
-  it('leaves global board configuration out of pane settings', async () => {
+  it('leaves global relay configuration out of pane settings', async () => {
     const onSave = renderDialog({ ...basePane, show_header: false })
-    expect(screen.queryByLabelText('Join the agent board')).toBeNull()
+    expect(screen.queryByLabelText('Join the relay')).toBeNull()
     expect(screen.queryByLabelText('Message delivery')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onSave).toHaveBeenCalled())

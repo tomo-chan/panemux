@@ -158,10 +158,10 @@ vi.mock('./hooks/useGitInfo', () => ({
   useGitInfoSnapshotMap: mockUseGitInfoSnapshotMap,
 }))
 
-const mockUseAgentBoardEnabled = vi.hoisted(() => vi.fn())
+const mockUseRelayEnabled = vi.hoisted(() => vi.fn())
 
-vi.mock('./hooks/useAgentBoardEnabled', () => ({
-  useAgentBoardEnabled: mockUseAgentBoardEnabled,
+vi.mock('./hooks/useRelayEnabled', () => ({
+  useRelayEnabled: mockUseRelayEnabled,
 }))
 
 // Held in a box rather than returned literally so a test can open the settings
@@ -228,7 +228,7 @@ describe('codex permission waits in a pane', () => {
     mockUseBrowserNotificationPermission.mockImplementation(() => {})
     mockUseSessionsOverview.mockReturnValue({})
     mockUseGitInfoSnapshotMap.mockReturnValue({})
-    mockUseAgentBoardEnabled.mockReturnValue(false)
+    mockUseRelayEnabled.mockReturnValue(false)
     mockTerminalPane.mockImplementation(({ pane }: { pane: { id: string } }) => {
       const ctx = useContext(LayoutActionsContext)
       const waits = ctx?.approval?.waits(pane.id) ?? []
@@ -246,7 +246,7 @@ describe('codex permission waits in a pane', () => {
     mockUseBrowserNotificationPermission.mockReset()
     mockUseSessionsOverview.mockReset()
     mockUseGitInfoSnapshotMap.mockReset()
-    mockUseAgentBoardEnabled.mockReset()
+    mockUseRelayEnabled.mockReset()
     mockTerminalPane.mockReset()
     mockTerminalPane.mockImplementation(({ pane }: { pane: { id: string } }) => <div data-pane-id={pane.id} />)
     vi.unstubAllGlobals()
@@ -382,7 +382,7 @@ describe('App workspace deletion', () => {
     mockUseBrowserNotificationPermission.mockImplementation(() => {})
     mockUseSessionsOverview.mockReturnValue({})
     mockUseGitInfoSnapshotMap.mockReturnValue({})
-    mockUseAgentBoardEnabled.mockReturnValue(false)
+    mockUseRelayEnabled.mockReturnValue(false)
     notificationInstance = null
     vi.stubGlobal('Notification', vi.fn(function MockNotification(this: Notification) {
       notificationInstance = {
@@ -418,7 +418,7 @@ describe('App workspace deletion', () => {
     mockUseBrowserNotificationPermission.mockReset()
     mockUseSessionsOverview.mockReset()
     mockUseGitInfoSnapshotMap.mockReset()
-    mockUseAgentBoardEnabled.mockReset()
+    mockUseRelayEnabled.mockReset()
     currentWorkspaces = workspaces
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -1135,7 +1135,7 @@ describe('App adding an SSH host from the pane settings dialog', () => {
     mockUseBrowserNotificationPermission.mockImplementation(() => {})
     mockUseSessionsOverview.mockReturnValue({})
     mockUseGitInfoSnapshotMap.mockReturnValue({})
-    mockUseAgentBoardEnabled.mockReturnValue(false)
+    mockUseRelayEnabled.mockReturnValue(false)
 
     addSSHConfigHost = vi.fn().mockResolvedValue('prod-web')
     paneSettings.value = {
@@ -1153,7 +1153,7 @@ describe('App adding an SSH host from the pane settings dialog', () => {
     mockUseBrowserNotificationPermission.mockReset()
     mockUseSessionsOverview.mockReset()
     mockUseGitInfoSnapshotMap.mockReset()
-    mockUseAgentBoardEnabled.mockReset()
+    mockUseRelayEnabled.mockReset()
     vi.restoreAllMocks()
   })
 
@@ -1320,7 +1320,7 @@ describe('App task dashboard layer', () => {
     mockUseBrowserNotificationPermission.mockImplementation(() => {})
     mockUseSessionsOverview.mockReturnValue({})
     mockUseGitInfoSnapshotMap.mockReturnValue({})
-    mockUseAgentBoardEnabled.mockReturnValue(false)
+    mockUseRelayEnabled.mockReturnValue(false)
     mockCreatePane.mockClear()
     mockCreatePane.mockResolvedValue(undefined)
     mockSetActiveWorkspace.mockClear()

@@ -60,6 +60,30 @@ func TestLocalRelayTransportSendRoundTrip(t *testing.T) {
 	assert.NotEmpty(t, rows[0].ID)
 }
 
+func TestLocalRelayTransportDisablesSelfNamingAndPaneMarkers(t *testing.T) {
+	home := t.TempDir()
+	observer := `#!/bin/sh
+test "${AGMSG_SELF_NAME:-}" = off
+test -z "${TMUX:-}"
+test -z "${TMUX_PANE:-}"
+test -z "${CLAUDE_CODE_ENTRYPOINT:-}"
+test -z "${CODEX_THREAD_ID:-}"
+cat >/dev/null 2>/dev/null || true
+`
+	writeHomeScript(t, home, "api.sh", observer)
+	writeHomeScript(t, home, "send.sh", observer)
+	t.Setenv("AGMSG_SELF_NAME", "on")
+	t.Setenv("TMUX", "/workspace/fake-socket,123,0")
+	t.Setenv("TMUX_PANE", "%7")
+	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+	t.Setenv("CODEX_THREAD_ID", "thread")
+	transport := fixtureHomeTransport(home)
+
+	require.NoError(t, transport.Send(context.Background(), "panemux", "worker", "orch", "payload"))
+	_, err := transport.Messages(context.Background(), "panemux", "", 10)
+	require.NoError(t, err)
+}
+
 func TestLocalRelayTransportRejectsInvalidInputBeforeExecution(t *testing.T) {
 	transport := fixtureHomeTransport(t.TempDir())
 	require.ErrorIs(t, transport.Send(context.Background(), "bad/team", "from", "to", "body"), relay.ErrInvalidWrite)
@@ -200,4 +224,58 @@ func TestLocalRelayTransportClassifiesPreExecutionFailureAsNotStored(t *testing.
 	transport := LocalRelayTransport{Home: func() (string, error) { return "relative-home", nil }}
 	err := transport.Send(context.Background(), "team", "from", "to", "body")
 	require.ErrorIs(t, err, relay.ErrWriteNotStored)
+}
+
+func TestLocalRelayTransportMembersParsesJSONL(t *testing.T) {
+	members := parseLocalRelayMembers([]byte(`{"name":"alice","types":["codex"]}
+not-json
+{"name":"bob"}
+{"types":["missing-name"]}
+`))
+	assert.Equal(t, []string{"alice", "bob"}, members)
+}
+
+func TestLocalRelayTransportMessagesParsesTimestamp(t *testing.T) {
+	rows := parseLocalRelayHistoryRows([]byte(
+		`{"type":"message_sent","id":"1","team":"panemux",` +
+			`"from":"a","to":"b","body":"body","at":"2026-12-31T12:34:56Z"}` + "\n",
+	))
+	require.Len(t, rows, 1)
+	assert.Equal(t, 2026, rows[0].At.Year())
+	assert.Equal(t, 12, int(rows[0].At.Month()))
+	assert.Equal(t, 34, rows[0].At.Minute())
+}
+
+func TestLocalRelayTransportMembersExecutesAndPropagatesFailures(t *testing.T) {
+	t.Run("validation", func(t *testing.T) {
+		transport := fixtureHomeTransport(t.TempDir())
+		_, err := transport.Members(context.Background(), "bad/team")
+		require.ErrorIs(t, err, relay.ErrInvalidWrite)
+	})
+	t.Run("success", func(t *testing.T) {
+		home := t.TempDir()
+		writeHomeScript(t, home, "api.sh", `#!/bin/sh
+cat <<'JSONL'
+{"name":"alice"}
+{"name":"bob"}
+JSONL
+`)
+		transport := fixtureHomeTransport(home)
+		members, err := transport.Members(context.Background(), "panemux")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"alice", "bob"}, members)
+	})
+	t.Run("command failure", func(t *testing.T) {
+		home := t.TempDir()
+		writeHomeScript(t, home, "api.sh", "#!/bin/sh\nprintf '%s\n' 'members failed' >&2\nexit 7\n")
+		transport := fixtureHomeTransport(home)
+		_, err := transport.Members(context.Background(), "panemux")
+		require.ErrorContains(t, err, "api.sh members")
+		require.ErrorContains(t, err, "members failed")
+	})
+}
+
+func TestLocalRelayTransportMembersParserSkipsBlankLines(t *testing.T) {
+	members := parseLocalRelayMembers([]byte("\n{\"name\":\"alice\"}\n  \n{\"name\":\"bob\"}\n"))
+	assert.Equal(t, []string{"alice", "bob"}, members)
 }

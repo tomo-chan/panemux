@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 )
 
 const writeHistoryPageSize = 200
@@ -14,11 +15,15 @@ const writeHistoryPageSize = 200
 // HistoryRow is one destination agmsg row used while recovering an uncertain
 // write. IDs remain opaque and equality-only.
 type HistoryRow struct {
+	At   time.Time
 	ID   string
 	Team string
 	From string
 	To   string
 	Body string
+	// BodyOversized means the Publisher omitted Body because the source row
+	// exceeded MaxBodyBytes. It is relay transport metadata, not agmsg content.
+	BodyOversized bool
 }
 
 // Writer is the local agmsg write port used by Sink.

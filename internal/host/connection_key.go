@@ -5,7 +5,7 @@ import (
 	"regexp"
 )
 
-// ConnectionKeyCharacters is the single key rule used by configuration and BoardID parsing.
+// ConnectionKeyCharacters is the single key rule used by configuration and host ID parsing.
 const ConnectionKeyCharacters = "Unicode letters, combining marks, numbers and ._-+ (at least one character)"
 
 var connectionKey = regexp.MustCompile(`^[\p{L}\p{M}\p{N}_.+-]+$`)

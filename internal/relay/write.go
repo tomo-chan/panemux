@@ -25,6 +25,11 @@ var ErrWriteNotStored = errors.New("relay write was not stored")
 
 const maxOpaqueWriteLength = 1024
 
+// MaxBodyBytes is the relay-wide body budget in bytes. It is deliberately far
+// below the host-agent gRPC message cap so envelope overhead can never turn a
+// permitted body into a transport-level ResourceExhausted failure.
+const MaxBodyBytes = 1 << 20
+
 // Source names the stream position a relay write carries. Host is the relay's
 // host ID for ordinary rows (local or ssh:<key>), or the relay-notice prefix
 // for synthetic non-delivery notices. RowID is opaque: agmsg exposes decimal
@@ -48,11 +53,9 @@ type Write struct {
 }
 
 var validAgmsgIdentifier = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
-var validIdentityName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 // SystemID is the reserved transport identity whose rows are terminal for
-// relaying. It deliberately matches internal/board's sentinel without making
-// the relay library depend on the package being replaced.
+// relaying.
 const SystemID = "_system"
 
 // CanonicalBody is the body form the pinned agmsg stdin and file interfaces
@@ -62,9 +65,13 @@ func CanonicalBody(body string) string {
 	return strings.TrimRight(body, "\n")
 }
 
-// ValidateBody rejects bytes the shell-variable based public wrapper cannot
-// represent unchanged, and bodies agmsg would normalize to empty.
+// ValidateBody rejects bodies above the relay budget, bytes the shell-variable
+// based public wrapper cannot represent unchanged, and bodies agmsg would
+// normalize to empty.
 func ValidateBody(body string) error {
+	if len(body) > MaxBodyBytes {
+		return fmt.Errorf("%w: message body exceeds the relay %d-byte limit", ErrInvalidWrite, MaxBodyBytes)
+	}
 	if strings.IndexByte(body, 0) >= 0 {
 		return fmt.Errorf("%w: message body contains unsupported NUL byte", ErrInvalidWrite)
 	}
@@ -74,8 +81,14 @@ func ValidateBody(body string) error {
 	return nil
 }
 
+// ValidIdentifier reports whether value uses the agmsg identifier alphabet
+// shared by team names and relay protocol participants.
+func ValidIdentifier(value string) bool {
+	return validAgmsgIdentifier.MatchString(value)
+}
+
 func ValidateIdentifier(label, value string) error {
-	if !validAgmsgIdentifier.MatchString(value) {
+	if !ValidIdentifier(value) {
 		return fmt.Errorf("%w: invalid %s %q: must match %s", ErrInvalidWrite, label, value, validAgmsgIdentifier)
 	}
 	return nil
@@ -84,7 +97,7 @@ func ValidateIdentifier(label, value string) error {
 // ValidHostID checks the relay protocol host identifier without normalizing
 // the key. Connection keys share configuration's existing validation.
 func ValidHostID(raw string) bool {
-	if raw == host.Local.BoardID() {
+	if raw == host.Local.HostID() {
 		return true
 	}
 	key, qualified := strings.CutPrefix(raw, "ssh:")
@@ -96,7 +109,7 @@ func ValidHostID(raw string) bool {
 // terminal and must never be written as though another agent sent them.
 func ValidateIdentity(label, raw string) error {
 	name, hostID, qualified := strings.Cut(raw, "@")
-	if !validIdentityName.MatchString(name) || (qualified && (name == SystemID || !ValidHostID(hostID))) {
+	if !ValidIdentifier(name) || (qualified && (name == SystemID || !ValidHostID(hostID))) {
 		return fmt.Errorf("%w: invalid %s %q", ErrInvalidWrite, label, raw)
 	}
 	return nil

@@ -65,9 +65,8 @@ type WriteIntent struct {
 }
 
 // writtenRecordLimit bounds the completed rows retained for one source stream.
-// The transitional internal/board caller can replay a 1000-row cold-start batch
-// when it crashes before persisting that batch's cursor, so the bound leaves a
-// small margin over that caller's largest batch while keeping the file finite.
+// The bound covers several publisher pages of replayed history while keeping
+// the file finite.
 const writtenRecordLimit = 1024
 
 // SourceState is the durable dedupe state for one source host/team stream.

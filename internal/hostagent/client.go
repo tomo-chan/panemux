@@ -28,14 +28,15 @@ const connectionTimeout = 15 * time.Second
 const snapshotTimeout = 15 * time.Second
 
 type hostConnection struct {
-	rpc         hostagentpb.HostAgentClient
-	grpcConn    *grpc.ClientConn
-	cancel      context.CancelFunc
-	ctx         context.Context
-	clockOffset time.Duration
-	refs        int
-	closed      bool
-	mu          sync.Mutex
+	rpc           hostagentpb.HostAgentClient
+	grpcConn      *grpc.ClientConn
+	cancel        context.CancelFunc
+	ctx           context.Context
+	clockOffset   time.Duration
+	refs          int
+	closed        bool
+	agentProtocol int32
+	mu            sync.Mutex
 }
 
 func (c *hostConnection) acquire() bool {
@@ -161,7 +162,7 @@ func (c *Client) openConnection(ctx context.Context, h host.Host, path string) (
 		_ = grpcConn.Close()
 		return nil, fmt.Errorf("agent hello: %w", err)
 	}
-	if dispositionForProtocol(int(hello.GetProtocol())) != protocolGRPC {
+	if dispositionForProtocolAt(int(hello.GetProtocol()), int(c.currentProtocol)) != protocolGRPC {
 		_ = grpcConn.Close()
 		return nil, fmt.Errorf("%w: agent protocol %d", ErrProtocol, hello.GetProtocol())
 	}
@@ -171,7 +172,9 @@ func (c *Client) openConnection(ctx context.Context, h host.Host, path string) (
 		return nil, fmt.Errorf("agent hello: %w", err)
 	}
 	connCtx, cancel := context.WithCancel(context.Background())
-	result := &hostConnection{rpc: rpc, grpcConn: grpcConn, cancel: cancel, ctx: connCtx}
+	result := &hostConnection{
+		rpc: rpc, agentProtocol: hello.GetProtocol(), grpcConn: grpcConn, cancel: cancel, ctx: connCtx,
+	}
 	if serverTime != nil {
 		result.clockOffset = time.Since(*serverTime)
 	}
@@ -360,20 +363,21 @@ type clientLane struct {
 }
 
 type Client struct {
-	tool        *Tool
-	dial        func(context.Context, host.Host, string) (net.Conn, error)
-	lanes       map[clientKey]*clientLane
-	connections map[host.Host]*hostConnection
-	cancel      context.CancelFunc
-	done        chan struct{}
-	mu          sync.Mutex
-	connMu      sync.Mutex
-	closed      bool
+	tool            *Tool
+	dial            func(context.Context, host.Host, string) (net.Conn, error)
+	lanes           map[clientKey]*clientLane
+	connections     map[host.Host]*hostConnection
+	cancel          context.CancelFunc
+	done            chan struct{}
+	mu              sync.Mutex
+	connMu          sync.Mutex
+	closed          bool
+	currentProtocol int32
 }
 
 func NewClient(tool *Tool, dial func(context.Context, host.Host, string) (net.Conn, error)) *Client {
 	ctx, cancel := context.WithCancel(context.Background())
-	client := &Client{tool: tool, dial: dial, lanes: map[clientKey]*clientLane{},
+	client := &Client{tool: tool, currentProtocol: Protocol, dial: dial, lanes: map[clientKey]*clientLane{},
 		connections: map[host.Host]*hostConnection{}, cancel: cancel, done: make(chan struct{})}
 	tool.Changed = client.Forget
 	go client.expire(ctx)

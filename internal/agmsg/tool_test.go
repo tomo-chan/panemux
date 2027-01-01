@@ -104,8 +104,7 @@ func TestAgmsgCheckRequiresTheProbeMarker(t *testing.T) {
 	}
 }
 
-func TestPinnedWarningIncludesNewerPatch(t *testing.T) {
-	require.NotEmpty(t, VersionMismatchWarning("demo", newerAgmsgPatch(t, 1)))
+func TestPinnedSourceCommitMatchesFixture(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(fixtureDir, "COMMIT.txt"))
 	require.NoError(t, err)
 	require.Equal(t, strings.TrimSpace(string(data)), TestedAgmsgCommit)

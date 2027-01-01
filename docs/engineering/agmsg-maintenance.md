@@ -9,7 +9,7 @@ description: "Running the agmsg compatibility workflow and reviewing automated p
 ## The agmsg Compatibility Contract Job
 
 `.github/workflows/agmsg-contract.yml` runs Tier 2 of the
-[agmsg compatibility contract](../backend/agent-board/agmsg.md#agmsg-compatibility-contract), which
+[agmsg compatibility contract](../backend/relay/agmsg.md#agmsg-compatibility-contract), which
 hermetic `make check` cannot run. Every verified run covers three real installation shapes: the
 supported floor `v1.3.0` (tag resolution pinned to commit
 `3fc7d2b2512e08fde606a52538a34f8d97b0b85c`), the resolved target version, and a store created at the

@@ -115,7 +115,7 @@ func loadPreservedAgmsgSettings(t *testing.T, path string) {
 func TestAgmsgBashStartupAndPaneIsolation(t *testing.T) {
 	for _, shell := range []string{"sh", "bash", "zsh"} {
 		for _, target := range []host.Host{host.Local, "remote"} {
-			t.Run(shell+"/"+target.BoardID(), func(t *testing.T) {
+			t.Run(shell+"/"+target.HostID(), func(t *testing.T) {
 				path, err := exec.LookPath(shell)
 				if err != nil {
 					t.Skip(shell + " unavailable")
@@ -135,18 +135,8 @@ func TestAgmsgBashStartupAndPaneIsolation(t *testing.T) {
 
 func verifyAgmsgStartup(t *testing.T, pool callerLogin, target host.Host) {
 	t.Helper()
-	root := t.TempDir()
-	require.NoError(t, os.Mkdir(filepath.Join(root, "scripts"), 0700))
 	observer, err := filepath.Abs("testdata/self-name/observer.sh")
 	require.NoError(t, err)
-	for _, name := range []string{"send.sh", "api.sh"} {
-		require.NoError(t, os.Symlink(observer, filepath.Join(root, "scripts", name)))
-	}
-	client := NewRemoteAgmsgClient(target.BoardID(), root, host.Bind(pool, target))
-	t.Run("read", func(t *testing.T) {
-		_, readErr := client.Since(context.Background(), "team", "", 100)
-		require.NoError(t, readErr)
-	})
 	contents, err := os.ReadFile(observer)
 	require.NoError(t, err)
 	archive := installerFixture(t, string(contents))

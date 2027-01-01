@@ -25,11 +25,11 @@ This installs npm packages, downloads Go modules, and configures the repo-local 
 3. Read [docs/overview.md](docs/overview.md) for the product purpose and current boundaries.
 4. Read [docs/architecture.md](docs/architecture.md) for current component ownership and trust boundaries.
 5. Read [docs/security/overview.md](docs/security/overview.md) before implementing changes that affect command execution, shell argument handling, SSH path handling, or `gosec` posture. It carries the rules that always apply and a map into [docs/security/](docs/security/), where each sink's requirements live.
-6. Read [docs/backend/](docs/backend/) for startup, configuration, sessions, tasks, Agent Board, and the agent registry.
+6. Read [docs/backend/](docs/backend/) for startup, configuration, sessions, tasks, relay, and the agent registry.
 7. Read [docs/ui/overview.md](docs/ui/overview.md) and [docs/ui/](docs/ui/) when changing frontend interaction or presentation, and [docs/api/](docs/api/) when changing REST or WebSocket contracts.
 8. Read [docs/engineering/ci-and-releases.md](docs/engineering/ci-and-releases.md) when touching CI, release automation, or GitHub workflow operations.
-9. Read [docs/backend/agent-board/](docs/backend/agent-board/) before implementing cross-pane
-   messaging/status features (`internal/board`, `internal/agmsg`).
+9. Read [docs/backend/relay/](docs/backend/relay/) before implementing cross-host
+   messaging features (`internal/relay`, `internal/agmsg`, and host-agent relay RPCs).
 10. Read [docs/scenarios.md](docs/scenarios.md) when adding or changing a user-facing feature: it
    maps each use case to where it is verified, and every feature change is expected to update it.
 11. Read [docs/engineering/quality-gates.md](docs/engineering/quality-gates.md) when changing what the test suite,
@@ -86,7 +86,7 @@ same name beside it, and the index's own document map routes by section name.
 - Security requirements for implementation: [docs/security/overview.md](docs/security/overview.md) → [docs/security/](docs/security/)
 - API contracts (REST and WebSocket): [docs/api/index.md](docs/api/index.md) → [docs/api/](docs/api/)
 - UI intent, runtime, and interaction design: [docs/ui/overview.md](docs/ui/overview.md) → [docs/ui/](docs/ui/)
-- Backend specifications (workspace, tasks, Agent Board, agent registry): [docs/backend/index.md](docs/backend/index.md) → [docs/backend/](docs/backend/)
+- Backend specifications (workspace, tasks, relay, agent registry): [docs/backend/index.md](docs/backend/index.md) → [docs/backend/](docs/backend/)
 - CI, releases, and agmsg maintenance: [docs/engineering/ci-and-releases.md](docs/engineering/ci-and-releases.md), [docs/engineering/agmsg-maintenance.md](docs/engineering/agmsg-maintenance.md)
 - Use-case scenario coverage map: [docs/scenarios.md](docs/scenarios.md)
 - Quality gates, coverage, mutation, red-check, and accessibility ceilings: [docs/engineering/quality-gates.md](docs/engineering/quality-gates.md)

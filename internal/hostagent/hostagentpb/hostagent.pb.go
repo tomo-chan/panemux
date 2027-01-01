@@ -22,13 +22,13 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// BoardWriteRequest carries one relay write to the host's agmsg store. The
+// RelayWriteRequest carries one relay write to the host's agmsg store. The
 // source triple is the write's idempotency identity: the host panemux
 // connected to (never the sender's claim), the team, and the opaque source
 // row ID. Team is repeated outside the source because the ID names the
 // source stream position while team/from/to/body are the destination write
 // tuple.
-type BoardWriteRequest struct {
+type RelayWriteRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SourceHost    string                 `protobuf:"bytes,1,opt,name=source_host,json=sourceHost,proto3" json:"source_host,omitempty"`
 	SourceTeam    string                 `protobuf:"bytes,2,opt,name=source_team,json=sourceTeam,proto3" json:"source_team,omitempty"`
@@ -41,20 +41,20 @@ type BoardWriteRequest struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *BoardWriteRequest) Reset() {
-	*x = BoardWriteRequest{}
+func (x *RelayWriteRequest) Reset() {
+	*x = RelayWriteRequest{}
 	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *BoardWriteRequest) String() string {
+func (x *RelayWriteRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*BoardWriteRequest) ProtoMessage() {}
+func (*RelayWriteRequest) ProtoMessage() {}
 
-func (x *BoardWriteRequest) ProtoReflect() protoreflect.Message {
+func (x *RelayWriteRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -66,80 +66,80 @@ func (x *BoardWriteRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use BoardWriteRequest.ProtoReflect.Descriptor instead.
-func (*BoardWriteRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use RelayWriteRequest.ProtoReflect.Descriptor instead.
+func (*RelayWriteRequest) Descriptor() ([]byte, []int) {
 	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *BoardWriteRequest) GetSourceHost() string {
+func (x *RelayWriteRequest) GetSourceHost() string {
 	if x != nil {
 		return x.SourceHost
 	}
 	return ""
 }
 
-func (x *BoardWriteRequest) GetSourceTeam() string {
+func (x *RelayWriteRequest) GetSourceTeam() string {
 	if x != nil {
 		return x.SourceTeam
 	}
 	return ""
 }
 
-func (x *BoardWriteRequest) GetSourceRowId() string {
+func (x *RelayWriteRequest) GetSourceRowId() string {
 	if x != nil {
 		return x.SourceRowId
 	}
 	return ""
 }
 
-func (x *BoardWriteRequest) GetTeam() string {
+func (x *RelayWriteRequest) GetTeam() string {
 	if x != nil {
 		return x.Team
 	}
 	return ""
 }
 
-func (x *BoardWriteRequest) GetFrom() string {
+func (x *RelayWriteRequest) GetFrom() string {
 	if x != nil {
 		return x.From
 	}
 	return ""
 }
 
-func (x *BoardWriteRequest) GetTo() string {
+func (x *RelayWriteRequest) GetTo() string {
 	if x != nil {
 		return x.To
 	}
 	return ""
 }
 
-func (x *BoardWriteRequest) GetBody() string {
+func (x *RelayWriteRequest) GetBody() string {
 	if x != nil {
 		return x.Body
 	}
 	return ""
 }
 
-type BoardWriteResponse struct {
+type RelayWriteResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *BoardWriteResponse) Reset() {
-	*x = BoardWriteResponse{}
+func (x *RelayWriteResponse) Reset() {
+	*x = RelayWriteResponse{}
 	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *BoardWriteResponse) String() string {
+func (x *RelayWriteResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*BoardWriteResponse) ProtoMessage() {}
+func (*RelayWriteResponse) ProtoMessage() {}
 
-func (x *BoardWriteResponse) ProtoReflect() protoreflect.Message {
+func (x *RelayWriteResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -151,9 +151,466 @@ func (x *BoardWriteResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use BoardWriteResponse.ProtoReflect.Descriptor instead.
-func (*BoardWriteResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use RelayWriteResponse.ProtoReflect.Descriptor instead.
+func (*RelayWriteResponse) Descriptor() ([]byte, []int) {
 	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{1}
+}
+
+type RosterRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Team          string                 `protobuf:"bytes,1,opt,name=team,proto3" json:"team,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RosterRequest) Reset() {
+	*x = RosterRequest{}
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RosterRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RosterRequest) ProtoMessage() {}
+
+func (x *RosterRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RosterRequest.ProtoReflect.Descriptor instead.
+func (*RosterRequest) Descriptor() ([]byte, []int) {
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *RosterRequest) GetTeam() string {
+	if x != nil {
+		return x.Team
+	}
+	return ""
+}
+
+type RosterResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Members       []string               `protobuf:"bytes,1,rep,name=members,proto3" json:"members,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RosterResponse) Reset() {
+	*x = RosterResponse{}
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RosterResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RosterResponse) ProtoMessage() {}
+
+func (x *RosterResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RosterResponse.ProtoReflect.Descriptor instead.
+func (*RosterResponse) Descriptor() ([]byte, []int) {
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *RosterResponse) GetMembers() []string {
+	if x != nil {
+		return x.Members
+	}
+	return nil
+}
+
+// RelayEnvelope is the one bidirectional relay-stream frame. The client opens
+// exactly one team session, the server answers ready, then the server sends
+// rows and the client returns terminal acks. A sequence jump, team mismatch,
+// or empty row ID is a protocol violation and closes the stream without ack.
+type RelayEnvelope struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Kind:
+	//
+	//	*RelayEnvelope_Open
+	//	*RelayEnvelope_Ready
+	//	*RelayEnvelope_Row
+	//	*RelayEnvelope_Ack
+	Kind          isRelayEnvelope_Kind `protobuf_oneof:"kind"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RelayEnvelope) Reset() {
+	*x = RelayEnvelope{}
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelayEnvelope) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelayEnvelope) ProtoMessage() {}
+
+func (x *RelayEnvelope) ProtoReflect() protoreflect.Message {
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelayEnvelope.ProtoReflect.Descriptor instead.
+func (*RelayEnvelope) Descriptor() ([]byte, []int) {
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *RelayEnvelope) GetKind() isRelayEnvelope_Kind {
+	if x != nil {
+		return x.Kind
+	}
+	return nil
+}
+
+func (x *RelayEnvelope) GetOpen() *RelayOpen {
+	if x != nil {
+		if x, ok := x.Kind.(*RelayEnvelope_Open); ok {
+			return x.Open
+		}
+	}
+	return nil
+}
+
+func (x *RelayEnvelope) GetReady() *RelayReady {
+	if x != nil {
+		if x, ok := x.Kind.(*RelayEnvelope_Ready); ok {
+			return x.Ready
+		}
+	}
+	return nil
+}
+
+func (x *RelayEnvelope) GetRow() *RelayRow {
+	if x != nil {
+		if x, ok := x.Kind.(*RelayEnvelope_Row); ok {
+			return x.Row
+		}
+	}
+	return nil
+}
+
+func (x *RelayEnvelope) GetAck() *RelayAck {
+	if x != nil {
+		if x, ok := x.Kind.(*RelayEnvelope_Ack); ok {
+			return x.Ack
+		}
+	}
+	return nil
+}
+
+type isRelayEnvelope_Kind interface {
+	isRelayEnvelope_Kind()
+}
+
+type RelayEnvelope_Open struct {
+	Open *RelayOpen `protobuf:"bytes,1,opt,name=open,proto3,oneof"`
+}
+
+type RelayEnvelope_Ready struct {
+	Ready *RelayReady `protobuf:"bytes,2,opt,name=ready,proto3,oneof"`
+}
+
+type RelayEnvelope_Row struct {
+	Row *RelayRow `protobuf:"bytes,3,opt,name=row,proto3,oneof"`
+}
+
+type RelayEnvelope_Ack struct {
+	Ack *RelayAck `protobuf:"bytes,4,opt,name=ack,proto3,oneof"`
+}
+
+func (*RelayEnvelope_Open) isRelayEnvelope_Kind() {}
+
+func (*RelayEnvelope_Ready) isRelayEnvelope_Kind() {}
+
+func (*RelayEnvelope_Row) isRelayEnvelope_Kind() {}
+
+func (*RelayEnvelope_Ack) isRelayEnvelope_Kind() {}
+
+type RelayOpen struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Protocol      int32                  `protobuf:"varint,1,opt,name=protocol,proto3" json:"protocol,omitempty"`
+	Team          string                 `protobuf:"bytes,2,opt,name=team,proto3" json:"team,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RelayOpen) Reset() {
+	*x = RelayOpen{}
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelayOpen) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelayOpen) ProtoMessage() {}
+
+func (x *RelayOpen) ProtoReflect() protoreflect.Message {
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelayOpen.ProtoReflect.Descriptor instead.
+func (*RelayOpen) Descriptor() ([]byte, []int) {
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *RelayOpen) GetProtocol() int32 {
+	if x != nil {
+		return x.Protocol
+	}
+	return 0
+}
+
+func (x *RelayOpen) GetTeam() string {
+	if x != nil {
+		return x.Team
+	}
+	return ""
+}
+
+type RelayReady struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RelayReady) Reset() {
+	*x = RelayReady{}
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelayReady) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelayReady) ProtoMessage() {}
+
+func (x *RelayReady) ProtoReflect() protoreflect.Message {
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelayReady.ProtoReflect.Descriptor instead.
+func (*RelayReady) Descriptor() ([]byte, []int) {
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{6}
+}
+
+type RelayRow struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Seq   uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	RowId string                 `protobuf:"bytes,2,opt,name=row_id,json=rowId,proto3" json:"row_id,omitempty"`
+	Team  string                 `protobuf:"bytes,3,opt,name=team,proto3" json:"team,omitempty"`
+	From  string                 `protobuf:"bytes,4,opt,name=from,proto3" json:"from,omitempty"`
+	To    string                 `protobuf:"bytes,5,opt,name=to,proto3" json:"to,omitempty"`
+	Body  string                 `protobuf:"bytes,6,opt,name=body,proto3" json:"body,omitempty"`
+	At    *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=at,proto3" json:"at,omitempty"`
+	// body_oversized means body was omitted because the source row exceeds the
+	// relay's 1 MiB body budget. Row metadata still identifies the source row so the
+	// Router can write its terminal non-delivery notice before acking it.
+	BodyOversized bool `protobuf:"varint,8,opt,name=body_oversized,json=bodyOversized,proto3" json:"body_oversized,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RelayRow) Reset() {
+	*x = RelayRow{}
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelayRow) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelayRow) ProtoMessage() {}
+
+func (x *RelayRow) ProtoReflect() protoreflect.Message {
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelayRow.ProtoReflect.Descriptor instead.
+func (*RelayRow) Descriptor() ([]byte, []int) {
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *RelayRow) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *RelayRow) GetRowId() string {
+	if x != nil {
+		return x.RowId
+	}
+	return ""
+}
+
+func (x *RelayRow) GetTeam() string {
+	if x != nil {
+		return x.Team
+	}
+	return ""
+}
+
+func (x *RelayRow) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+func (x *RelayRow) GetTo() string {
+	if x != nil {
+		return x.To
+	}
+	return ""
+}
+
+func (x *RelayRow) GetBody() string {
+	if x != nil {
+		return x.Body
+	}
+	return ""
+}
+
+func (x *RelayRow) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
+func (x *RelayRow) GetBodyOversized() bool {
+	if x != nil {
+		return x.BodyOversized
+	}
+	return false
+}
+
+type RelayAck struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	RowId         string                 `protobuf:"bytes,2,opt,name=row_id,json=rowId,proto3" json:"row_id,omitempty"`
+	Outcome       string                 `protobuf:"bytes,3,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RelayAck) Reset() {
+	*x = RelayAck{}
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelayAck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelayAck) ProtoMessage() {}
+
+func (x *RelayAck) ProtoReflect() protoreflect.Message {
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelayAck.ProtoReflect.Descriptor instead.
+func (*RelayAck) Descriptor() ([]byte, []int) {
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *RelayAck) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *RelayAck) GetRowId() string {
+	if x != nil {
+		return x.RowId
+	}
+	return ""
+}
+
+func (x *RelayAck) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
 }
 
 type HelloRequest struct {
@@ -164,7 +621,7 @@ type HelloRequest struct {
 
 func (x *HelloRequest) Reset() {
 	*x = HelloRequest{}
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[2]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -176,7 +633,7 @@ func (x *HelloRequest) String() string {
 func (*HelloRequest) ProtoMessage() {}
 
 func (x *HelloRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[2]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -189,7 +646,7 @@ func (x *HelloRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelloRequest.ProtoReflect.Descriptor instead.
 func (*HelloRequest) Descriptor() ([]byte, []int) {
-	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{2}
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{9}
 }
 
 type HelloResponse struct {
@@ -202,7 +659,7 @@ type HelloResponse struct {
 
 func (x *HelloResponse) Reset() {
 	*x = HelloResponse{}
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[3]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -214,7 +671,7 @@ func (x *HelloResponse) String() string {
 func (*HelloResponse) ProtoMessage() {}
 
 func (x *HelloResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[3]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -227,7 +684,7 @@ func (x *HelloResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelloResponse.ProtoReflect.Descriptor instead.
 func (*HelloResponse) Descriptor() ([]byte, []int) {
-	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{3}
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *HelloResponse) GetProtocol() int32 {
@@ -255,7 +712,7 @@ type SubscribeRequest struct {
 
 func (x *SubscribeRequest) Reset() {
 	*x = SubscribeRequest{}
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[4]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -267,7 +724,7 @@ func (x *SubscribeRequest) String() string {
 func (*SubscribeRequest) ProtoMessage() {}
 
 func (x *SubscribeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[4]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -280,7 +737,7 @@ func (x *SubscribeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscribeRequest.ProtoReflect.Descriptor instead.
 func (*SubscribeRequest) Descriptor() ([]byte, []int) {
-	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{4}
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SubscribeRequest) GetHost() string {
@@ -314,7 +771,7 @@ type PingRequest struct {
 
 func (x *PingRequest) Reset() {
 	*x = PingRequest{}
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[5]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -326,7 +783,7 @@ func (x *PingRequest) String() string {
 func (*PingRequest) ProtoMessage() {}
 
 func (x *PingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[5]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -339,7 +796,7 @@ func (x *PingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PingRequest.ProtoReflect.Descriptor instead.
 func (*PingRequest) Descriptor() ([]byte, []int) {
-	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{5}
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *PingRequest) GetId() uint64 {
@@ -367,7 +824,7 @@ type Pong struct {
 
 func (x *Pong) Reset() {
 	*x = Pong{}
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[6]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -379,7 +836,7 @@ func (x *Pong) String() string {
 func (*Pong) ProtoMessage() {}
 
 func (x *Pong) ProtoReflect() protoreflect.Message {
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[6]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -392,7 +849,7 @@ func (x *Pong) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Pong.ProtoReflect.Descriptor instead.
 func (*Pong) Descriptor() ([]byte, []int) {
-	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{6}
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Pong) GetId() uint64 {
@@ -425,7 +882,7 @@ type StopRequest struct {
 
 func (x *StopRequest) Reset() {
 	*x = StopRequest{}
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[7]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -437,7 +894,7 @@ func (x *StopRequest) String() string {
 func (*StopRequest) ProtoMessage() {}
 
 func (x *StopRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[7]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -450,7 +907,7 @@ func (x *StopRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopRequest.ProtoReflect.Descriptor instead.
 func (*StopRequest) Descriptor() ([]byte, []int) {
-	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{7}
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *StopRequest) GetId() uint64 {
@@ -469,7 +926,7 @@ type StopResponse struct {
 
 func (x *StopResponse) Reset() {
 	*x = StopResponse{}
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[8]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -481,7 +938,7 @@ func (x *StopResponse) String() string {
 func (*StopResponse) ProtoMessage() {}
 
 func (x *StopResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[8]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -494,7 +951,7 @@ func (x *StopResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopResponse.ProtoReflect.Descriptor instead.
 func (*StopResponse) Descriptor() ([]byte, []int) {
-	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{8}
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *StopResponse) GetId() uint64 {
@@ -518,7 +975,7 @@ type Snapshot struct {
 
 func (x *Snapshot) Reset() {
 	*x = Snapshot{}
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[9]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -530,7 +987,7 @@ func (x *Snapshot) String() string {
 func (*Snapshot) ProtoMessage() {}
 
 func (x *Snapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[9]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -543,7 +1000,7 @@ func (x *Snapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Snapshot.ProtoReflect.Descriptor instead.
 func (*Snapshot) Descriptor() ([]byte, []int) {
-	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{9}
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Snapshot) GetHost() *HostResult {
@@ -582,7 +1039,7 @@ type HostResult struct {
 
 func (x *HostResult) Reset() {
 	*x = HostResult{}
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[10]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -594,7 +1051,7 @@ func (x *HostResult) String() string {
 func (*HostResult) ProtoMessage() {}
 
 func (x *HostResult) ProtoReflect() protoreflect.Message {
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[10]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -607,7 +1064,7 @@ func (x *HostResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostResult.ProtoReflect.Descriptor instead.
 func (*HostResult) Descriptor() ([]byte, []int) {
-	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{10}
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *HostResult) GetName() string {
@@ -680,7 +1137,7 @@ type Task struct {
 
 func (x *Task) Reset() {
 	*x = Task{}
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[11]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -692,7 +1149,7 @@ func (x *Task) String() string {
 func (*Task) ProtoMessage() {}
 
 func (x *Task) ProtoReflect() protoreflect.Message {
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[11]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -705,7 +1162,7 @@ func (x *Task) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Task.ProtoReflect.Descriptor instead.
 func (*Task) Descriptor() ([]byte, []int) {
-	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{11}
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Task) GetHost() string {
@@ -811,7 +1268,7 @@ type Location struct {
 
 func (x *Location) Reset() {
 	*x = Location{}
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[12]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -823,7 +1280,7 @@ func (x *Location) String() string {
 func (*Location) ProtoMessage() {}
 
 func (x *Location) ProtoReflect() protoreflect.Message {
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[12]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -836,7 +1293,7 @@ func (x *Location) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Location.ProtoReflect.Descriptor instead.
 func (*Location) Descriptor() ([]byte, []int) {
-	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{12}
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Location) GetKind() string {
@@ -878,7 +1335,7 @@ type LogVersion struct {
 
 func (x *LogVersion) Reset() {
 	*x = LogVersion{}
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[13]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -890,7 +1347,7 @@ func (x *LogVersion) String() string {
 func (*LogVersion) ProtoMessage() {}
 
 func (x *LogVersion) ProtoReflect() protoreflect.Message {
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[13]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -903,7 +1360,7 @@ func (x *LogVersion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogVersion.ProtoReflect.Descriptor instead.
 func (*LogVersion) Descriptor() ([]byte, []int) {
-	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{13}
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *LogVersion) GetFile() string {
@@ -938,7 +1395,7 @@ type BoardAgent struct {
 
 func (x *BoardAgent) Reset() {
 	*x = BoardAgent{}
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[14]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -950,7 +1407,7 @@ func (x *BoardAgent) String() string {
 func (*BoardAgent) ProtoMessage() {}
 
 func (x *BoardAgent) ProtoReflect() protoreflect.Message {
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[14]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -963,7 +1420,7 @@ func (x *BoardAgent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BoardAgent.ProtoReflect.Descriptor instead.
 func (*BoardAgent) Descriptor() ([]byte, []int) {
-	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{14}
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *BoardAgent) GetAgent() string {
@@ -1001,7 +1458,7 @@ type Availability struct {
 
 func (x *Availability) Reset() {
 	*x = Availability{}
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[15]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1013,7 +1470,7 @@ func (x *Availability) String() string {
 func (*Availability) ProtoMessage() {}
 
 func (x *Availability) ProtoReflect() protoreflect.Message {
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[15]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1026,7 +1483,7 @@ func (x *Availability) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Availability.ProtoReflect.Descriptor instead.
 func (*Availability) Descriptor() ([]byte, []int) {
-	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{15}
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Availability) GetAgent() string {
@@ -1085,7 +1542,7 @@ type UnreadableStateFile struct {
 
 func (x *UnreadableStateFile) Reset() {
 	*x = UnreadableStateFile{}
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[16]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1097,7 +1554,7 @@ func (x *UnreadableStateFile) String() string {
 func (*UnreadableStateFile) ProtoMessage() {}
 
 func (x *UnreadableStateFile) ProtoReflect() protoreflect.Message {
-	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[16]
+	mi := &file_panemux_hostagent_v1_hostagent_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1110,7 +1567,7 @@ func (x *UnreadableStateFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnreadableStateFile.ProtoReflect.Descriptor instead.
 func (*UnreadableStateFile) Descriptor() ([]byte, []int) {
-	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{16}
+	return file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *UnreadableStateFile) GetLocation() *Location {
@@ -1160,7 +1617,7 @@ var File_panemux_hostagent_v1_hostagent_proto protoreflect.FileDescriptor
 const file_panemux_hostagent_v1_hostagent_proto_rawDesc = "" +
 	"\n" +
 	"$panemux/hostagent/v1/hostagent.proto\x12\x14panemux.hostagent.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc5\x01\n" +
-	"\x11BoardWriteRequest\x12\x1f\n" +
+	"\x11RelayWriteRequest\x12\x1f\n" +
 	"\vsource_host\x18\x01 \x01(\tR\n" +
 	"sourceHost\x12\x1f\n" +
 	"\vsource_team\x18\x02 \x01(\tR\n" +
@@ -1170,7 +1627,35 @@ const file_panemux_hostagent_v1_hostagent_proto_rawDesc = "" +
 	"\x04from\x18\x05 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x06 \x01(\tR\x02to\x12\x12\n" +
 	"\x04body\x18\a \x01(\tR\x04body\"\x14\n" +
-	"\x12BoardWriteResponse\"\x0e\n" +
+	"\x12RelayWriteResponse\"#\n" +
+	"\rRosterRequest\x12\x12\n" +
+	"\x04team\x18\x01 \x01(\tR\x04team\"*\n" +
+	"\x0eRosterResponse\x12\x18\n" +
+	"\amembers\x18\x01 \x03(\tR\amembers\"\xf0\x01\n" +
+	"\rRelayEnvelope\x125\n" +
+	"\x04open\x18\x01 \x01(\v2\x1f.panemux.hostagent.v1.RelayOpenH\x00R\x04open\x128\n" +
+	"\x05ready\x18\x02 \x01(\v2 .panemux.hostagent.v1.RelayReadyH\x00R\x05ready\x122\n" +
+	"\x03row\x18\x03 \x01(\v2\x1e.panemux.hostagent.v1.RelayRowH\x00R\x03row\x122\n" +
+	"\x03ack\x18\x04 \x01(\v2\x1e.panemux.hostagent.v1.RelayAckH\x00R\x03ackB\x06\n" +
+	"\x04kind\";\n" +
+	"\tRelayOpen\x12\x1a\n" +
+	"\bprotocol\x18\x01 \x01(\x05R\bprotocol\x12\x12\n" +
+	"\x04team\x18\x02 \x01(\tR\x04team\"\f\n" +
+	"\n" +
+	"RelayReady\"\xd2\x01\n" +
+	"\bRelayRow\x12\x10\n" +
+	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x15\n" +
+	"\x06row_id\x18\x02 \x01(\tR\x05rowId\x12\x12\n" +
+	"\x04team\x18\x03 \x01(\tR\x04team\x12\x12\n" +
+	"\x04from\x18\x04 \x01(\tR\x04from\x12\x0e\n" +
+	"\x02to\x18\x05 \x01(\tR\x02to\x12\x12\n" +
+	"\x04body\x18\x06 \x01(\tR\x04body\x12*\n" +
+	"\x02at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12%\n" +
+	"\x0ebody_oversized\x18\b \x01(\bR\rbodyOversized\"M\n" +
+	"\bRelayAck\x12\x10\n" +
+	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x15\n" +
+	"\x06row_id\x18\x02 \x01(\tR\x05rowId\x12\x18\n" +
+	"\aoutcome\x18\x03 \x01(\tR\aoutcome\"\x0e\n" +
 	"\fHelloRequest\"h\n" +
 	"\rHelloResponse\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\x05R\bprotocol\x12;\n" +
@@ -1259,13 +1744,15 @@ const file_panemux_hostagent_v1_hostagent_proto_rawDesc = "" +
 	"\x06detail\x18\x04 \x01(\tR\x06detail\x12\x10\n" +
 	"\x03pid\x18\x05 \x01(\x03R\x03pid\x12\x1f\n" +
 	"\vsource_name\x18\x06 \x01(\tR\n" +
-	"sourceName2\xb2\x03\n" +
+	"sourceName2\xde\x04\n" +
 	"\tHostAgent\x12P\n" +
 	"\x05Hello\x12\".panemux.hostagent.v1.HelloRequest\x1a#.panemux.hostagent.v1.HelloResponse\x12U\n" +
 	"\tSubscribe\x12&.panemux.hostagent.v1.SubscribeRequest\x1a\x1e.panemux.hostagent.v1.Snapshot0\x01\x12E\n" +
 	"\x04Ping\x12!.panemux.hostagent.v1.PingRequest\x1a\x1a.panemux.hostagent.v1.Pong\x12M\n" +
 	"\x04Stop\x12!.panemux.hostagent.v1.StopRequest\x1a\".panemux.hostagent.v1.StopResponse\x12f\n" +
-	"\x11WriteBoardMessage\x12'.panemux.hostagent.v1.BoardWriteRequest\x1a(.panemux.hostagent.v1.BoardWriteResponseB(Z&panemux/internal/hostagent/hostagentpbb\x06proto3"
+	"\x11WriteRelayMessage\x12'.panemux.hostagent.v1.RelayWriteRequest\x1a(.panemux.hostagent.v1.RelayWriteResponse\x12S\n" +
+	"\x06Roster\x12#.panemux.hostagent.v1.RosterRequest\x1a$.panemux.hostagent.v1.RosterResponse\x12U\n" +
+	"\x05Relay\x12#.panemux.hostagent.v1.RelayEnvelope\x1a#.panemux.hostagent.v1.RelayEnvelope(\x010\x01B(Z&panemux/internal/hostagent/hostagentpbb\x06proto3"
 
 var (
 	file_panemux_hostagent_v1_hostagent_proto_rawDescOnce sync.Once
@@ -1279,59 +1766,75 @@ func file_panemux_hostagent_v1_hostagent_proto_rawDescGZIP() []byte {
 	return file_panemux_hostagent_v1_hostagent_proto_rawDescData
 }
 
-var file_panemux_hostagent_v1_hostagent_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_panemux_hostagent_v1_hostagent_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_panemux_hostagent_v1_hostagent_proto_goTypes = []any{
-	(*BoardWriteRequest)(nil),     // 0: panemux.hostagent.v1.BoardWriteRequest
-	(*BoardWriteResponse)(nil),    // 1: panemux.hostagent.v1.BoardWriteResponse
-	(*HelloRequest)(nil),          // 2: panemux.hostagent.v1.HelloRequest
-	(*HelloResponse)(nil),         // 3: panemux.hostagent.v1.HelloResponse
-	(*SubscribeRequest)(nil),      // 4: panemux.hostagent.v1.SubscribeRequest
-	(*PingRequest)(nil),           // 5: panemux.hostagent.v1.PingRequest
-	(*Pong)(nil),                  // 6: panemux.hostagent.v1.Pong
-	(*StopRequest)(nil),           // 7: panemux.hostagent.v1.StopRequest
-	(*StopResponse)(nil),          // 8: panemux.hostagent.v1.StopResponse
-	(*Snapshot)(nil),              // 9: panemux.hostagent.v1.Snapshot
-	(*HostResult)(nil),            // 10: panemux.hostagent.v1.HostResult
-	(*Task)(nil),                  // 11: panemux.hostagent.v1.Task
-	(*Location)(nil),              // 12: panemux.hostagent.v1.Location
-	(*LogVersion)(nil),            // 13: panemux.hostagent.v1.LogVersion
-	(*BoardAgent)(nil),            // 14: panemux.hostagent.v1.BoardAgent
-	(*Availability)(nil),          // 15: panemux.hostagent.v1.Availability
-	(*UnreadableStateFile)(nil),   // 16: panemux.hostagent.v1.UnreadableStateFile
-	nil,                           // 17: panemux.hostagent.v1.HostResult.AvailabilityEntry
-	(*timestamppb.Timestamp)(nil), // 18: google.protobuf.Timestamp
+	(*RelayWriteRequest)(nil),     // 0: panemux.hostagent.v1.RelayWriteRequest
+	(*RelayWriteResponse)(nil),    // 1: panemux.hostagent.v1.RelayWriteResponse
+	(*RosterRequest)(nil),         // 2: panemux.hostagent.v1.RosterRequest
+	(*RosterResponse)(nil),        // 3: panemux.hostagent.v1.RosterResponse
+	(*RelayEnvelope)(nil),         // 4: panemux.hostagent.v1.RelayEnvelope
+	(*RelayOpen)(nil),             // 5: panemux.hostagent.v1.RelayOpen
+	(*RelayReady)(nil),            // 6: panemux.hostagent.v1.RelayReady
+	(*RelayRow)(nil),              // 7: panemux.hostagent.v1.RelayRow
+	(*RelayAck)(nil),              // 8: panemux.hostagent.v1.RelayAck
+	(*HelloRequest)(nil),          // 9: panemux.hostagent.v1.HelloRequest
+	(*HelloResponse)(nil),         // 10: panemux.hostagent.v1.HelloResponse
+	(*SubscribeRequest)(nil),      // 11: panemux.hostagent.v1.SubscribeRequest
+	(*PingRequest)(nil),           // 12: panemux.hostagent.v1.PingRequest
+	(*Pong)(nil),                  // 13: panemux.hostagent.v1.Pong
+	(*StopRequest)(nil),           // 14: panemux.hostagent.v1.StopRequest
+	(*StopResponse)(nil),          // 15: panemux.hostagent.v1.StopResponse
+	(*Snapshot)(nil),              // 16: panemux.hostagent.v1.Snapshot
+	(*HostResult)(nil),            // 17: panemux.hostagent.v1.HostResult
+	(*Task)(nil),                  // 18: panemux.hostagent.v1.Task
+	(*Location)(nil),              // 19: panemux.hostagent.v1.Location
+	(*LogVersion)(nil),            // 20: panemux.hostagent.v1.LogVersion
+	(*BoardAgent)(nil),            // 21: panemux.hostagent.v1.BoardAgent
+	(*Availability)(nil),          // 22: panemux.hostagent.v1.Availability
+	(*UnreadableStateFile)(nil),   // 23: panemux.hostagent.v1.UnreadableStateFile
+	nil,                           // 24: panemux.hostagent.v1.HostResult.AvailabilityEntry
+	(*timestamppb.Timestamp)(nil), // 25: google.protobuf.Timestamp
 }
 var file_panemux_hostagent_v1_hostagent_proto_depIdxs = []int32{
-	18, // 0: panemux.hostagent.v1.HelloResponse.server_time:type_name -> google.protobuf.Timestamp
-	18, // 1: panemux.hostagent.v1.Pong.observed_at:type_name -> google.protobuf.Timestamp
-	10, // 2: panemux.hostagent.v1.Snapshot.host:type_name -> panemux.hostagent.v1.HostResult
-	11, // 3: panemux.hostagent.v1.Snapshot.tasks:type_name -> panemux.hostagent.v1.Task
-	18, // 4: panemux.hostagent.v1.HostResult.collected_at:type_name -> google.protobuf.Timestamp
-	16, // 5: panemux.hostagent.v1.HostResult.unreadable_state_files:type_name -> panemux.hostagent.v1.UnreadableStateFile
-	14, // 6: panemux.hostagent.v1.HostResult.board_agents:type_name -> panemux.hostagent.v1.BoardAgent
-	17, // 7: panemux.hostagent.v1.HostResult.availability:type_name -> panemux.hostagent.v1.HostResult.AvailabilityEntry
-	12, // 8: panemux.hostagent.v1.Task.location:type_name -> panemux.hostagent.v1.Location
-	18, // 9: panemux.hostagent.v1.Task.status_since:type_name -> google.protobuf.Timestamp
-	18, // 10: panemux.hostagent.v1.Task.started_at:type_name -> google.protobuf.Timestamp
-	13, // 11: panemux.hostagent.v1.Task.log:type_name -> panemux.hostagent.v1.LogVersion
-	12, // 12: panemux.hostagent.v1.BoardAgent.location:type_name -> panemux.hostagent.v1.Location
-	12, // 13: panemux.hostagent.v1.UnreadableStateFile.location:type_name -> panemux.hostagent.v1.Location
-	15, // 14: panemux.hostagent.v1.HostResult.AvailabilityEntry.value:type_name -> panemux.hostagent.v1.Availability
-	2,  // 15: panemux.hostagent.v1.HostAgent.Hello:input_type -> panemux.hostagent.v1.HelloRequest
-	4,  // 16: panemux.hostagent.v1.HostAgent.Subscribe:input_type -> panemux.hostagent.v1.SubscribeRequest
-	5,  // 17: panemux.hostagent.v1.HostAgent.Ping:input_type -> panemux.hostagent.v1.PingRequest
-	7,  // 18: panemux.hostagent.v1.HostAgent.Stop:input_type -> panemux.hostagent.v1.StopRequest
-	0,  // 19: panemux.hostagent.v1.HostAgent.WriteBoardMessage:input_type -> panemux.hostagent.v1.BoardWriteRequest
-	3,  // 20: panemux.hostagent.v1.HostAgent.Hello:output_type -> panemux.hostagent.v1.HelloResponse
-	9,  // 21: panemux.hostagent.v1.HostAgent.Subscribe:output_type -> panemux.hostagent.v1.Snapshot
-	6,  // 22: panemux.hostagent.v1.HostAgent.Ping:output_type -> panemux.hostagent.v1.Pong
-	8,  // 23: panemux.hostagent.v1.HostAgent.Stop:output_type -> panemux.hostagent.v1.StopResponse
-	1,  // 24: panemux.hostagent.v1.HostAgent.WriteBoardMessage:output_type -> panemux.hostagent.v1.BoardWriteResponse
-	20, // [20:25] is the sub-list for method output_type
-	15, // [15:20] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	5,  // 0: panemux.hostagent.v1.RelayEnvelope.open:type_name -> panemux.hostagent.v1.RelayOpen
+	6,  // 1: panemux.hostagent.v1.RelayEnvelope.ready:type_name -> panemux.hostagent.v1.RelayReady
+	7,  // 2: panemux.hostagent.v1.RelayEnvelope.row:type_name -> panemux.hostagent.v1.RelayRow
+	8,  // 3: panemux.hostagent.v1.RelayEnvelope.ack:type_name -> panemux.hostagent.v1.RelayAck
+	25, // 4: panemux.hostagent.v1.RelayRow.at:type_name -> google.protobuf.Timestamp
+	25, // 5: panemux.hostagent.v1.HelloResponse.server_time:type_name -> google.protobuf.Timestamp
+	25, // 6: panemux.hostagent.v1.Pong.observed_at:type_name -> google.protobuf.Timestamp
+	17, // 7: panemux.hostagent.v1.Snapshot.host:type_name -> panemux.hostagent.v1.HostResult
+	18, // 8: panemux.hostagent.v1.Snapshot.tasks:type_name -> panemux.hostagent.v1.Task
+	25, // 9: panemux.hostagent.v1.HostResult.collected_at:type_name -> google.protobuf.Timestamp
+	23, // 10: panemux.hostagent.v1.HostResult.unreadable_state_files:type_name -> panemux.hostagent.v1.UnreadableStateFile
+	21, // 11: panemux.hostagent.v1.HostResult.board_agents:type_name -> panemux.hostagent.v1.BoardAgent
+	24, // 12: panemux.hostagent.v1.HostResult.availability:type_name -> panemux.hostagent.v1.HostResult.AvailabilityEntry
+	19, // 13: panemux.hostagent.v1.Task.location:type_name -> panemux.hostagent.v1.Location
+	25, // 14: panemux.hostagent.v1.Task.status_since:type_name -> google.protobuf.Timestamp
+	25, // 15: panemux.hostagent.v1.Task.started_at:type_name -> google.protobuf.Timestamp
+	20, // 16: panemux.hostagent.v1.Task.log:type_name -> panemux.hostagent.v1.LogVersion
+	19, // 17: panemux.hostagent.v1.BoardAgent.location:type_name -> panemux.hostagent.v1.Location
+	19, // 18: panemux.hostagent.v1.UnreadableStateFile.location:type_name -> panemux.hostagent.v1.Location
+	22, // 19: panemux.hostagent.v1.HostResult.AvailabilityEntry.value:type_name -> panemux.hostagent.v1.Availability
+	9,  // 20: panemux.hostagent.v1.HostAgent.Hello:input_type -> panemux.hostagent.v1.HelloRequest
+	11, // 21: panemux.hostagent.v1.HostAgent.Subscribe:input_type -> panemux.hostagent.v1.SubscribeRequest
+	12, // 22: panemux.hostagent.v1.HostAgent.Ping:input_type -> panemux.hostagent.v1.PingRequest
+	14, // 23: panemux.hostagent.v1.HostAgent.Stop:input_type -> panemux.hostagent.v1.StopRequest
+	0,  // 24: panemux.hostagent.v1.HostAgent.WriteRelayMessage:input_type -> panemux.hostagent.v1.RelayWriteRequest
+	2,  // 25: panemux.hostagent.v1.HostAgent.Roster:input_type -> panemux.hostagent.v1.RosterRequest
+	4,  // 26: panemux.hostagent.v1.HostAgent.Relay:input_type -> panemux.hostagent.v1.RelayEnvelope
+	10, // 27: panemux.hostagent.v1.HostAgent.Hello:output_type -> panemux.hostagent.v1.HelloResponse
+	16, // 28: panemux.hostagent.v1.HostAgent.Subscribe:output_type -> panemux.hostagent.v1.Snapshot
+	13, // 29: panemux.hostagent.v1.HostAgent.Ping:output_type -> panemux.hostagent.v1.Pong
+	15, // 30: panemux.hostagent.v1.HostAgent.Stop:output_type -> panemux.hostagent.v1.StopResponse
+	1,  // 31: panemux.hostagent.v1.HostAgent.WriteRelayMessage:output_type -> panemux.hostagent.v1.RelayWriteResponse
+	3,  // 32: panemux.hostagent.v1.HostAgent.Roster:output_type -> panemux.hostagent.v1.RosterResponse
+	4,  // 33: panemux.hostagent.v1.HostAgent.Relay:output_type -> panemux.hostagent.v1.RelayEnvelope
+	27, // [27:34] is the sub-list for method output_type
+	20, // [20:27] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_panemux_hostagent_v1_hostagent_proto_init() }
@@ -1339,13 +1842,19 @@ func file_panemux_hostagent_v1_hostagent_proto_init() {
 	if File_panemux_hostagent_v1_hostagent_proto != nil {
 		return
 	}
+	file_panemux_hostagent_v1_hostagent_proto_msgTypes[4].OneofWrappers = []any{
+		(*RelayEnvelope_Open)(nil),
+		(*RelayEnvelope_Ready)(nil),
+		(*RelayEnvelope_Row)(nil),
+		(*RelayEnvelope_Ack)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_panemux_hostagent_v1_hostagent_proto_rawDesc), len(file_panemux_hostagent_v1_hostagent_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

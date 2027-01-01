@@ -22,7 +22,7 @@ import (
 	"panemux/internal/relay"
 )
 
-func validBoardWrite() relay.Write {
+func validRelayWrite() relay.Write {
 	return relay.Write{
 		Source: relay.Source{Host: "ssh:build", Team: "panemux", RowID: "row-1"},
 		Team:   "panemux", From: "worker@ssh:build", To: "orch", Body: "payload",
@@ -57,7 +57,7 @@ func writeTestRPC(t *testing.T, address string) hostagentpb.HostAgentClient {
 	return hostagentpb.NewHostAgentClient(grpcTestConn(t, address))
 }
 
-func TestWriteBoardMessageCarriesFourMiBBody(t *testing.T) {
+func TestWriteRelayMessageCarriesMaximumBody(t *testing.T) {
 	received := make(chan int, 1)
 	address := serveWriteTestServer(t, func(_ context.Context, write relay.Write) error {
 		received <- len(write.Body)
@@ -66,8 +66,8 @@ func TestWriteBoardMessageCarriesFourMiBBody(t *testing.T) {
 	rpc := writeTestRPC(t, address)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	body := strings.Repeat("x", 4<<20)
-	_, err := rpc.WriteBoardMessage(ctx, &hostagentpb.BoardWriteRequest{
+	body := strings.Repeat("x", relay.MaxBodyBytes)
+	_, err := rpc.WriteRelayMessage(ctx, &hostagentpb.RelayWriteRequest{
 		SourceHost: "ssh:build", SourceTeam: "panemux", SourceRowId: "row-1",
 		Team: "panemux", From: "worker@ssh:build", To: "orch", Body: body,
 	})
@@ -80,7 +80,7 @@ func TestWriteBoardMessageCarriesFourMiBBody(t *testing.T) {
 	}
 }
 
-func TestWriteBoardMessageDeliversValidatedWrite(t *testing.T) {
+func TestWriteRelayMessageDeliversValidatedWrite(t *testing.T) {
 	received := make(chan relay.Write, 1)
 	address := serveWriteTestServer(t, func(_ context.Context, write relay.Write) error {
 		received <- write
@@ -89,20 +89,20 @@ func TestWriteBoardMessageDeliversValidatedWrite(t *testing.T) {
 	rpc := writeTestRPC(t, address)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, err := rpc.WriteBoardMessage(ctx, &hostagentpb.BoardWriteRequest{
+	_, err := rpc.WriteRelayMessage(ctx, &hostagentpb.RelayWriteRequest{
 		SourceHost: "ssh:build", SourceTeam: "panemux", SourceRowId: "row-1",
 		Team: "panemux", From: "worker@ssh:build", To: "orch", Body: "payload",
 	})
 	require.NoError(t, err)
 	select {
 	case write := <-received:
-		assert.Equal(t, validBoardWrite(), write)
+		assert.Equal(t, validRelayWrite(), write)
 	case <-time.After(2 * time.Second):
 		t.Fatal("write handler did not run")
 	}
 }
 
-func TestWriteBoardMessageRejectsInvalidShapeBeforeHandler(t *testing.T) {
+func TestWriteRelayMessageRejectsInvalidShapeBeforeHandler(t *testing.T) {
 	called := false
 	address := serveWriteTestServer(t, func(context.Context, relay.Write) error {
 		called = true
@@ -113,33 +113,36 @@ func TestWriteBoardMessageRejectsInvalidShapeBeforeHandler(t *testing.T) {
 	defer cancel()
 	for _, test := range []struct { //nolint:govet // fieldalignment: test-only table grouped by use
 		name   string
-		mutate func(*hostagentpb.BoardWriteRequest)
+		mutate func(*hostagentpb.RelayWriteRequest)
 	}{
-		{name: "empty row id", mutate: func(r *hostagentpb.BoardWriteRequest) { r.SourceRowId = "" }},
-		{name: "id team mismatch", mutate: func(r *hostagentpb.BoardWriteRequest) {
+		{name: "empty row id", mutate: func(r *hostagentpb.RelayWriteRequest) { r.SourceRowId = "" }},
+		{name: "id team mismatch", mutate: func(r *hostagentpb.RelayWriteRequest) {
 			r.SourceTeam = "other"
 		}},
-		{name: "NUL body", mutate: func(r *hostagentpb.BoardWriteRequest) { r.Body = "bad\x00body" }},
-		{name: "empty body", mutate: func(r *hostagentpb.BoardWriteRequest) { r.Body = "\n" }},
-		{name: "invalid team", mutate: func(r *hostagentpb.BoardWriteRequest) {
+		{name: "NUL body", mutate: func(r *hostagentpb.RelayWriteRequest) { r.Body = "bad\x00body" }},
+		{name: "empty body", mutate: func(r *hostagentpb.RelayWriteRequest) { r.Body = "\n" }},
+		{name: "body over relay limit", mutate: func(r *hostagentpb.RelayWriteRequest) {
+			r.Body = strings.Repeat("x", relay.MaxBodyBytes+1)
+		}},
+		{name: "invalid team", mutate: func(r *hostagentpb.RelayWriteRequest) {
 			r.Team = "bad/team"
 			r.SourceTeam = "bad/team"
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			req := &hostagentpb.BoardWriteRequest{
+			req := &hostagentpb.RelayWriteRequest{
 				SourceHost: "ssh:build", SourceTeam: "panemux", SourceRowId: "row-1",
 				Team: "panemux", From: "worker@ssh:build", To: "orch", Body: "payload",
 			}
 			test.mutate(req)
-			_, err := rpc.WriteBoardMessage(ctx, req)
+			_, err := rpc.WriteRelayMessage(ctx, req)
 			require.Equal(t, codes.InvalidArgument, status.Code(err), err)
 		})
 	}
 	assert.False(t, called, "shape violations must never reach the sink")
 }
 
-func TestWriteBoardMessageMapsHandlerErrors(t *testing.T) {
+func TestWriteRelayMessageMapsHandlerErrors(t *testing.T) {
 	for _, test := range []struct { //nolint:govet // fieldalignment: test-only table grouped by use
 		name string
 		err  error
@@ -153,7 +156,7 @@ func TestWriteBoardMessageMapsHandlerErrors(t *testing.T) {
 			rpc := writeTestRPC(t, address)
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_, err := rpc.WriteBoardMessage(ctx, &hostagentpb.BoardWriteRequest{
+			_, err := rpc.WriteRelayMessage(ctx, &hostagentpb.RelayWriteRequest{
 				SourceHost: "ssh:build", SourceTeam: "panemux", SourceRowId: "row-1",
 				Team: "panemux", From: "worker@ssh:build", To: "orch", Body: "payload",
 			})
@@ -162,7 +165,7 @@ func TestWriteBoardMessageMapsHandlerErrors(t *testing.T) {
 	}
 }
 
-func TestWriteBoardMessageWithoutSinkIsUnimplemented(t *testing.T) {
+func TestWriteRelayMessageWithoutSinkIsUnimplemented(t *testing.T) {
 	server := NewServer(ServerOptions{
 		Collect:  func(context.Context, bool) domainagent.Observation { return nil },
 		Interval: time.Hour,
@@ -176,7 +179,7 @@ func TestWriteBoardMessageWithoutSinkIsUnimplemented(t *testing.T) {
 	rpc := writeTestRPC(t, listener.Addr().String())
 	callCtx, cancelCall := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancelCall()
-	_, err = rpc.WriteBoardMessage(callCtx, &hostagentpb.BoardWriteRequest{
+	_, err = rpc.WriteRelayMessage(callCtx, &hostagentpb.RelayWriteRequest{
 		SourceHost: "ssh:build", SourceTeam: "panemux", SourceRowId: "row-1",
 		Team: "panemux", From: "worker@ssh:build", To: "orch", Body: "payload",
 	})
@@ -184,8 +187,9 @@ func TestWriteBoardMessageWithoutSinkIsUnimplemented(t *testing.T) {
 }
 
 type writeClientInput struct {
-	socket  string
-	missing bool
+	socket   string
+	protocol int32
+	missing  bool
 }
 
 func (in writeClientInput) run(
@@ -196,7 +200,11 @@ func (in writeClientInput) run(
 		if in.missing {
 			return []byte("::panemux-agent\n{\"missing\":true}\n"), nil
 		}
-		return fmt.Appendf(nil, "::panemux-agent\n{\"version\":\"dev\",\"protocol\":%d}\n", Protocol), nil
+		protocol := in.protocol
+		if protocol == 0 {
+			protocol = Protocol
+		}
+		return fmt.Appendf(nil, "::panemux-agent\n{\"version\":\"dev\",\"protocol\":%d}\n", protocol), nil
 	case startScript:
 		if in.missing {
 			return []byte("::panemux-agent\n{\"missing\":true}\n"), nil
@@ -233,10 +241,10 @@ func TestClientWriteMessageRoundTrip(t *testing.T) {
 	defer closeClient()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	require.NoError(t, client.WriteMessage(ctx, host.Host("dev"), validBoardWrite()))
+	require.NoError(t, client.WriteMessage(ctx, host.Host("dev"), validRelayWrite()))
 	select {
 	case write := <-received:
-		assert.Equal(t, validBoardWrite(), write)
+		assert.Equal(t, validRelayWrite(), write)
 	case <-time.After(2*time.Second - 100*time.Millisecond):
 		t.Fatal("write handler did not run")
 	}
@@ -249,7 +257,7 @@ func TestClientWriteMessageClassifiesPermanentFailures(t *testing.T) {
 		defer closeClient()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		err := client.WriteMessage(ctx, host.Host("dev"), validBoardWrite())
+		err := client.WriteMessage(ctx, host.Host("dev"), validRelayWrite())
 		require.ErrorIs(t, err, ErrWriterUnavailable)
 		require.ErrorIs(t, err, ErrMissing)
 	})
@@ -268,7 +276,7 @@ func TestClientWriteMessageClassifiesPermanentFailures(t *testing.T) {
 		defer closeClient()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		err = client.WriteMessage(ctx, host.Host("dev"), validBoardWrite())
+		err = client.WriteMessage(ctx, host.Host("dev"), validRelayWrite())
 		require.ErrorIs(t, err, ErrWriterUnavailable)
 	})
 	t.Run("invalid write answer", func(t *testing.T) {
@@ -279,7 +287,7 @@ func TestClientWriteMessageClassifiesPermanentFailures(t *testing.T) {
 		defer closeClient()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		err := client.WriteMessage(ctx, host.Host("dev"), validBoardWrite())
+		err := client.WriteMessage(ctx, host.Host("dev"), validRelayWrite())
 		require.ErrorIs(t, err, relay.ErrInvalidWrite)
 		require.NotErrorIs(t, err, ErrWriterUnavailable)
 	})
@@ -293,7 +301,7 @@ func TestClientWriteMessageTransientFailureIsNotWriterUnavailable(t *testing.T) 
 	defer closeClient()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	err := client.WriteMessage(ctx, host.Host("dev"), validBoardWrite())
+	err := client.WriteMessage(ctx, host.Host("dev"), validRelayWrite())
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrWriterUnavailable)
 	require.NotErrorIs(t, err, relay.ErrInvalidWrite)
@@ -307,7 +315,7 @@ func TestClientWriteMessageRejectsInvalidInputBeforeDialing(t *testing.T) {
 		return nil, errors.New("unexpected dial")
 	})
 	defer client.Close()
-	write := validBoardWrite()
+	write := validRelayWrite()
 	write.Body = "bad\x00body"
 	err := client.WriteMessage(context.Background(), host.Host("dev"), write)
 	require.ErrorIs(t, err, relay.ErrInvalidWrite)
@@ -323,7 +331,7 @@ func TestClientWriteMessageTransientStartFailureIsNotWriterUnavailable(t *testin
 	})
 	defer client.Close()
 
-	err := client.WriteMessage(context.Background(), host.Host("dev"), validBoardWrite())
+	err := client.WriteMessage(context.Background(), host.Host("dev"), validRelayWrite())
 	require.ErrorContains(t, err, "agent control unavailable")
 	require.NotErrorIs(t, err, ErrWriterUnavailable)
 }
@@ -337,16 +345,16 @@ func TestClientWriteMessageConnectionFailureIsNotWriterUnavailable(t *testing.T)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	err := client.WriteMessage(ctx, host.Host("dev"), validBoardWrite())
+	err := client.WriteMessage(ctx, host.Host("dev"), validRelayWrite())
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrWriterUnavailable)
 }
 
-func TestAgentBoardSinkCompositionConstructsLazily(t *testing.T) {
+func TestRelaySinkCompositionConstructsLazily(t *testing.T) {
 	t.Run("construction succeeds", func(t *testing.T) {
 		t.Setenv("XDG_STATE_HOME", "")
 		homedir.SetForTest(t, t.TempDir())
-		sink := agentBoardSink()
+		sink := agentRelaySink()
 		require.NotNil(t, sink)
 		err := sink.Write(context.Background(), relay.Write{})
 		require.ErrorIs(t, err, relay.ErrInvalidWrite,
@@ -356,9 +364,9 @@ func TestAgentBoardSinkCompositionConstructsLazily(t *testing.T) {
 	t.Run("state path failure is cached as the construction error", func(t *testing.T) {
 		t.Setenv("XDG_STATE_HOME", "")
 		homedir.SetFailingForTest(t, errors.New("home unavailable"))
-		sink := agentBoardSink()
+		sink := agentRelaySink()
 		require.NotNil(t, sink)
-		err := sink.Write(context.Background(), validBoardWrite())
+		err := sink.Write(context.Background(), validRelayWrite())
 		require.ErrorContains(t, err, "home unavailable")
 	})
 }

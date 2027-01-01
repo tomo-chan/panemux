@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"panemux/internal/board"
+	"panemux/internal/relay"
 )
 
 const (
@@ -177,12 +177,21 @@ func runUpgradeInstaller(t *testing.T, source string, args ...string) string {
 	return string(out)
 }
 
-func upgradeRowBodies(rows []board.Row) []string {
+func upgradeRowBodies(rows []relay.HistoryRow) []string {
 	bodies := make([]string, len(rows))
 	for i, row := range rows {
 		bodies[i] = row.Body
 	}
 	return bodies
+}
+
+func upgradeRowsAfter(rows []relay.HistoryRow, id string) []relay.HistoryRow {
+	for i, row := range rows {
+		if row.ID == id {
+			return rows[i+1:]
+		}
+	}
+	return nil
 }
 
 // TestAgmsgContract_UpgradedStoreKeepsHistoryAndCursors upgrades one real
@@ -207,7 +216,7 @@ func TestAgmsgContract_UpgradedStoreKeepsHistoryAndCursors(t *testing.T) {
 		contractWrite(ctx, t, client, "upgrade-contract", "pane-a", "pane-b", body)
 	}
 
-	preRows, err := client.Since(ctx, "upgrade-contract", "", 100)
+	preRows, err := client.Messages(ctx, "upgrade-contract", "", 100)
 	require.NoError(t, err)
 	require.Equal(t, preBodies, upgradeRowBodies(preRows), "the floor install must write the seed rows before update")
 	cursor := preRows[len(preRows)-1].ID
@@ -223,7 +232,7 @@ func TestAgmsgContract_UpgradedStoreKeepsHistoryAndCursors(t *testing.T) {
 		contractWrite(ctx, t, client, "upgrade-contract", "pane-a", "pane-b", body)
 	}
 
-	allRows, err := client.Since(ctx, "upgrade-contract", "", 100)
+	allRows, err := client.Messages(ctx, "upgrade-contract", "", 100)
 	require.NoError(t, err)
 	require.Equal(t, append(preBodies, postBodies...), upgradeRowBodies(allRows),
 		"api.sh must return pre-update and post-update rows in send order")
@@ -234,12 +243,12 @@ func TestAgmsgContract_UpgradedStoreKeepsHistoryAndCursors(t *testing.T) {
 		seen[row.ID] = true
 	}
 
-	afterCursor, err := client.Since(ctx, "upgrade-contract", cursor, 100)
-	require.NoError(t, err)
+	afterCursor := upgradeRowsAfter(allRows, cursor)
+	require.NotNil(t, afterCursor, "the pre-update cursor row must remain visible after the upgrade")
 	assert.Equal(t, postBodies, upgradeRowBodies(afterCursor),
 		"a cursor copied from a pre-update row must not miss or replay post-update rows")
 
-	limited, err := client.Since(ctx, "upgrade-contract", "", 2)
+	limited, err := client.Messages(ctx, "upgrade-contract", "", 2)
 	require.NoError(t, err)
 	assert.Equal(t, postBodies[len(postBodies)-2:], upgradeRowBodies(limited),
 		"--limit must keep the newest rows after the store upgrade")

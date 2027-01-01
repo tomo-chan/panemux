@@ -1007,3 +1007,16 @@ func TestRepoHostAndPathFromOriginURLDetailed_RejectsMalformedOrigins(t *testing
 		})
 	}
 }
+
+func TestReadRelayConfigVisitsConfigUnderLock(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Relay.Team = "panemux"
+	h := &Handler{cfg: cfg}
+	visited := false
+	h.ReadRelayConfig(func(actual *config.Config) {
+		visited = true
+		require.Same(t, cfg, actual)
+		require.Equal(t, "panemux", actual.Relay.Team)
+	})
+	require.True(t, visited)
+}

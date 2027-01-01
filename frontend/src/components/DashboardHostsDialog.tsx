@@ -124,7 +124,7 @@ export const DashboardHostsDialog: React.FC<DashboardHostsDialogProps> = ({ isOp
 
     if (form.mode === 'add') {
       if (name === '') return fail('Enter a name.')
-      // The server owns the shared SSH/BoardID key alphabet and reports its validation error.
+      // The server owns the shared SSH/host ID key alphabet and reports its validation error.
       if (connections?.some((c) => c.name === name)) {
         return fail(`A dashboard host named "${name}" already exists. Edit it instead, or choose another name.`)
       }

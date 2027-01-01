@@ -27,28 +27,23 @@ func TestGetSession_NeverReturnsTheToken(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "sekret", "the token is never in a response body")
 }
 
-// The dashboard offers the agmsg host tool only when agent_board.enabled is
+// The dashboard offers the agmsg host tool only when relay.enabled is
 // set, and this field is how it learns that.
-func TestGetSession_AgentBoardEnabled(t *testing.T) {
+func TestGetSession_RelayEnabled(t *testing.T) {
 	tests := []struct {
-		mutateLayout func(cfg *config.Config)
-		name         string
-		want         bool
+		mutate func(cfg *config.Config)
+		name   string
+		want   bool
 	}{
 		{
-			name:         "one pane enabled reports true",
-			mutateLayout: func(cfg *config.Config) { cfg.AgentBoard.Enabled = true },
-			want:         true,
+			name:   "enabled reports true",
+			mutate: func(cfg *config.Config) { cfg.Relay.Enabled = true },
+			want:   true,
 		},
 		{
-			name:         "pane explicitly disabled reports false",
-			mutateLayout: func(cfg *config.Config) { cfg.AgentBoard.Enabled = false },
-			want:         false,
-		},
-		{
-			name:         "no panes reports false",
-			mutateLayout: func(cfg *config.Config) { cfg.Layout.Children = nil },
-			want:         false,
+			name:   "explicitly disabled reports false",
+			mutate: func(cfg *config.Config) { cfg.Relay.Enabled = false },
+			want:   false,
 		},
 	}
 
@@ -56,7 +51,7 @@ func TestGetSession_AgentBoardEnabled(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := defaultTestConfig()
 			cfg.Server.AuthToken = "sekret"
-			tt.mutateLayout(cfg)
+			tt.mutate(cfg)
 			h := newTestHandler(cfg, session.NewManager())
 			r := setupRouterWithHandler(h)
 
@@ -67,7 +62,7 @@ func TestGetSession_AgentBoardEnabled(t *testing.T) {
 			assert.Equal(t, http.StatusOK, rec.Code)
 			var resp sessionResponse
 			require.NoError(t, json.NewDecoder(rec.Body).Decode(&resp))
-			assert.Equal(t, tt.want, resp.AgentBoardEnabled)
+			assert.Equal(t, tt.want, resp.RelayEnabled)
 		})
 	}
 }
