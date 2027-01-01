@@ -16,10 +16,13 @@ import (
 // shell may: the agent must still start in the task's directory. The
 // .bashrc returns at once when the shell is not interactive, as the default
 // .bashrc of most distributions does, so its export arrives only from an
-// interactive shell (issue #445).
+// interactive shell (issue #445). The .profile sources .bashrc only when
+// Bash is invoked as bash: on hosts whose sh is Bash — macOS, or POSIX-mode
+// Bash — BASH_VERSION is set even when the shell was invoked as sh, so the
+// fixture distinguishes the invocation name instead (issue #476).
 var loginShellRCFiles = map[string]string{
 	".profile": "PANEMUX_TEST_RC=profile; export PANEMUX_TEST_RC; cd /\n" +
-		"if [ -n \"${BASH_VERSION-}\" ] && [ -f \"$HOME/.bashrc\" ]; then . \"$HOME/.bashrc\"; fi\n",
+		"case \"${0##*/}\" in bash|-bash) [ -f \"$HOME/.bashrc\" ] && . \"$HOME/.bashrc\" ;; esac\n",
 	".bashrc": "case $- in *i*) ;; *) return ;; esac\nexport PANEMUX_TEST_RC=bashrc; cd /\n",
 	".zshrc":  "export PANEMUX_TEST_RC=zshrc; cd /\n",
 }
@@ -78,7 +81,11 @@ func lookUpShell(t *testing.T, name string) string {
 // command, so the agent still starts in the task's directory after an rc that
 // changes directory, and the prompt still reaches it as one argument.
 //
-//efficacy:exempt Corrects fixture expectations for Bash invoked as sh; task launch implementation is unchanged.
+// Tests want the rc each shell reads to be the one the fixture sets, on
+// every host: the fixture must not let a sh implemented by Bash source
+// .bashrc (issue #476).
+//
+//efficacy:exempt Fixes the test's .profile fixture; the task launch implementation is unchanged.
 func TestLaunchScript_RunsTheAgentThroughTheUsersLoginShell(t *testing.T) {
 	shells := []struct {
 		name   string
@@ -92,17 +99,6 @@ func TestLaunchScript_RunsTheAgentThroughTheUsersLoginShell(t *testing.T) {
 		for _, mode := range []launchMode{launchNew, launchResume} {
 			t.Run(sh.name+"/"+string(mode), func(t *testing.T) {
 				shell := lookUpShell(t, sh.name)
-				wantRC := sh.wantRC
-				if sh.name == "sh" {
-					// On macOS sh is Bash too, so this fixture's .profile
-					// deliberately sources .bashrc. Probe without reading rc
-					// files or inheriting the developer's BASH_ENV.
-					probe := exec.Command(shell, "-c", `test -n "${BASH_VERSION-}"`)
-					probe.Env = []string{}
-					if probe.Run() == nil {
-						wantRC = "bashrc"
-					}
-				}
 				h := newStubHost(t, true, true)
 				h.writeLoginShellRCFiles(t)
 				cwd := t.TempDir()
@@ -118,7 +114,7 @@ func TestLaunchScript_RunsTheAgentThroughTheUsersLoginShell(t *testing.T) {
 
 				require.NoError(t, parseLaunchOutput(h.run(t, script, shell)))
 
-				assert.Equal(t, []string{wantRC}, h.lines(t, "claude.rc"))
+				assert.Equal(t, []string{sh.wantRC}, h.lines(t, "claude.rc"))
 				assert.Equal(t, wantArgs, h.args(t, "claude.args"))
 				assert.Equal(t, []string{cwd}, h.lines(t, "claude.pwd"))
 				assert.Empty(t, h.launchEnv(t), "the variables that carried the arguments are not passed on")
