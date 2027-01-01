@@ -422,7 +422,9 @@ test-hooks:
 #
 #   make test-agmsg-contract AGMSG_PATH=~/.agents/skills/agmsg
 AGMSG_PATH ?=
-test-sshd:
+# cmd/panemux embeds frontend/dist, so compiling the relay end-to-end test
+# requires the same frontend build as the other whole-module Go gates.
+test-sshd: build-frontend
 	bash scripts/test-sshd.sh
 
 test-agmsg-contract:

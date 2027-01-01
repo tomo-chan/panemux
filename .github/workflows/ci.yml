@@ -78,6 +78,9 @@ jobs:
         with:
           node-version-file: .node-version
 
+      - name: Install dependencies
+        run: make install-deps-ci
+
       - name: Test against OpenSSH
         run: make test-sshd
 
