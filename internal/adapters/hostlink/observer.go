@@ -25,9 +25,7 @@ type Options struct {
 	Now       func() time.Time
 	Logf      func(format string, args ...any)
 	// ProbeChanged runs, outside the observer's locks, when a host's probe
-	// answer changes — a replacement connection's first completed probe
-	// included, since the host read as not probed until it answered. The
-	// host is "" for the panemux host.
+	// answer changes. The host is "" for the panemux host.
 	ProbeChanged  func(string)
 	Registrations []ports.AgentRegistration
 	HostTimeout   time.Duration
@@ -43,16 +41,20 @@ type Observer struct {
 	execution   *hostexec.Pool
 	probeCancel context.CancelFunc
 	// probes are each host's last probe result, and probing the hosts whose
-	// probe is running; both are guarded by mu. probeRuns counts probe work.
-	probes      map[string]probeEntry
-	probing     map[string]bool
-	probeScript string
-	plans       collectPlans
-	probeAgents []string
-	opts        Options
-	probeRuns   sync.WaitGroup
-	mu          sync.Mutex
-	closed      bool
+	// probe is running; both are guarded by mu. retained is the remote-host
+	// set most recently passed to RetainHosts, once it has run. probeRuns
+	// counts probe work.
+	probes        map[string]probeEntry
+	probing       map[string]bool
+	retained      map[string]bool
+	probeScript   string
+	plans         collectPlans
+	probeAgents   []string
+	opts          Options
+	retainedKnown bool
+	closed        bool
+	probeRuns     sync.WaitGroup
+	mu            sync.Mutex
 }
 
 // New returns an observer. Invalid static registrations panic at startup, as
@@ -132,11 +134,11 @@ func (o *Observer) runHostScript(ctx context.Context, name, script, what string)
 }
 
 // StartProbe starts probing a host after its full collection, unless the
-// probe of its current connection is younger than probeTTL or one is
-// already running. The probe runs beside the collection, which does not
-// wait for it: until it answers, the previous result of the same
-// connection is reported, or nothing. A failure is kept as long as a
-// result, so a slow login shell is not run every collection.
+// host's probe is younger than probeTTL or one is already running. The
+// probe runs beside the collection, which does not wait for it: until it
+// answers, the host's previous result is reported, or nothing. A failure is
+// kept as long as a result, so a slow login shell is not run every
+// collection.
 func (o *Observer) StartProbe(name string) { o.beginProbe(name, false) }
 
 // Reprobe starts probing a host whatever the age of its last probe, unless
@@ -151,7 +153,7 @@ func (o *Observer) beginProbe(name string, force bool) {
 	defer o.mu.Unlock()
 	entry, ok := o.probes[name]
 	if o.closed || o.probing[name] || name != "" && conn == nil ||
-		!force && ok && entry.conn == conn && now.Sub(entry.at) < probeTTL {
+		!force && ok && now.Sub(entry.at) < probeTTL {
 
 		return
 	}
@@ -161,13 +163,14 @@ func (o *Observer) beginProbe(name string, force bool) {
 }
 
 // probeHost runs the probe over conn and keeps what it found, unless the
-// observer was closed or the host's connection replaced (or the host
-// forgotten) meanwhile.
+// observer was closed or the host was forgotten meanwhile. A connection
+// replacement does not invalidate the answer: the probe answers for the
+// configured host, not for one connection object.
 func (o *Observer) probeHost(name string, conn hostexec.Conn, at time.Time) {
 	defer o.probeRuns.Done()
 	ctx, cancel := context.WithTimeout(o.probeCtx, o.opts.ProbeTimeout)
 	defer cancel()
-	entry := probeEntry{at: at, conn: conn}
+	entry := probeEntry{at: at}
 	out, err := o.runProbe(ctx, name, conn)
 	if err == nil {
 		entry.found, err = parseProbeOutput(out, o.probeAgents)
@@ -176,14 +179,15 @@ func (o *Observer) probeHost(name string, conn hostexec.Conn, at time.Time) {
 
 	o.mu.Lock()
 	delete(o.probing, name)
-	if o.probeCtx.Err() != nil || name != "" && o.execution.Current(name) != conn {
+	retained := name == "" || !o.retainedKnown || o.retained[name]
+	if o.probeCtx.Err() != nil || !retained {
 		o.mu.Unlock()
 		return
 	}
 	previous, known := o.probes[name]
 	o.probes[name] = entry
 	o.mu.Unlock()
-	if o.opts.ProbeChanged != nil && (!known || previous.conn != entry.conn || !sameProbeResult(previous, entry)) {
+	if o.opts.ProbeChanged != nil && (!known || !sameProbeResult(previous, entry)) {
 		o.opts.ProbeChanged(name)
 	}
 
@@ -224,13 +228,12 @@ func (o *Observer) runProbe(ctx context.Context, name string, conn hostexec.Conn
 	}
 }
 
-// CLIProbe returns the newest probe valid for the host's current connection.
+// CLIProbe returns the host's newest probe answer.
 func (o *Observer) CLIProbe(name string) ports.CLIProbeResult {
-	conn := o.currentConn(name)
 	o.mu.Lock()
 	entry, ok := o.probes[name]
 	o.mu.Unlock()
-	if !ok || entry.conn != conn {
+	if !ok {
 		return ports.CLIProbeResult{}
 	}
 	result := ports.CLIProbeResult{Found: mapsClone(entry.found), Current: true}
@@ -260,7 +263,8 @@ func (o *Observer) currentConn(name string) hostexec.Conn {
 	return o.execution.Current(name)
 }
 
-// RetainHosts drops probe state for SSH hosts outside names.
+// RetainHosts drops probe state for SSH hosts outside names and keeps a
+// probe that finishes later from bringing a forgotten host back.
 func (o *Observer) RetainHosts(names []string) {
 	keep := make(map[string]bool, len(names))
 	for _, name := range names {
@@ -268,6 +272,8 @@ func (o *Observer) RetainHosts(names []string) {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.retained = keep
+	o.retainedKnown = true
 	for name := range o.probes {
 		if name != "" && !keep[name] {
 			delete(o.probes, name)

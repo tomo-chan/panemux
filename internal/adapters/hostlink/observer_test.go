@@ -307,10 +307,11 @@ func TestNewRequiresAgentRegistrations(t *testing.T) {
 	})
 }
 
-// A probe that completes on a replacement connection is reported even when
-// it answers exactly what the old connection's did: until it completes, the
-// host reads as not probed, so its completion is a visible change.
-func TestObserverAReplacedConnectionProbeIsReportedWithTheSameAnswer(t *testing.T) {
+// A probe answer belongs to the configured host rather than to the
+// connection it ran over: reconnecting keeps it fresh within its TTL and
+// does not report the same answer again. A forced reprobe runs over the
+// replacement connection.
+func TestObserverProbeAnswerSurvivesConnectionReplacement(t *testing.T) {
 	var first, second *probeTestConn
 	dialed := 0
 	pool := hostexec.New(hostexec.Options{
@@ -341,12 +342,67 @@ func TestObserverAReplacedConnectionProbeIsReportedWithTheSameAnswer(t *testing.
 	observer.StartProbe("dev")
 	observer.probeRuns.Wait()
 	require.Equal(t, []string{"dev"}, reported)
+	require.Equal(t, 1, first.runCount())
 
-	pool.Forget("dev")
+	require.NoError(t, pool.Reconnect("dev"))
 	_, err = pool.Connect(context.Background(), "dev")
 	require.NoError(t, err)
+	kept := observer.CLIProbe("dev")
+	require.True(t, kept.Current, "the configured host keeps the answer across reconnect")
+	for _, id := range observer.probeAgents {
+		assert.True(t, kept.Found[id], id)
+	}
+
 	observer.StartProbe("dev")
 	observer.probeRuns.Wait()
-	assert.Equal(t, []string{"dev", "dev"}, reported,
-		"the new connection read as not probed until this probe, so the same answer is still a change")
+	assert.Equal(t, 1, first.runCount())
+	assert.Equal(t, 0, second.runCount(), "the fresh host answer is not probed again only because the connection changed")
+
+	observer.Reprobe("dev")
+	observer.probeRuns.Wait()
+	assert.Equal(t, 1, second.runCount(), "a forced reprobe uses the current connection")
+	assert.Equal(t, []string{"dev"}, reported, "the same answer is not published again")
+}
+
+// A probe already running when its connection is replaced still answers for
+// the configured host when it completes.
+func TestObserverProbeCompletingAfterConnectionReplacementIsKept(t *testing.T) {
+	var first, second *probeTestConn
+	dialed := 0
+	pool := hostexec.New(hostexec.Options{
+		Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (hostexec.Conn, error) {
+			dialed++
+			if dialed == 1 {
+				return first, nil
+			}
+			return second, nil
+		},
+	})
+	var reported []string
+	observer := New(Options{
+		Execution: pool, Registrations: agent.Registrations(),
+		ProbeChanged: func(host string) { reported = append(reported, host) },
+	})
+	defer func() {
+		observer.Close()
+		pool.Close()
+	}()
+	answer := probeAnswerFor(observer.probeAgents)
+	first = &probeTestConn{output: answer, block: make(chan struct{})}
+	second = &probeTestConn{output: answer}
+
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
+	require.Eventually(t, func() bool { return first.runCount() == 1 }, time.Second, time.Millisecond)
+
+	require.NoError(t, pool.Reconnect("dev"))
+	_, err = pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	close(first.block)
+	observer.probeRuns.Wait()
+
+	assert.True(t, observer.CLIProbe("dev").Current)
+	assert.Equal(t, []string{"dev"}, reported)
 }

@@ -11,7 +11,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"panemux/internal/hostexec"
 	"panemux/internal/ports"
 )
 
@@ -19,7 +18,7 @@ const maxFormatExample = 120
 
 const (
 	// probeTTL is how long a host's probe result is used before the next
-	// full collection probes again; a new connection probes at once.
+	// full collection probes again.
 	probeTTL = 5 * time.Minute
 	// probeTimeout bounds one probe, apart from the collection's own time.
 	probeTimeout = 5 * time.Second
@@ -125,11 +124,10 @@ func parseProbeOutput(out []byte, ids []string) (map[string]bool, error) {
 	return found, nil
 }
 
-// probeEntry is a host's last probe: when it ran, over which connection
-// (nil for the panemux host), and what it found or why it failed.
+// probeEntry is a host's last probe: when it ran and what it found or why
+// it failed.
 type probeEntry struct {
 	at    time.Time
-	conn  hostexec.Conn
 	found map[string]bool
 	err   error
 }

@@ -64,20 +64,19 @@ agent files publish as `unknown` or `run` without a wait ID.
 ### Availability
 
 Agent availability is derived state rather than task observation: collect availability follows the
-last full collection, and launch/resume availability follows the probe of the host's current
-connection. Anything that can change the answer hands the host's recomputation to the event
-model: every host collection — full or lightweight,
-whoever asked for it (a dashboard read, an attach or resume lookup, the stream's own observation),
-since a probe's currency can also be lost when a connection drops outside any collection — every
-connection invalidation (reconnect, host edit, forget), and every probe completing on the current
-connection. A replacement connection's first completed probe reports even when it finds exactly
-what the old connection did, because the host read as not probed until it answered. The
-recomputation is the same computation `GET /api/tasks` serves, and the model runs it under the
-publisher's serialization — read at the point the model is updated, so a recompute paused
-anywhere cannot be applied after a newer one. The model
+last full collection, and launch/resume availability follows the host's newest probe answer. The
+answer belongs to the configured host rather than to one connection object, so reconnecting or
+replacing the connection does not invalidate it. The host's recomputation is handed to the event
+model after every host collection — full or lightweight,
+whoever asked for it (a dashboard read, an attach or resume lookup, the stream's own observation) —
+after every connection invalidation (reconnect, host edit, forget), and after every probe
+completion. The recomputation is the same computation `GET /api/tasks` serves, and the model runs
+it under the publisher's serialization — read at the point the model is updated, so a recompute
+paused anywhere cannot be applied after a newer one. The model
 publishes an `availability` frame only when that complete answer differs, so the stream cannot
-drift from what `GET /api/tasks` would compute, and it keeps the newest answer in later snapshots
-while observation is stopped. A removed host's answer is dropped with it.
+drift from what `GET /api/tasks` would compute, a connection replacement does not republish an
+unchanged probe answer, and the model keeps the newest answer in later snapshots while observation
+is stopped. A removed host's answer is dropped with it.
 
 ## Lifecycle
 

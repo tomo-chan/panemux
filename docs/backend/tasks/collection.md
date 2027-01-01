@@ -340,7 +340,7 @@ reserved and not emitted):
 
 | Capability | Status / reason | Condition |
 |---|---|---|
-| any | `unknown` / `not_probed` | No full collection yet, or (`launch`/`resume`) no probe on current connection |
+| any | `unknown` / `not_probed` | No full collection yet, or (`launch`/`resume`) no probe answer for the host |
 | `launch`, `resume` | `available` | Probe found agent CLI |
 | `launch`, `resume` | `unavailable` / `cli_missing` | Probe found no CLI on exec or login-shell `PATH` (`collect` unaffected) |
 | `launch`, `resume` | `unknown` / `probe_failed` | Probe failed, timed out, or printed unexpected output |
@@ -363,13 +363,14 @@ agents return `400`):
   resume) using the launch script's fixed message and immediately triggers a fresh probe.
   `not_probed`, `probe_failed`, or degraded collection never blocks launch.
 - **CLI probe**: runs asynchronously after a successful full dashboard collection (one per host;
-  `GET /api/tasks` does not wait), `5 s` timeout, `5 min` TTL (immediate on new/reconnected
-  connection), looking up absolute executable paths on exec then login-shell `PATH`
-  ([Task agent probe](../../security/tasks.md#task-agent-probe)). Probe failures never affect
-  collection or connections; stale results after shutdown/reconnect/host removal are discarded.
+  `GET /api/tasks` does not wait), `5 s` timeout, `5 min` TTL, looking up absolute executable
+  paths on exec then login-shell `PATH`
+  ([Task agent probe](../../security/tasks.md#task-agent-probe)). The probe runs over the host's
+  current connection, but its answer belongs to the configured host: reconnecting or replacing that
+  connection neither discards the answer nor probes again within the TTL. Probe failures never affect
+  collection or connections, and a host removed from observation drops its probe state.
   A changed answer is published as an `availability` frame on `/ws/events`
-  ([Availability](events.md#availability)); reconnecting or editing the host publishes the
-  invalidation at once rather than waiting for the next probe.
+  ([Availability](events.md#availability)); an unchanged answer is not published again.
 - **Unknown formats**: counted per live session (deduplicated across multiple FDs for one rollout),
   covering unreadable Claude JSON, malformed agy or `codex/open`/`codex/rollouts` rows (live Codex
   with malformed open row becomes `unknown`, not `run`), unknown Claude `status` (omitted accepted as

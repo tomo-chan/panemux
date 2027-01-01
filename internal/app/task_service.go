@@ -63,9 +63,8 @@ type Options struct {
 	ListChanged func()
 	// AvailabilityObserved runs after anything that can change the
 	// availability REST would compute: every host collection — full or
-	// live, since a probe's currency can be lost outside collections — and
-	// every invalidation of a host's connection. The publisher suppresses
-	// an unchanged answer.
+	// live — and every invalidation of a host's connection. The publisher
+	// suppresses an unchanged answer.
 	AvailabilityObserved func(string)
 	Now                  func() time.Time
 	// Observe supplies optional host-agent observations; errors transparently use exec.
