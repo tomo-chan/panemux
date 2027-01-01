@@ -171,7 +171,7 @@ func TestOpenConnectionReportsHelloFailureAndInvalidClock(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			address := serveHostAgentRPCs(t, hostAgentRPCHandlers{hello: test.hello})
-			client := &Client{dial: dialTCPTestServer(address)}
+			client := &Client{currentProtocol: Protocol, dial: dialTCPTestServer(address)}
 			_, err := client.openConnection(context.Background(), "remote", "/runtime/demo/agent.sock")
 			require.ErrorContains(t, err, "agent hello")
 		})

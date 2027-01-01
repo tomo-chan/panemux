@@ -81,7 +81,9 @@ func directHostConnection(t *testing.T, address string) *hostConnection {
 	serverTime, err := wireTime(hello.GetServerTime())
 	require.NoError(t, err)
 	connCtx, stop := context.WithCancel(context.Background())
-	result := &hostConnection{rpc: rpc, grpcConn: grpcConn, cancel: stop, ctx: connCtx}
+	result := &hostConnection{
+		rpc: rpc, agentProtocol: hello.GetProtocol(), grpcConn: grpcConn, cancel: stop, ctx: connCtx,
+	}
 	if serverTime != nil {
 		result.clockOffset = time.Since(*serverTime)
 	}
@@ -281,7 +283,7 @@ func unitHostConnection(t *testing.T, rpc hostagentpb.HostAgentClient) *hostConn
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
-	conn := &hostConnection{rpc: rpc, grpcConn: grpcConn, cancel: cancel, ctx: ctx, refs: 1}
+	conn := &hostConnection{rpc: rpc, agentProtocol: Protocol, grpcConn: grpcConn, cancel: cancel, ctx: ctx, refs: 1}
 	t.Cleanup(conn.forceClose)
 	return conn
 }
@@ -294,7 +296,7 @@ func closingUnitHostConnection(t *testing.T, rpc hostagentpb.HostAgentClient) (*
 	ctx, cancel := context.WithCancel(context.Background())
 	closed := make(chan struct{})
 	var once sync.Once
-	conn := &hostConnection{rpc: rpc, grpcConn: grpcConn, ctx: ctx, refs: 1, cancel: func() {
+	conn := &hostConnection{rpc: rpc, agentProtocol: Protocol, grpcConn: grpcConn, ctx: ctx, refs: 1, cancel: func() {
 		once.Do(func() { close(closed) })
 		cancel()
 	}}

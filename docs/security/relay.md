@@ -51,9 +51,10 @@ path:
 - The relay surface is limited to the bidirectional relay stream, the write RPC, and the roster RPC.
   The agent invokes only its local fixed agmsg scripts. The server never reads or writes a remote
   agmsg store through SSH exec, and there is no fallback remote-write path outside the Sink.
-- The relay stream's open frame carries the protocol number and team. A sequence jump, team mismatch,
-  empty row ID, or unexpected frame is a protocol violation: close the stream without ack so the
-  Publisher's receive position cannot advance. One team admits one active stream per agent.
+- The relay stream's open frame carries the hello-selected protocol number and team. A sequence
+  jump, team mismatch, empty row ID, or unexpected frame is a protocol violation: close the stream
+  without ack so the Publisher's receive position cannot advance. One team admits one active stream
+  per agent.
 - Missing, stopped, protocol-incompatible, or too-old agents are permanent destination-unavailable
   conditions. Treating them as immediate non-delivery is deliberate: a fallback write path would
   escape duplicate suppression.

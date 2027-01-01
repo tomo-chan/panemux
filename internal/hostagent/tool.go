@@ -100,11 +100,15 @@ type Tool struct {
 	stopped           map[host.Host]bool
 	source            Source
 	mu                sync.Mutex
+	currentProtocol   int32
 }
 
 func NewTool(input host.InputExecutor, source Source) *Tool {
-	return &Tool{input: input, source: source, fallback: map[host.Host]error{}, stopped: map[host.Host]bool{},
-		observationErrors: map[clientKey]error{}, missing: map[host.Host]bool{}, startLocks: map[host.Host]chan struct{}{}}
+	return &Tool{
+		input: input, currentProtocol: Protocol, source: source, fallback: map[host.Host]error{},
+		stopped: map[host.Host]bool{}, observationErrors: map[clientKey]error{}, missing: map[host.Host]bool{},
+		startLocks: map[host.Host]chan struct{}{},
+	}
 }
 
 func (t *Tool) run(ctx context.Context, h host.Host, script string, input io.Reader) ([]byte, error) {
@@ -161,7 +165,7 @@ func (t *Tool) Check(ctx context.Context, h host.Host) hosttools.State {
 	if want == "" {
 		want = Version
 	}
-	if result.Protocol != Protocol || result.Version != want {
+	if result.Protocol != int(t.currentProtocol) || result.Version != want {
 		state.Status = hosttools.Outdated
 	}
 	t.mu.Lock()
@@ -323,7 +327,7 @@ func (t *Tool) start(ctx context.Context, h host.Host) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if dispositionForProtocol(version.Protocol) != protocolGRPC {
+	if dispositionForProtocolAt(version.Protocol, int(t.currentProtocol)) != protocolGRPC {
 		return "", fmt.Errorf("%w: agent protocol %d", ErrProtocol, version.Protocol)
 	}
 	out, err := t.run(ctx, h, startScript, nil)

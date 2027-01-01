@@ -221,7 +221,8 @@ func TestRelayStreamOversizedRowDoesNotBlockFollowingRows(t *testing.T) {
 	}
 }
 
-func TestRelayStreamRoundTripCarriesRowAndAck(t *testing.T) {
+func runRelayStreamRoundTrip(t *testing.T, panemuxProtocol, agentProtocol int32) {
+	t.Helper()
 	acked := make(chan relay.Ack, 1)
 	factory := func(_ context.Context, team string, transport relay.RelayTransport) (RelaySession, error) {
 		assert.Equal(t, "panemux", team)
@@ -232,10 +233,15 @@ func TestRelayStreamRoundTripCarriesRowAndAck(t *testing.T) {
 		StartRelay: factory,
 		Interval:   time.Hour,
 	})
+	server.currentProtocol = agentProtocol
 	address, shutdown := serveGRPCTestServer(t, server)
 	defer shutdown()
-	client, closeClient := writeTestClient(address, writeClientInput{socket: "/runtime/demo/agent.sock"})
+	client, closeClient := writeTestClient(address, writeClientInput{
+		socket: "/runtime/demo/agent.sock", protocol: agentProtocol,
+	})
 	defer closeClient()
+	client.currentProtocol = panemuxProtocol
+	client.tool.currentProtocol = panemuxProtocol
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -274,6 +280,15 @@ func TestRelayStreamRoundTripCarriesRowAndAck(t *testing.T) {
 	}
 	cancel()
 	require.Error(t, <-result)
+}
+
+func TestRelayStreamRoundTripCarriesRowAndAck(t *testing.T) {
+	runRelayStreamRoundTrip(t, Protocol, Protocol)
+}
+
+func TestRelayStreamRoundTripUsesHelloProtocolWithPreviousAgent(t *testing.T) {
+	panemuxProtocol := int32(Protocol + 3)
+	runRelayStreamRoundTrip(t, panemuxProtocol, panemuxProtocol-1)
 }
 
 func openRawRelayStream(t *testing.T, rpc hostagentpb.HostAgentClient, team string) hostagentpb.HostAgent_RelayClient {

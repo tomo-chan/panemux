@@ -81,14 +81,15 @@ type subscriptionState struct {
 }
 
 type Server struct {
-	lanes         [2]observationLane
-	idleSince     time.Time
-	subscriptions map[string]subscriptionState
-	relaySessions map[string]bool
-	opts          ServerOptions
-	collectors    sync.WaitGroup
-	clients       int
-	mu            sync.Mutex
+	lanes           [2]observationLane
+	idleSince       time.Time
+	subscriptions   map[string]subscriptionState
+	relaySessions   map[string]bool
+	opts            ServerOptions
+	collectors      sync.WaitGroup
+	clients         int
+	currentProtocol int32
+	mu              sync.Mutex
 }
 
 func NewServer(opts ServerOptions) *Server {
@@ -99,10 +100,11 @@ func NewServer(opts ServerOptions) *Server {
 		opts.IdleTimeout = 5 * time.Minute
 	}
 	return &Server{
-		opts:          opts,
-		idleSince:     time.Now(),
-		subscriptions: map[string]subscriptionState{},
-		relaySessions: map[string]bool{},
+		currentProtocol: Protocol,
+		opts:            opts,
+		idleSince:       time.Now(),
+		subscriptions:   map[string]subscriptionState{},
+		relaySessions:   map[string]bool{},
 	}
 }
 
@@ -279,7 +281,7 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 }
 
 func (s *hostAgentService) Hello(context.Context, *hostagentpb.HelloRequest) (*hostagentpb.HelloResponse, error) {
-	return &hostagentpb.HelloResponse{Protocol: Protocol, ServerTime: timestamppb.Now()}, nil
+	return &hostagentpb.HelloResponse{Protocol: s.server.currentProtocol, ServerTime: timestamppb.Now()}, nil
 }
 
 func (s *hostAgentService) registerSubscription(id string) bool {

@@ -143,7 +143,8 @@ relay:
 
 The wire schema is `proto/panemux/hostagent/v1/hostagent.proto`. One relay stream serves one team:
 
-1. panemux opens the stream with the protocol number and team.
+1. panemux opens the stream with the protocol selected by the connection's hello exchange (the
+   admitted agent's protocol) and team.
 2. `panemux-agent` answers ready, then its Publisher sends rows with stream-scoped sequence numbers.
 3. panemux handles one row synchronously through the Router and returns an ack only when that row is
    terminal (delivered, intentionally not relayed, or non-delivered with its notification written).
@@ -168,8 +169,10 @@ own 1 MiB budget is deliberately far below that cap, so envelope overhead cannot
 or write into a transport-level `ResourceExhausted` failure; there is no chunked fallback.
 
 Panemux accepts gRPC protocol N and N−1, with protocol 4 as the first gRPC-capable version. Older or
-newer incompatible combinations do not start relay operations. Agent installation and update remain
-outside the relay protocol.
+newer incompatible combinations do not start relay operations. When panemux at N connects to an N−1
+agent, relay streams use the agent's admitted protocol from hello rather than panemux's newer current
+number, so the not-yet-updated agent does not reject its own supported surface. Agent installation
+and update remain outside the relay protocol.
 
 ## Publisher recovery
 

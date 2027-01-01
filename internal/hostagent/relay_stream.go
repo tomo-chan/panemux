@@ -136,7 +136,7 @@ func (s *hostAgentService) Relay(stream hostagentpb.HostAgent_RelayServer) error
 	if open == nil {
 		return statusError(codes.InvalidArgument, "first relay frame must be open")
 	}
-	if dispositionForProtocol(int(open.GetProtocol())) != protocolGRPC {
+	if dispositionForProtocolAt(int(open.GetProtocol()), int(s.server.currentProtocol)) != protocolGRPC {
 		return statusError(codes.InvalidArgument, "relay protocol mismatch")
 	}
 	if validateErr := relay.ValidateIdentifier("team", open.GetTeam()); validateErr != nil {

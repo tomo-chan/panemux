@@ -187,8 +187,9 @@ func TestWriteRelayMessageWithoutSinkIsUnimplemented(t *testing.T) {
 }
 
 type writeClientInput struct {
-	socket  string
-	missing bool
+	socket   string
+	protocol int32
+	missing  bool
 }
 
 func (in writeClientInput) run(
@@ -199,7 +200,11 @@ func (in writeClientInput) run(
 		if in.missing {
 			return []byte("::panemux-agent\n{\"missing\":true}\n"), nil
 		}
-		return fmt.Appendf(nil, "::panemux-agent\n{\"version\":\"dev\",\"protocol\":%d}\n", Protocol), nil
+		protocol := in.protocol
+		if protocol == 0 {
+			protocol = Protocol
+		}
+		return fmt.Appendf(nil, "::panemux-agent\n{\"version\":\"dev\",\"protocol\":%d}\n", protocol), nil
 	case startScript:
 		if in.missing {
 			return []byte("::panemux-agent\n{\"missing\":true}\n"), nil

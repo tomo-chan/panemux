@@ -77,7 +77,7 @@ func (c *Client) Relay(ctx context.Context, h host.Host, team string, handler Re
 		return fmt.Errorf("open relay stream: %w", err)
 	}
 	if err := stream.Send(&hostagentpb.RelayEnvelope{Kind: &hostagentpb.RelayEnvelope_Open{Open: &hostagentpb.RelayOpen{
-		Protocol: Protocol, Team: team,
+		Protocol: conn.agentProtocol, Team: team,
 	}}}); err != nil {
 		return fmt.Errorf("send relay open: %w", err)
 	}
