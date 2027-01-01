@@ -51,9 +51,12 @@ type HostObserver interface {
 	// host). An error means the host's output cannot be trusted as a whole.
 	Collect(context.Context, string, HostCollectionMode) (HostCollection, error)
 	// StartProbe begins the host's CLI probe unless a fresh host answer or
-	// an in-flight probe exists. Reprobe begins one regardless of age.
+	// an in-flight probe of its current generation exists. Reprobe begins one
+	// regardless of age. ClearProbe drops the host's answer and invalidates
+	// probes already running.
 	StartProbe(string)
 	Reprobe(string)
+	ClearProbe(string)
 	// CLIProbe returns the host's newest probe answer.
 	CLIProbe(string) CLIProbeResult
 	// RetainHosts drops probe state for SSH hosts outside names.

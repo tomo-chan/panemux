@@ -40,21 +40,22 @@ type Observer struct {
 	probeCtx    context.Context
 	execution   *hostexec.Pool
 	probeCancel context.CancelFunc
-	// probes are each host's last probe result, and probing the hosts whose
-	// probe is running; both are guarded by mu. retained is the remote-host
-	// set most recently passed to RetainHosts, once it has run. probeRuns
-	// counts probe work.
-	probes        map[string]probeEntry
-	probing       map[string]bool
-	retained      map[string]bool
-	probeScript   string
-	plans         collectPlans
-	probeAgents   []string
-	opts          Options
-	retainedKnown bool
-	closed        bool
-	probeRuns     sync.WaitGroup
-	mu            sync.Mutex
+	// probes are each host's last probe result, probing the generation of
+	// each host's current probe, and probeGenerations each host's generation;
+	// all are guarded by mu. retained is the remote-host set most recently
+	// passed to RetainHosts, once it has run. probeRuns counts probe work.
+	probes           map[string]probeEntry
+	probing          map[string]uint64
+	probeGenerations map[string]uint64
+	retained         map[string]bool
+	probeScript      string
+	plans            collectPlans
+	probeAgents      []string
+	opts             Options
+	retainedKnown    bool
+	closed           bool
+	probeRuns        sync.WaitGroup
+	mu               sync.Mutex
 }
 
 // New returns an observer. Invalid static registrations panic at startup, as
@@ -82,15 +83,16 @@ func New(opts Options) *Observer {
 	probeAgents := probeAgentIDs(opts.Registrations)
 	probeCtx, probeCancel := context.WithCancel(context.Background())
 	return &Observer{
-		execution:   opts.Execution,
-		plans:       plans,
-		probeScript: mustComposeProbe(probeAgents),
-		probeAgents: probeAgents,
-		opts:        opts,
-		probeCtx:    probeCtx,
-		probeCancel: probeCancel,
-		probes:      map[string]probeEntry{},
-		probing:     map[string]bool{},
+		execution:        opts.Execution,
+		plans:            plans,
+		probeScript:      mustComposeProbe(probeAgents),
+		probeAgents:      probeAgents,
+		opts:             opts,
+		probeCtx:         probeCtx,
+		probeCancel:      probeCancel,
+		probes:           map[string]probeEntry{},
+		probing:          map[string]uint64{},
+		probeGenerations: map[string]uint64{},
 	}
 }
 
@@ -134,11 +136,11 @@ func (o *Observer) runHostScript(ctx context.Context, name, script, what string)
 }
 
 // StartProbe starts probing a host after its full collection, unless the
-// host's probe is younger than probeTTL or one is already running. The
-// probe runs beside the collection, which does not wait for it: until it
-// answers, the host's previous result is reported, or nothing. A failure is
-// kept as long as a result when the connection it used is still current, so a
-// slow login shell is not run every collection.
+// host's probe is younger than probeTTL or one in the host's current probe
+// generation is already running. The probe runs beside the collection, which
+// does not wait for it: until it answers, the host's previous result is
+// reported, or nothing. A failure is kept as long as a result, so a slow
+// login shell is not run every collection.
 func (o *Observer) StartProbe(name string) { o.beginProbe(name, false) }
 
 // Reprobe starts probing a host whatever the age of its last probe, unless
@@ -146,36 +148,50 @@ func (o *Observer) StartProbe(name string) { o.beginProbe(name, false) }
 // asks again, so a CLI installed since is found for the next try.
 func (o *Observer) Reprobe(name string) { o.beginProbe(name, true) }
 
+// ClearProbe drops a host's probe answer and advances its probe generation.
+// A probe already running finishes without writing its answer. If that old
+// probe is still running when the next collection asks, a probe of the new
+// generation may start beside it; the old one can only finish and be
+// discarded.
+func (o *Observer) ClearProbe(name string) {
+	o.mu.Lock()
+	delete(o.probes, name)
+	o.probeGenerations[name]++
+	o.mu.Unlock()
+}
+
 func (o *Observer) beginProbe(name string, force bool) {
 	conn := o.currentConn(name)
 	now := o.opts.Now()
 	o.mu.Lock()
-	defer o.mu.Unlock()
+	generation := o.probeGenerations[name]
 	entry, ok := o.probes[name]
-	if o.closed || o.probing[name] || name != "" && conn == nil ||
-		!force && ok && entry.freshFor(conn, now) {
-
+	activeGeneration, probing := o.probing[name]
+	probeRunning := probing && activeGeneration == generation
+	waitingForConn := name != "" && conn == nil
+	freshAnswer := !force && ok && entry.fresh(now)
+	if o.closed || probeRunning || waitingForConn || freshAnswer {
+		o.mu.Unlock()
 		return
 	}
-	o.probing[name] = true
+
+	o.probing[name] = generation
 	o.probeRuns.Add(1)
-	go o.probeHost(name, conn, now)
+	o.mu.Unlock()
+	go o.probeHost(name, conn, now, generation)
 }
 
 // probeHost runs the probe over conn and keeps what it found, unless the
-// observer was closed or the host was forgotten meanwhile. A connection
-// replacement does not invalidate a successful answer: the probe answers for
-// the configured host, not for one connection object. A failure belongs to
-// the connection that produced it instead. A cached failure stops fresh
-// probes only while that connection is current, and when the connection has
-// already been replaced or closed before an in-flight probe completes, that
-// failure only reports the old transport's teardown, so it is discarded
-// rather than cached as the host's probe answer.
-func (o *Observer) probeHost(name string, conn hostexec.Conn, at time.Time) {
+// observer was closed, the host was forgotten, or the host's probe generation
+// advanced meanwhile. Automatic connection replacement does not advance that
+// generation: the probe answers for the configured host, not for one
+// connection object, and both successful and failed answers are cached for
+// the host for the TTL.
+func (o *Observer) probeHost(name string, conn hostexec.Conn, at time.Time, generation uint64) {
 	defer o.probeRuns.Done()
 	ctx, cancel := context.WithTimeout(o.probeCtx, o.opts.ProbeTimeout)
 	defer cancel()
-	entry := probeEntry{conn: conn, at: at}
+	entry := probeEntry{at: at}
 	out, err := o.runProbe(ctx, name, conn)
 	if err == nil {
 		entry.found, err = parseProbeOutput(out, o.probeAgents)
@@ -183,10 +199,12 @@ func (o *Observer) probeHost(name string, conn hostexec.Conn, at time.Time) {
 	entry.err = err
 
 	o.mu.Lock()
-	delete(o.probing, name)
+	if activeGeneration, ok := o.probing[name]; ok && activeGeneration == generation {
+		delete(o.probing, name)
+	}
 	retained := name == "" || !o.retainedKnown || o.retained[name]
-	staleFailure := err != nil && name != "" && o.execution.Current(name) != conn
-	if o.probeCtx.Err() != nil || !retained || staleFailure {
+	staleGeneration := generation != o.probeGenerations[name]
+	if o.probeCtx.Err() != nil || !retained || staleGeneration {
 		o.mu.Unlock()
 		return
 	}

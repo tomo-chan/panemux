@@ -100,7 +100,7 @@ func TestProbeCompletionAnswersForTheConfiguredHost(t *testing.T) {
 				}
 			}
 			observer.probeRuns.Add(1)
-			observer.probeHost(name, old, time.Now())
+			observer.probeHost(name, old, time.Now(), 0)
 			observer.mu.Lock()
 			_, found := observer.probes[name]
 			observer.mu.Unlock()

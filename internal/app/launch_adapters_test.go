@@ -180,9 +180,11 @@ func TestLaunchAndResume_WhatIsNotKnownToBeMissingIsLeftToTheLaunchScript(t *tes
 	}
 }
 
-// A remote host's probe answer belongs to the configured host: reconnecting
-// neither discards it nor probes the replacement connection within the TTL.
-func TestCLIMissing_AnswerSurvivesReconnect(t *testing.T) {
+// A remote host's probe answer belongs to the configured host, so an
+// automatic connection replacement keeps it. The explicit reconnect is the
+// reset: it clears a cached cli_missing, and the next full collection probes
+// the replacement connection.
+func TestCLIMissing_ReconnectClearsTheAnswerAndProbesAgain(t *testing.T) {
 	missing := probeAnswer("cli claude missing", "cli codex found")
 	first := &fakeConn{output: minimalOutput("s"), probeOutput: missing}
 	second := &fakeConn{output: minimalOutput("s"), probeOutput: missing}
@@ -196,8 +198,9 @@ func TestCLIMissing_AnswerSurvivesReconnect(t *testing.T) {
 	assert.False(t, svc.cliMissing("build-box", agent.Codex), "the probe answered that codex is present")
 
 	require.NoError(t, svc.Reconnect("build-box"))
-	assert.True(t, svc.cliMissing("build-box", agent.Claude), "the configured host keeps its answer")
+	assert.False(t, svc.cliMissing("build-box", agent.Claude), "the explicit reconnect clears the host's answer")
 	collectAndProbe(svc)
 	assert.True(t, svc.cliMissing("build-box", agent.Claude))
-	assert.Equal(t, []string{collectScript}, second.stdins, "no fresh probe only because the connection changed")
+	assert.Equal(t, []string{collectScript, probeScript}, second.stdinScripts(),
+		"the next full collection probes again")
 }

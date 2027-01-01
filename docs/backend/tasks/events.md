@@ -65,9 +65,10 @@ agent files publish as `unknown` or `run` without a wait ID.
 
 Agent availability is derived state rather than task observation: collect availability follows the
 last full collection, and launch/resume availability follows the host's newest probe answer. The
-answer belongs to the configured host rather than to one connection object, so reconnecting or
-replacing the connection does not invalidate it. The host's recomputation is handed to the event
-model after every host collection — full or lightweight,
+answer belongs to the configured host rather than to one connection object, so automatic
+redialing or connection replacement does not invalidate it; the explicit host reconnect clears
+it, after which the host is `not_probed` until the next probe answers. The host's recomputation
+is handed to the event model after every host collection — full or lightweight,
 whoever asked for it (a dashboard read, an attach or resume lookup, the stream's own observation) —
 after every connection invalidation (reconnect, host edit, forget), and after every probe
 completion. The recomputation is the same computation `GET /api/tasks` serves, and the model runs

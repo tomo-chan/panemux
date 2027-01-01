@@ -366,16 +366,15 @@ agents return `400`):
   `GET /api/tasks` does not wait), `5 s` timeout, `5 min` TTL, looking up absolute executable
   paths on exec then login-shell `PATH`
   ([Task agent probe](../../security/tasks.md#task-agent-probe)). The probe runs over the host's
-  current connection, but its successful answer belongs to the configured host: reconnecting or
-  replacing that connection neither discards the answer nor probes again within the TTL. A failure
-  belongs to the connection that produced it: while that connection is current the failure is
-  cached for the TTL, and once the connection is replaced the failure is stale and does not
-  suppress probing the replacement. If the connection a probe used is replaced or closed while
-  that probe is still in flight, its failure is discarded rather than cached, so the next
-  collection can probe the current connection. Probe failures never affect collection or
-  connections, and a host removed from observation drops its probe state.
-  A changed answer is published as an `availability` frame on `/ws/events`
-  ([Availability](events.md#availability)); an unchanged answer is not published again.
+  current connection, but its answer belongs to the configured host whether it succeeded or
+  failed: automatically redialing or replacing that connection neither discards the answer nor
+  probes again within the TTL. `POST /api/tasks/hosts/{name}/reconnect` is the explicit reset:
+  it clears the host's remembered answer, so the next full collection probes again, and advances
+  the host's probe generation so a probe started before the reconnect cannot write its result
+  when it finishes afterwards. Probe failures never affect collection or connections, and a host
+  removed from observation drops its probe state. A changed answer is published as an
+  `availability` frame on `/ws/events` ([Availability](events.md#availability)); an unchanged
+  answer is not published again.
 - **Unknown formats**: counted per live session (deduplicated across multiple FDs for one rollout),
   covering unreadable Claude JSON, malformed agy or `codex/open`/`codex/rollouts` rows (live Codex
   with malformed open row becomes `unknown`, not `run`), unknown Claude `status` (omitted accepted as

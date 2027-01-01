@@ -570,50 +570,119 @@ func TestAvailability_ALookupCollectionIsReported(t *testing.T) {
 	assert.Equal(t, ReasonUnknownFormat, got.Reason)
 }
 
-// Reconnecting a host does not invalidate its probe: the answer belongs to
-// the configured host, REST keeps reading it, and the fresh answer is not
-// reported again only because the connection changed.
-func TestAvailability_ReconnectKeepsTheProbeAnswer(t *testing.T) {
-	probe := probeAnswer("cli claude found", "cli codex found")
-	first := &fakeConn{output: minimalOutput("s"), probeOutput: probe}
-	second := &fakeConn{output: minimalOutput("s"), probeOutput: probe}
-	dialer := &fakeDialer{conns: []*fakeConn{first, second}}
-	var mu sync.Mutex
-	probeReports := 0
-	svc := newTestService(testOptions{
-		Hosts:    func() []string { return []string{"build-box"} },
-		Dial:     dialer.dial,
-		RunLocal: (&probeHost{collection: minimalOutput("l")}).run,
-		ProbeChanged: func(name string) {
-			if name != "build-box" {
-				return
+// Reconnecting a host is the explicit reset of its probe answer: REST
+// reports the host as unprobed, and the next full collection probes the
+// replacement connection even within the old answer's TTL.
+func TestAvailability_ReconnectClearsTheProbeAnswer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		wantReason AvailabilityReason
+		firstProbe []byte
+	}{
+		"success": {firstProbe: probeAnswer("cli claude found", "cli codex found"), wantReason: ""},
+		"failure": {firstProbe: []byte("garbage\n"), wantReason: ReasonProbeFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			probe := probeAnswer("cli claude found", "cli codex found")
+			first := &fakeConn{output: minimalOutput("s"), probeOutput: tc.firstProbe}
+			second := &fakeConn{output: minimalOutput("s"), probeOutput: probe}
+			dialer := &fakeDialer{conns: []*fakeConn{first, second}}
+			var mu sync.Mutex
+			probeReports := 0
+			svc := newTestService(testOptions{
+				Hosts:    func() []string { return []string{"build-box"} },
+				Dial:     dialer.dial,
+				RunLocal: (&probeHost{collection: minimalOutput("l")}).run,
+				ProbeChanged: func(name string) {
+					if name != "build-box" {
+						return
+					}
+					mu.Lock()
+					probeReports++
+					mu.Unlock()
+				},
+			})
+			defer svc.Close()
+			reports := func() int {
+				mu.Lock()
+				defer mu.Unlock()
+				return probeReports
 			}
-			mu.Lock()
-			probeReports++
-			mu.Unlock()
+
+			collectAndProbe(svc)
+			initial := availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Resume)
+			if tc.wantReason == "" {
+				require.Equal(t, Available, initial.Status)
+			} else {
+				require.Equal(t, tc.wantReason, initial.Reason)
+			}
+			require.Equal(t, 1, reports())
+
+			require.NoError(t, svc.Reconnect("build-box"))
+			cleared := availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Resume)
+			assert.Equal(t, AvailabilityUnknown, cleared.Status)
+			assert.Equal(t, ReasonNotProbed, cleared.Reason)
+
+			collectAndProbe(svc)
+			assert.Equal(t, []string{collectScript, probeScript}, second.stdinScripts(),
+				"the next full collection probes the replacement connection")
+			assert.Equal(t, Available,
+				availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Resume).Status)
+			assert.Equal(t, 2, reports(), "the answer changes from not_probed back to the probe result")
+		})
+	}
+}
+
+// A probe that started before a manual reconnect belongs to the host's old
+// probe generation. It is not written when it finishes afterwards, and the
+// collection after reconnect starts a new probe without waiting for the old
+// one to finish first.
+func TestAvailability_AProbeStartedBeforeReconnectDoesNotWriteAfterIt(t *testing.T) {
+	firstAnswer := probeAnswer("cli claude found", "cli codex found")
+	secondAnswer := probeAnswer("cli claude missing", "cli codex found")
+	first := &controlledProbeConn{
+		fakeConn: &fakeConn{output: minimalOutput("s"), probeOutput: firstAnswer},
+		block:    make(chan struct{}),
+		started:  make(chan struct{}),
+	}
+	second := &fakeConn{output: minimalOutput("s"), probeOutput: secondAnswer}
+	var dialMu sync.Mutex
+	dials := 0
+	svc := newTestService(testOptions{
+		Hosts: func() []string { return []string{"build-box"} },
+		Dial: func(string) (Conn, error) {
+			dialMu.Lock()
+			defer dialMu.Unlock()
+			dials++
+			if dials == 1 {
+				return first, nil
+			}
+			return second, nil
 		},
+		RunLocal: (&probeHost{collection: minimalOutput("l")}).run,
 	})
 	defer svc.Close()
-	reports := func() int {
-		mu.Lock()
-		defer mu.Unlock()
-		return probeReports
+
+	snap := svc.Collect(context.Background())
+	require.Equal(t, HostOK, hostResult(t, snap, "build-box").Status)
+	select {
+	case <-first.started:
+	case <-time.After(time.Second):
+		require.Fail(t, "the first probe did not start")
 	}
 
-	collectAndProbe(svc)
-	require.Equal(t, Available,
-		availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Resume).Status,
-		"the first connection's probe found claude")
-	require.Equal(t, 1, reports())
-
 	require.NoError(t, svc.Reconnect("build-box"))
-	assert.Equal(t, Available,
-		availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Resume).Status,
-		"the configured host keeps its probe answer")
+	snap = svc.Collect(context.Background())
+	require.Equal(t, HostOK, hostResult(t, snap, "build-box").Status)
+	require.Eventually(t, func() bool {
+		scripts := second.stdinScripts()
+		return len(scripts) == 2 && scripts[1] == probeScript
+	}, time.Second, time.Millisecond, "the next collection starts a probe in the new generation")
 
-	collectAndProbe(svc)
-	assert.Equal(t, []string{collectScript}, second.stdins, "the answer is still fresh, so the replacement only collects")
-	assert.Equal(t, 1, reports(), "the same answer is not published again")
+	close(first.block)
+	waitProbes(svc)
+	got := availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Resume)
+	assert.Equal(t, Unavailable, got.Status)
+	assert.Equal(t, ReasonCLIMissing, got.Reason, "the replacement probe's answer, not the pre-reconnect one")
 }
 
 // A lightweight live observation recomputes availability too: a connection

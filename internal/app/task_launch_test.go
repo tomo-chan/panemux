@@ -115,6 +115,7 @@ func (o *fakeObserver) Collect(context.Context, string, ports.HostCollectionMode
 }
 func (o *fakeObserver) StartProbe(string)                    {}
 func (o *fakeObserver) Reprobe(host string)                  { o.reprobes = append(o.reprobes, host) }
+func (o *fakeObserver) ClearProbe(string)                    {}
 func (o *fakeObserver) CLIProbe(string) ports.CLIProbeResult { return o.probe }
 func (o *fakeObserver) RetainHosts([]string)                 {}
 func (o *fakeObserver) CancelProbes()                        {}

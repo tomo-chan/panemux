@@ -76,8 +76,9 @@ not fail the request (`200` even if all fail).
 
 ## `POST /api/tasks/hosts/{name}/reconnect`
 
-Drops the named `ssh_connections` host's dashboard connection and remembered failure so the next
-`GET /api/tasks` dials immediately. Returns `204`, `404` for an unknown host, or `403` cross-site.
+Drops the named `ssh_connections` host's dashboard connection and remembered connection failure so
+the next `GET /api/tasks` dials immediately, and clears its remembered CLI probe answer so that
+collection probes it again. Returns `204`, `404` for an unknown host, or `403` cross-site.
 
 ## `PUT /api/tasks/records`
 

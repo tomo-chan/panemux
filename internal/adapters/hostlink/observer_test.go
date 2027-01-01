@@ -407,10 +407,10 @@ func TestObserverProbeCompletingAfterConnectionReplacementIsKept(t *testing.T) {
 	assert.Equal(t, []string{"dev"}, reported)
 }
 
-// A probe failure is transport evidence when the connection it used has
-// already been replaced: it is discarded rather than cached, so the next
-// probe can run over the replacement connection immediately.
-func TestObserverProbeFailureAfterConnectionReplacementIsDiscarded(t *testing.T) {
+// A probe failure belongs to the configured host too. One already running
+// when its connection is replaced is still the host's answer when it
+// completes, so the replacement connection is not probed within the TTL.
+func TestObserverProbeFailureCompletingAfterConnectionReplacementIsKept(t *testing.T) {
 	var first, second *probeTestConn
 	dialed := 0
 	pool := hostexec.New(hostexec.Options{
@@ -447,20 +447,17 @@ func TestObserverProbeFailureAfterConnectionReplacementIsDiscarded(t *testing.T)
 	close(first.block)
 	observer.probeRuns.Wait()
 
-	assert.False(t, observer.CLIProbe("dev").Current, "a failure from the replaced connection is not a probe answer")
+	failed := observer.CLIProbe("dev")
+	require.True(t, failed.Current, "a probe failure answers for the configured host")
+	assert.Contains(t, failed.Error, "connection closed")
 	observer.StartProbe("dev")
 	observer.probeRuns.Wait()
-	assert.Equal(t, 1, second.runCount(), "the next probe uses the replacement connection")
-	answered := observer.CLIProbe("dev")
-	require.True(t, answered.Current)
-	assert.Empty(t, answered.Error)
+	assert.Equal(t, 0, second.runCount(), "the cached host failure suppresses probing the replacement")
 }
 
-// A probe failure belongs to the connection that produced it. While that
-// connection is current it is cached for the TTL, but replacing the
-// connection makes the failure stale: the next collection probes the
-// replacement instead of waiting out the old connection's TTL.
-func TestObserverProbeFailureBeforeConnectionReplacementDoesNotSuppressReplacement(t *testing.T) {
+// A cached probe failure survives connection replacement for its TTL, just
+// as a successful answer does.
+func TestObserverProbeFailureSurvivesConnectionReplacement(t *testing.T) {
 	var first, second *probeTestConn
 	dialed := 0
 	pool := hostexec.New(hostexec.Options{
@@ -493,15 +490,61 @@ func TestObserverProbeFailureBeforeConnectionReplacementDoesNotSuppressReplaceme
 
 	observer.StartProbe("dev")
 	observer.probeRuns.Wait()
-	assert.Equal(t, 1, first.runCount(), "the current connection's failure is cached within the TTL")
+	assert.Equal(t, 1, first.runCount(), "the failure is cached within the TTL")
 
 	require.NoError(t, pool.Reconnect("dev"))
 	_, err = pool.Connect(context.Background(), "dev")
 	require.NoError(t, err)
 	observer.StartProbe("dev")
 	observer.probeRuns.Wait()
-	assert.Equal(t, 1, second.runCount(), "the replacement connection is probed despite the old failure's age")
-	answered := observer.CLIProbe("dev")
-	require.True(t, answered.Current)
-	assert.Empty(t, answered.Error)
+	assert.Equal(t, 0, second.runCount(), "the replacement connection is not probed within the old answer's TTL")
+	kept := observer.CLIProbe("dev")
+	require.True(t, kept.Current)
+	assert.Contains(t, kept.Error, "connection closed")
+}
+
+func TestObserverClearProbeDropsSuccessAndFailureAndProbesAgain(t *testing.T) {
+	for name, tc := range map[string]struct{ err error }{
+		"success": {err: nil},
+		"failure": {err: errors.New("probe failed")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runner := &probeRunner{probeErr: tc.err}
+			observer, _ := newProbeObserver(t, runner, nil)
+			if tc.err == nil {
+				runner.setProbe(probeAnswerFor(observer.probeAgents), nil)
+			}
+
+			observer.StartProbe("")
+			observer.probeRuns.Wait()
+			require.True(t, observer.CLIProbe("").Current)
+
+			observer.ClearProbe("")
+			assert.False(t, observer.CLIProbe("").Current)
+			observer.StartProbe("")
+			observer.probeRuns.Wait()
+			assert.Equal(t, 2, runner.probeCount())
+			assert.True(t, observer.CLIProbe("").Current)
+		})
+	}
+}
+
+// Clearing a host's probe invalidates the generation a running probe
+// started in: its answer is not written when it finishes afterwards.
+func TestObserverClearProbeDiscardsAProbeStartedBeforeIt(t *testing.T) {
+	runner := &probeRunner{block: make(chan struct{})}
+	observer, _ := newProbeObserver(t, runner, nil)
+	runner.setProbe(probeAnswerFor(observer.probeAgents), nil)
+
+	observer.StartProbe("")
+	require.Eventually(t, func() bool { return runner.probeCount() == 1 }, time.Second, time.Millisecond)
+	observer.ClearProbe("")
+	close(runner.block)
+	observer.probeRuns.Wait()
+
+	assert.False(t, observer.CLIProbe("").Current)
+	observer.StartProbe("")
+	observer.probeRuns.Wait()
+	assert.Equal(t, 2, runner.probeCount())
+	assert.True(t, observer.CLIProbe("").Current)
 }

@@ -488,7 +488,8 @@ func (s *Service) runHostScript(ctx context.Context, name, script, what string) 
 }
 
 // Reconnect discards a host's connection and any remembered failure, so the
-// next collection dials it straight away. A dial still in flight is
+// next collection dials it straight away, and clears the host's remembered
+// probe answer so that collection probes it again. A dial still in flight is
 // discarded too: it was made with the details the reconnect is meant to
 // replace — the host was edited while it showed connecting — so its failure
 // is not remembered and its connection is closed when it arrives.
@@ -496,6 +497,7 @@ func (s *Service) Reconnect(name string) error {
 	if err := s.execution.Reconnect(name); err != nil {
 		return err //nolint:wrapcheck // preserve shared pool errors
 	}
+	s.observer.ClearProbe(name)
 	s.invalidateObservation(name)
 	s.availabilityObserved(name)
 	return nil
