@@ -188,12 +188,12 @@ jobs:
         run: make test-docs-okf check-docs-okf
 
       # The pre-push hook checks only what a push touches (issue #335), so CI is
-      # where every suite `make check` holds has to run. These three had no
-      # step anywhere: the pre-push selector's own tests, the red-check's and
-      # the TLA+ transition exporter's.
-      - name: Test (pre-push selector, red-check, model-check exporter)
+      # where every suite `make check` holds has to run. These checks had no
+      # step anywhere: the pre-push selector's own tests, the red-check's, and
+      # the agmsg automation contract tests.
+      - name: Test (pre-push selector, red-check, agmsg automation)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: make test-pre-push test-efficacy test-model-check test-agmsg-automation
+        run: make test-pre-push test-efficacy test-agmsg-automation
 
       - name: Install Playwright browsers
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

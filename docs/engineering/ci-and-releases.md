@@ -35,7 +35,7 @@ For runtime version pins and local toolchain behavior, see
   `Test (Go, fixture agent)`, `Test (Frontend)`, `Test (runtime contracts)`,
   `Test (agent hooks)`, `Test (sandbox-safe scripts)`,
   `Test and validate the OKF documentation bundle`,
-  `Test (pre-push selector, red-check, model-check exporter)`, and `Test (E2E)`). In addition,
+  `Test (pre-push selector, red-check, agmsg automation)`, and `Test (E2E)`). In addition,
   `scripts/octocov_metrics.py` builds four informational custom-metric JSON sets: the Frontend
   coverage summary's Lines/Branches/Functions/Statements percentages, the Go coverage profile's
   unexecuted-block totals (reusing `scripts/coverage_blocks.sh`), per-page-state and total axe
@@ -178,17 +178,11 @@ Workflows run on `ubuntu-latest` (Ubuntu 26.04), except `ci.yml` and `release-pl
 ## Model-checking job
 
 `.github/workflows/model-check.yml` is path-filtered (not a branch-protection required check) and
-runs two formal-verification jobs outside `make check`:
+runs the Alloy formal-verification job outside `make check`. The job checks every
+`docs/models/*.als` model and requires all `check` commands to return `UNSAT`.
 
-- **`alloy`**: Checks every `docs/models/*.als` model and requires all `check` commands to return `UNSAT`.
-- **`tlc`**: Runs Tier 2 (`make model-check`) over `spec/agentboard/*.tla` and verifies zero diff
-  against committed transition tables under `internal/board/testdata/`
-  ([State-machine model checking](testing.md#state-machine-model-checking)).
-
-Both jars are version-pinned and SHA256-checksummed (`TLA_TOOLS_VERSION`, `TLA_TOOLS_JAR_SHA256`).
-A TLC invariant violation indicates a spec or design defect; a non-empty table diff means the spec
-and committed table drifted—regenerate with `make model-check-write` and commit (never hand-edit).
-`make test-model-check` runs on every PR in `ci.yml` to verify the exporter offline.
+The Alloy jar is version-pinned and SHA256-checksummed. A counterexample or unexpected `SAT` result
+indicates a model or design defect.
 
 ## E2E failure traces
 

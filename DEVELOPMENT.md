@@ -122,11 +122,6 @@ Run `MUTATION_BASE=origin/main make mutation` for PRs; it measures the directori
 `mutation_scope.txt`. Follow [Mutation testing](docs/engineering/quality-gates.md#mutation-testing-make-mutation)
 for gremlins setup, failing outcomes, and typed, justified exemptions.
 
-### Model checking (`make model-check`, issue #168)
-
-Never hand-edit transition JSON: update .tla/.cfg, run `make model-check-write`, and commit the diff.
-[State-machine model checking](docs/engineering/testing.md#state-machine-model-checking) separates always-on conformance from optional TLC.
-
 ### Red-check (`make efficacy`)
 
 Changed tests must fail without their implementation diff. Run `make efficacy` for `fix` PRs;
@@ -137,11 +132,11 @@ follow [Red-check](docs/engineering/quality-gates.md#red-check-make-efficacy) fo
 - `make check` must pass before `make build`.
 - Before reporting implementation complete, `make check` must pass when run by hand, or the pull request's CI must pass. The pre-push hook does not run the full suite unconditionally (see [Push protection](#push-protection)).
 - There are no exceptions for frontend-only, docs-adjacent, or "small" code changes.
-- Test commands: `make test-verify`, `make test-go`, `make test-go-fixture-agent`, `make test-frontend`, `make test-e2e`, `make test`, `make test-hooks`, `make test-pre-push`, `make test-tmpdir-guard`, `make test-install-hooks`, `make test-golangci-lint-cache`, `make test-golangci-lint`, `make test-golangci-lint-install`, `make test-protoc-install`, `make test-depguard-architecture`, `make test-require-pty`, `make test-octocov-ci`, `make test-efficacy`, `make test-scenarios-check`, `make test-docs-links`, `make test-screenshots-check`, `make test-coverage-blocks`, `make test-mutation`, `make test-model-check`
+- Test commands: `make test-verify`, `make test-go`, `make test-go-fixture-agent`, `make test-frontend`, `make test-e2e`, `make test`, `make test-hooks`, `make test-pre-push`, `make test-tmpdir-guard`, `make test-install-hooks`, `make test-golangci-lint-cache`, `make test-golangci-lint`, `make test-golangci-lint-install`, `make test-protoc-install`, `make test-depguard-architecture`, `make test-require-pty`, `make test-octocov-ci`, `make test-efficacy`, `make test-scenarios-check`, `make test-docs-links`, `make test-screenshots-check`, `make test-coverage-blocks`, `make test-mutation`
 - Ledger command: `make check-scenarios`
 - Documentation commands: `make check-docs-links`, `make test-docs-links`, `make check-docs-okf`, `make test-docs-okf`
 - Pull-request-only gates: `make efficacy`, `COVERAGE_BLOCKS_BASE=origin/main make coverage-blocks`, and `MUTATION_BASE=origin/main make mutation` (all three fail the build)
-- Optional test tools: `python3` for model-check exporter and agmsg automation tests, `jq` for
+- Optional test tools: `python3` for agmsg automation tests, `jq` for
   hook tests. Missing tools skip those checks locally; missing Python fails agmsg automation in CI.
 - `make bench` measures without thresholds; see [Performance benchmarks](docs/engineering/quality-gates.md#performance-benchmarks).
 - Follow the [accessibility ceiling procedure](docs/engineering/quality-gates.md#accessibility-ceilings)
