@@ -99,6 +99,7 @@ func (r *Router) Status() DeliveryStatus {
 	for _, row := range r.pending {
 		entry := result.ByDestination[row.destination]
 		entry.Pending++
+		//mutation:exempt[CONDITIONALS_BOUNDARY] EQUIVALENT: assigning an equal duration cannot change the maximum
 		if age := now.Sub(row.firstFailure); age > entry.OldestPendingFor {
 			entry.OldestPendingFor = age
 		}

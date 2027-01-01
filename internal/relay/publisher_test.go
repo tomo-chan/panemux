@@ -543,10 +543,9 @@ func TestPublisherReturnsRecoveryPositionAndSaveFailures(t *testing.T) {
 	})
 }
 
-func TestPublisherEmptyHistoryPaginationStopsWhenOlderPagesEnd(t *testing.T) {
+func TestPublisherEmptyHistoryPaginationStopsWhenFirstOlderPageIsEmpty(t *testing.T) {
 	rows := []HistoryRow{
 		publisherRow("row-1", "one"), publisherRow("row-2", "two"), publisherRow("row-3", "three"),
-		publisherRow("row-4", "four"), publisherRow("row-5", "five"), publisherRow("row-6", "six"),
 	}
 	outbox := &fakeOutbox{rows: rows}
 	store := &memoryCursorStore{
@@ -555,9 +554,27 @@ func TestPublisherEmptyHistoryPaginationStopsWhenOlderPagesEnd(t *testing.T) {
 	transport := &fakeRelayTransport{}
 	publisher := newTestPublisher(t, outbox, store, transport)
 	require.NoError(t, publisher.PublishPending(context.Background()))
-	require.Len(t, transport.delivered(), 6)
+	require.Len(t, transport.delivered(), 3)
 	assert.Equal(t, "row-1", transport.delivered()[0].Row.ID)
-	assert.Equal(t, "row-6", transport.delivered()[5].Row.ID)
+	assert.Equal(t, "row-3", transport.delivered()[2].Row.ID)
+}
+
+func TestPublisherEmptyHistoryPaginationStopsWhenOlderPagesEnd(t *testing.T) {
+	rows := []HistoryRow{
+		publisherRow("row-1", "one"), publisherRow("row-2", "two"), publisherRow("row-3", "three"),
+		publisherRow("row-4", "four"), publisherRow("row-5", "five"), publisherRow("row-6", "six"),
+		publisherRow("row-7", "seven"),
+	}
+	outbox := &fakeOutbox{rows: rows}
+	store := &memoryCursorStore{
+		snapshot: CursorSnapshot{Team: "panemux", EmptyHistory: true}, present: true,
+	}
+	transport := &fakeRelayTransport{}
+	publisher := newTestPublisher(t, outbox, store, transport)
+	require.NoError(t, publisher.PublishPending(context.Background()))
+	require.Len(t, transport.delivered(), 7)
+	assert.Equal(t, "row-1", transport.delivered()[0].Row.ID)
+	assert.Equal(t, "row-7", transport.delivered()[6].Row.ID)
 }
 
 func TestPublisherEmptyHistoryPaginationReturnsReadFailure(t *testing.T) {

@@ -117,13 +117,20 @@ func newTestRouter(t *testing.T, links map[string]DestinationLink, clock Clock) 
 	return router
 }
 
+func routerTestContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	t.Cleanup(cancel)
+	return ctx
+}
+
 func TestRouterDeliversQualifiedRecipientWithSourceNamespace(t *testing.T) {
 	destination := &fakeDestinationLink{members: []string{"bob"}}
 	source := &fakeDestinationLink{}
 	links := map[string]DestinationLink{"ssh:dev": destination, "local": source}
 	router := newTestRouter(t, links, newManualClock())
 
-	outcome, err := router.HandleRow(context.Background(), "local", routerRow("bob@ssh:dev"))
+	outcome, err := router.HandleRow(routerTestContext(t), "local", routerRow("bob@ssh:dev"))
 	require.NoError(t, err)
 	assert.Equal(t, OutcomeDelivered, outcome)
 	writes := destination.snapshotWrites()
@@ -137,7 +144,8 @@ func TestRouterDeliversQualifiedRecipientWithSourceNamespace(t *testing.T) {
 
 func TestRouterAcksTerminalRowsWithoutForwarding(t *testing.T) {
 	destination := &fakeDestinationLink{members: []string{"bob"}}
-	router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination}, newManualClock())
+	source := &fakeDestinationLink{}
+	router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination, "local": source}, newManualClock())
 	for _, test := range []struct {
 		name string
 		row  HistoryRow
@@ -182,12 +190,13 @@ func TestRouterAcksTerminalRowsWithoutForwarding(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			outcome, err := router.HandleRow(context.Background(), "local", test.row)
+			outcome, err := router.HandleRow(routerTestContext(t), "local", test.row)
 			require.NoError(t, err)
 			assert.Equal(t, OutcomeTerminal, outcome)
 		})
 	}
 	assert.Empty(t, destination.snapshotWrites())
+	assert.Empty(t, source.snapshotWrites())
 }
 
 func TestRouterWritesImmediateNonDeliveryForIncorrectDestinations(t *testing.T) {
@@ -206,7 +215,7 @@ func TestRouterWritesImmediateNonDeliveryForIncorrectDestinations(t *testing.T) 
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			before := len(source.snapshotWrites())
-			outcome, err := router.HandleRow(context.Background(), "local", routerRow(test.to))
+			outcome, err := router.HandleRow(routerTestContext(t), "local", routerRow(test.to))
 			require.NoError(t, err)
 			assert.Equal(t, OutcomeNonDelivery, outcome)
 			writes := source.snapshotWrites()
@@ -251,7 +260,7 @@ func TestRouterWritesImmediateNonDeliveryForOversizedRows(t *testing.T) {
 			source := &fakeDestinationLink{}
 			router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination, "local": source}, newManualClock())
 
-			outcome, err := router.HandleRow(context.Background(), "local", test.row)
+			outcome, err := router.HandleRow(routerTestContext(t), "local", test.row)
 			require.NoError(t, err)
 			assert.Equal(t, OutcomeNonDelivery, outcome)
 			assert.Empty(t, destination.snapshotWrites(), "oversized rows never reach the destination sink")
@@ -264,6 +273,36 @@ func TestRouterWritesImmediateNonDeliveryForOversizedRows(t *testing.T) {
 			assert.NotContains(t, writes[0].Body, "payload")
 		})
 	}
+}
+
+func TestRouterDeliversExactlyMaximumBody(t *testing.T) {
+	destination := &fakeDestinationLink{members: []string{"bob"}}
+	source := &fakeDestinationLink{}
+	router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination, "local": source}, newManualClock())
+	row := routerRow("bob@ssh:dev")
+	row.Body = strings.Repeat("x", MaxBodyBytes)
+
+	outcome, err := router.HandleRow(routerTestContext(t), "local", row)
+	require.NoError(t, err)
+	assert.Equal(t, OutcomeDelivered, outcome)
+	writes := destination.snapshotWrites()
+	require.Len(t, writes, 1)
+	assert.Len(t, writes[0].Body, MaxBodyBytes)
+	assert.Empty(t, source.snapshotWrites())
+}
+
+func TestRouterTreatsInvalidExactlyMaximumBodyAsTerminal(t *testing.T) {
+	destination := &fakeDestinationLink{members: []string{"bob"}}
+	source := &fakeDestinationLink{}
+	router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination, "local": source}, newManualClock())
+	row := routerRow("bob@ssh:dev")
+	row.Body = "\x00" + strings.Repeat("x", MaxBodyBytes-1)
+
+	outcome, err := router.HandleRow(routerTestContext(t), "local", row)
+	require.NoError(t, err)
+	assert.Equal(t, OutcomeTerminal, outcome)
+	assert.Empty(t, destination.snapshotWrites())
+	assert.Empty(t, source.snapshotWrites(), "terminal rows are complete without sender-visible notices")
 }
 
 func TestRouterOversizedNoticeMustBeWrittenBeforeAck(t *testing.T) {
@@ -281,9 +320,11 @@ func TestRouterOversizedNoticeMustBeWrittenBeforeAck(t *testing.T) {
 	row := routerRow("bob@ssh:dev")
 	row.Body = ""
 	row.BodyOversized = true
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	result := make(chan string, 1)
 	go func() {
-		outcome, err := router.HandleRow(context.Background(), "local", row)
+		outcome, err := router.HandleRow(ctx, "local", row)
 		if err != nil {
 			result <- "error: " + err.Error()
 			return
@@ -312,7 +353,7 @@ func TestRouterTreatsUnavailableDestinationAsImmediateNonDelivery(t *testing.T) 
 	source := &fakeDestinationLink{}
 	router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination, "local": source}, newManualClock())
 
-	outcome, err := router.HandleRow(context.Background(), "local", routerRow("bob@ssh:dev"))
+	outcome, err := router.HandleRow(routerTestContext(t), "local", routerRow("bob@ssh:dev"))
 	require.NoError(t, err)
 	assert.Equal(t, OutcomeNonDelivery, outcome)
 	require.Len(t, source.snapshotWrites(), 1)
@@ -324,9 +365,11 @@ func TestRouterRetriesTransientWriteAndExposesDeliveryStatus(t *testing.T) {
 	source := &fakeDestinationLink{}
 	clock := newManualClock()
 	router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination, "local": source}, clock)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	result := make(chan string, 1)
 	go func() {
-		outcome, err := router.HandleRow(context.Background(), "local", routerRow("bob@ssh:dev"))
+		outcome, err := router.HandleRow(ctx, "local", routerRow("bob@ssh:dev"))
 		if err != nil {
 			result <- "error: " + err.Error()
 			return
@@ -363,14 +406,36 @@ func waitForRouterTimer(t *testing.T, clock *manualClock) {
 	require.Eventually(t, func() bool { return clock.timerCount() > 0 }, time.Second, time.Millisecond)
 }
 
+func TestRouterDoesNotWarnBeforeTenMinutes(t *testing.T) {
+	destination := &fakeDestinationLink{members: []string{"bob"}, writeErr: errors.New("ssh down")}
+	source := &fakeDestinationLink{}
+	clock := newManualClock()
+	router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination, "local": source}, clock)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := router.HandleRow(ctx, "local", routerRow("bob@ssh:dev"))
+		result <- err
+	}()
+	require.Eventually(t, func() bool { return destination.writesCount() == 1 }, time.Second, time.Millisecond)
+	waitForRouterTimer(t, clock)
+
+	assert.Empty(t, source.snapshotWrites(), "the first retry is before the ten-minute warning boundary")
+	cancel()
+	require.Error(t, <-result)
+}
+
 func TestRouterWritesTenMinuteWarningAndFinalNonDelivery(t *testing.T) {
 	destination := &fakeDestinationLink{members: []string{"bob"}, writeErr: errors.New("ssh down")}
 	source := &fakeDestinationLink{}
 	clock := newManualClock()
 	router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination, "local": source}, clock)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	result := make(chan string, 1)
 	go func() {
-		outcome, err := router.HandleRow(context.Background(), "local", routerRow("bob@ssh:dev"))
+		outcome, err := router.HandleRow(ctx, "local", routerRow("bob@ssh:dev"))
 		if err != nil {
 			result <- "error: " + err.Error()
 			return
@@ -424,9 +489,11 @@ func TestRouterSuccessfulDeliveryDropsFailedWarningRetry(t *testing.T) {
 	source := &fakeDestinationLink{writeErr: errors.New("source down")}
 	clock := newManualClock()
 	router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination, "local": source}, clock)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	result := make(chan string, 1)
 	go func() {
-		outcome, err := router.HandleRow(context.Background(), "local", routerRow("bob@ssh:dev"))
+		outcome, err := router.HandleRow(ctx, "local", routerRow("bob@ssh:dev"))
 		if err != nil {
 			result <- "error: " + err.Error()
 			return
@@ -481,7 +548,7 @@ func TestRouterRowsFromDifferentHostsAreIndependent(t *testing.T) {
 
 	row := routerRow("carol@ssh:open")
 	row.ID = "open-row"
-	outcome, err := router.HandleRow(context.Background(), "ssh:source-b", row)
+	outcome, err := router.HandleRow(routerTestContext(t), "ssh:source-b", row)
 	require.NoError(t, err)
 	assert.Equal(t, OutcomeDelivered, outcome)
 	cancel()
@@ -513,10 +580,43 @@ func TestRouterConstructorValidation(t *testing.T) {
 	require.ErrorContains(t, err, "requires destination links")
 }
 
+func TestRouterTimingConfigurationBoundaries(t *testing.T) {
+	links := func() map[string]DestinationLink { return nil }
+	for _, test := range []struct {
+		name             string
+		retryInterval    time.Duration
+		operationTimeout time.Duration
+		wantRetry        time.Duration
+		wantOperation    time.Duration
+	}{
+		{
+			name: "positive values stay configured", retryInterval: time.Millisecond, operationTimeout: 2 * time.Second,
+			wantRetry: time.Millisecond, wantOperation: 2 * time.Second,
+		},
+		{
+			name: "zero values use defaults", wantRetry: defaultRouterRetryInterval,
+			wantOperation: defaultRouterOperationTimout,
+		},
+		{
+			name: "negative values use defaults", retryInterval: -time.Millisecond, operationTimeout: -time.Second,
+			wantRetry: defaultRouterRetryInterval, wantOperation: defaultRouterOperationTimout,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			router, err := NewRouter(RouterConfig{
+				Team: "panemux", Links: links, RetryInterval: test.retryInterval, OperationTimeout: test.operationTimeout,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, test.wantRetry, router.retryInterval)
+			assert.Equal(t, test.wantOperation, router.operationTimeout)
+		})
+	}
+}
+
 func TestRouterReturnsMalformedNoticeFailure(t *testing.T) {
 	source := &fakeDestinationLink{writeErr: ErrInvalidWrite}
 	router := newTestRouter(t, map[string]DestinationLink{"local": source}, newManualClock())
-	_, err := router.HandleRow(context.Background(), "local", routerRow("bob@not a host"))
+	_, err := router.HandleRow(routerTestContext(t), "local", routerRow("bob@not a host"))
 	require.ErrorIs(t, err, ErrInvalidWrite)
 }
 
@@ -526,7 +626,7 @@ func TestRouterReturnsOversizedNoticeFailure(t *testing.T) {
 	row := routerRow("bob@ssh:dev")
 	row.Body = ""
 	row.BodyOversized = true
-	_, err := router.HandleRow(context.Background(), "local", row)
+	_, err := router.HandleRow(routerTestContext(t), "local", row)
 	require.ErrorIs(t, err, ErrInvalidWrite)
 }
 
@@ -540,6 +640,14 @@ func TestRouterCanceledBeforeDestinationAttempt(t *testing.T) {
 
 func TestRouterDestinationAttemptClassifiesRosterAndWriteFailures(t *testing.T) {
 	row := routerRow("bob@ssh:dev")
+	t.Run("successful write", func(t *testing.T) {
+		destination := &fakeDestinationLink{members: []string{"bob"}}
+		router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination}, newManualClock())
+		delivered, permanent, transient := router.tryDestination(context.Background(), "local", row, "bob", "ssh:dev")
+		assert.True(t, delivered)
+		assert.Empty(t, permanent)
+		assert.NoError(t, transient)
+	})
 	t.Run("transient roster failure", func(t *testing.T) {
 		destination := &fakeDestinationLink{membersErr: errors.New("roster unavailable")}
 		router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination}, newManualClock())
@@ -573,6 +681,16 @@ func TestRouterDestinationAttemptClassifiesRosterAndWriteFailures(t *testing.T) 
 	}
 }
 
+func TestRouterWriteNoticeSuccessPaths(t *testing.T) {
+	source := &fakeDestinationLink{}
+	router := newTestRouter(t, map[string]DestinationLink{"local": source}, newManualClock())
+	row := routerRow("bob@ssh:dev")
+
+	require.NoError(t, router.writeNoticeOnce(context.Background(), "local", row, "incorrect", "body"))
+	require.NoError(t, router.writeNoticeUntilDone(routerTestContext(t), "local", row, "incorrect", "body"))
+	assert.Len(t, source.snapshotWrites(), 2)
+}
+
 func TestRouterNoticeSourceLookupFailures(t *testing.T) {
 	router := newTestRouter(t, map[string]DestinationLink{}, newManualClock())
 	_, err := router.sourceLink("ssh:missing")
@@ -593,9 +711,11 @@ func TestRouterReturnsFailedTerminalNotices(t *testing.T) {
 			}}
 			clock := newManualClock()
 			router := newTestRouter(t, map[string]DestinationLink{"ssh:dev": destination, "local": source}, clock)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			result := make(chan error, 1)
 			go func() {
-				_, err := router.HandleRow(context.Background(), "local", routerRow("bob@ssh:dev"))
+				_, err := router.HandleRow(ctx, "local", routerRow("bob@ssh:dev"))
 				result <- err
 			}()
 			require.Eventually(t, func() bool { return destination.writesCount() == 1 }, time.Second, time.Millisecond)
