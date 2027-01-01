@@ -221,16 +221,7 @@ func startCommandConnDialTestServer(t *testing.T, signer ssh.Signer) SSHConfig {
 	}
 }
 
-func TestDialCommandConnEndpointIdentityUsesVerifiedHostKeyAndUser(t *testing.T) {
-	signer := testSSHSigner(t)
-	conn, err := DialCommandConn(startCommandConnDialTestServer(t, signer))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
-
-	assert.Equal(t, "sshkey:demo@"+ssh.FingerprintSHA256(signer.PublicKey()), conn.EndpointIdentity())
-}
-
-func TestDialCommandConnDoesNotIdentifyAnUnverifiedHostKey(t *testing.T) {
+func TestDialCommandConnRejectsAnUnverifiedHostKey(t *testing.T) {
 	serverSigner := testSSHSigner(t)
 	cfg := startCommandConnDialTestServer(t, serverSigner)
 	otherSigner := testSSHSigner(t)
@@ -239,30 +230,7 @@ func TestDialCommandConnDoesNotIdentifyAnUnverifiedHostKey(t *testing.T) {
 	require.NoError(t, os.WriteFile(cfg.KnownHostsFile, []byte(knownHostsLine), 0o600))
 
 	_, err := DialCommandConn(cfg)
-	require.Error(t, err, "a host key rejected by known_hosts must never become an endpoint identity")
-}
-
-func TestDialCommandConnEndpointIdentityChangesWithHostKeyOrUser(t *testing.T) {
-	firstSigner := testSSHSigner(t)
-	first, err := DialCommandConn(startCommandConnDialTestServer(t, firstSigner))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = first.Close() })
-
-	secondSigner := testSSHSigner(t)
-	second, err := DialCommandConn(startCommandConnDialTestServer(t, secondSigner))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = second.Close() })
-
-	otherUserConfig := startCommandConnDialTestServer(t, firstSigner)
-	otherUserConfig.User = "other"
-	otherUser, err := DialCommandConn(otherUserConfig)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = otherUser.Close() })
-
-	assert.NotEqual(t, first.EndpointIdentity(), second.EndpointIdentity(),
-		"a replacement host key is a replacement endpoint")
-	assert.NotEqual(t, first.EndpointIdentity(), otherUser.EndpointIdentity(),
-		"a different login user owns a different agmsg store")
+	require.Error(t, err, "a host key rejected by known_hosts must not connect")
 }
 
 func TestDialCommandConnReportsADialFailure(t *testing.T) {
@@ -332,7 +300,7 @@ func TestCommandConnLimitsConcurrentExecSessionsAndRespectsContext(t *testing.T)
 		inFlight.Add(-1)
 		return testSSHResponse{stdout: command}
 	})
-	conn := newCommandConnWithLimits(client, nil, 2, 0, 0, "")
+	conn := newCommandConnWithLimits(client, nil, 2, 0, 0)
 	t.Cleanup(func() { _ = conn.Close() })
 
 	done := make(chan error, 2)
@@ -356,7 +324,7 @@ func TestCommandConnLimitsConcurrentExecSessionsAndRespectsContext(t *testing.T)
 
 func TestCommandConnKeepaliveClosesDeadConnection(t *testing.T) {
 	client, transport := startSessionTestSSHServer(t, nil)
-	conn := newCommandConnWithLimits(client, nil, commandMaxSessions, 20*time.Millisecond, 20*time.Millisecond, "")
+	conn := newCommandConnWithLimits(client, nil, commandMaxSessions, 20*time.Millisecond, 20*time.Millisecond)
 	t.Cleanup(func() { _ = conn.Close() })
 
 	// Drop the underlying transport so the periodic keepalive fails and closes

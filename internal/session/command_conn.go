@@ -36,13 +36,12 @@ const (
 // ssh_connections entry and reuses it across task observation, messaging, and host tools;
 // it is never shared with a pane, which keeps its own connection.
 type CommandConn struct {
-	keepaliveCtx     context.Context
-	client           *ssh.Client
-	jumpClient       *ssh.Client // non-nil when connected via ProxyJump; closed after client
-	sem              chan struct{}
-	stopKeepalive    context.CancelFunc
-	endpointIdentity string
-	closeOnce        sync.Once
+	keepaliveCtx  context.Context
+	client        *ssh.Client
+	jumpClient    *ssh.Client // non-nil when connected via ProxyJump; closed after client
+	sem           chan struct{}
+	stopKeepalive context.CancelFunc
+	closeOnce     sync.Once
 }
 
 // DialUnix opens only an SSH direct-streamlocal channel on the shared command
@@ -77,35 +76,16 @@ func (c *CommandConn) DialUnix(ctx context.Context, path string) (net.Conn, erro
 // DialCommandConn connects with the same dialer panes use, so ProxyJump,
 // ProxyCommand and known_hosts verification behave identically.
 func DialCommandConn(cfg SSHConfig) (*CommandConn, error) {
-	var hostKey ssh.PublicKey
-	client, jumpClient, err := dialSSHClientObserved(cfg, func(key ssh.PublicKey) { hostKey = key })
+	client, jumpClient, err := dialSSHClient(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return newCommandConnWithIdentity(client, jumpClient, sshEndpointIdentity(cfg.User, hostKey)), nil
+	return newCommandConn(client, jumpClient), nil
 }
-
-// sshEndpointIdentity is the stable destination identity relay cursors use:
-// the verified target host key, not the alias, network route, or credentials
-// that happened to reach it, plus the login user whose agmsg store the
-// connection reads. It intentionally omits hostname and port: moving DNS or
-// listening sockets does not move that user's store, while rotating the host
-// key does represent a replacement endpoint for relay purposes.
-func sshEndpointIdentity(user string, hostKey ssh.PublicKey) string {
-	return "sshkey:" + user + "@" + ssh.FingerprintSHA256(hostKey)
-}
-
-// EndpointIdentity returns the identity confirmed during this connection's
-// SSH handshake. Test constructors that bypass the dial path return empty.
-func (c *CommandConn) EndpointIdentity() string { return c.endpointIdentity }
 
 func newCommandConn(client, jumpClient *ssh.Client) *CommandConn {
-	return newCommandConnWithIdentity(client, jumpClient, "")
-}
-
-func newCommandConnWithIdentity(client, jumpClient *ssh.Client, endpointIdentity string) *CommandConn {
 	return newCommandConnWithLimits(
-		client, jumpClient, commandMaxSessions, commandKeepaliveInterval, commandKeepaliveTimeout, endpointIdentity,
+		client, jumpClient, commandMaxSessions, commandKeepaliveInterval, commandKeepaliveTimeout,
 	)
 }
 
@@ -113,16 +93,14 @@ func newCommandConnWithLimits(
 	client, jumpClient *ssh.Client,
 	maxSessions int,
 	keepaliveInterval, keepaliveTimeout time.Duration,
-	endpointIdentity string,
 ) *CommandConn {
 	keepaliveCtx, stopKeepalive := context.WithCancel(context.Background())
 	c := &CommandConn{
-		client:           client,
-		jumpClient:       jumpClient,
-		sem:              make(chan struct{}, maxSessions),
-		keepaliveCtx:     keepaliveCtx,
-		stopKeepalive:    stopKeepalive,
-		endpointIdentity: endpointIdentity,
+		client:        client,
+		jumpClient:    jumpClient,
+		sem:           make(chan struct{}, maxSessions),
+		keepaliveCtx:  keepaliveCtx,
+		stopKeepalive: stopKeepalive,
 	}
 	if keepaliveInterval > 0 {
 		go c.keepaliveLoop(keepaliveInterval, keepaliveTimeout)

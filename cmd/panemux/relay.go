@@ -12,8 +12,6 @@ import (
 	"panemux/internal/config"
 	"panemux/internal/host"
 	"panemux/internal/hostagent"
-	"panemux/internal/hostexec"
-	"panemux/internal/hosttools"
 	"panemux/internal/relay"
 )
 
@@ -48,12 +46,10 @@ func (s *relayService) Status() relay.DeliveryStatus {
 	return s.router.Status()
 }
 
-// setupRelay composes the cross-host relay. The function still receives the
-// execution/tool pool pieces used by the surrounding composition even though
-// the outbox design no longer reads remote agmsg stores through them; keeping
-// the signature narrow and explicit makes that removal visible in tests.
+// setupRelay composes the cross-host relay from the host-agent write, roster,
+// and stream paths plus the in-process local outbox.
 func setupRelay(
-	cfg *config.Config, _ *hostexec.Pool, _ *hosttools.Service,
+	cfg *config.Config,
 	writeViaAgent relayWriteFunc, rosterViaAgent relayRosterFunc, streamViaAgent relayStreamFunc,
 	readers ...func(func(*config.Config)),
 ) *relayService {

@@ -200,8 +200,6 @@ func (f *sshdRelayFixture) startRelay(ctx context.Context) func() {
 
 	service := setupRelay(
 		f.cfg,
-		f.handler.HostExecution(),
-		f.handler.HostTools(),
 		f.handler.WriteRelayMessage,
 		f.handler.RelayRoster,
 		f.handler.RelayStream,

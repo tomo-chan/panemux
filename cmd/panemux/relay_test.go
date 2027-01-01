@@ -30,11 +30,11 @@ func TestSetupRelayDisabledAndEnabledComposition(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	cfg := relayTestConfig()
 	cfg.Relay.Enabled = false
-	assert.Nil(t, setupRelay(cfg, nil, nil, nil, nil, nil))
+	assert.Nil(t, setupRelay(cfg, nil, nil, nil))
 	cfg.Relay.Enabled = true
 
 	cfg.SSHConnections["dev"] = config.SSHConnection{Host: "dev.example"}
-	service := setupRelay(cfg, nil, nil,
+	service := setupRelay(cfg,
 		func(context.Context, host.Host, relay.Write) error { return nil },
 		func(context.Context, host.Host, string) ([]string, error) { return nil, nil },
 		func(context.Context, host.Host, string, hostagent.RelayRowHandler) error { return nil },
@@ -122,7 +122,7 @@ func TestRelayServiceRemoteStreamRoutesRowsIndependently(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	service := setupRelay(cfg, nil, nil, recorder.write, recorder.roster, stream)
+	service := setupRelay(cfg, recorder.write, recorder.roster, stream)
 	require.NotNil(t, service)
 	service.localPublisher = nil
 	service.retryInterval = time.Hour
@@ -234,7 +234,7 @@ func TestSetupRelayUsesInjectedConfigReader(t *testing.T) {
 	readerCfg := relayTestConfig()
 	readerCfg.SSHConnections["reader"] = config.SSHConnection{Host: "reader.example"}
 	reader := func(visit func(*config.Config)) { visit(readerCfg) }
-	service := setupRelay(cfg, nil, nil,
+	service := setupRelay(cfg,
 		func(context.Context, host.Host, relay.Write) error { return nil },
 		func(context.Context, host.Host, string) ([]string, error) { return nil, nil },
 		func(context.Context, host.Host, string, hostagent.RelayRowHandler) error { return nil },
@@ -251,12 +251,12 @@ func TestSetupRelayCompositionFailures(t *testing.T) {
 		t.Setenv("XDG_STATE_HOME", t.TempDir())
 		cfg := relayTestConfig()
 		cfg.Relay.Team = "bad/team"
-		assert.Nil(t, setupRelay(cfg, nil, nil, nil, nil, nil))
+		assert.Nil(t, setupRelay(cfg, nil, nil, nil))
 	})
 	t.Run("cursor path", func(t *testing.T) {
 		t.Setenv("XDG_STATE_HOME", "relative-state")
 		cfg := relayTestConfig()
-		service := setupRelay(cfg, nil, nil, nil, nil, nil)
+		service := setupRelay(cfg, nil, nil, nil)
 		require.NotNil(t, service)
 		require.Error(t, service.localErr)
 		assert.Nil(t, service.localPublisher)
