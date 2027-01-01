@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -36,6 +39,9 @@ const (
 	sshdLocalSender  = "local-sender"
 	sshdRemoteReader = "remote-reader"
 	sshdRemoteSender = "remote-sender"
+
+	sshdRelaySetupTimeout      = 120 * time.Second
+	sshdRelayAcceptanceTimeout = 100 * time.Second
 )
 
 // sshdRelayConfigFromEnv is the disposable OpenSSH container endpoint started
@@ -110,7 +116,7 @@ func prepareSSHDRelayGoCacheEnvironment(t *testing.T, cacheRoot string) string {
 func newSSHDRelayFixture(t *testing.T) (*sshdRelayFixture, context.Context) {
 	t.Helper()
 	sshConfig := sshdRelayConfigFromEnv(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), sshdRelaySetupTimeout)
 	t.Cleanup(cancel)
 
 	// hostagent.Source's development-binary seam locates go.mod from the
@@ -202,7 +208,7 @@ func (f *sshdRelayFixture) startRelay(ctx context.Context) func() {
 		f.handler.ReadRelayConfig,
 	)
 	require.NotNil(f.t, service)
-	runCtx, stopRelay := context.WithCancel(ctx)
+	runCtx, stopRelay := context.WithCancel(context.Background())
 	relayDone := make(chan struct{})
 	go func() {
 		service.Run(runCtx)
@@ -249,6 +255,17 @@ if [ ! -x "$bin" ]; then echo 'panemux-agent is not installed' >&2; exit 1; fi
 exec "$bin" ` + operation
 	out, err := f.operator.Run(ctx, f.remote, script)
 	require.NoError(f.t, err, "agent %s: %s", operation, out)
+}
+
+func (f *sshdRelayFixture) restartAgentWithRewoundCursor(
+	ctx context.Context, cursor, downtimeRemoteBody, downtimeLocalBody string,
+) {
+	f.t.Helper()
+	f.stopOrStartAgent(ctx, "stop")
+	restoreRemoteAgentCursor(ctx, f.t, f.operator, cursor)
+	f.sendRemote(ctx, downtimeRemoteBody)
+	f.sendLocal(ctx, downtimeLocalBody)
+	f.stopOrStartAgent(ctx, "start")
 }
 
 func (f *sshdRelayFixture) assertLocalExactlyOnce(ctx context.Context, bodies ...string) {
@@ -404,14 +421,123 @@ func waitForRemoteRow(
 	return row
 }
 
+const sshdRemoteCursorStateScript = `if [ -n "${XDG_STATE_HOME:-}" ]; then
+	base=$XDG_STATE_HOME
+else
+	base=$HOME/.local/state
+fi
+path="$base/panemux/agent/relay-outbox.json"
+`
+
 func waitForRemoteAgentCursor(ctx context.Context, t *testing.T, execution host.Executor) {
 	t.Helper()
-	const script = `if [ -n "${XDG_STATE_HOME:-}" ]; then base=$XDG_STATE_HOME; else base=$HOME/.local/state; fi
-exec test -f "$base/panemux/agent/relay-outbox.json"`
+	const script = sshdRemoteCursorStateScript + `exec test -f "$path"`
 	require.Eventually(t, func() bool {
 		_, err := execution.Run(ctx, host.Host(sshdRelayHostKey), script)
 		return err == nil
 	}, 20*time.Second, 100*time.Millisecond, "the remote agent never initialized its relay cursor")
+}
+
+func markedOutputLine(output, begin, end string) (string, bool) {
+	lines := strings.Split(output, "\n")
+	for i, line := range lines {
+		if line != begin {
+			continue
+		}
+		for j := i + 1; j < len(lines); j++ {
+			if lines[j] == end {
+				return strings.Join(lines[i+1:j], "\n"), true
+			}
+		}
+	}
+	return "", false
+}
+
+func readRemoteAgentCursor(
+	ctx context.Context, execution host.Executor,
+) (string, error) {
+	const script = sshdRemoteCursorStateScript + `printf 'PANEMUX_CURSOR_BEGIN\n'
+cat "$path"
+printf '\nPANEMUX_CURSOR_END\n'
+`
+	out, err := execution.Run(ctx, host.Host(sshdRelayHostKey), script)
+	if err != nil {
+		return "", fmt.Errorf("read remote relay cursor: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	cursor, ok := markedOutputLine(string(out), "PANEMUX_CURSOR_BEGIN", "PANEMUX_CURSOR_END")
+	if !ok || cursor == "" {
+		return "", fmt.Errorf("remote relay cursor markers absent from %q", string(out))
+	}
+	var snapshot relay.CursorSnapshot
+	if err := json.Unmarshal([]byte(cursor), &snapshot); err != nil {
+		return "", fmt.Errorf("parse remote relay cursor: %w", err)
+	}
+	if snapshot.Team != sshdRelayTeam {
+		return "", fmt.Errorf("remote relay cursor team %q", snapshot.Team)
+	}
+	if snapshot.EmptyHistory {
+		if snapshot.RowID != "" || snapshot.RowHash != "" {
+			return "", errors.New("remote relay empty-history cursor carries a row position")
+		}
+	} else if snapshot.RowID == "" || snapshot.RowHash == "" {
+		return "", errors.New("remote relay cursor is structurally incomplete")
+	}
+	return cursor, nil
+}
+
+func captureRemoteAgentCursor(ctx context.Context, t *testing.T, execution host.Executor) string {
+	t.Helper()
+	cursor, err := readRemoteAgentCursor(ctx, execution)
+	require.NoError(t, err)
+	return cursor
+}
+
+func restoreRemoteAgentCursor(ctx context.Context, t *testing.T, execution host.Executor, cursor string) {
+	t.Helper()
+	const script = sshdRemoteCursorStateScript + `tmp="$path.panemux-test-restore"
+umask 077
+printf '%s' "$1" > "$tmp"
+chmod 600 "$tmp"
+mv -f "$tmp" "$path"
+`
+	out, err := execution.Run(ctx, host.Host(sshdRelayHostKey), script, cursor)
+	require.NoError(t, err, "restore remote relay cursor: %s", out)
+	restored, err := readRemoteAgentCursor(ctx, execution)
+	require.NoError(t, err)
+	require.Equal(t, cursor, restored, "the rewound remote relay cursor must persist before the agent starts")
+}
+
+func waitForLocalWrittenRecord(t *testing.T, stateHome, body string) {
+	t.Helper()
+	canonical := relay.CanonicalBody(body)
+	bodySum := sha256.Sum256([]byte(canonical))
+	digest := hex.EncodeToString(bodySum[:])
+	path := filepath.Join(stateHome, "panemux", "server", "relay-writes.json")
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return false
+		}
+		var state relay.WriteLogState
+		if err := json.Unmarshal(data, &state); err != nil {
+			return false
+		}
+		source := state.Sources["ssh:"+sshdRelayHostKey][sshdRelayTeam]
+		if source == nil {
+			return false
+		}
+		for _, written := range source.Written {
+			if written.Team != sshdRelayTeam || written.From != sshdRemoteSender+"@ssh:"+sshdRelayHostKey ||
+				written.To != sshdLocalReader {
+
+				continue
+			}
+			if written.BodySHA256 == digest && written.BodyLength == len(canonical) {
+				return true
+			}
+		}
+		return false
+	}, 20*time.Second, 100*time.Millisecond, "the local sink never recorded %q as a completed write", body)
 }
 
 // TestSSHDRelayDeliversBothDirectionsAcrossAgentRestart is the end-to-end
@@ -421,22 +547,30 @@ exec test -f "$base/panemux/agent/relay-outbox.json"`
 // the oracle. The container and keys are disposable fixtures of
 // scripts/test-sshd.sh.
 func TestSSHDRelayDeliversBothDirectionsAcrossAgentRestart(t *testing.T) {
-	fixture, ctx := newSSHDRelayFixture(t)
-	fixture.installTools(ctx)
-	fixture.joinMembers(ctx)
-	stopRelay := fixture.startRelay(ctx)
+	fixture, setupCtx := newSSHDRelayFixture(t)
+	fixture.installTools(setupCtx)
+	fixture.joinMembers(setupCtx)
+	stopRelay := fixture.startRelay(setupCtx)
 	defer stopRelay()
+
+	ctx, cancelAcceptance := context.WithTimeout(context.Background(), sshdRelayAcceptanceTimeout)
+	defer cancelAcceptance()
 
 	prefix := fmt.Sprintf("sshd-relay-%d", time.Now().UnixNano())
 	bodyA := prefix + "-remote-to-local"
 	bodyB := prefix + "-local-to-remote"
 
 	// (a) A row sent on the SSH host reaches its local destination once, with
-	// its sender namespaced by the host panemux connected to.
+	// its sender namespaced by the host panemux connected to. Capture the
+	// pre-delivery cursor first: rewinding it below deterministically turns the
+	// restart into the crash shape where the destination write completed but the
+	// source position did not.
+	preACursor := captureRemoteAgentCursor(ctx, t, fixture.operator)
 	fixture.sendRemote(ctx, bodyA)
 	rowA := waitForLocalRow(ctx, t, fixture.localTransport, bodyA)
 	assert.Equal(t, sshdRemoteSender+"@ssh:"+sshdRelayHostKey, rowA.From)
 	assert.Equal(t, sshdLocalReader, rowA.To)
+	waitForLocalWrittenRecord(t, fixture.stateHome, bodyA)
 
 	// (b) A row sent locally to the SSH host reaches that host once, with the
 	// local sender qualified so the remote recipient can reply verbatim.
@@ -445,15 +579,14 @@ func TestSSHDRelayDeliversBothDirectionsAcrossAgentRestart(t *testing.T) {
 	assert.Equal(t, sshdLocalSender+"@local", rowB.From)
 	assert.Equal(t, sshdRemoteReader, rowB.To)
 
-	// (c) Stop the remote agent, write one row in each direction while it is
-	// down, and start it again. Restarting must neither replay already visible
-	// rows nor lose the downtime rows.
-	fixture.stopOrStartAgent(ctx, "stop")
+	// (c) Stop the remote agent, rewind its publisher cursor to the pre-A
+	// position while no publisher can overwrite it, and write one row in each
+	// direction while it is down. Starting it again must replay A into the
+	// local Sink without a second visible copy, while the downtime rows still
+	// arrive once.
 	bodyC := prefix + "-restart-remote-to-local"
 	bodyD := prefix + "-restart-local-to-remote"
-	fixture.sendRemote(ctx, bodyC)
-	fixture.sendLocal(ctx, bodyD)
-	fixture.stopOrStartAgent(ctx, "start")
+	fixture.restartAgentWithRewoundCursor(ctx, preACursor, bodyC, bodyD)
 
 	rowC := waitForLocalRow(ctx, t, fixture.localTransport, bodyC)
 	assert.Equal(t, sshdRemoteSender+"@ssh:"+sshdRelayHostKey, rowC.From)

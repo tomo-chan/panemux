@@ -159,6 +159,11 @@ The same job's `TestSSHDRelayDeliversBothDirectionsAcrossAgentRestart` is the re
 acceptance test: it installs the pinned agmsg on the panemux host's synthetic HOME and on the
 container through the host-tool path, cross-builds and installs `panemux-agent` through the same
 source/install seams, composes the production Router and supervised stream, and reads the real
-local and remote agmsg stores as operator-side oracles. It verifies one visible delivery in each
-direction, source-host sender qualification, no duplicate visible rows across a remote agent
-restart, and delivery of rows written while that agent was stopped.
+local and remote agmsg stores as operator-side oracles. Installation, cross-build, and cursor
+initialization use a setup deadline; a fresh acceptance deadline starts before acceptance rows are
+sent, so cache warmth cannot consume the delivery oracle window. The test verifies one visible
+delivery in each direction, source-host sender qualification, exactly-once visible history across a
+remote agent restart, and delivery of rows written while that agent was stopped. The restart is a
+deterministic replay shape: after the first destination write is recorded complete, the test rewinds
+the stopped agent publisher's `relay-outbox.json` cursor over the operator SSH connection, so the
+restarted publisher must send that completed row again.
