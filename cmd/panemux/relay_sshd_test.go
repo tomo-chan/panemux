@@ -79,17 +79,17 @@ type sshdRelayFixture struct {
 	handler        *api.Handler
 	operator       *hostexec.Pool
 	remote         host.Host
+	localTransport agmsg.LocalRelayTransport
 	home           string
 	stateHome      string
 	testRoot       string
-	localTransport agmsg.LocalRelayTransport
 }
 
-// newSSDHRelayFixture builds the product composition and synthetic local
-// state. Every writable fixture stays below the worktree's ignored .cache;
-// only the pinned-source git cache is stable across runs, while mutable HOME
-// and state are unique per run.
-func newSSDHRelayFixture(t *testing.T) (*sshdRelayFixture, context.Context) {
+// newSSHDRelayFixture builds the product composition and synthetic local
+// state. Mutable HOME, state, and project directories live in t.TempDir so
+// Go's test cleanup owns them; only the pinned-source git cache is stable
+// across runs beneath the worktree's ignored .cache.
+func newSSHDRelayFixture(t *testing.T) (*sshdRelayFixture, context.Context) {
 	t.Helper()
 	sshConfig := sshdRelayConfigFromEnv(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
@@ -102,8 +102,10 @@ func newSSDHRelayFixture(t *testing.T) (*sshdRelayFixture, context.Context) {
 	t.Chdir(repoRoot)
 	cacheRoot := filepath.Join(repoRoot, ".cache", "relay-sshd")
 	require.NoError(t, os.MkdirAll(cacheRoot, 0o700))
-	testRoot, err := os.MkdirTemp(cacheRoot, "run-")
-	require.NoError(t, err)
+	tmpRoot := filepath.Join(repoRoot, ".cache", "tmp")
+	require.NoError(t, os.MkdirAll(tmpRoot, 0o700))
+	t.Setenv("GOTMPDIR", tmpRoot)
+	testRoot := t.TempDir()
 	home := filepath.Join(testRoot, "home")
 	stateHome := filepath.Join(testRoot, "xdg-state")
 	runtimeDir := filepath.Join(testRoot, "xdg-runtime")
@@ -397,14 +399,14 @@ exec test -f "$base/panemux/agent/relay-outbox.json"`
 	}, 20*time.Second, 100*time.Millisecond, "the remote agent never initialized its relay cursor")
 }
 
-// TestSSDHRelayDeliversBothDirectionsAcrossAgentRestart is the end-to-end
+// TestSSHDRelayDeliversBothDirectionsAcrossAgentRestart is the end-to-end
 // relay acceptance test: real pinned agmsg installs on both sides, a real
 // cross-built panemux-agent behind real OpenSSH streamlocal forwarding, the
 // product Router composition on the panemux host, and real agmsg stores as
 // the oracle. The container and keys are disposable fixtures of
 // scripts/test-sshd.sh.
-func TestSSDHRelayDeliversBothDirectionsAcrossAgentRestart(t *testing.T) {
-	fixture, ctx := newSSDHRelayFixture(t)
+func TestSSHDRelayDeliversBothDirectionsAcrossAgentRestart(t *testing.T) {
+	fixture, ctx := newSSHDRelayFixture(t)
 	fixture.installTools(ctx)
 	fixture.joinMembers(ctx)
 	stopRelay := fixture.startRelay(ctx)
