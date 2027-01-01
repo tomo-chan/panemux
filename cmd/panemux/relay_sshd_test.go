@@ -85,6 +85,24 @@ type sshdRelayFixture struct {
 	testRoot       string
 }
 
+func prepareSSHDRelayGoCacheEnvironment(t *testing.T, cacheRoot string) string {
+	t.Helper()
+	tmpRoot := filepath.Join(filepath.Dir(cacheRoot), "tmp")
+	require.NoError(t, os.MkdirAll(tmpRoot, 0o700))
+	t.Setenv("GOTMPDIR", tmpRoot)
+	testRoot := t.TempDir()
+
+	goPath := filepath.Join(testRoot, "go")
+	t.Setenv("GOPATH", goPath)
+	t.Setenv("GOMODCACHE", filepath.Join(goPath, "pkg", "mod"))
+	goFlagsWithWritableModuleCache := os.Getenv("GOFLAGS")
+	if goFlagsWithWritableModuleCache != "" {
+		goFlagsWithWritableModuleCache += " "
+	}
+	t.Setenv("GOFLAGS", goFlagsWithWritableModuleCache+"-modcacherw")
+	return testRoot
+}
+
 // newSSHDRelayFixture builds the product composition and synthetic local
 // state. Mutable HOME, state, and project directories live in t.TempDir so
 // Go's test cleanup owns them; only the pinned-source git cache is stable
@@ -102,10 +120,7 @@ func newSSHDRelayFixture(t *testing.T) (*sshdRelayFixture, context.Context) {
 	t.Chdir(repoRoot)
 	cacheRoot := filepath.Join(repoRoot, ".cache", "relay-sshd")
 	require.NoError(t, os.MkdirAll(cacheRoot, 0o700))
-	tmpRoot := filepath.Join(repoRoot, ".cache", "tmp")
-	require.NoError(t, os.MkdirAll(tmpRoot, 0o700))
-	t.Setenv("GOTMPDIR", tmpRoot)
-	testRoot := t.TempDir()
+	testRoot := prepareSSHDRelayGoCacheEnvironment(t, cacheRoot)
 	home := filepath.Join(testRoot, "home")
 	stateHome := filepath.Join(testRoot, "xdg-state")
 	runtimeDir := filepath.Join(testRoot, "xdg-runtime")
