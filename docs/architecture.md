@@ -63,7 +63,6 @@ layout rendering, terminal emulation, interaction state, and presentation.
 | `internal/preview` | Resolve a clicked HTML or Markdown path (relative against the session's working directories, or explicit absolute, `~/…`, and escaping `../` paths outside them, while still refusing escaping symlinks placed inside a working directory), register the file under a random token for the server's lifetime (`Registry.OpenFound`, restricting files directly under `/`, home, or `/tmp` to single-file serving), and serve it sandboxed in an opaque origin, rendering Markdown and enabling the bundled Mermaid runtime only for diagram documents. For an SSH session the same is done on the host over SFTP (`Remote`, `ResolveRemote`, `Registry.OpenRemoteFound`, expanding `~/…` via SFTP `Getwd()`) through a preview-owned connection that uses the terminal layer's exported SSH dialing seam, and a clicked localhost URL of the host is relayed to a port of its own on `127.0.0.1` (`Relays`). `internal/preview/urlopen` owns the browser-open shim installed through the pane environment port. |
 | `internal/portforward` | Maintain short-lived loopback listeners that forward callback traffic through a session's SSH connection. |
 | `internal/relay` | Implement the cross-host messaging core both binaries embed: qualified-address and write validation, row fingerprints, Publisher, Router, Sink, receive-position state, and idempotent write-log state. It keeps no UI projection or message-history cache. |
-| `internal/board` | Retain the own-send ledger as the state-machine model-checking pilot while that pilot remains in the repository; the relay does not consume it. |
 | `internal/agmsg` | Adapt the operator-installed agmsg scripts on the process's own host for relay reads, roster lookups, and writes, and implement the pinned-source tool adapter (cache, archive transfer, installer and prerequisites). |
 | `internal/homedir`, `internal/cachedir` | Centralize OS directory lookups and provide scoped test substitutions. |
 | `internal/fileops` | Centralize atomic persistent writes and injectable filesystem operations. |
@@ -96,8 +95,7 @@ transport packages in non-test Go files:
   sessions, execution pools, transports, ports, or the agent registry. `internal/agmsg` is the local
   script adapter and managed-install tool. It may use host connectivity (`internal/host`,
   `internal/hostexec`, `internal/hosttools`), low-level path/file helpers (`internal/cachedir`), and
-  `internal/relay`. `internal/board` is limited to the own-send ledger's pure in-memory
-  model-checking pilot and must not grow I/O or transport dependencies.
+  `internal/relay`.
 
 ## Frontend component map
 

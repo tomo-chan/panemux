@@ -48,7 +48,6 @@ write_base_tree() {
 		"$tree/internal/fileops" \
 		"$tree/internal/homedir" \
 		"$tree/internal/cachedir" \
-		"$tree/internal/board" \
 		"$tree/internal/agmsg" \
 		"$tree/internal/config" \
 		"$tree/internal/agent" \
@@ -134,12 +133,6 @@ EOF
 package config
 
 type Config struct{}
-EOF
-
-	cat > "$tree/internal/board/board.go" <<'EOF'
-package board
-
-type Ledger struct{}
 EOF
 
 	cat > "$tree/internal/agmsg/agmsg.go" <<'EOF'
@@ -314,14 +307,6 @@ EOF
 add_hostagent_violation() {
 	cat > "$1/internal/hostagent/violation.go" <<EOF
 package hostagent
-
-import _ "$2"
-EOF
-}
-
-add_board_violation() {
-	cat > "$1/internal/board/violation.go" <<EOF
-package board
 
 import _ "$2"
 EOF
@@ -557,7 +542,6 @@ check_case() {
 	api) add_api_violation "$tree" "$bad_import" ;;
 	hostagent) add_hostagent_violation "$tree" "$bad_import" ;;
 	adapter) add_adapter_violation "$tree" "$bad_import" ;;
-	board) add_board_violation "$tree" "$bad_import" ;;
 	agmsg) add_agmsg_violation "$tree" "$bad_import" ;;
 	paneagents) add_paneagents_violation "$tree" "$bad_import" ;;
 	paneagents-alias) add_paneagents_alias_violation "$tree" ;;
@@ -747,12 +731,8 @@ check_case clean clean
 check_case domain-imports-ports domain panemux/internal/ports
 check_case app-imports-adapter app panemux/internal/adapters/store
 check_case api-imports-adapter api panemux/internal/adapters/store
-check_case board-imports-ports board panemux/internal/ports
-check_case board-imports-session board panemux/internal/session
-check_case board-imports-fileops board panemux/internal/fileops
 check_case agmsg-imports-ports agmsg panemux/internal/ports
 check_case agmsg-imports-api agmsg panemux/internal/api
-check_case agmsg-imports-board agmsg panemux/internal/board
 check_case api-imports-os-exec api os/exec
 check_case hostagent-imports-app hostagent panemux/internal/app
 check_case hostagent-imports-session hostagent panemux/internal/session
