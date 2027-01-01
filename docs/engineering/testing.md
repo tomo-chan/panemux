@@ -155,3 +155,10 @@ Real external scripts are verified separately by the
 Remote OpenSSH exec-channel behavior (non-login `PATH`, rc banners, and stderr propagation) is
 verified against a real `sshd` container via `make test-sshd` (`scripts/test-sshd.sh` and
 `internal/agmsg/testdata/sshd/`); the Go tests skip when `PANEMUX_SSHD_ADDR` is unset.
+The same job's `TestSSDHRelayDeliversBothDirectionsAcrossAgentRestart` is the relay end-to-end
+acceptance test: it installs the pinned agmsg on the panemux host's synthetic HOME and on the
+container through the host-tool path, cross-builds and installs `panemux-agent` through the same
+source/install seams, composes the production Router and supervised stream, and reads the real
+local and remote agmsg stores as operator-side oracles. It verifies one visible delivery in each
+direction, source-host sender qualification, no duplicate visible rows across a remote agent
+restart, and delivery of rows written while that agent was stopped.

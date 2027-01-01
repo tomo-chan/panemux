@@ -148,10 +148,13 @@ For runtime version pins and local toolchain behavior, see
   `config.yaml` under `relay`; `TestedAgmsgVersion` and `TestedAgmsgCommit` must stay paired
   ([agmsg maintenance](agmsg-maintenance.md#bumping-the-pinned-agmsg-version),
   [agmsg automatic updating](../backend/relay/agmsg.md#global-automatic-updating-post-apihostsagmsgauto-update)).
-- **OpenSSH integration job (`sshd`)**: `ci.yml` runs `make test-sshd` on `ubuntu-24.04` against a
-  Docker container (`internal/agmsg/testdata/sshd/Dockerfile`) with real `openssh-server`, `dash` as
-  `/bin/sh`, a chatty `~/.bashrc`, and `node` only on the login profile `PATH`. Locally the Go tests
-  skip when `PANEMUX_SSHD_ADDR` is unset so `make check` stays hermetic without Docker.
+- **OpenSSH integration job (`sshd`)**: `ci.yml` sets up the pinned Go and Node versions and runs
+  `make test-sshd` on `ubuntu-24.04` against a Docker container
+  (`internal/agmsg/testdata/sshd/Dockerfile`) with real `openssh-server`, `dash` as `/bin/sh`, a
+  chatty `~/.bashrc`, and `node` only on the login profile `PATH`. Besides remote installation and
+  exec-channel checks, the job runs the real-sshd relay end-to-end test described in
+  [testing](testing.md#relay-testing-plan). Locally the Go tests skip when `PANEMUX_SSHD_ADDR` is
+  unset so `make check` stays hermetic without Docker.
 
 ## Runner images
 
