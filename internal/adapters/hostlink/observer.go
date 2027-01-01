@@ -153,7 +153,7 @@ func (o *Observer) beginProbe(name string, force bool) {
 	defer o.mu.Unlock()
 	entry, ok := o.probes[name]
 	if o.closed || o.probing[name] || name != "" && conn == nil ||
-		!force && ok && now.Sub(entry.at) < probeTTL {
+		!force && ok && entry.freshFor(conn, now) {
 
 		return
 	}
@@ -165,15 +165,17 @@ func (o *Observer) beginProbe(name string, force bool) {
 // probeHost runs the probe over conn and keeps what it found, unless the
 // observer was closed or the host was forgotten meanwhile. A connection
 // replacement does not invalidate a successful answer: the probe answers for
-// the configured host, not for one connection object. A failure is different:
-// when the connection it used has since been replaced or closed, that failure
-// only reports the old transport's teardown, so it is discarded rather than
-// cached as the host's probe answer.
+// the configured host, not for one connection object. A failure belongs to
+// the connection that produced it instead. A cached failure stops fresh
+// probes only while that connection is current, and when the connection has
+// already been replaced or closed before an in-flight probe completes, that
+// failure only reports the old transport's teardown, so it is discarded
+// rather than cached as the host's probe answer.
 func (o *Observer) probeHost(name string, conn hostexec.Conn, at time.Time) {
 	defer o.probeRuns.Done()
 	ctx, cancel := context.WithTimeout(o.probeCtx, o.opts.ProbeTimeout)
 	defer cancel()
-	entry := probeEntry{at: at}
+	entry := probeEntry{conn: conn, at: at}
 	out, err := o.runProbe(ctx, name, conn)
 	if err == nil {
 		entry.found, err = parseProbeOutput(out, o.probeAgents)

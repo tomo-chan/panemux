@@ -367,11 +367,13 @@ agents return `400`):
   paths on exec then login-shell `PATH`
   ([Task agent probe](../../security/tasks.md#task-agent-probe)). The probe runs over the host's
   current connection, but its successful answer belongs to the configured host: reconnecting or
-  replacing that connection neither discards the answer nor probes again within the TTL. If the
-  connection a probe used is replaced or closed while that probe is still in flight, its failure is
-  discarded rather than cached, so the next collection can probe the current connection. Probe
-  failures never affect collection or connections, and a host removed from observation drops its
-  probe state.
+  replacing that connection neither discards the answer nor probes again within the TTL. A failure
+  belongs to the connection that produced it: while that connection is current the failure is
+  cached for the TTL, and once the connection is replaced the failure is stale and does not
+  suppress probing the replacement. If the connection a probe used is replaced or closed while
+  that probe is still in flight, its failure is discarded rather than cached, so the next
+  collection can probe the current connection. Probe failures never affect collection or
+  connections, and a host removed from observation drops its probe state.
   A changed answer is published as an `availability` frame on `/ws/events`
   ([Availability](events.md#availability)); an unchanged answer is not published again.
 - **Unknown formats**: counted per live session (deduplicated across multiple FDs for one rollout),

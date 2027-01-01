@@ -455,3 +455,53 @@ func TestObserverProbeFailureAfterConnectionReplacementIsDiscarded(t *testing.T)
 	require.True(t, answered.Current)
 	assert.Empty(t, answered.Error)
 }
+
+// A probe failure belongs to the connection that produced it. While that
+// connection is current it is cached for the TTL, but replacing the
+// connection makes the failure stale: the next collection probes the
+// replacement instead of waiting out the old connection's TTL.
+func TestObserverProbeFailureBeforeConnectionReplacementDoesNotSuppressReplacement(t *testing.T) {
+	var first, second *probeTestConn
+	dialed := 0
+	pool := hostexec.New(hostexec.Options{
+		Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (hostexec.Conn, error) {
+			dialed++
+			if dialed == 1 {
+				return first, nil
+			}
+			return second, nil
+		},
+	})
+	observer := New(Options{Execution: pool, Registrations: agent.Registrations()})
+	defer func() {
+		observer.Close()
+		pool.Close()
+	}()
+	answer := probeAnswerFor(observer.probeAgents)
+	first = &probeTestConn{output: answer, err: errors.New("connection closed")}
+	second = &probeTestConn{output: answer}
+
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
+	observer.probeRuns.Wait()
+	require.Equal(t, 1, first.runCount())
+	failed := observer.CLIProbe("dev")
+	require.True(t, failed.Current)
+	assert.Contains(t, failed.Error, "connection closed")
+
+	observer.StartProbe("dev")
+	observer.probeRuns.Wait()
+	assert.Equal(t, 1, first.runCount(), "the current connection's failure is cached within the TTL")
+
+	require.NoError(t, pool.Reconnect("dev"))
+	_, err = pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
+	observer.probeRuns.Wait()
+	assert.Equal(t, 1, second.runCount(), "the replacement connection is probed despite the old failure's age")
+	answered := observer.CLIProbe("dev")
+	require.True(t, answered.Current)
+	assert.Empty(t, answered.Error)
+}

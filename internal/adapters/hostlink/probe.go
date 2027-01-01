@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"panemux/internal/hostexec"
 	"panemux/internal/ports"
 )
 
@@ -124,12 +125,21 @@ func parseProbeOutput(out []byte, ids []string) (map[string]bool, error) {
 	return found, nil
 }
 
-// probeEntry is a host's last probe: when it ran and what it found or why
-// it failed.
+// probeEntry is a host's last probe: when it ran, what it found or why it
+// failed, and the connection it used. The connection is nil for the panemux
+// host.
 type probeEntry struct {
+	conn  hostexec.Conn
 	at    time.Time
 	found map[string]bool
 	err   error
+}
+
+// freshFor reports whether a probe entry still suppresses another probe.
+// Successful answers belong to the configured host for the whole TTL;
+// failures belong only to the connection that produced them.
+func (e probeEntry) freshFor(conn hostexec.Conn, now time.Time) bool {
+	return now.Sub(e.at) < probeTTL && (e.err == nil || e.conn == conn)
 }
 
 // sameProbeResult is whether two probes found the same agents and failed the

@@ -203,9 +203,10 @@ func TestAvailability_AFailedCollectionIsNotProbed(t *testing.T) {
 }
 
 // A remote host is probed over its collection connection, with `sh -s` and
-// the script on stdin. Reconnecting does not discard that host answer or
-// probe the replacement connection within the TTL.
-func TestAvailability_ARemoteHostProbeIsHostScoped(t *testing.T) {
+// the script on stdin. A probe failure belongs to that connection:
+// reconnecting makes it stale, so the next full collection probes the
+// replacement connection within the TTL.
+func TestAvailability_ARemoteHostProbeFailureIsConnectionScoped(t *testing.T) {
 	first := &fakeConn{output: minimalOutput("s")}
 	second := &fakeConn{output: minimalOutput("s")}
 	dialer := &fakeDialer{conns: []*fakeConn{first, second}}
@@ -224,10 +225,11 @@ func TestAvailability_ARemoteHostProbeIsHostScoped(t *testing.T) {
 	assert.Equal(t, ReasonProbeFailed, got.Reason, "the fake answers the probe with collection output")
 
 	require.NoError(t, svc.Reconnect("build-box"))
-	assert.Equal(t, ReasonProbeFailed, availabilityOf(svc.Availability("build-box"), agent.Codex, agent.Resume).Reason,
-		"the configured host keeps its answer")
 	collectAndProbe(svc)
-	assert.Equal(t, []string{collectScript}, second.stdins)
+	assert.Equal(t, []string{collectScript, probeScript}, second.stdins,
+		"the old connection's failure does not suppress probing its replacement")
+	assert.Equal(t, ReasonProbeFailed, availabilityOf(svc.Availability("build-box"), agent.Codex, agent.Resume).Reason,
+		"the replacement's answer is a failure too")
 }
 
 // A host removed from the configuration forgets what was found about it.
