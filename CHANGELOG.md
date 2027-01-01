@@ -190,7 +190,7 @@
 
 * add a cross-host task dashboard for agent sessions ([#252](https://github.com/tomo-chan/panemux/issues/252) stage 1) ([#253](https://github.com/tomo-chan/panemux/issues/253)) ([a5fe386](https://github.com/tomo-chan/panemux/commit/a5fe38630a26bb0d78c2d0fbcb12413f1ccf27ae))
 * add Agent Board dashboard UI and finish command palette tests (issue [#165](https://github.com/tomo-chan/panemux/issues/165) Phase 3) ([#171](https://github.com/tomo-chan/panemux/issues/171)) ([5ad3dae](https://github.com/tomo-chan/panemux/commit/5ad3dae1f1cc387e82b4671f8ac403f4d6fb011a))
-* add Agent Board foundation (config, session capabilities, internal/board) ([#166](https://github.com/tomo-chan/panemux/issues/166)) ([a65c7a0](https://github.com/tomo-chan/panemux/commit/a65c7a0902e2389e00e28cc484a703e4010299e5))
+* add Agent Board foundation (config, session capabilities, board internals) ([#166](https://github.com/tomo-chan/panemux/issues/166)) ([a65c7a0](https://github.com/tomo-chan/panemux/commit/a65c7a0902e2389e00e28cc484a703e4010299e5))
 * add agmsg compatibility contract Tier 2 CI job and fix the cursor bug it found ([#176](https://github.com/tomo-chan/panemux/issues/176)) ([ad0517b](https://github.com/tomo-chan/panemux/commit/ad0517b45edea66f8e972f78dd811d6093ec66be))
 * forward pane loopback callback ports and intercept browser opens ([#177](https://github.com/tomo-chan/panemux/issues/177)) ([b93051f](https://github.com/tomo-chan/panemux/commit/b93051ffba75d3ec5c2d9a5b4a3daabcd9d65379))
 * implement Agent Board bootstrap flow ([#169](https://github.com/tomo-chan/panemux/issues/169)) ([8fe12fc](https://github.com/tomo-chan/panemux/commit/8fe12fc061b0511e7b4fb2b8fa8879f7f08b256f))

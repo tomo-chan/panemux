@@ -18,7 +18,7 @@
 # - tmux runs on a private socket (TMUX_TMPDIR), so a tmux server the
 #   developer already has is neither shown nor touched. The server
 #   daemonizes and so outlives panemux; global-teardown.ts stops it.
-# - The Agent Board relay reads a stub agmsg installation (the e2e suite's
+# - The cross-host messaging relay reads a stub agmsg installation (the e2e suite's
 #   own fixture scripts).
 #
 # /tmp/sample-project is a fixed path because the images show it, and
@@ -207,8 +207,8 @@ if command -v tmux >/dev/null 2>&1; then
     shot_start_tmux -s sample-server -n server -c "$SHOT_PROJECT" "$HOME/dev-server"
 fi
 
-# A stub agmsg installation, so the Agent Board relay that showcase.yml
-# enables has a message store to read.
+# A stub agmsg installation, so the cross-host messaging relay that
+# showcase.yml enables has a message store to read.
 mkdir -p "$SHOT_AGMSG_DIR/scripts"
 cp "$E2E_DIR/fixtures/agmsg/scripts/api.sh" "$E2E_DIR/fixtures/agmsg/scripts/send.sh" "$SHOT_AGMSG_DIR/scripts/"
 chmod +x "$SHOT_AGMSG_DIR/scripts/api.sh" "$SHOT_AGMSG_DIR/scripts/send.sh"

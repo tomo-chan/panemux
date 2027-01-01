@@ -66,7 +66,7 @@ class OctocovMetricsTests(unittest.TestCase):
             '<testsuite name="panemux/internal/app" tests="3" failures="1" errors="0" skipped="1" time="1.25">'
             '<testcase name="TestA" time="0.5"/>'
             '</testsuite>'
-            '<testsuite name="panemux/internal/board" tests="2" failures="0" errors="0" skipped="0" time="0.5"/>'
+            '<testsuite name="panemux/internal/relay" tests="2" failures="0" errors="0" skipped="0" time="0.5"/>'
             '</testsuites>'
         )
         frontend_junit = root / "test-results/vitest.xml"
@@ -169,7 +169,7 @@ class OctocovMetricsTests(unittest.TestCase):
             self.assertEqual(values["frontend_tests_total"], 2)
             self.assertEqual(values["frontend_tests_passed"], 2)
             self.assertEqual(values["go_suite_panemux_internal_app_seconds"], 1.25)
-            self.assertEqual(values["go_suite_panemux_internal_board_seconds"], 0.5)
+            self.assertEqual(values["go_suite_panemux_internal_relay_seconds"], 0.5)
             self.assertEqual(values["frontend_suite_src_hooks_usefoo_test_ts_seconds"], 0.3)
             self.assertEqual(len(values), 11)
 

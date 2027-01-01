@@ -11,7 +11,7 @@ name: scenarios
 # different kind of rule from a rule everybody agrees with.
 #
 # The trigger is deliberately narrow — the three directories where a change is
-# almost always user-visible. Touching internal/session or internal/board can
+# almost always user-visible. Touching internal/session or internal/relay can
 # be user-visible too, but is far more often not, and a gate that fires on
 # changes it has no opinion about gets bypassed (design principle 4).
 #

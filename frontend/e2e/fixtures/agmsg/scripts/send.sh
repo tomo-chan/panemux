@@ -1,7 +1,7 @@
 #!/bin/sh
 # Stub stand-in for agmsg's own scripts/send.sh — see api.sh in this
 # directory for why the harness ships a stub at all. Mirrors the real
-# script's argument shape, which panemux's agmsg client depends on:
+# script's argument shape, which panemux's local relay transport depends on:
 #
 #   send.sh <team> <from> <to> <body> [--force]
 #   send.sh <team> <from> <to> --body - [--force]

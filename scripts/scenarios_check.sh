@@ -124,7 +124,7 @@ output=$(printf '%s\n' "$rows" | { seen=0
 				if [ -e "$repo_root/$target" ]; then
 					resolved=$((resolved + 1))
 				# A path written relative to the test that uses it — the fixture
-				# directory in `internal/board/testdata/...` is named as
+				# directory in `internal/agmsg/testdata/...` is named as
 				# `testdata/...` in the row beside the test file itself.
 				# -prune, not -not -path: a filter still descends into
 				# frontend/node_modules and .git, which is tens of thousands of

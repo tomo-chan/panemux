@@ -1346,6 +1346,10 @@ OpenSSH configuration semantics, the relay no longer tracks `~/.ssh/config` revi
   plus the login user, never from the alias, shallow network target, credentials, or proxy route.
   Until a handshake confirms that identity the endpoint is not polled, and cursor-carrying execution
   remains bound to the identity of the connection it uses.
+
+  *Later cleanup note (2027-01-01): the endpoint-fingerprint execution machinery described here was
+  removed when the relay moved to host-owned outbox Publisher/Sink state. SSH host-key verification
+  remains in the dialing layer; relay state is no longer bound to a connection endpoint.*
 - **Rejected: duplicate OpenSSH resolution in the relay.** Matching duplicate `Host` behavior would
   require the tracker to share exact first-value/merge semantics, and still invite the next mismatch
   around the parts of ssh_config panemux deliberately does not implement. File fingerprinting also
