@@ -366,9 +366,12 @@ agents return `400`):
   `GET /api/tasks` does not wait), `5 s` timeout, `5 min` TTL, looking up absolute executable
   paths on exec then login-shell `PATH`
   ([Task agent probe](../../security/tasks.md#task-agent-probe)). The probe runs over the host's
-  current connection, but its answer belongs to the configured host: reconnecting or replacing that
-  connection neither discards the answer nor probes again within the TTL. Probe failures never affect
-  collection or connections, and a host removed from observation drops its probe state.
+  current connection, but its successful answer belongs to the configured host: reconnecting or
+  replacing that connection neither discards the answer nor probes again within the TTL. If the
+  connection a probe used is replaced or closed while that probe is still in flight, its failure is
+  discarded rather than cached, so the next collection can probe the current connection. Probe
+  failures never affect collection or connections, and a host removed from observation drops its
+  probe state.
   A changed answer is published as an `availability` frame on `/ws/events`
   ([Availability](events.md#availability)); an unchanged answer is not published again.
 - **Unknown formats**: counted per live session (deduplicated across multiple FDs for one rollout),

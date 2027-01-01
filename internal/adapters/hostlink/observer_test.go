@@ -406,3 +406,52 @@ func TestObserverProbeCompletingAfterConnectionReplacementIsKept(t *testing.T) {
 	assert.True(t, observer.CLIProbe("dev").Current)
 	assert.Equal(t, []string{"dev"}, reported)
 }
+
+// A probe failure is transport evidence when the connection it used has
+// already been replaced: it is discarded rather than cached, so the next
+// probe can run over the replacement connection immediately.
+func TestObserverProbeFailureAfterConnectionReplacementIsDiscarded(t *testing.T) {
+	var first, second *probeTestConn
+	dialed := 0
+	pool := hostexec.New(hostexec.Options{
+		Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (hostexec.Conn, error) {
+			dialed++
+			if dialed == 1 {
+				return first, nil
+			}
+			return second, nil
+		},
+	})
+	observer := New(Options{Execution: pool, Registrations: agent.Registrations()})
+	defer func() {
+		observer.Close()
+		pool.Close()
+	}()
+	answer := probeAnswerFor(observer.probeAgents)
+	first = &probeTestConn{
+		output: answer,
+		err:    errors.New("connection closed"),
+		block:  make(chan struct{}),
+	}
+	second = &probeTestConn{output: answer}
+
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
+	require.Eventually(t, func() bool { return first.runCount() == 1 }, time.Second, time.Millisecond)
+
+	require.NoError(t, pool.Reconnect("dev"))
+	_, err = pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	close(first.block)
+	observer.probeRuns.Wait()
+
+	assert.False(t, observer.CLIProbe("dev").Current, "a failure from the replaced connection is not a probe answer")
+	observer.StartProbe("dev")
+	observer.probeRuns.Wait()
+	assert.Equal(t, 1, second.runCount(), "the next probe uses the replacement connection")
+	answered := observer.CLIProbe("dev")
+	require.True(t, answered.Current)
+	assert.Empty(t, answered.Error)
+}

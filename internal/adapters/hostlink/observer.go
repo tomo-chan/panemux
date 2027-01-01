@@ -137,8 +137,8 @@ func (o *Observer) runHostScript(ctx context.Context, name, script, what string)
 // host's probe is younger than probeTTL or one is already running. The
 // probe runs beside the collection, which does not wait for it: until it
 // answers, the host's previous result is reported, or nothing. A failure is
-// kept as long as a result, so a slow login shell is not run every
-// collection.
+// kept as long as a result when the connection it used is still current, so a
+// slow login shell is not run every collection.
 func (o *Observer) StartProbe(name string) { o.beginProbe(name, false) }
 
 // Reprobe starts probing a host whatever the age of its last probe, unless
@@ -164,8 +164,11 @@ func (o *Observer) beginProbe(name string, force bool) {
 
 // probeHost runs the probe over conn and keeps what it found, unless the
 // observer was closed or the host was forgotten meanwhile. A connection
-// replacement does not invalidate the answer: the probe answers for the
-// configured host, not for one connection object.
+// replacement does not invalidate a successful answer: the probe answers for
+// the configured host, not for one connection object. A failure is different:
+// when the connection it used has since been replaced or closed, that failure
+// only reports the old transport's teardown, so it is discarded rather than
+// cached as the host's probe answer.
 func (o *Observer) probeHost(name string, conn hostexec.Conn, at time.Time) {
 	defer o.probeRuns.Done()
 	ctx, cancel := context.WithTimeout(o.probeCtx, o.opts.ProbeTimeout)
@@ -180,7 +183,8 @@ func (o *Observer) probeHost(name string, conn hostexec.Conn, at time.Time) {
 	o.mu.Lock()
 	delete(o.probing, name)
 	retained := name == "" || !o.retainedKnown || o.retained[name]
-	if o.probeCtx.Err() != nil || !retained {
+	staleFailure := err != nil && name != "" && o.execution.Current(name) != conn
+	if o.probeCtx.Err() != nil || !retained || staleFailure {
 		o.mu.Unlock()
 		return
 	}

@@ -17,6 +17,7 @@ import (
 
 type probeTestConn struct {
 	block  chan struct{}
+	err    error
 	output []byte
 	mu     sync.Mutex
 	runs   int
@@ -37,7 +38,7 @@ func (c *probeTestConn) Run(ctx context.Context, _ string, stdin io.Reader) ([]b
 			return nil, ctx.Err()
 		}
 	}
-	return c.output, nil
+	return c.output, c.err
 }
 
 func (c *probeTestConn) runCount() int {
