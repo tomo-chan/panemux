@@ -503,10 +503,12 @@ func (s *Service) Reconnect(name string) error {
 	return nil
 }
 
-// ForgetHost invalidates pooled execution for a config writer, including a
-// removed host. It deliberately avoids calling the Hosts membership callback.
+// ForgetHost invalidates pooled execution and the host's probe answer for a
+// config writer, including a removed host. It deliberately avoids calling the
+// Hosts membership callback.
 func (s *Service) ForgetHost(name string) {
 	s.execution.Forget(name)
+	s.observer.ClearProbe(name)
 	s.invalidateObservation(name)
 	s.availabilityObserved(name)
 }

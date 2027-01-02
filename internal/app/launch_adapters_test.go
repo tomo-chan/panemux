@@ -89,8 +89,9 @@ func (h *probedLaunchHost) counts() (launches, collects, probes int) {
 }
 
 // An agent whose CLI the host's probe did not find is refused before
-// anything runs, as the launch script would refuse it, and the host is
-// probed again at once, so a CLI installed since is found for the next try.
+// anything runs, as the launch script would refuse it. That refusal drops
+// the cached answer without probing by itself; the next full collection
+// probes again, so a CLI installed since is found for a later try.
 func TestLaunchAndResume_ACLIMissingOnTheHostIsRefusedBeforeAnythingRuns(t *testing.T) {
 	host := &probedLaunchHost{probeHost: probeHost{
 		collection: minimalOutput("s"),
@@ -106,17 +107,22 @@ func TestLaunchAndResume_ACLIMissingOnTheHostIsRefusedBeforeAnythingRuns(t *test
 	assert.Equal(t, RefusedNoClaude, refused.Code)
 	assert.EqualError(t, err, "claude was not found on the host")
 	waitProbes(svc)
-	launches, collects, probes := host.counts()
+	launches, _, probes := host.counts()
 	assert.Equal(t, 0, launches)
-	assert.Equal(t, 2, probes, "probed again, though the first probe is younger than its TTL")
+	assert.Equal(t, 1, probes, "the refusal only drops the answer; it does not probe by itself")
+
+	collectAndProbe(svc)
+	_, collects, probes := host.counts()
+	assert.Equal(t, 2, probes, "the next full collection probes again")
 
 	_, err = svc.Resume(context.Background(), "", AgentClaude, testSessionID)
 	require.ErrorAs(t, err, &refused)
 	assert.Equal(t, RefusedNoClaude, refused.Code)
 	waitProbes(svc)
-	launches, collectsAfter, _ := host.counts()
+	launches, collectsAfter, probes := host.counts()
 	assert.Equal(t, 0, launches)
 	assert.Equal(t, collects, collectsAfter, "refused before the host is collected for the resume")
+	assert.Equal(t, 2, probes, "the resume refusal only drops the answer too")
 
 	_, err = svc.Launch(context.Background(), LaunchRequest{Agent: AgentCodex, CWD: "/w", Prompt: "go"})
 	require.NoError(t, err, "another agent's CLI is there")
@@ -124,10 +130,9 @@ func TestLaunchAndResume_ACLIMissingOnTheHostIsRefusedBeforeAnythingRuns(t *test
 	host.mu.Lock()
 	host.probe = probeAnswer("cli claude found", "cli codex found")
 	host.mu.Unlock()
-	svc.reprobe("")
-	waitProbes(svc)
+	collectAndProbe(svc)
 	_, err = svc.Launch(context.Background(), LaunchRequest{Agent: AgentClaude, CWD: "/w", Prompt: "go"})
-	require.NoError(t, err, "found once the host is probed again")
+	require.NoError(t, err, "found once the next full collection probes again")
 }
 
 // What is not known to be missing is not a reason to refuse: before any
@@ -203,4 +208,70 @@ func TestCLIMissing_ReconnectClearsTheAnswerAndProbesAgain(t *testing.T) {
 	assert.True(t, svc.cliMissing("build-box", agent.Claude))
 	assert.Equal(t, []string{collectScript, probeScript}, second.stdinScripts(),
 		"the next full collection probes again")
+}
+
+// Forgetting a host while its configuration is removed drops the host's
+// probe answer even when the host is added back before a membership sync.
+func TestCLIMissing_ForgetHostAcrossRemovalAndReaddDropsProbe(t *testing.T) {
+	hosts := []string{"build-box"}
+	missing := probeAnswer("cli claude missing", "cli codex found")
+	first := &fakeConn{output: minimalOutput("s"), probeOutput: missing}
+	second := &fakeConn{output: minimalOutput("s"), probeOutput: missing}
+	dialer := &fakeDialer{conns: []*fakeConn{first, second}}
+	svc := newTestService(testOptions{
+		Hosts:    func() []string { return append([]string(nil), hosts...) },
+		Dial:     dialer.dial,
+		RunLocal: (&probeHost{collection: minimalOutput("l")}).run,
+	})
+	defer svc.Close()
+
+	collectAndProbe(svc)
+	require.True(t, svc.cliMissing("build-box", agent.Claude))
+
+	hosts = nil
+	svc.ForgetHost("build-box")
+	hosts = []string{"build-box"}
+	svc.ForgetHost("build-box")
+
+	assert.False(t, svc.cliMissing("build-box", agent.Claude),
+		"removing the host from observation must drop its cached probe answer")
+	collectAndProbe(svc)
+	assert.Equal(t, []string{collectScript, probeScript}, second.stdinScripts(),
+		"the first collection after re-adding the host probes it again")
+}
+
+// A cached cli_missing still refuses the launch that saw it, but the refusal
+// only drops that answer. It does not dial or probe by itself; without an
+// answer the next action is not_probed, and the next full collection probes.
+func TestCLIMissing_RefusalClearsTheAnswerWithoutDialing(t *testing.T) {
+	missing := probeAnswer("cli claude missing", "cli codex found")
+	first := &fakeConn{output: minimalOutput("s"), probeOutput: missing}
+	second := &fakeConn{output: minimalOutput("s"), probeOutput: missing}
+	dialer := &fakeDialer{conns: []*fakeConn{first, second}}
+	svc := newTestService(testOptions{
+		Hosts:    func() []string { return []string{"build-box"} },
+		Dial:     dialer.dial,
+		RunLocal: (&probeHost{collection: minimalOutput("l")}).run,
+	})
+	defer svc.Close()
+
+	collectAndProbe(svc)
+	require.True(t, svc.cliMissing("build-box", agent.Claude))
+	svc.execution.Forget("build-box")
+
+	_, err := svc.Launch(context.Background(), LaunchRequest{
+		Host: "build-box", Agent: AgentClaude, CWD: "/w", Prompt: "go",
+	})
+	var refused *LaunchError
+	require.ErrorAs(t, err, &refused)
+	assert.Equal(t, RefusedNoClaude, refused.Code)
+	waitProbes(svc)
+	assert.False(t, svc.cliMissing("build-box", agent.Claude),
+		"the refusal drops the cached answer instead of keeping it until the TTL")
+	assert.Equal(t, 1, dialer.callCount(), "the refusal does not create a connection")
+
+	collectAndProbe(svc)
+	assert.Equal(t, 2, dialer.callCount())
+	assert.Equal(t, []string{collectScript, probeScript}, second.stdinScripts(),
+		"the next full collection probes the host again")
 }

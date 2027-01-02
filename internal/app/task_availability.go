@@ -33,8 +33,9 @@ const (
 	ReasonSessionInfoMissing = domainagent.ReasonSessionInfoMissing
 )
 
-// startProbe and reprobe forward the collection-time probe triggers to the
-// observation adapter, which owns the probe cache.
+// startProbe forwards the collection-time probe trigger to the observation
+// adapter, which owns the probe cache. reprobe forwards an explicit
+// age-skipping probe trigger.
 func (s *Service) startProbe(name string) { s.observer.StartProbe(name) }
 func (s *Service) reprobe(name string)    { s.observer.Reprobe(name) }
 

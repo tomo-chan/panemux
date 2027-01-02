@@ -52,14 +52,14 @@ type HostObserver interface {
 	Collect(context.Context, string, HostCollectionMode) (HostCollection, error)
 	// StartProbe begins the host's CLI probe unless a fresh host answer or
 	// an in-flight probe of its current generation exists. Reprobe begins one
-	// regardless of age. ClearProbe drops the host's answer and invalidates
-	// probes already running.
+	// regardless of age. ClearProbe drops the host's answer and advances its
+	// generation, invalidating probes already running.
 	StartProbe(string)
 	Reprobe(string)
 	ClearProbe(string)
 	// CLIProbe returns the host's newest probe answer.
 	CLIProbe(string) CLIProbeResult
-	// RetainHosts drops probe state for SSH hosts outside names.
+	// RetainHosts resets probe state for SSH hosts that fall out of names.
 	RetainHosts([]string)
 	// CancelProbes stops probe work and returns without waiting for probes
 	// already started.

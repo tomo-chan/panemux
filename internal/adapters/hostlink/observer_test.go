@@ -284,6 +284,92 @@ func TestObserverRetainHostsDropsOnlyRemoteProbeState(t *testing.T) {
 	_ = pool
 }
 
+// Removing a host from observation invalidates a probe that is already
+// running, even when the host is re-added before that probe finishes.
+func TestObserverRetainHostsDiscardsAProbeStartedBeforeRemovalAfterReadd(t *testing.T) {
+	hosts := []string{"dev"}
+	conn := &probeTestConn{block: make(chan struct{})}
+	pool := hostexec.New(hostexec.Options{
+		Hosts: func() []string { return hosts },
+		Dial:  func(string) (hostexec.Conn, error) { return conn, nil },
+	})
+	defer pool.Close()
+	observer := New(Options{Execution: pool, Registrations: agent.Registrations()})
+	defer observer.Close()
+	conn.output = probeAllFound(observer.probeAgents)
+
+	observer.RetainHosts([]string{"dev"})
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
+	require.Eventually(t, func() bool { return conn.runCount() == 1 }, time.Second, time.Millisecond)
+
+	hosts = nil
+	observer.RetainHosts(nil)
+	pool.Retain(nil)
+	hosts = []string{"dev"}
+	observer.RetainHosts(hosts)
+
+	close(conn.block)
+	observer.probeRuns.Wait()
+	assert.False(t, observer.CLIProbe("dev").Current,
+		"a probe started before the host was removed must not write after the host is re-added")
+}
+
+// A probe already running in the host's current generation is the one probe
+// that generation gets: another trigger does not start a duplicate beside it.
+func TestObserverProbeInCurrentGenerationDoesNotStartAgain(t *testing.T) {
+	conn := &probeTestConn{block: make(chan struct{})}
+	pool := hostexec.New(hostexec.Options{
+		Hosts: func() []string { return []string{"dev"} },
+		Dial:  func(string) (hostexec.Conn, error) { return conn, nil },
+	})
+	defer pool.Close()
+	observer := New(Options{Execution: pool, Registrations: agent.Registrations()})
+	defer observer.Close()
+	conn.output = probeAllFound(observer.probeAgents)
+
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
+	require.Eventually(t, func() bool { return conn.runCount() == 1 }, time.Second, time.Millisecond)
+
+	observer.StartProbe("dev")
+	time.Sleep(20 * time.Millisecond)
+	assert.Equal(t, 1, conn.runCount(), "one probe in flight per host and generation")
+
+	close(conn.block)
+	observer.probeRuns.Wait()
+}
+
+// Clearing the host's probe advances its generation, so the old probe still
+// running does not keep the next collection's probe from starting.
+func TestObserverClearProbeStartsANewGenerationBesideTheOldProbe(t *testing.T) {
+	conn := &probeTestConn{block: make(chan struct{})}
+	pool := hostexec.New(hostexec.Options{
+		Hosts: func() []string { return []string{"dev"} },
+		Dial:  func(string) (hostexec.Conn, error) { return conn, nil },
+	})
+	defer pool.Close()
+	observer := New(Options{Execution: pool, Registrations: agent.Registrations()})
+	defer observer.Close()
+	conn.output = probeAllFound(observer.probeAgents)
+
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
+	require.Eventually(t, func() bool { return conn.runCount() == 1 }, time.Second, time.Millisecond)
+
+	observer.ClearProbe("dev")
+	observer.StartProbe("dev")
+	require.Eventually(t, func() bool { return conn.runCount() == 2 }, time.Second, time.Millisecond,
+		"a probe of the new generation starts beside the old one")
+
+	close(conn.block)
+	observer.probeRuns.Wait()
+	assert.True(t, observer.CLIProbe("dev").Current)
+}
+
 func TestObserverProbeFailureTextIsBoundedAndPrintable(t *testing.T) {
 	line := "bad\x07" + strings.Repeat("x", maxFormatExample*2)
 	_, err := parseProbeOutput([]byte(probeHeader+"\n"+line+"\n"+probeEnd+"\n"), []string{"claude"})

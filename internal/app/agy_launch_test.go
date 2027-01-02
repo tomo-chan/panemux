@@ -170,13 +170,14 @@ func TestLaunchAndResume_AgyCLIMissingOnTheHostIsRefusedBeforeAnythingRuns(t *te
 	assert.Equal(t, "no-agy", refused.Code)
 	assert.EqualError(t, err, "agy was not found on the host")
 
+	collectAndProbe(svc)
 	_, err = svc.Resume(context.Background(), "", agydriver.AgentID, agyConversationA)
 	require.ErrorAs(t, err, &refused)
 	assert.Equal(t, "no-agy", refused.Code)
 
 	launches, collects, _ := host.counts()
 	assert.Equal(t, 0, launches)
-	assert.Equal(t, 1, collects, "the missing-CLI resume is refused before its lookup collection")
+	assert.Equal(t, 2, collects, "only the full collections ran; the missing-CLI resume did not collect again")
 }
 
 func TestAgents_AgyLaunchNote(t *testing.T) {

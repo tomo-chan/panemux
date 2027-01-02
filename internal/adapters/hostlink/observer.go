@@ -144,8 +144,7 @@ func (o *Observer) runHostScript(ctx context.Context, name, script, what string)
 func (o *Observer) StartProbe(name string) { o.beginProbe(name, false) }
 
 // Reprobe starts probing a host whatever the age of its last probe, unless
-// one is already running: a launch refused because the probe found no CLI
-// asks again, so a CLI installed since is found for the next try.
+// one in the host's current probe generation is already running.
 func (o *Observer) Reprobe(name string) { o.beginProbe(name, true) }
 
 // ClearProbe drops a host's probe answer and advances its probe generation.
@@ -155,9 +154,16 @@ func (o *Observer) Reprobe(name string) { o.beginProbe(name, true) }
 // discarded.
 func (o *Observer) ClearProbe(name string) {
 	o.mu.Lock()
+	o.resetProbeLocked(name)
+	o.mu.Unlock()
+}
+
+// resetProbeLocked is the one host-level probe reset: it drops the host's
+// answer and advances the generation probes are checked against. The caller
+// holds mu.
+func (o *Observer) resetProbeLocked(name string) {
 	delete(o.probes, name)
 	o.probeGenerations[name]++
-	o.mu.Unlock()
 }
 
 func (o *Observer) beginProbe(name string, force bool) {
@@ -287,8 +293,8 @@ func (o *Observer) currentConn(name string) hostexec.Conn {
 	return o.execution.Current(name)
 }
 
-// RetainHosts drops probe state for SSH hosts outside names and keeps a
-// probe that finishes later from bringing a forgotten host back.
+// RetainHosts resets probe state for SSH hosts that fall out of names and
+// keeps a probe that finishes later from bringing a forgotten host back.
 func (o *Observer) RetainHosts(names []string) {
 	keep := make(map[string]bool, len(names))
 	for _, name := range names {
@@ -298,10 +304,23 @@ func (o *Observer) RetainHosts(names []string) {
 	defer o.mu.Unlock()
 	o.retained = keep
 	o.retainedKnown = true
-	for name := range o.probes {
+	dropped := map[string]bool{}
+	drop := func(name string) {
 		if name != "" && !keep[name] {
-			delete(o.probes, name)
+			dropped[name] = true
 		}
+	}
+	for name := range o.probes {
+		drop(name)
+	}
+	for name := range o.probing {
+		drop(name)
+	}
+	for name := range o.probeGenerations {
+		drop(name)
+	}
+	for name := range dropped {
+		o.resetProbeLocked(name)
 	}
 }
 

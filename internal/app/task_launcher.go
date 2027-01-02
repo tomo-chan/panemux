@@ -207,15 +207,16 @@ func (l *TaskLauncher) execute(ctx context.Context, params LaunchParams, host st
 }
 
 // refuseMissingCLI refuses a launch when the CLI probe already answered and
-// did not find the agent. Before the probe finishes, launching is optimistic:
-// the agent itself answers on the host when missing.
+// did not find the agent. The refusal drops that answer without connecting or
+// probing: what is not probed is optimistic, and the next full collection
+// probes the host again.
 func (l *TaskLauncher) refuseMissingCLI(host, agentID string) error {
 	probe := l.observer.CLIProbe(host)
 	found, asked := probe.Found[agentID]
 	if !probe.Current || probe.Error != "" || !asked || found {
 		return nil
 	}
-	l.observer.Reprobe(host)
+	l.observer.ClearProbe(host)
 	return l.composer.errorForCode("no-" + agentID)
 }
 
