@@ -88,9 +88,11 @@ func (s *Store) RecordTraffic(
 	if !validKind(kind) {
 		return
 	}
+	//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — at zero the clamp assigns the value already held
 	if bytes < 0 {
 		bytes = 0
 	}
+	//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — at zero the clamp assigns the value already held
 	if blocked < 0 {
 		blocked = 0
 	}
