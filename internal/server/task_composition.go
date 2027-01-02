@@ -33,6 +33,7 @@ func composeTaskApplication(h *api.Handler) {
 		Registrations: registrations,
 		Execution:     execution,
 		ProbeChanged:  h.PublishAvailability,
+		Diagnostics:   h.DiagnosticsRecorder(),
 	})
 	link := &taskLaunchLink{}
 	launcher, err := app.NewTaskLauncher(app.TaskLauncherOptions{

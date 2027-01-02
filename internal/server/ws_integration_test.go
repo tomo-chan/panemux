@@ -573,4 +573,10 @@ func TestDiagnosticsNeverExposeTerminalContent(t *testing.T) {
 
 	var snapshot ports.DiagnosticsSnapshot
 	require.NoError(t, json.Unmarshal(body, &snapshot))
+	require.Len(t, snapshot.Hosts, 1)
+	traffic := snapshot.Hosts[0].Traffic
+	assert.Equal(t, uint64(len(inputSentinel)), traffic[ports.DiagnosticTerminalInput].Bytes)
+	assert.Equal(t, uint64(1), traffic[ports.DiagnosticTerminalInput].Writes)
+	assert.Equal(t, uint64(len(outputSentinel)), traffic[ports.DiagnosticTerminalOutput].Bytes)
+	assert.Equal(t, uint64(1), traffic[ports.DiagnosticTerminalOutput].Writes)
 }

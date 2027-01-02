@@ -16,10 +16,12 @@ import (
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
+	"google.golang.org/protobuf/proto"
 
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
 	"panemux/internal/hostagent/hostagentpb"
+	"panemux/internal/ports"
 )
 
 var ErrSnapshotPending = errors.New("agent snapshot is not ready")
@@ -369,16 +371,23 @@ type Client struct {
 	connections     map[host.Host]*hostConnection
 	cancel          context.CancelFunc
 	done            chan struct{}
+	diagnostics     ports.DiagnosticsRecorder
 	mu              sync.Mutex
 	connMu          sync.Mutex
 	closed          bool
 	currentProtocol int32
 }
 
-func NewClient(tool *Tool, dial func(context.Context, host.Host, string) (net.Conn, error)) *Client {
+func NewClient(
+	tool *Tool, dial func(context.Context, host.Host, string) (net.Conn, error),
+	recorders ...ports.DiagnosticsRecorder,
+) *Client {
 	ctx, cancel := context.WithCancel(context.Background())
 	client := &Client{tool: tool, currentProtocol: Protocol, dial: dial, lanes: map[clientKey]*clientLane{},
 		connections: map[host.Host]*hostConnection{}, cancel: cancel, done: make(chan struct{})}
+	if len(recorders) > 0 {
+		client.diagnostics = recorders[0]
+	}
 	tool.Changed = client.Forget
 	go client.expire(ctx)
 	return client
@@ -410,7 +419,15 @@ func (c *Client) Observe(
 	if lane.stream == nil && time.Now().Before(lane.retryAt) {
 		return domainagent.HostResult{}, nil, lane.err
 	}
+	observeStarted := time.Now()
 	msg, err := c.observe(ctx, lane, host.Host(name), full)
+	if c.diagnostics != nil {
+		bytes := 0
+		if err == nil {
+			bytes = proto.Size(snapshotToProto(msg))
+		}
+		c.diagnostics.RecordTraffic(name, ports.DiagnosticObservation, bytes, time.Since(observeStarted))
+	}
 	if err != nil {
 		if errors.Is(err, ErrSnapshotPending) {
 			lane.usedAt = time.Now()

@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"panemux/internal/ports"
 	"panemux/internal/preview"
 	"panemux/internal/session"
 )
@@ -166,9 +167,10 @@ func writePreviewChoice(w http.ResponseWriter, found []preview.Found, host strin
 // share one host, and with it its relays, however often the entry changes
 // in between.
 type previewHosts struct {
-	dial  func(cfg session.SSHConfig) (preview.RemoteConn, error)
-	hosts []previewHost
-	mu    sync.Mutex
+	diagnostics ports.DiagnosticsRecorder
+	dial        func(cfg session.SSHConfig) (preview.RemoteConn, error)
+	hosts       []previewHost
+	mu          sync.Mutex
 }
 
 type previewHost struct {
@@ -176,8 +178,9 @@ type previewHost struct {
 	cfg    session.SSHConfig
 }
 
-func newPreviewHosts() *previewHosts {
+func newPreviewHosts(diagnostics ports.DiagnosticsRecorder) *previewHosts {
 	return &previewHosts{
+		diagnostics: diagnostics,
 		//coverage:exempt a connection needs a reachable SSH server; internal/preview tests DialPreviewConn against one
 		dial: func(cfg session.SSHConfig) (preview.RemoteConn, error) {
 			return preview.DialPreviewConn(cfg)
@@ -204,7 +207,9 @@ func (p *previewHosts) remote(target session.PreviewTarget) *preview.Remote {
 		}
 	}
 	dial := p.dial
-	remote := preview.NewRemote(target.ConnectionName(), func() (preview.RemoteConn, error) { return dial(cfg) })
+	remote := preview.NewRemote(target.ConnectionName(), func() (preview.RemoteConn, error) {
+		return dial(cfg)
+	}, p.diagnostics)
 	p.hosts = append(p.hosts, previewHost{remote: remote, cfg: cfg})
 	return remote
 }

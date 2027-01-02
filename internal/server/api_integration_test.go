@@ -470,12 +470,14 @@ var apiCases = map[string]apiCase{
 
 	"GET /api/diagnostics": {run: func(t *testing.T, e *apiEnv) {
 		recorder := e.srv.api.DiagnosticsRecorder()
+		recorder.RecordTraffic("build-box", ports.DiagnosticTerminalOutput, 128, 150*time.Millisecond)
 		recorder.RecordCollection("", 40*time.Millisecond)
 		recorder.RecordPropagation("", 4*time.Millisecond)
 		recorder.RecordTaskConflict(ports.DiagnosticActionLaunch, true)
 
 		rr := e.do(t, http.MethodGet, "/api/diagnostics", "")
 		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.Contains(t, rr.Body.String(), `"traffic":`)
 		assert.Contains(t, rr.Body.String(), `"collection":`)
 		assert.Contains(t, rr.Body.String(), `"propagation":`)
 		assert.Contains(t, rr.Body.String(), `"task_conflicts":`)

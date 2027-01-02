@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
 
+	"panemux/internal/ports"
 	"panemux/internal/requestsecurity"
 	"panemux/internal/session"
 )
@@ -52,12 +53,18 @@ type messageWriter interface {
 
 // Handler handles WebSocket connections for terminal sessions.
 type Handler struct {
-	manager *session.Manager
+	manager     *session.Manager
+	diagnostics ports.DiagnosticsRecorder
 }
 
-// NewHandler creates a new WebSocket handler.
-func NewHandler(manager *session.Manager) *Handler {
-	return &Handler{manager: manager}
+// NewHandler creates a new WebSocket handler. A diagnostics recorder may be
+// supplied by composition; unit tests for the websocket protocol may omit it.
+func NewHandler(manager *session.Manager, recorders ...ports.DiagnosticsRecorder) *Handler {
+	h := &Handler{manager: manager}
+	if len(recorders) > 0 {
+		h.diagnostics = recorders[0]
+	}
+	return h
 }
 
 // ServeHTTP handles GET /ws/terminal/{sessionID} and its compatibility alias /ws/{sessionID}
@@ -152,7 +159,7 @@ func (h *Handler) forwardTerminalOutput(
 				return
 			}
 			paused = control == controlMessageTypePause
-			if !paused && !h.resyncOutput(conn, updates, sessionID) {
+			if !paused && !h.resyncOutput(conn, sess, updates, sessionID) {
 				return
 			}
 		case chunk, ok := <-live:
@@ -165,7 +172,7 @@ func (h *Handler) forwardTerminalOutput(
 				return
 			}
 			if chunk == nil {
-				if !h.resyncOutput(conn, updates, sessionID) {
+				if !h.resyncOutput(conn, sess, updates, sessionID) {
 					return
 				}
 				continue
@@ -179,10 +186,10 @@ func (h *Handler) forwardTerminalOutput(
 			}
 			resync := chunk == nil
 			if resync {
-				if !h.resyncOutput(conn, updates, sessionID) {
+				if !h.resyncOutput(conn, sess, updates, sessionID) {
 					return
 				}
-			} else if !writeMessage(conn, websocket.BinaryMessage, chunk) {
+			} else if !h.writeTerminalOutput(conn, sess, chunk) {
 				return
 			}
 		}
@@ -193,14 +200,14 @@ func (h *Handler) initialReplay(
 	conn messageWriter, sess session.Session, snapshot []byte, updates <-chan []byte, id string,
 ) bool {
 	if sess.Type() == session.TypeTmux || sess.Type() == session.TypeSSHTmux {
-		return h.resyncOutput(conn, updates, id)
+		return h.resyncOutput(conn, sess, updates, id)
 	}
-	return len(snapshot) == 0 || h.sendSnapshot(conn, snapshot)
+	return len(snapshot) == 0 || h.sendSnapshot(conn, sess, snapshot)
 }
 
-func (h *Handler) resyncOutput(conn messageWriter, updates <-chan []byte, id string) bool {
+func (h *Handler) resyncOutput(conn messageWriter, sess session.Session, updates <-chan []byte, id string) bool {
 	return h.manager.Replay(id, updates, func(snapshot []byte) bool {
-		return h.sendSnapshot(conn, snapshot)
+		return h.sendSnapshot(conn, sess, snapshot)
 	})
 }
 
@@ -245,7 +252,12 @@ func (h *Handler) handleWebSocketMessage(
 		if sess.State() == session.StateExited {
 			return
 		}
-		if _, err := sess.Write(data); err != nil {
+		start := time.Now()
+		written, err := sess.Write(data)
+		if h.diagnostics != nil {
+			h.diagnostics.RecordTraffic(sessionDiagnosticsHost(sess), ports.DiagnosticTerminalInput, written, time.Since(start))
+		}
+		if err != nil {
 			//nolint:gosec // G706: sessionID is a config-defined identifier
 			log.Printf("session %s write error: %v", sessionID, err)
 		}
@@ -284,9 +296,9 @@ func (h *Handler) sendStatus(conn messageWriter, state string) {
 	_ = writeControlMessage(conn, ControlMessage{Type: "status", State: state})
 }
 
-func (h *Handler) sendSnapshot(conn messageWriter, snapshot []byte) bool {
+func (h *Handler) sendSnapshot(conn messageWriter, sess session.Session, snapshot []byte) bool {
 	return h.sendReplay(conn, "start") &&
-		writeMessage(conn, websocket.BinaryMessage, snapshot) && h.sendReplay(conn, "end")
+		h.writeTerminalOutput(conn, sess, snapshot) && h.sendReplay(conn, "end")
 }
 
 func (h *Handler) sendReplay(conn messageWriter, state string) bool {
@@ -296,6 +308,29 @@ func (h *Handler) sendReplay(conn messageWriter, state string) bool {
 func writeControlMessage(conn messageWriter, msg ControlMessage) bool {
 	data, _ := json.Marshal(msg)
 	return writeMessage(conn, websocket.TextMessage, data)
+}
+
+// writeTerminalOutput writes one terminal-output frame and records the time
+// its synchronous websocket write was blocked. Control frames are not terminal
+// output and are not counted.
+func (h *Handler) writeTerminalOutput(conn messageWriter, sess session.Session, data []byte) bool {
+	start := time.Now()
+	ok := writeMessage(conn, websocket.BinaryMessage, data)
+	if h.diagnostics != nil {
+		bytes := 0
+		if ok {
+			bytes = len(data)
+		}
+		h.diagnostics.RecordTraffic(sessionDiagnosticsHost(sess), ports.DiagnosticTerminalOutput, bytes, time.Since(start))
+	}
+	return ok
+}
+
+func sessionDiagnosticsHost(sess session.Session) string {
+	if named, ok := sess.(session.SSHConnNamer); ok {
+		return named.ConnectionName()
+	}
+	return ""
 }
 
 func writeMessage(conn messageWriter, kind int, data []byte) bool {

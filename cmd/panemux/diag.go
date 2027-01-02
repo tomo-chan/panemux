@@ -89,6 +89,14 @@ func fetchDiagnostics(client *http.Client, base, token string) ([]byte, error) {
 	return body, nil
 }
 
+var diagnosticTrafficKinds = []ports.DiagnosticTrafficKind{
+	ports.DiagnosticTerminalInput,
+	ports.DiagnosticTerminalOutput,
+	ports.DiagnosticObservation,
+	ports.DiagnosticMessage,
+	ports.DiagnosticPreview,
+}
+
 func printDiagnostics(w io.Writer, body []byte) error {
 	var snapshot ports.DiagnosticsSnapshot
 	if err := json.Unmarshal(body, &snapshot); err != nil {
@@ -103,6 +111,17 @@ func printDiagnostics(w io.Writer, body []byte) error {
 	}
 	for _, host := range snapshot.Hosts {
 		_, _ = fmt.Fprintf(w, "host %s\n", host.Name)
+		for _, kind := range diagnosticTrafficKinds {
+			traffic, ok := host.Traffic[kind]
+			if !ok {
+				continue
+			}
+			_, _ = fmt.Fprintf(w,
+				"  traffic %s: bytes=%d writes=%d blocked_count=%d blocked_sum_ms=%d "+
+					"blocked_max_ms=%d blocked_last_ms=%d stalled_ms_total=%d\n",
+				kind, traffic.Bytes, traffic.Writes, traffic.Blocked.Count, traffic.Blocked.SumMS,
+				traffic.Blocked.MaxMS, traffic.Blocked.LastMS, traffic.StalledMSTotal)
+		}
 		_, _ = fmt.Fprintf(w, "  collection: count=%d sum_ms=%d max_ms=%d last_ms=%d\n",
 			host.Collection.Count, host.Collection.SumMS, host.Collection.MaxMS, host.Collection.LastMS)
 		_, _ = fmt.Fprintf(w, "  propagation: count=%d sum_ms=%d max_ms=%d last_ms=%d\n",

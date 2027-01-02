@@ -26,6 +26,8 @@ func (d *collectionDiagnostics) RecordCollection(host string, elapsed time.Durat
 	d.elapsed = append(d.elapsed, elapsed)
 }
 
+func (d *collectionDiagnostics) RecordTraffic(string, ports.DiagnosticTrafficKind, int, time.Duration) {
+}
 func (d *collectionDiagnostics) RecordPropagation(string, time.Duration)             {}
 func (d *collectionDiagnostics) RecordTaskConflict(ports.DiagnosticTaskAction, bool) {}
 

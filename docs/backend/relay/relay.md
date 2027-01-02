@@ -165,6 +165,12 @@ gRPC protobuf messages are capped at 16 MiB in each direction as the transport b
 own 1 MiB budget is deliberately far below that cap, so envelope overhead cannot turn a permitted row
 or write into a transport-level `ResourceExhausted` failure; there is no chunked fallback.
 
+Relay traffic diagnostics record the fixed kind `message` for relay delivery write RPCs and relay
+stream frames sent by the panemux client. Unary writes account the logical protobuf request size
+(the write response is empty) as one measured operation; stream sends account each frame's protobuf
+size. The series carries byte totals, operation/frame counts, and synchronous operation durations only. It
+never carries row IDs, message bodies, or roster contents.
+
 Panemux accepts gRPC protocol N and N−1, with protocol 4 as the first gRPC-capable version. Older or
 newer incompatible combinations do not start relay operations. When panemux at N connects to an N−1
 agent, relay streams use the agent's admitted protocol from hello rather than panemux's newer current

@@ -8,9 +8,11 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"panemux/internal/host"
 	"panemux/internal/hostagent/hostagentpb"
+	"panemux/internal/ports"
 	"panemux/internal/relay"
 )
 
@@ -76,6 +78,7 @@ func (c *Client) Relay(ctx context.Context, h host.Host, team string, handler Re
 	if err != nil {
 		return fmt.Errorf("open relay stream: %w", err)
 	}
+	stream = measureRelayStream(stream, h, c.diagnostics)
 	if err := stream.Send(&hostagentpb.RelayEnvelope{Kind: &hostagentpb.RelayEnvelope_Open{Open: &hostagentpb.RelayOpen{
 		Protocol: conn.agentProtocol, Team: team,
 	}}}); err != nil {
@@ -85,6 +88,30 @@ func (c *Client) Relay(ctx context.Context, h host.Host, team string, handler Re
 		return err
 	}
 	return receiveRelayRows(ctx, stream, team, handler)
+}
+
+type measuredRelayStream struct {
+	hostagentpb.HostAgent_RelayClient
+	recorder ports.DiagnosticsRecorder
+	host     string
+}
+
+// measureRelayStream times every synchronous relay-frame send. Only the
+// encoded size is retained; row bodies and identifiers never enter diagnostics.
+func measureRelayStream(
+	stream hostagentpb.HostAgent_RelayClient, h host.Host, recorder ports.DiagnosticsRecorder,
+) hostagentpb.HostAgent_RelayClient {
+	if recorder == nil {
+		return stream
+	}
+	return measuredRelayStream{HostAgent_RelayClient: stream, recorder: recorder, host: string(h)}
+}
+
+func (s measuredRelayStream) Send(envelope *hostagentpb.RelayEnvelope) error {
+	started := time.Now()
+	err := s.HostAgent_RelayClient.Send(envelope)
+	s.recorder.RecordTraffic(s.host, ports.DiagnosticMessage, proto.Size(envelope), time.Since(started))
+	return err //nolint:wrapcheck // transparent measurement wrapper around the stream send
 }
 
 func receiveRelayRows(

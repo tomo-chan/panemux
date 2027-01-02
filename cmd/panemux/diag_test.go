@@ -56,6 +56,14 @@ const diagFixtureBody = `{
   "hosts": [
     {
       "name": "local",
+      "traffic": {
+        "terminal_output": {
+          "bytes": 128,
+          "writes": 1,
+          "blocked": {"count": 1, "sum_ms": 150, "max_ms": 150, "last_ms": 150},
+          "stalled_ms_total": 150
+        }
+      },
       "collection": {"count": 1, "sum_ms": 40, "max_ms": 40, "last_ms": 40},
       "propagation": {"count": 1, "sum_ms": 4, "max_ms": 4, "last_ms": 4}
     }
@@ -88,6 +96,9 @@ func TestRunDiagHumanReadableSummarizesWithoutContent(t *testing.T) {
 	text := out.String()
 	assert.Contains(t, text, "started_at: 2027-01-02T03:04:05Z")
 	assert.Contains(t, text, "host local")
+	assert.Contains(t, text,
+		"traffic terminal_output: bytes=128 writes=1 blocked_count=1 blocked_sum_ms=150 "+
+			"blocked_max_ms=150 blocked_last_ms=150 stalled_ms_total=150")
 	assert.Contains(t, text, "collection: count=1 sum_ms=40 max_ms=40 last_ms=40")
 	assert.Contains(t, text, "propagation: count=1 sum_ms=4 max_ms=4 last_ms=4")
 	assert.Contains(t, text, "task_conflicts: launch=1 resume=0 attach=0 cli_missing=1")

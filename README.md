@@ -86,9 +86,9 @@ as the server). The default output is human-readable; `--json` prints the exact 
 ./bin/panemux diag --json
 ```
 
-Diagnostics are memory-only counts and durations for task collection/publication, state-check
-conflicts, and relay backlog. They never include terminal output, message bodies, paths, URLs,
-session names, or error text.
+Diagnostics are memory-only counts, byte totals, and durations for task collection/publication,
+per-kind traffic, state-check conflicts, and relay backlog. They never include terminal output,
+message bodies, paths, URLs, session names, or error text.
 
 The browser keeps the token for that address (`127.0.0.1` and `localhost` count as different
 addresses). Through `ssh -L` or a reverse proxy, append the printed path and fragment to the address

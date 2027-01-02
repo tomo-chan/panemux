@@ -78,7 +78,7 @@ func New(
 	// host), so the server owns the registry and closes it on shutdown.
 	forwards := portforward.New(portforward.Options{})
 	apiHandler.SetPortForwards(forwards)
-	wsHandler := ws.NewHandler(manager)
+	wsHandler := ws.NewHandler(manager, apiHandler.DiagnosticsRecorder())
 	// One publisher serves REST readers and event subscribers. Messaging is
 	// composed separately and must not create task-observation demand.
 	eventOptions := taskEventOptions
