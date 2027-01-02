@@ -164,6 +164,7 @@ func (o *Observer) ClearProbe(name string) {
 // holds mu.
 func (o *Observer) resetProbeLocked(name string) {
 	delete(o.probes, name)
+	//mutation:exempt[INCREMENT_DECREMENT] equivalent: generation equality ignores the direction of change
 	o.probeGenerations[name]++
 }
 
