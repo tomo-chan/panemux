@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"io"
+	"testing"
 	"time"
 
 	"panemux/internal/adapters/hostlink"
@@ -79,4 +80,18 @@ func composedTaskService(
 	})
 	link.service = service
 	return api.NewTaskApplication(service, hostlink.NewGitInspector(execution))
+}
+
+func TestTaskLaunchLinkResetProbePublishesAvailability(t *testing.T) {
+	reported := 0
+	service := composedTaskService(serverTaskTestOptions{
+		AvailabilityObserved: func(string) { reported++ },
+	}, nil, func(context.Context, string) ([]byte, error) { return nil, nil }, nil)
+	t.Cleanup(service.Close)
+	link := &taskLaunchLink{service: service.Service}
+
+	link.ResetProbe("")
+	if reported != 1 {
+		t.Fatalf("ResetProbe reports %d availability observations, want 1", reported)
+	}
 }
