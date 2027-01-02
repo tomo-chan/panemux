@@ -86,7 +86,7 @@ func (h *Handler) PostTask(w http.ResponseWriter, r *http.Request) {
 		Host: req.Host, Agent: req.Agent, CWD: req.CWD, Prompt: req.Prompt,
 	})
 	if err != nil {
-		writeTaskLaunchError(w, err)
+		h.writeTaskLaunchError(w, err, ports.DiagnosticActionLaunch)
 		return
 	}
 	resp := taskLaunchResponse{taskLaunched: launchedResponse(launched)}
@@ -124,7 +124,7 @@ func (h *Handler) PostTaskResume(w http.ResponseWriter, r *http.Request) {
 	}
 	launched, err := h.tasks.Resume(r.Context(), req.Host, req.Agent, req.SessionID)
 	if err != nil {
-		writeTaskLaunchError(w, err)
+		h.writeTaskLaunchError(w, err, ports.DiagnosticActionResume)
 		return
 	}
 	writeJSON(w, launchedResponse(launched))
@@ -145,7 +145,9 @@ func decodeStrict(w http.ResponseWriter, r *http.Request, limit int64, v any) bo
 // writeTaskLaunchError maps a launch or resume failure to its status: the
 // request was wrong (400), named no configured host (404), the host or the
 // task's state refused it (409), or the host could not be reached (502).
-func writeTaskLaunchError(w http.ResponseWriter, err error) {
+func (h *Handler) writeTaskLaunchError(
+	w http.ResponseWriter, err error, action ports.DiagnosticTaskAction,
+) {
 	var refused *app.LaunchError
 	status := http.StatusBadGateway
 	switch {
@@ -156,5 +158,38 @@ func writeTaskLaunchError(w http.ResponseWriter, err error) {
 	case errors.Is(err, app.ErrNoStoppedTask), errors.As(err, &refused):
 		status = http.StatusConflict
 	}
+	if status == http.StatusConflict && stateCheckConflict(err) {
+		h.diagnostics.RecordTaskConflict(action, missingCLIRefusal(err))
+	}
 	http.Error(w, err.Error(), status)
+}
+
+// stateCheckConflict reports the 409s produced before launch execution: the
+// task-state and host-prerequisite checks. Errors once execution setup has
+// begun (writing the prompt, starting tmux, or handing over to the shell) are
+// failures, not conflicts.
+func stateCheckConflict(err error) bool {
+	if errors.Is(err, app.ErrNoStoppedTask) {
+		return true
+	}
+	var refused *app.LaunchError
+	if !errors.As(err, &refused) {
+		return false
+	}
+	switch refused.Code {
+	case app.RefusedTmuxExists, app.RefusedNoTmux, app.RefusedNoCWD:
+		return true
+	}
+	return missingCLIRefusal(err)
+}
+
+// missingCLIRefusal reports the cached-probe refusal whose code is no-<agent>.
+// The launch script's own no-tmux/no-cwd codes are host state, not a missing CLI.
+func missingCLIRefusal(err error) bool {
+	var refused *app.LaunchError
+	if !errors.As(err, &refused) {
+		return false
+	}
+	return strings.HasPrefix(refused.Code, "no-") &&
+		refused.Code != app.RefusedNoTmux && refused.Code != app.RefusedNoCWD
 }

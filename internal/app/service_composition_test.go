@@ -72,6 +72,7 @@ type testOptions struct {
 	SummaryStore         ports.TaskSummaryStore
 	Observer             ports.HostObserver
 	TaskLauncher         LaunchUseCase
+	Diagnostics          ports.DiagnosticsRecorder
 	Summarizers          map[agent.ID]SummarizeFunc
 	Logf                 func(format string, args ...any)
 	Dial                 func(name string) (Conn, error)
@@ -179,6 +180,7 @@ func newTestService(opts testOptions) *Service {
 		Execution:            hostlink.NewHostExecution(execution),
 		Observer:             observer,
 		TaskLauncher:         launcher,
+		Diagnostics:          opts.Diagnostics,
 		Registrations:        registrations,
 		Hosts:                opts.Hosts,
 		Now:                  opts.Now,

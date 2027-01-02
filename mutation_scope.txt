@@ -60,6 +60,10 @@ internal/codexhook
 internal/preview
 internal/preview/urlopen
 
+# Diagnostics aggregation behind the no-content operational surface
+# (docs/security/diagnostics.md).
+internal/diagnostics
+
 # Relay transport/write validation, the host-agent relay protocol boundary, and
 # the pinned agmsg install (docs/security/relay.md).
 internal/agmsg

@@ -22,7 +22,9 @@ var ErrHostUnavailable = errors.New("host unavailable")
 // ("dev" and "dev-2"), each key the ID could name is tried.
 func (s *Service) FindTask(ctx context.Context, id string) (Task, error) {
 	for _, host := range s.hostsOfTaskID(id) {
-		result, list := s.collectHost(ctx, host)
+		result, list := s.measureFullCollection(host, func() (HostResult, []Task) {
+			return s.collectHost(ctx, host)
+		})
 		if result.Status != HostOK {
 			return Task{}, fmt.Errorf("%w: collect %s: %s", ErrHostUnavailable, hostName(host), resultError(result))
 		}

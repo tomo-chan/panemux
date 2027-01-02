@@ -16,7 +16,9 @@ import (
 func (s *Service) FindResumeTarget(
 	ctx context.Context, host, agentName, sessionID, tmuxSession string,
 ) (ports.ResumeTarget, bool, error) {
-	result, list := s.collectHost(ctx, host)
+	result, list := s.measureFullCollection(host, func() (HostResult, []Task) {
+		return s.collectHost(ctx, host)
+	})
 	if result.Status != HostOK {
 		return ports.ResumeTarget{}, false, fmt.Errorf("collect %s before resuming: %s", hostName(host), resultError(result))
 	}

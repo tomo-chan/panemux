@@ -34,6 +34,9 @@ type VersionedSource interface{ ObservationRevision(string) uint64 }
 
 // Options configures a Publisher. Every field has a default.
 type Options struct {
+	// RecordPropagation is an optional diagnostics callback. It receives an
+	// elapsed time only; host is the configured host name.
+	RecordPropagation func(host string, elapsed time.Duration)
 	// Interval is how long after one observation of a host finished the
 	// next begins, and how often the hosts are read.
 	Interval time.Duration
@@ -73,8 +76,8 @@ type Publisher struct {
 	stop chan struct{}
 	// looping is the hosts whose observation loop is running.
 	looping map[string]bool
-	readers int
 	opts    Options
+	readers int
 	mu      sync.Mutex
 	runs    sync.WaitGroup
 	// observing is whether observation runs.
@@ -282,6 +285,7 @@ func (p *Publisher) observeHost(name string) {
 		}
 		p.mu.Unlock()
 		result, observed := p.collectHost(name, full)
+		collectionFinished := time.Now()
 		p.mu.Lock()
 		if !p.continueLocked(name) {
 			p.mu.Unlock()
@@ -299,7 +303,8 @@ func (p *Publisher) observeHost(name string) {
 			}
 			close(p.updated)
 			p.updated = make(chan struct{})
-			p.publishLocked(p.model.applyHost(name, result, observed))
+			frames := p.model.applyHost(name, result, observed)
+			p.publishObservedFramesLocked(name, frames, collectionFinished)
 		}
 		stop := p.stop
 		p.mu.Unlock()
@@ -328,6 +333,20 @@ func (p *Publisher) syncRevisionLocked(name string) {
 			case p.wake[name] <- struct{}{}:
 			default:
 			}
+		}
+	}
+}
+
+// publishObservedFramesLocked publishes one accepted collection's frames and
+// records each frame's server-side propagation time. The publisher lock is
+// already held, as publishLocked requires.
+func (p *Publisher) publishObservedFramesLocked(
+	name string, frames []Frame, collectionFinished time.Time,
+) {
+	for _, frame := range frames {
+		p.publishLocked([]Frame{frame})
+		if p.opts.RecordPropagation != nil {
+			p.opts.RecordPropagation(name, time.Since(collectionFinished))
 		}
 	}
 }

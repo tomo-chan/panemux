@@ -117,6 +117,19 @@ is stopped. A removed host's answer is dropped with it.
   recompute does run under the publisher lock; it reads only the task service and the observer,
   which never wait on the publisher while holding their own locks.
 
+## Diagnostics measurement
+
+Composition may connect the publisher's optional propagation diagnostics callback to the memory-only
+diagnostics port. When connected, an accepted collection records propagation elapsed time once per
+published frame, measured from collection completion until that frame is handed to subscriber fan-out.
+This is a server-side share only: host-side change detection, subscriber socket delivery, and browser
+processing are outside the measurement. An accepted collection producing no frames contributes no
+propagation sample. The callback receives only the configured host name and elapsed duration; task IDs,
+states, errors, and frame content never enter diagnostics. Full-collection elapsed time is measured at
+the task application operation boundary described in
+[Task collection](collection.md#full-collection-diagnostics), not in this publisher. The wire surface is
+[`GET /api/diagnostics`](../../api/tasks.md#get-apidiagnostics).
+
 ## Touch frames
 
 Changes panemux makes or learns outside task observation are announced on the same stream, so no

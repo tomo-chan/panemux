@@ -1,0 +1,35 @@
+{
+  "hosts": [
+    {
+      "collection": {
+        "count": 1,
+        "last_ms": 40,
+        "max_ms": 40,
+        "sum_ms": 40
+      },
+      "name": "local",
+      "propagation": {
+        "count": 1,
+        "last_ms": 4,
+        "max_ms": 4,
+        "sum_ms": 4
+      }
+    }
+  ],
+  "relay": {
+    "destinations": [
+      {
+        "host": "build-box",
+        "oldest_pending_age_ms": 1500,
+        "pending": 2
+      }
+    ]
+  },
+  "started_at": "2026-01-01T00:00:00Z",
+  "task_conflicts": {
+    "attach": 0,
+    "cli_missing": 1,
+    "launch": 1,
+    "resume": 0
+  }
+}

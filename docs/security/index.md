@@ -10,4 +10,5 @@ requirements live here as the single source of truth.
 * [Local process, tmux, and SSH execution](process-and-ssh.md) - Shell path allowlists, tmux target and host-terminal bounds, SSH remote paths, credential resolution, `ProxyCommand`, host execution lanes, and operator browser launch.
 * [Task dashboard security](tasks.md) - Fixed task collection and probe scripts, launch/resume shell handover, Claude, Codex, Antigravity CLI, and Devin CLI summary runners, and the Codex permission hook.
 * [Relay security](relay.md) - Deployment and message trust, host-agent relay writes and streams, relay state files, pinned agmsg installation, and SSH transport invariants.
+* [Diagnostics security](diagnostics.md) - Memory-only diagnostics counters and the prohibition on content-bearing values.
 * [Split preview and URL-open security](preview-and-urls.md) - Local and SSH split preview isolation, Markdown/Mermaid rendering, loopback relays, OAuth callback forwarding, and browser-open interception.

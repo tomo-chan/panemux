@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
@@ -19,6 +20,7 @@ import (
 	"panemux/internal/api"
 	"panemux/internal/cachedir"
 	"panemux/internal/config"
+	"panemux/internal/diagnostics"
 	"panemux/internal/homedir"
 	"panemux/internal/hostexec"
 	"panemux/internal/session"
@@ -100,7 +102,7 @@ func newCharacterizedRouter(t *testing.T) *chi.Mux {
 			"build-box": {Host: "build.example.test", User: "demo", Port: 22},
 		},
 	}}
-	h := api.NewHandler(cfg, session.NewManager(), localtools.New())
+	h := api.NewHandler(cfg, session.NewManager(), localtools.New(), diagnostics.NewStore(time.Now()))
 	h.SetTaskRecordStore(composedTaskRecordStore(""))
 	h.SetTaskService(composedTaskService(
 		characterizedTaskOptions{
@@ -209,6 +211,7 @@ var routeCases = []routeCase{
 	{http.MethodPost, "/api/hosts/agmsg", "{", "", http.StatusNotFound},
 	{http.MethodPost, "/api/hosts/agmsg/auto-update", "{", "", http.StatusNotFound},
 	{http.MethodPut, "/api/tasks/records", "{", "", http.StatusBadRequest},
+	{http.MethodGet, "/api/diagnostics", "", "", http.StatusOK},
 	{http.MethodGet, "/api/session", "", "", http.StatusOK},
 	{http.MethodPost, "/api/auth/codes", "", "", http.StatusOK},
 	{http.MethodPost, "/api/auth/exchange", "{", "", http.StatusBadRequest},

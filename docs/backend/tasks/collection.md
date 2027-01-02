@@ -171,6 +171,16 @@ persisted summaries. Observation stops when no REST reader or stream subscriber 
 that host. On-demand launch/resume validation remains separate. Live stream precedence is owned by
 [Task events](events.md#task-dashboard).
 
+### Full-collection diagnostics
+
+The task application measures elapsed time once around each logical full collection at its operation
+boundary: the dashboard host loop's full collection, an attach's task lookup, a resume's target lookup,
+and a direct all-host collection. A host-agent observation that falls back to the SSH exec collector is
+one logical collection and contributes one sample, whether it succeeds or fails. Lightweight live
+attention collections are outside this series. The sample carries only the configured host identity and
+elapsed duration; task IDs, states, errors, and file content never enter diagnostics. The wire surface is
+[`GET /api/diagnostics`](../../api/tasks.md#get-apidiagnostics).
+
 Each collection runs one fixed `sh -s` script per host
 ([Task collection security](../../security/tasks.md#task-collection)) reading only agent-written
 files and own-user process tables. `internal/adapters/hostlink` composes the script from the
