@@ -45,12 +45,14 @@ func (s *Store) hostLocked(name string) *hostCounters {
 }
 
 func addLatency(series *ports.DiagnosticLatencySeries, elapsed time.Duration) {
+	//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — at zero the clamp assigns the value already held
 	if elapsed < 0 {
 		elapsed = 0
 	}
 	ms := uint64(elapsed / time.Millisecond)
 	series.Count++
 	series.SumMS += ms
+	//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — at equality the maximum already holds the same value
 	if ms > series.MaxMS {
 		series.MaxMS = ms
 	}
