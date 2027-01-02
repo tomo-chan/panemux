@@ -7,6 +7,10 @@ import "time"
 // terminal content.
 type DiagnosticTrafficKind string
 
+// DiagnosticBlockedUnmeasured marks a traffic operation whose transport seam
+// cannot separate write/send blockage from waiting, receiving, or execution.
+const DiagnosticBlockedUnmeasured time.Duration = -1
+
 const (
 	DiagnosticTerminalInput  DiagnosticTrafficKind = "terminal_input"
 	DiagnosticTerminalOutput DiagnosticTrafficKind = "terminal_output"
@@ -84,6 +88,8 @@ type DiagnosticsSnapshot struct {
 // diagnostics. Implementations must retain no content-bearing value; host is
 // a configured host name or empty for the panemux host.
 type DiagnosticsRecorder interface {
+	// RecordTraffic records bytes for one operation. A negative blocked duration,
+	// normally DiagnosticBlockedUnmeasured, omits a blocked-latency sample.
 	RecordTraffic(host string, kind DiagnosticTrafficKind, bytes int, blocked time.Duration)
 	RecordCollection(host string, elapsed time.Duration)
 	RecordPropagation(host string, elapsed time.Duration)

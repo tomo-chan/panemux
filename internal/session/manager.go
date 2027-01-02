@@ -6,14 +6,18 @@ import (
 	"log"
 	"sync"
 	"time"
+
+	"panemux/internal/ports"
 )
 
 const sessionReplayLimitBytes = 256 * 1024
 
 // Manager manages the lifecycle of all terminal sessions.
 type Manager struct {
-	sessions map[string]*managedSession
-	mu       sync.RWMutex
+	sessions      map[string]*managedSession
+	diagnostics   ports.DiagnosticsRecorder
+	mu            sync.RWMutex
+	diagnosticsMu sync.RWMutex
 }
 
 // managedSession keeps the session handle and replay state together so
@@ -22,6 +26,7 @@ type Manager struct {
 //nolint:govet // fieldalignment: clarity is preferred over splitting this tiny state holder.
 type managedSession struct {
 	session     Session
+	owner       *Manager
 	history     *replayBuffer
 	subscribers map[int]chan []byte
 	// watch, when set, is told the subscriber count after each change.
@@ -51,6 +56,21 @@ func NewManager() *Manager {
 	}
 }
 
+// SetDiagnosticsRecorder connects terminal-output measurement for sessions
+// already and later added. Composition may omit it; tests for session
+// behavior alone do not need diagnostics.
+func (m *Manager) SetDiagnosticsRecorder(recorder ports.DiagnosticsRecorder) {
+	m.diagnosticsMu.Lock()
+	defer m.diagnosticsMu.Unlock()
+	m.diagnostics = recorder
+}
+
+func (m *Manager) diagnosticsRecorder() ports.DiagnosticsRecorder {
+	m.diagnosticsMu.RLock()
+	defer m.diagnosticsMu.RUnlock()
+	return m.diagnostics
+}
+
 // Add registers a session with the manager and starts buffering its output.
 //
 // The replay buffer exists because workspace switches unmount hidden panes in the
@@ -60,6 +80,7 @@ func NewManager() *Manager {
 func (m *Manager) Add(s Session) {
 	entry := &managedSession{
 		session:     s,
+		owner:       m,
 		subscribers: make(map[int]chan []byte),
 	}
 
@@ -213,6 +234,13 @@ func (m *managedSession) pump(source Session, generation uint64) {
 		n, err := source.Read(buf)
 		if n > 0 {
 			chunk := append([]byte(nil), buf[:n]...)
+			if m.owner != nil {
+				if recorder := m.owner.diagnosticsRecorder(); recorder != nil {
+					recorder.RecordTraffic(
+						terminalOutputDiagnosticsHost(source), ports.DiagnosticTerminalOutput, n, ports.DiagnosticBlockedUnmeasured,
+					)
+				}
+			}
 			m.publishGeneration(chunk, generation)
 		}
 		if err != nil {
@@ -251,6 +279,13 @@ func (m *managedSession) newHistory() *replayBuffer {
 	history := newReplayBuffer(sessionReplayLimitBytes)
 	_, history.foldModes = m.session.(tmuxAttach)
 	return history
+}
+
+func terminalOutputDiagnosticsHost(source Session) string {
+	if named, ok := source.(SSHConnNamer); ok {
+		return named.ConnectionName()
+	}
+	return ""
 }
 
 func (m *managedSession) publish(chunk []byte) {

@@ -55,5 +55,22 @@ func TestCollectionScriptExecutionRecordsObservationTraffic(t *testing.T) {
 	assert.Equal(t, "builder", got.host)
 	assert.Equal(t, ports.DiagnosticObservation, got.kind)
 	assert.Equal(t, len("script")+len("out"), got.bytes)
-	assert.GreaterOrEqual(t, got.blocked, time.Duration(0))
+	assert.Equal(t, ports.DiagnosticBlockedUnmeasured, got.blocked)
+}
+
+func TestCollectionExecutionTimeIsNotTransportBlockedTime(t *testing.T) {
+	pool := hostexec.New(hostexec.Options{RunLocal: func(context.Context, string) ([]byte, error) {
+		time.Sleep(150 * time.Millisecond)
+		return []byte("out"), nil
+	}})
+	defer pool.Close()
+	recorder := &hostlinkDiagnostics{}
+	observer := New(Options{Execution: pool, Registrations: agent.Registrations(), Diagnostics: recorder})
+	defer observer.Close()
+
+	_, err := observer.runHostScript(context.Background(), "", "script", "test collection")
+	require.NoError(t, err)
+	require.Len(t, recorder.records, 1)
+	assert.Less(t, recorder.records[0].blocked, 100*time.Millisecond,
+		"collection execution after the input was accepted is not write blockage")
 }

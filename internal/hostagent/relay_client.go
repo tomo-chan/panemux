@@ -114,6 +114,14 @@ func (s measuredRelayStream) Send(envelope *hostagentpb.RelayEnvelope) error {
 	return err //nolint:wrapcheck // transparent measurement wrapper around the stream send
 }
 
+func (s measuredRelayStream) Recv() (*hostagentpb.RelayEnvelope, error) {
+	envelope, err := s.HostAgent_RelayClient.Recv()
+	if err == nil {
+		s.recorder.RecordTraffic(s.host, ports.DiagnosticMessage, proto.Size(envelope), ports.DiagnosticBlockedUnmeasured)
+	}
+	return envelope, err //nolint:wrapcheck // transparent measurement wrapper around the stream receive
+}
+
 func receiveRelayRows(
 	ctx context.Context,
 	stream hostagentpb.HostAgent_RelayClient,

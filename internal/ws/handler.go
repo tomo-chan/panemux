@@ -63,6 +63,7 @@ func NewHandler(manager *session.Manager, recorders ...ports.DiagnosticsRecorder
 	h := &Handler{manager: manager}
 	if len(recorders) > 0 {
 		h.diagnostics = recorders[0]
+		manager.SetDiagnosticsRecorder(recorders[0])
 	}
 	return h
 }
@@ -189,7 +190,7 @@ func (h *Handler) forwardTerminalOutput(
 				if !h.resyncOutput(conn, sess, updates, sessionID) {
 					return
 				}
-			} else if !h.writeTerminalOutput(conn, sess, chunk) {
+			} else if !h.writeTerminalOutput(conn, chunk) {
 				return
 			}
 		}
@@ -298,7 +299,7 @@ func (h *Handler) sendStatus(conn messageWriter, state string) {
 
 func (h *Handler) sendSnapshot(conn messageWriter, sess session.Session, snapshot []byte) bool {
 	return h.sendReplay(conn, "start") &&
-		h.writeTerminalOutput(conn, sess, snapshot) && h.sendReplay(conn, "end")
+		h.writeTerminalOutput(conn, snapshot) && h.sendReplay(conn, "end")
 }
 
 func (h *Handler) sendReplay(conn messageWriter, state string) bool {
@@ -310,20 +311,10 @@ func writeControlMessage(conn messageWriter, msg ControlMessage) bool {
 	return writeMessage(conn, websocket.TextMessage, data)
 }
 
-// writeTerminalOutput writes one terminal-output frame and records the time
-// its synchronous websocket write was blocked. Control frames are not terminal
-// output and are not counted.
-func (h *Handler) writeTerminalOutput(conn messageWriter, sess session.Session, data []byte) bool {
-	start := time.Now()
-	ok := writeMessage(conn, websocket.BinaryMessage, data)
-	if h.diagnostics != nil {
-		bytes := 0
-		if ok {
-			bytes = len(data)
-		}
-		h.diagnostics.RecordTraffic(sessionDiagnosticsHost(sess), ports.DiagnosticTerminalOutput, bytes, time.Since(start))
-	}
-	return ok
+// writeTerminalOutput writes one terminal-output frame. Control frames are
+// not terminal output; host traffic is measured once in the session pump.
+func (h *Handler) writeTerminalOutput(conn messageWriter, data []byte) bool {
+	return writeMessage(conn, websocket.BinaryMessage, data)
 }
 
 func sessionDiagnosticsHost(sess session.Session) string {

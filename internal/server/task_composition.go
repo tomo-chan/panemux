@@ -22,6 +22,7 @@ import (
 // entry side so the API consumes only application, domain and port values.
 func ComposeAPIHandler(cfg *config.Config, manager *session.Manager) *api.Handler {
 	h := api.NewHandler(cfg, manager, localtools.New(), diagnostics.NewStore(time.Now()))
+	manager.SetDiagnosticsRecorder(h.DiagnosticsRecorder())
 	composeTaskApplication(h)
 	return h
 }

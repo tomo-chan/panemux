@@ -249,10 +249,12 @@ applies the shared browser request guard like every other API route.
   `observation`, `message`, and `preview`; a kind appears only after it has a measurement. Each
   entry carries total accounted `bytes`, the number of measured writes or frames in `writes`, a
   latency series in `blocked`, and `stalled_ms_total`, the sum of blocked durations above 100 ms.
-  At direct write/send seams, `blocked` is the time the caller was blocked in that write or send;
-  at the existing synchronous script/RPC seams it is the time the caller was blocked in that
-  transport operation. Counts include failed attempts. Terminal input and output use the pane
-  session's host; relay and preview measurements use the configured SSH host they cross.
+  At direct write/send seams, `blocked` is the time the caller was blocked in that write or send.
+  Receive-only frames and seams that cannot separate transport acceptance from execution account
+  bytes and frames without adding a `blocked` sample, so `blocked.count` can be lower than `writes`.
+  Write/send counts include failed attempts. Terminal input and output use the pane session's host;
+  terminal output is counted once when the session pump reads it from the host transport, not once
+  per browser viewer. Relay and preview measurements use the configured SSH host they cross.
 - `task_conflicts` counts only the state-check `409` refusals of `POST /api/tasks`,
   `POST /api/tasks/resume`, and `POST /api/tasks/attach`. `cli_missing` additionally counts the
   launch/resume refusals caused by a missing agent CLI, so it is a subset of those two actions rather

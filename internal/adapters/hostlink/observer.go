@@ -124,10 +124,11 @@ func (o *Observer) Collect(
 // runHostScript runs script with `sh -s` on a host through the shared
 // execution pool. what names the script in errors.
 func (o *Observer) runHostScript(ctx context.Context, name, script, what string) ([]byte, error) {
-	started := time.Now()
 	out, err := o.execution.Run(ctx, host.Host(name), script)
 	if o.opts.Diagnostics != nil {
-		o.opts.Diagnostics.RecordTraffic(name, ports.DiagnosticObservation, len(script)+len(out), time.Since(started))
+		o.opts.Diagnostics.RecordTraffic(
+			name, ports.DiagnosticObservation, len(script)+len(out), ports.DiagnosticBlockedUnmeasured,
+		)
 	}
 	if err != nil {
 		var runErr *hostexec.RunError

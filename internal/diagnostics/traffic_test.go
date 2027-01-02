@@ -53,18 +53,29 @@ func TestStoreTrafficSnapshotIsSortedAndDetached(t *testing.T) {
 	assert.Equal(t, uint64(2), second.Hosts[0].Traffic[ports.DiagnosticMessage].Bytes)
 }
 
-func TestStoreIgnoresInvalidTrafficKindAndClampsNegativeInput(t *testing.T) {
+func TestStoreIgnoresInvalidTrafficKindAndOmitsUnmeasuredBlockedTime(t *testing.T) {
 	store := NewStore(time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC))
 
 	store.RecordTraffic("host", ports.DiagnosticTrafficKind("unexpected"), 10, time.Millisecond)
-	store.RecordTraffic("host", ports.DiagnosticTerminalOutput, -3, -time.Millisecond)
+	store.RecordTraffic("host", ports.DiagnosticTerminalOutput, -3, ports.DiagnosticBlockedUnmeasured)
 
 	snapshot := store.Snapshot()
 	require.Len(t, snapshot.Hosts, 1)
 	traffic := snapshot.Hosts[0].Traffic[ports.DiagnosticTerminalOutput]
 	assert.Zero(t, traffic.Bytes)
 	assert.Equal(t, uint64(1), traffic.Writes)
+	assert.Zero(t, traffic.Blocked.Count, "negative blocked marks an unavailable measurement, not a zero-duration sample")
 	assert.Zero(t, traffic.Blocked.SumMS)
 	_, invalid := snapshot.Hosts[0].Traffic[ports.DiagnosticTrafficKind("unexpected")]
 	assert.False(t, invalid)
+}
+
+func TestStoreCountsZeroBlockedAsAMeasuredSample(t *testing.T) {
+	store := NewStore(time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC))
+
+	store.RecordTraffic("host", ports.DiagnosticTerminalInput, 3, 0)
+
+	traffic := store.Snapshot().Hosts[0].Traffic[ports.DiagnosticTerminalInput]
+	assert.Equal(t, uint64(1), traffic.Blocked.Count)
+	assert.Zero(t, traffic.Blocked.SumMS)
 }

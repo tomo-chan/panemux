@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -54,7 +55,7 @@ func TestTerminalInputDiagnosticsUseTheSessionsSSHHost(t *testing.T) {
 	assert.GreaterOrEqual(t, got.blocked, time.Duration(0))
 }
 
-func TestTerminalOutputDiagnosticsCountBinaryFramesNotControlFrames(t *testing.T) {
+func TestTerminalOutputDiagnosticsDoNotCountBrowserFanout(t *testing.T) {
 	recorder := &recordingDiagnostics{}
 	mgr := session.NewManager()
 	sess := newWsMock("local")
@@ -65,10 +66,31 @@ func TestTerminalOutputDiagnosticsCountBinaryFramesNotControlFrames(t *testing.T
 
 	NewHandler(mgr, recorder).forwardTerminalOutput(conn, sess, nil, updates, sess.ID(), nil, nil)
 
-	require.Len(t, recorder.traffic, 1)
-	got := recorder.traffic[0]
-	assert.Equal(t, "", got.host, "the panemux host is empty inside the diagnostics port")
-	assert.Equal(t, ports.DiagnosticTerminalOutput, got.kind)
-	assert.Equal(t, len("output"), got.bytes)
+	assert.Empty(t, recorder.traffic, "browser fan-out is not host terminal traffic")
 	assert.Greater(t, len(conn.writes), 1, "control frames still use the websocket")
+}
+
+func TestTerminalOutputCountsHostBytesWithoutAViewer(t *testing.T) {
+	mgr := session.NewManager()
+	sess := sshNamedTerminal{wsMockSession: newWsMock("s1"), connection: "builder"}
+	payload := []byte("output-from-host")
+	mgr.Add(sess)
+	defer sess.Close()
+	recorder := &recordingDiagnostics{}
+	_ = NewHandler(mgr, recorder)
+	sess.out <- payload
+
+	require.Eventually(t, func() bool {
+		snapshot, _, unsubscribe, ok := mgr.Subscribe("s1")
+		if !ok {
+			return false
+		}
+		unsubscribe()
+		return bytes.Contains(snapshot, payload)
+	}, 2*time.Second, 10*time.Millisecond, "the session pump consumed the host output")
+
+	require.NotEmpty(t, recorder.traffic, "host output crossed the terminal transport before any browser viewer attached")
+	assert.Equal(t, "builder", recorder.traffic[0].host)
+	assert.Equal(t, len(payload), recorder.traffic[0].bytes)
+	assert.Equal(t, ports.DiagnosticBlockedUnmeasured, recorder.traffic[0].blocked)
 }

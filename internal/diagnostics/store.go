@@ -81,7 +81,8 @@ func addLatency(series *ports.DiagnosticLatencySeries, elapsed time.Duration) {
 
 // RecordTraffic records one synchronous transport operation. Writes counts
 // operations, including ones that later report an error; bytes is the byte
-// total the seam can account for.
+// total the seam can account for. A negative blocked duration means the seam
+// cannot measure write blockage and contributes no latency sample.
 func (s *Store) RecordTraffic(
 	host string, kind ports.DiagnosticTrafficKind, bytes int, blocked time.Duration,
 ) {
@@ -92,19 +93,17 @@ func (s *Store) RecordTraffic(
 	if bytes < 0 {
 		bytes = 0
 	}
-	//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — at zero the clamp assigns the value already held
-	if blocked < 0 {
-		blocked = 0
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry := s.hostLocked(host)
 	traffic := entry.traffic[kind]
 	traffic.Bytes += uint64(bytes)
 	traffic.Writes++
-	addLatency(&traffic.Blocked, blocked)
-	if blocked > stalledAfter {
-		traffic.StalledMSTotal += uint64(blocked / time.Millisecond)
+	if blocked >= 0 {
+		addLatency(&traffic.Blocked, blocked)
+		if blocked > stalledAfter {
+			traffic.StalledMSTotal += uint64(blocked / time.Millisecond)
+		}
 	}
 	entry.traffic[kind] = traffic
 }
