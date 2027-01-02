@@ -203,8 +203,10 @@ func TestAvailability_AFailedCollectionIsNotProbed(t *testing.T) {
 }
 
 // A remote host is probed over its collection connection, with `sh -s` and
-// the script on stdin, and probed again on a new connection.
-func TestAvailability_ARemoteHostIsProbedAgainAfterReconnecting(t *testing.T) {
+// the script on stdin. A probe failure belongs to that connection:
+// reconnecting makes it stale, so the next full collection probes the
+// replacement connection within the TTL.
+func TestAvailability_ARemoteHostProbeFailureIsConnectionScoped(t *testing.T) {
 	first := &fakeConn{output: minimalOutput("s")}
 	second := &fakeConn{output: minimalOutput("s")}
 	dialer := &fakeDialer{conns: []*fakeConn{first, second}}
@@ -223,10 +225,11 @@ func TestAvailability_ARemoteHostIsProbedAgainAfterReconnecting(t *testing.T) {
 	assert.Equal(t, ReasonProbeFailed, got.Reason, "the fake answers the probe with collection output")
 
 	require.NoError(t, svc.Reconnect("build-box"))
-	assert.Equal(t, ReasonNotProbed, availabilityOf(svc.Availability("build-box"), agent.Codex, agent.Resume).Reason,
-		"what the old connection found is not reported for the new one")
 	collectAndProbe(svc)
-	assert.Equal(t, []string{collectScript, probeScript}, second.stdins)
+	assert.Equal(t, []string{collectScript, probeScript}, second.stdins,
+		"the old connection's failure does not suppress probing its replacement")
+	assert.Equal(t, ReasonProbeFailed, availabilityOf(svc.Availability("build-box"), agent.Codex, agent.Resume).Reason,
+		"the replacement's answer is a failure too")
 }
 
 // A host removed from the configuration forgets what was found about it.
@@ -567,62 +570,214 @@ func TestAvailability_ALookupCollectionIsReported(t *testing.T) {
 	assert.Equal(t, ReasonUnknownFormat, got.Reason)
 }
 
-// Reconnecting a host invalidates its probe at once: REST reads
-// not_probed from that moment, so the stream is told without waiting for a
-// collection. And the new connection's probe is reported when it completes
-// even when it finds exactly what the old one did — until it completes the
-// host reads as not probed, so its completion is a change.
-func TestAvailability_ReconnectPublishesNotProbedAndTheReprobeRepublishes(t *testing.T) {
-	probe := probeAnswer("cli claude found", "cli codex found")
-	first := &fakeConn{output: minimalOutput("s"), probeOutput: probe}
-	second := &fakeConn{output: minimalOutput("s"), probeOutput: probe}
-	dialer := &fakeDialer{conns: []*fakeConn{first, second}}
-	var svc *Service
+// A cached cli_missing refusal resets the host's probe answer at once. The
+// reset is an availability change, so it is published before any later
+// collection: the stream must not keep the consumed cli_missing answer.
+func TestAvailability_MissingCLIRefusalPublishesTheReset(t *testing.T) {
+	missing := probeAnswer("cli claude missing", "cli codex found")
+	first := &fakeConn{output: minimalOutput("s"), probeOutput: missing}
+	dialer := &fakeDialer{conns: []*fakeConn{first}}
 	var mu sync.Mutex
-	var captured []Availability
-	capture := func(name string) {
-		if name != "build-box" {
-			return
-		}
-		got := availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Resume)
-		mu.Lock()
-		captured = append(captured, got)
-		mu.Unlock()
-	}
-	svc = newTestService(testOptions{
+	reported := 0
+	svc := newTestService(testOptions{
 		Hosts:    func() []string { return []string{"build-box"} },
 		Dial:     dialer.dial,
 		RunLocal: (&probeHost{collection: minimalOutput("l")}).run,
-		// Production composition connects both to the same publisher.
-		AvailabilityObserved: capture,
-		ProbeChanged:         capture,
+		AvailabilityObserved: func(name string) {
+			if name != "build-box" {
+				return
+			}
+			mu.Lock()
+			reported++
+			mu.Unlock()
+		},
 	})
 	defer svc.Close()
-	last := func() Availability {
-		mu.Lock()
-		defer mu.Unlock()
-		return captured[len(captured)-1]
-	}
-	count := func() int {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(captured)
-	}
 
 	collectAndProbe(svc)
-	require.Equal(t, Available, last().Status, "the first connection's probe found claude")
+	require.True(t, svc.cliMissing("build-box", agent.Claude))
+	mu.Lock()
+	reported = 0
+	mu.Unlock()
 
-	before := count()
+	_, err := svc.Launch(context.Background(), LaunchRequest{
+		Host: "build-box", Agent: AgentClaude, CWD: "/w", Prompt: "go",
+	})
+	require.Error(t, err)
+	require.False(t, svc.cliMissing("build-box", agent.Claude),
+		"the refusal must consume the cached missing answer")
+	cleared := availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Launch)
+	require.Equal(t, AvailabilityUnknown, cleared.Status)
+	require.Equal(t, ReasonNotProbed, cleared.Reason)
+
+	mu.Lock()
+	got := reported
+	mu.Unlock()
+	assert.Equal(t, 1, got,
+		"clearing the answer changes availability, so the refusal must report it before another collection")
+}
+
+// A host falling out of observation is the same probe reset: its consumed
+// answer is published once as not_probed, not on every later membership sync.
+func TestAvailability_RemovingAHostPublishesTheProbeReset(t *testing.T) {
+	hosts := []string{"build-box"}
+	missing := probeAnswer("cli claude missing", "cli codex found")
+	first := &fakeConn{output: minimalOutput("s"), probeOutput: missing}
+	dialer := &fakeDialer{conns: []*fakeConn{first}}
+	var mu sync.Mutex
+	reported := 0
+	svc := newTestService(testOptions{
+		Hosts:    func() []string { return append([]string(nil), hosts...) },
+		Dial:     dialer.dial,
+		RunLocal: (&probeHost{collection: minimalOutput("l")}).run,
+		AvailabilityObserved: func(name string) {
+			if name != "build-box" {
+				return
+			}
+			mu.Lock()
+			reported++
+			mu.Unlock()
+		},
+	})
+	defer svc.Close()
+
+	collectAndProbe(svc)
+	require.True(t, svc.cliMissing("build-box", agent.Claude))
+	mu.Lock()
+	reported = 0
+	mu.Unlock()
+
+	hosts = nil
+	svc.Hosts()
+
+	assert.False(t, svc.cliMissing("build-box", agent.Claude))
+	cleared := availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Launch)
+	assert.Equal(t, ReasonNotProbed, cleared.Reason)
+	mu.Lock()
+	got := reported
+	mu.Unlock()
+	assert.Equal(t, 1, got, "dropping the probe answer is an availability change")
+
+	svc.Hosts()
+	mu.Lock()
+	got = reported
+	mu.Unlock()
+	assert.Equal(t, 1, got, "an already-removed host is not published again")
+}
+
+// Reconnecting a host is the explicit reset of its probe answer: REST
+// reports the host as unprobed, and the next full collection probes the
+// replacement connection even within the old answer's TTL.
+func TestAvailability_ReconnectClearsTheProbeAnswer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		wantReason AvailabilityReason
+		firstProbe []byte
+	}{
+		"success": {firstProbe: probeAnswer("cli claude found", "cli codex found"), wantReason: ""},
+		"failure": {firstProbe: []byte("garbage\n"), wantReason: ReasonProbeFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			probe := probeAnswer("cli claude found", "cli codex found")
+			first := &fakeConn{output: minimalOutput("s"), probeOutput: tc.firstProbe}
+			second := &fakeConn{output: minimalOutput("s"), probeOutput: probe}
+			dialer := &fakeDialer{conns: []*fakeConn{first, second}}
+			var mu sync.Mutex
+			probeReports := 0
+			svc := newTestService(testOptions{
+				Hosts:    func() []string { return []string{"build-box"} },
+				Dial:     dialer.dial,
+				RunLocal: (&probeHost{collection: minimalOutput("l")}).run,
+				ProbeChanged: func(name string) {
+					if name != "build-box" {
+						return
+					}
+					mu.Lock()
+					probeReports++
+					mu.Unlock()
+				},
+			})
+			defer svc.Close()
+			reports := func() int {
+				mu.Lock()
+				defer mu.Unlock()
+				return probeReports
+			}
+
+			collectAndProbe(svc)
+			initial := availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Resume)
+			if tc.wantReason == "" {
+				require.Equal(t, Available, initial.Status)
+			} else {
+				require.Equal(t, tc.wantReason, initial.Reason)
+			}
+			require.Equal(t, 1, reports())
+
+			require.NoError(t, svc.Reconnect("build-box"))
+			cleared := availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Resume)
+			assert.Equal(t, AvailabilityUnknown, cleared.Status)
+			assert.Equal(t, ReasonNotProbed, cleared.Reason)
+
+			collectAndProbe(svc)
+			assert.Equal(t, []string{collectScript, probeScript}, second.stdinScripts(),
+				"the next full collection probes the replacement connection")
+			assert.Equal(t, Available,
+				availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Resume).Status)
+			assert.Equal(t, 2, reports(), "the answer changes from not_probed back to the probe result")
+		})
+	}
+}
+
+// A probe that started before a manual reconnect belongs to the host's old
+// probe generation. It is not written when it finishes afterwards, and the
+// collection after reconnect starts a new probe without waiting for the old
+// one to finish first.
+func TestAvailability_AProbeStartedBeforeReconnectDoesNotWriteAfterIt(t *testing.T) {
+	firstAnswer := probeAnswer("cli claude found", "cli codex found")
+	secondAnswer := probeAnswer("cli claude missing", "cli codex found")
+	first := &controlledProbeConn{
+		fakeConn: &fakeConn{output: minimalOutput("s"), probeOutput: firstAnswer},
+		block:    make(chan struct{}),
+		started:  make(chan struct{}),
+	}
+	second := &fakeConn{output: minimalOutput("s"), probeOutput: secondAnswer}
+	var dialMu sync.Mutex
+	dials := 0
+	svc := newTestService(testOptions{
+		Hosts: func() []string { return []string{"build-box"} },
+		Dial: func(string) (Conn, error) {
+			dialMu.Lock()
+			defer dialMu.Unlock()
+			dials++
+			if dials == 1 {
+				return first, nil
+			}
+			return second, nil
+		},
+		RunLocal: (&probeHost{collection: minimalOutput("l")}).run,
+	})
+	defer svc.Close()
+
+	snap := svc.Collect(context.Background())
+	require.Equal(t, HostOK, hostResult(t, snap, "build-box").Status)
+	select {
+	case <-first.started:
+	case <-time.After(time.Second):
+		require.Fail(t, "the first probe did not start")
+	}
+
 	require.NoError(t, svc.Reconnect("build-box"))
-	require.Equal(t, before+1, count(), "the invalidation itself is reported, before any collection")
-	assert.Equal(t, ReasonNotProbed, last().Reason)
-	assert.Equal(t, ReasonNotProbed,
-		availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Resume).Reason,
-		"REST reads the same invalidation")
+	snap = svc.Collect(context.Background())
+	require.Equal(t, HostOK, hostResult(t, snap, "build-box").Status)
+	require.Eventually(t, func() bool {
+		scripts := second.stdinScripts()
+		return len(scripts) == 2 && scripts[1] == probeScript
+	}, time.Second, time.Millisecond, "the next collection starts a probe in the new generation")
 
-	collectAndProbe(svc)
-	assert.Equal(t, Available, last().Status,
-		"the replacement connection's probe is reported although its answer is the old one's")
+	close(first.block)
+	waitProbes(svc)
+	got := availabilityOf(svc.Availability("build-box"), agent.Claude, agent.Resume)
+	assert.Equal(t, Unavailable, got.Status)
+	assert.Equal(t, ReasonCLIMissing, got.Reason, "the replacement probe's answer, not the pre-reconnect one")
 }
 
 // A lightweight live observation recomputes availability too: a connection

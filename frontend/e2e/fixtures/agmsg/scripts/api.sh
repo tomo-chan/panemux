@@ -3,13 +3,13 @@
 # harness. agmsg (github.com/fujibee/agmsg) is a separate, operator-installed
 # tool outside this repository (see docs/security/relay.md), so the suite must
 # not depend on a machine's real installation. This stub
-# implements just the one read call panemux's agmsg client makes:
+# implements just the messages read call panemux's local relay transport makes:
 #
 #   api.sh get teams <team> messages --limit <n>
 #
 # It prints the JSONL message store send.sh appends to. Everything below the
-# script boundary — exec, argv construction, JSONL parsing, cursor filtering,
-# and the relay — is the real implementation, not a stub.
+# script boundary — exec, argv construction, JSONL parsing, Publisher cursor
+# filtering, and delivery — is the real implementation, not a stub.
 #
 # The verb arguments are deliberately ignored: the store is seeded and
 # written only by this harness. --limit is not ignored, because relay

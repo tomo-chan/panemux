@@ -108,15 +108,20 @@ func (e *fakeExecutor) lastScript() string {
 type fakeObserver struct {
 	probe    ports.CLIProbeResult
 	reprobes []string
+	clears   []string
 }
 
 func (o *fakeObserver) Collect(context.Context, string, ports.HostCollectionMode) (ports.HostCollection, error) {
 	return ports.HostCollection{}, errors.New("unexpected collection")
 }
-func (o *fakeObserver) StartProbe(string)                    {}
-func (o *fakeObserver) Reprobe(host string)                  { o.reprobes = append(o.reprobes, host) }
+func (o *fakeObserver) StartProbe(string)   {}
+func (o *fakeObserver) Reprobe(host string) { o.reprobes = append(o.reprobes, host) }
+func (o *fakeObserver) ClearProbe(host string) {
+	o.clears = append(o.clears, host)
+	o.probe = ports.CLIProbeResult{}
+}
 func (o *fakeObserver) CLIProbe(string) ports.CLIProbeResult { return o.probe }
-func (o *fakeObserver) RetainHosts([]string)                 {}
+func (o *fakeObserver) RetainHosts([]string) []string        { return nil }
 func (o *fakeObserver) CancelProbes()                        {}
 func (o *fakeObserver) WaitForProbes()                       {}
 
@@ -158,6 +163,16 @@ type fakeInvalidator struct{ hosts []string }
 
 func (i *fakeInvalidator) InvalidateObservation(host string) { i.hosts = append(i.hosts, host) }
 
+type fakeProbeResetter struct {
+	observer *fakeObserver
+	hosts    []string
+}
+
+func (r *fakeProbeResetter) ResetProbe(host string) {
+	r.hosts = append(r.hosts, host)
+	r.observer.ClearProbe(host)
+}
+
 func testLauncherOptions(executor *fakeExecutor, lookup *fakeResumeLookup) TaskLauncherOptions {
 	if executor == nil {
 		executor = &fakeExecutor{out: []byte("::panemux-launch ok\n")}
@@ -165,16 +180,18 @@ func testLauncherOptions(executor *fakeExecutor, lookup *fakeResumeLookup) TaskL
 	if lookup == nil {
 		lookup = &fakeResumeLookup{found: true, target: ports.ResumeTarget{CWD: "/workspace/user/project"}}
 	}
+	observer := &fakeObserver{probe: ports.CLIProbeResult{
+		Current: true, Found: map[string]bool{testAgent: true, testOtherAgent: true},
+	}}
 	return TaskLauncherOptions{
-		Registrations: testRegistrations(),
-		DefaultAgent:  testAgent,
-		Catalog:       fakeCatalog{},
-		Executor:      executor,
-		Observer: &fakeObserver{probe: ports.CLIProbeResult{
-			Current: true, Found: map[string]bool{testAgent: true, testOtherAgent: true},
-		}},
+		Registrations:      testRegistrations(),
+		DefaultAgent:       testAgent,
+		Catalog:            fakeCatalog{},
+		Executor:           executor,
+		Observer:           observer,
 		ResumeLookup:       lookup,
 		Invalidator:        &fakeInvalidator{},
+		ProbeResetter:      &fakeProbeResetter{observer: observer},
 		ValidateRemotePath: validPath,
 		Rand:               bytes.NewReader(bytes.Repeat([]byte{0xab}, 32)),
 	}
@@ -188,14 +205,14 @@ func newTestLauncher(t *testing.T, executor *fakeExecutor, lookup *fakeResumeLoo
 }
 
 type launchTableCase struct {
-	wantErr     error
-	req         LaunchRequest
-	name        string
-	wantCode    string
-	probe       ports.CLIProbeResult
-	out         []byte
-	wantScript  bool
-	wantReprobe bool
+	wantErr    error
+	req        LaunchRequest
+	name       string
+	wantCode   string
+	probe      ports.CLIProbeResult
+	out        []byte
+	wantScript bool
+	wantClear  bool
 }
 
 func launchTableCases() []launchTableCase {
@@ -222,9 +239,9 @@ func launchTableCases() []launchTableCase {
 		},
 		{
 			name: "cli missing", req: LaunchRequest{CWD: "/w", Prompt: "go"},
-			probe:       ports.CLIProbeResult{Current: true, Found: map[string]bool{testAgent: false}},
-			wantCode:    "no-" + testAgent,
-			wantReprobe: true,
+			probe:     ports.CLIProbeResult{Current: true, Found: map[string]bool{testAgent: false}},
+			wantCode:  "no-" + testAgent,
+			wantClear: true,
 		},
 		{
 			name: "stale probe is optimistic", req: LaunchRequest{CWD: "/w", Prompt: "go"},
@@ -281,7 +298,8 @@ func TestTaskLauncher_LaunchTable(t *testing.T) {
 					assert.Equal(t, want, got)
 				}
 			}
-			assert.Equal(t, tt.wantReprobe, len(observer.reprobes) == 1)
+			assert.Equal(t, tt.wantClear, len(observer.clears) == 1)
+			assert.Empty(t, observer.reprobes, "a cached cli_missing refusal only clears the answer")
 		})
 	}
 }
@@ -302,6 +320,7 @@ func newLaunchTableLauncher(t *testing.T, tt launchTableCase) (*fakeExecutor, *f
 		Registrations: testRegistrations(), DefaultAgent: testAgent,
 		Catalog: fakeCatalog{}, Executor: executor, Observer: observer,
 		ResumeLookup: &fakeResumeLookup{}, Invalidator: &fakeInvalidator{},
+		ProbeResetter:      &fakeProbeResetter{observer: observer},
 		ValidateRemotePath: absolutePath, Rand: bytes.NewReader(bytes.Repeat([]byte{0xab}, 32)),
 	})
 	require.NoError(t, err)
@@ -481,6 +500,9 @@ func TestNewTaskLauncherValidation(t *testing.T) {
 		{name: "no invalidator", want: "no observation invalidator", mutate: func(o *TaskLauncherOptions) {
 			o.Invalidator = nil
 		}},
+		{name: "no probe resetter", want: "no probe resetter", mutate: func(o *TaskLauncherOptions) {
+			o.ProbeResetter = nil
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -659,6 +681,7 @@ func TestTaskLauncher_ResumeRefusesAMissingCLIBeforeLookup(t *testing.T) {
 	executor := &fakeExecutor{out: []byte("::panemux-launch ok\n")}
 	opts := testLauncherOptions(executor, lookup)
 	opts.Observer = observer
+	opts.ProbeResetter = &fakeProbeResetter{observer: observer}
 	launcher, err := NewTaskLauncher(opts)
 	require.NoError(t, err)
 
@@ -669,7 +692,32 @@ func TestTaskLauncher_ResumeRefusesAMissingCLIBeforeLookup(t *testing.T) {
 	assert.Equal(t, "no-"+testAgent, launchErr.Code)
 	assert.Equal(t, 0, lookup.calls)
 	assert.Equal(t, 0, executor.count())
-	assert.Equal(t, []string{""}, observer.reprobes)
+	assert.Equal(t, []string{""}, observer.clears)
+	assert.Empty(t, observer.reprobes)
+}
+
+// The refusal consumes the stale missing answer: with no answer afterwards,
+// the host is not_probed and the next launch is optimistic.
+func TestTaskLauncher_LaunchAfterAMissingCLIRefusalIsOptimistic(t *testing.T) {
+	executor := &fakeExecutor{out: []byte("::panemux-launch ok\n")}
+	observer := &fakeObserver{probe: ports.CLIProbeResult{
+		Current: true, Found: map[string]bool{testAgent: false},
+	}}
+	opts := testLauncherOptions(executor, nil)
+	opts.Observer = observer
+	opts.ProbeResetter = &fakeProbeResetter{observer: observer}
+	launcher, err := NewTaskLauncher(opts)
+	require.NoError(t, err)
+	req := LaunchRequest{CWD: "/w", Prompt: "go"}
+
+	_, err = launcher.Launch(context.Background(), req)
+	var launchErr *LaunchError
+	require.ErrorAs(t, err, &launchErr)
+	assert.Equal(t, "no-"+testAgent, launchErr.Code)
+
+	_, err = launcher.Launch(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, 1, executor.count())
 }
 
 type blockingLaunchExecutor struct {

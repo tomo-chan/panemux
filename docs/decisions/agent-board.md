@@ -47,6 +47,10 @@ ledger was chosen as the TLA+ model-checking pilot because it is the smallest se
 machine and previously suffered a multiset-versus-set defect.
 See [State-machine model checking](../engineering/testing.md#state-machine-model-checking).
 
+*Later cleanup note (2027-01-01): the transactional-outbox relay superseded this sender-validation
+ledger, and the ledger implementation, transition table, TLA+ specification, and TLC exporter have
+been removed. This section remains as design history.*
+
 ## Browser token bootstrap and independent dashboard capability (2026-08-14–2026-08-22, PRs #170, #171)
 
 The board and command center are reported as two independent flags so the read-only dashboard and

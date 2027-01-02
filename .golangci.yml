@@ -117,16 +117,6 @@ linters:
             - panemux/internal/homedir
             - panemux/internal/ports
             - panemux/internal/session
-        # Cross-host messaging is UI-less runtime machinery. internal/board
-        # temporarily retains only the own-send ledger until its final removal;
-        # it is pure in-memory state and must not grow I/O or transport
-        # dependencies again.
-        board:
-          files:
-            - "**/internal/board/**"
-            - "!$test"
-          allow:
-            - $gostd
         # The relay library is the cross-host messaging core both binaries
         # embed. It validates with host connectivity's identifier helpers but
         # performs no I/O of its own beyond atomic state files, and never

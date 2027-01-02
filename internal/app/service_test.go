@@ -141,6 +141,37 @@ func (c *fakeConn) closeCount() int {
 	return c.closed
 }
 
+func (c *fakeConn) stdinScripts() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.stdins...)
+}
+
+// controlledProbeConn holds its probe until block closes. started closes
+// when the first probe reaches that wait.
+type controlledProbeConn struct {
+	block   chan struct{}
+	started chan struct{}
+	*fakeConn
+	startOnce sync.Once
+}
+
+func (c *controlledProbeConn) Run(ctx context.Context, cmd string, stdin io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(stdin)
+	if err != nil {
+		return nil, err
+	}
+	if string(data) == probeScript && c.block != nil {
+		c.startOnce.Do(func() { close(c.started) })
+		select {
+		case <-c.block:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return c.fakeConn.Run(ctx, cmd, strings.NewReader(string(data)))
+}
+
 type fakeDialer struct {
 	gate  chan struct{}
 	conns []*fakeConn

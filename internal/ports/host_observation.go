@@ -32,10 +32,10 @@ type HostCollection struct {
 	Now         int64
 }
 
-// CLIProbeResult is the newest CLI probe result valid for a host's current
-// connection. Current is false when nothing has been probed there yet.
-// Error carries the probe failure text exactly as it is shown after the
-// core applies its display bounds.
+// CLIProbeResult is the newest CLI probe answer for a configured host.
+// Current is false when nothing has been probed there yet. Error carries
+// the probe failure text exactly as it is shown after the core applies its
+// display bounds.
 type CLIProbeResult struct {
 	Found   map[string]bool
 	Error   string
@@ -50,15 +50,18 @@ type HostObserver interface {
 	// Collect runs one live or full collection on host ("" for the panemux
 	// host). An error means the host's output cannot be trusted as a whole.
 	Collect(context.Context, string, HostCollectionMode) (HostCollection, error)
-	// StartProbe begins the host's CLI probe unless a current fresh result
-	// or an in-flight probe exists. Reprobe begins one regardless of age.
+	// StartProbe begins the host's CLI probe unless a fresh host answer or
+	// an in-flight probe of its current generation exists. Reprobe begins one
+	// regardless of age. ClearProbe drops the host's answer and advances its
+	// generation, invalidating probes already running.
 	StartProbe(string)
 	Reprobe(string)
-	// CLIProbe returns the newest probe result valid for the host's current
-	// connection.
+	ClearProbe(string)
+	// CLIProbe returns the host's newest probe answer.
 	CLIProbe(string) CLIProbeResult
-	// RetainHosts drops probe state for SSH hosts outside names.
-	RetainHosts([]string)
+	// RetainHosts resets probe state for SSH hosts that fall out of names and
+	// returns the hosts whose probe state this call reset.
+	RetainHosts([]string) []string
 	// CancelProbes stops probe work and returns without waiting for probes
 	// already started.
 	CancelProbes()

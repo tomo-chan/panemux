@@ -258,30 +258,117 @@ func TestObserverProbeReportsOnlyChangedAnswers(t *testing.T) {
 
 func TestObserverRetainHostsDropsOnlyRemoteProbeState(t *testing.T) {
 	runner := &probeRunner{}
-	observer, pool := newProbeObserver(t, runner, nil)
-	runner.setProbe(probeAnswerFor(observer.probeAgents), nil)
+	conn := &probeTestConn{}
+	pool := hostexec.New(hostexec.Options{
+		Hosts:    func() []string { return []string{"dev"} },
+		Dial:     func(string) (hostexec.Conn, error) { return conn, nil },
+		RunLocal: runner.run,
+	})
+	defer pool.Close()
+	observer := New(Options{Execution: pool, Registrations: agent.Registrations()})
+	defer observer.Close()
+	answer := probeAnswerFor(observer.probeAgents)
+	runner.setProbe(answer, nil)
+	conn.output = answer
+
 	observer.StartProbe("")
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
 	observer.probeRuns.Wait()
 	require.True(t, observer.CLIProbe("").Current)
+	require.True(t, observer.CLIProbe("dev").Current)
 
-	conn := &probeTestConn{output: probeAnswerFor(observer.probeAgents)}
-	remotePool := hostexec.New(hostexec.Options{
+	assert.Equal(t, []string{"dev"}, observer.RetainHosts(nil))
+	assert.False(t, observer.CLIProbe("dev").Current)
+	assert.Empty(t, observer.RetainHosts(nil), "a host already absent is not reset again")
+	assert.True(t, observer.CLIProbe("").Current, "the panemux host is not dropped")
+}
+
+// Removing a host from observation invalidates a probe that is already
+// running, even when the host is re-added before that probe finishes.
+func TestObserverRetainHostsDiscardsAProbeStartedBeforeRemovalAfterReadd(t *testing.T) {
+	hosts := []string{"dev"}
+	conn := &probeTestConn{block: make(chan struct{})}
+	pool := hostexec.New(hostexec.Options{
+		Hosts: func() []string { return hosts },
+		Dial:  func(string) (hostexec.Conn, error) { return conn, nil },
+	})
+	defer pool.Close()
+	observer := New(Options{Execution: pool, Registrations: agent.Registrations()})
+	defer observer.Close()
+	conn.output = probeAllFound(observer.probeAgents)
+
+	observer.RetainHosts([]string{"dev"})
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
+	require.Eventually(t, func() bool { return conn.runCount() == 1 }, time.Second, time.Millisecond)
+
+	hosts = nil
+	observer.RetainHosts(nil)
+	pool.Retain(nil)
+	hosts = []string{"dev"}
+	observer.RetainHosts(hosts)
+
+	close(conn.block)
+	observer.probeRuns.Wait()
+	assert.False(t, observer.CLIProbe("dev").Current,
+		"a probe started before the host was removed must not write after the host is re-added")
+}
+
+// A probe already running in the host's current generation is the one probe
+// that generation gets: another trigger does not start a duplicate beside it.
+func TestObserverProbeInCurrentGenerationDoesNotStartAgain(t *testing.T) {
+	conn := &probeTestConn{block: make(chan struct{})}
+	pool := hostexec.New(hostexec.Options{
 		Hosts: func() []string { return []string{"dev"} },
 		Dial:  func(string) (hostexec.Conn, error) { return conn, nil },
 	})
-	defer remotePool.Close()
-	remoteObserver := New(Options{Execution: remotePool, Registrations: agent.Registrations()})
-	defer remoteObserver.Close()
-	_, err := remotePool.Connect(context.Background(), "dev")
-	require.NoError(t, err)
-	remoteObserver.StartProbe("dev")
-	remoteObserver.probeRuns.Wait()
-	require.True(t, remoteObserver.CLIProbe("dev").Current)
+	defer pool.Close()
+	observer := New(Options{Execution: pool, Registrations: agent.Registrations()})
+	defer observer.Close()
+	conn.output = probeAllFound(observer.probeAgents)
 
-	remoteObserver.RetainHosts(nil)
-	assert.False(t, remoteObserver.CLIProbe("dev").Current)
-	assert.True(t, observer.CLIProbe("").Current, "the panemux host is not dropped")
-	_ = pool
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
+	require.Eventually(t, func() bool { return conn.runCount() == 1 }, time.Second, time.Millisecond)
+
+	observer.StartProbe("dev")
+	time.Sleep(20 * time.Millisecond)
+	assert.Equal(t, 1, conn.runCount(), "one probe in flight per host and generation")
+
+	close(conn.block)
+	observer.probeRuns.Wait()
+}
+
+// Clearing the host's probe advances its generation, so the old probe still
+// running does not keep the next collection's probe from starting.
+func TestObserverClearProbeStartsANewGenerationBesideTheOldProbe(t *testing.T) {
+	conn := &probeTestConn{block: make(chan struct{})}
+	pool := hostexec.New(hostexec.Options{
+		Hosts: func() []string { return []string{"dev"} },
+		Dial:  func(string) (hostexec.Conn, error) { return conn, nil },
+	})
+	defer pool.Close()
+	observer := New(Options{Execution: pool, Registrations: agent.Registrations()})
+	defer observer.Close()
+	conn.output = probeAllFound(observer.probeAgents)
+
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
+	require.Eventually(t, func() bool { return conn.runCount() == 1 }, time.Second, time.Millisecond)
+
+	observer.ClearProbe("dev")
+	observer.StartProbe("dev")
+	require.Eventually(t, func() bool { return conn.runCount() == 2 }, time.Second, time.Millisecond,
+		"a probe of the new generation starts beside the old one")
+
+	close(conn.block)
+	observer.probeRuns.Wait()
+	assert.True(t, observer.CLIProbe("dev").Current)
 }
 
 func TestObserverProbeFailureTextIsBoundedAndPrintable(t *testing.T) {
@@ -307,10 +394,11 @@ func TestNewRequiresAgentRegistrations(t *testing.T) {
 	})
 }
 
-// A probe that completes on a replacement connection is reported even when
-// it answers exactly what the old connection's did: until it completes, the
-// host reads as not probed, so its completion is a visible change.
-func TestObserverAReplacedConnectionProbeIsReportedWithTheSameAnswer(t *testing.T) {
+// A probe answer belongs to the configured host rather than to the
+// connection it ran over: reconnecting keeps it fresh within its TTL and
+// does not report the same answer again. A forced reprobe runs over the
+// replacement connection.
+func TestObserverProbeAnswerSurvivesConnectionReplacement(t *testing.T) {
 	var first, second *probeTestConn
 	dialed := 0
 	pool := hostexec.New(hostexec.Options{
@@ -341,12 +429,209 @@ func TestObserverAReplacedConnectionProbeIsReportedWithTheSameAnswer(t *testing.
 	observer.StartProbe("dev")
 	observer.probeRuns.Wait()
 	require.Equal(t, []string{"dev"}, reported)
+	require.Equal(t, 1, first.runCount())
 
-	pool.Forget("dev")
+	require.NoError(t, pool.Reconnect("dev"))
+	_, err = pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	kept := observer.CLIProbe("dev")
+	require.True(t, kept.Current, "the configured host keeps the answer across reconnect")
+	for _, id := range observer.probeAgents {
+		assert.True(t, kept.Found[id], id)
+	}
+
+	observer.StartProbe("dev")
+	observer.probeRuns.Wait()
+	assert.Equal(t, 1, first.runCount())
+	assert.Equal(t, 0, second.runCount(), "the fresh host answer is not probed again only because the connection changed")
+
+	observer.Reprobe("dev")
+	observer.probeRuns.Wait()
+	assert.Equal(t, 1, second.runCount(), "a forced reprobe uses the current connection")
+	assert.Equal(t, []string{"dev"}, reported, "the same answer is not published again")
+}
+
+// A probe already running when its connection is replaced still answers for
+// the configured host when it completes.
+func TestObserverProbeCompletingAfterConnectionReplacementIsKept(t *testing.T) {
+	var first, second *probeTestConn
+	dialed := 0
+	pool := hostexec.New(hostexec.Options{
+		Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (hostexec.Conn, error) {
+			dialed++
+			if dialed == 1 {
+				return first, nil
+			}
+			return second, nil
+		},
+	})
+	var reported []string
+	observer := New(Options{
+		Execution: pool, Registrations: agent.Registrations(),
+		ProbeChanged: func(host string) { reported = append(reported, host) },
+	})
+	defer func() {
+		observer.Close()
+		pool.Close()
+	}()
+	answer := probeAnswerFor(observer.probeAgents)
+	first = &probeTestConn{output: answer, block: make(chan struct{})}
+	second = &probeTestConn{output: answer}
+
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
+	require.Eventually(t, func() bool { return first.runCount() == 1 }, time.Second, time.Millisecond)
+
+	require.NoError(t, pool.Reconnect("dev"))
+	_, err = pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	close(first.block)
+	observer.probeRuns.Wait()
+
+	assert.True(t, observer.CLIProbe("dev").Current)
+	assert.Equal(t, []string{"dev"}, reported)
+}
+
+// A probe failure belongs to the configured host too. One already running
+// when its connection is replaced is still the host's answer when it
+// completes, so the replacement connection is not probed within the TTL.
+func TestObserverProbeFailureCompletingAfterConnectionReplacementIsKept(t *testing.T) {
+	var first, second *probeTestConn
+	dialed := 0
+	pool := hostexec.New(hostexec.Options{
+		Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (hostexec.Conn, error) {
+			dialed++
+			if dialed == 1 {
+				return first, nil
+			}
+			return second, nil
+		},
+	})
+	observer := New(Options{Execution: pool, Registrations: agent.Registrations()})
+	defer func() {
+		observer.Close()
+		pool.Close()
+	}()
+	answer := probeAnswerFor(observer.probeAgents)
+	first = &probeTestConn{
+		output: answer,
+		err:    errors.New("connection closed"),
+		block:  make(chan struct{}),
+	}
+	second = &probeTestConn{output: answer}
+
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
+	require.Eventually(t, func() bool { return first.runCount() == 1 }, time.Second, time.Millisecond)
+
+	require.NoError(t, pool.Reconnect("dev"))
+	_, err = pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	close(first.block)
+	observer.probeRuns.Wait()
+
+	failed := observer.CLIProbe("dev")
+	require.True(t, failed.Current, "a probe failure answers for the configured host")
+	assert.Contains(t, failed.Error, "connection closed")
+	observer.StartProbe("dev")
+	observer.probeRuns.Wait()
+	assert.Equal(t, 0, second.runCount(), "the cached host failure suppresses probing the replacement")
+}
+
+// A cached probe failure survives connection replacement for its TTL, just
+// as a successful answer does.
+func TestObserverProbeFailureSurvivesConnectionReplacement(t *testing.T) {
+	var first, second *probeTestConn
+	dialed := 0
+	pool := hostexec.New(hostexec.Options{
+		Hosts: func() []string { return []string{"dev"} },
+		Dial: func(string) (hostexec.Conn, error) {
+			dialed++
+			if dialed == 1 {
+				return first, nil
+			}
+			return second, nil
+		},
+	})
+	observer := New(Options{Execution: pool, Registrations: agent.Registrations()})
+	defer func() {
+		observer.Close()
+		pool.Close()
+	}()
+	answer := probeAnswerFor(observer.probeAgents)
+	first = &probeTestConn{output: answer, err: errors.New("connection closed")}
+	second = &probeTestConn{output: answer}
+
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
+	observer.probeRuns.Wait()
+	require.Equal(t, 1, first.runCount())
+	failed := observer.CLIProbe("dev")
+	require.True(t, failed.Current)
+	assert.Contains(t, failed.Error, "connection closed")
+
+	observer.StartProbe("dev")
+	observer.probeRuns.Wait()
+	assert.Equal(t, 1, first.runCount(), "the failure is cached within the TTL")
+
+	require.NoError(t, pool.Reconnect("dev"))
 	_, err = pool.Connect(context.Background(), "dev")
 	require.NoError(t, err)
 	observer.StartProbe("dev")
 	observer.probeRuns.Wait()
-	assert.Equal(t, []string{"dev", "dev"}, reported,
-		"the new connection read as not probed until this probe, so the same answer is still a change")
+	assert.Equal(t, 0, second.runCount(), "the replacement connection is not probed within the old answer's TTL")
+	kept := observer.CLIProbe("dev")
+	require.True(t, kept.Current)
+	assert.Contains(t, kept.Error, "connection closed")
+}
+
+func TestObserverClearProbeDropsSuccessAndFailureAndProbesAgain(t *testing.T) {
+	for name, tc := range map[string]struct{ err error }{
+		"success": {err: nil},
+		"failure": {err: errors.New("probe failed")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runner := &probeRunner{probeErr: tc.err}
+			observer, _ := newProbeObserver(t, runner, nil)
+			if tc.err == nil {
+				runner.setProbe(probeAnswerFor(observer.probeAgents), nil)
+			}
+
+			observer.StartProbe("")
+			observer.probeRuns.Wait()
+			require.True(t, observer.CLIProbe("").Current)
+
+			observer.ClearProbe("")
+			assert.False(t, observer.CLIProbe("").Current)
+			observer.StartProbe("")
+			observer.probeRuns.Wait()
+			assert.Equal(t, 2, runner.probeCount())
+			assert.True(t, observer.CLIProbe("").Current)
+		})
+	}
+}
+
+// Clearing a host's probe invalidates the generation a running probe
+// started in: its answer is not written when it finishes afterwards.
+func TestObserverClearProbeDiscardsAProbeStartedBeforeIt(t *testing.T) {
+	runner := &probeRunner{block: make(chan struct{})}
+	observer, _ := newProbeObserver(t, runner, nil)
+	runner.setProbe(probeAnswerFor(observer.probeAgents), nil)
+
+	observer.StartProbe("")
+	require.Eventually(t, func() bool { return runner.probeCount() == 1 }, time.Second, time.Millisecond)
+	observer.ClearProbe("")
+	close(runner.block)
+	observer.probeRuns.Wait()
+
+	assert.False(t, observer.CLIProbe("").Current)
+	observer.StartProbe("")
+	observer.probeRuns.Wait()
+	assert.Equal(t, 2, runner.probeCount())
+	assert.True(t, observer.CLIProbe("").Current)
 }

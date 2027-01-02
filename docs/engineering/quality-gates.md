@@ -20,7 +20,7 @@ proof that assertions detect defects.
 | Product characteristic | Primary protection |
 |---|---|
 | Functional suitability | Scenario ledger, Go/frontend tests, and browser E2E |
-| Reliability | Session/WebSocket lifecycle tests, replay tests, and state-machine conformance |
+| Reliability | Session/WebSocket lifecycle tests and replay tests |
 | Security | Per-sink security requirements, regression tests, `gosec`, and lint |
 | Compatibility | Config migration tests, Go-to-Zod contract fixtures, and the two-tier agmsg contract |
 | Maintainability | Lint, typed seams, single-source wiring, coverage scope, red-check, and mutation testing |
@@ -46,7 +46,7 @@ Cheaper checks reject defects before expensive checks run:
 | **G0** | Spec | User-visible changes update `scenarios.md`; screenshot-visible UI changes retake images; links/anchors resolve; OKF metadata/indexes are valid | Scenario & screenshots CI, `make check-docs-links`, `make check-docs-okf` |
 | **G1** | Edit | `gofmt -s`, targeted `go vet`, or `tsc --noEmit` for an edited file | `.claude` post-edit hook |
 | **G2** | Unit | Go and frontend unit/integration suites | `make check` and CI; pre-push runs changed packages/modules only (D14) |
-| **G3** | Contract | Real-router HTTP/WS tests, exhaustive route expectations, Go-produced Zod fixtures, agmsg contract, and model-to-code transition replay | Always-on tests in `make check`; real agmsg and TLC in dedicated CI/opt-in jobs |
+| **G3** | Contract | Real-router HTTP/WS tests, exhaustive route expectations, Go-produced Zod fixtures, and the agmsg contract | Always-on tests in `make check`; real agmsg in dedicated CI/opt-in jobs |
 | **G4** | Efficacy | Coverage scope and 80% threshold, changed-test red-check, diff-scoped mutation, and changed-block coverage | `make check` plus pull-request CI jobs |
 | **G5** | Scenario | Playwright workflows, scenario-reference validation, and accessibility ceilings | `make test-e2e`, `make check-scenarios`, and CI |
 | **G6** | Adversarial review | Fresh-context review of the diff for correctness and stated requirements | Review agent plus human review; advisory, not a merge gate |

@@ -105,6 +105,10 @@ func (l *testServiceLaunchLink) InvalidateObservation(host string) {
 	l.service.InvalidateObservation(host)
 }
 
+func (l *testServiceLaunchLink) ResetProbe(host string) {
+	l.service.ResetProbe(host)
+}
+
 func newTestExecution(opts testOptions) *hostexec.Pool {
 	if opts.Execution != nil {
 		return opts.Execution
@@ -147,6 +151,7 @@ func newTestServiceLauncher(
 		Observer:           observer,
 		ResumeLookup:       link,
 		Invalidator:        link,
+		ProbeResetter:      link,
 		ValidateRemotePath: session.ValidateRemotePath,
 		Rand:               opts.Rand,
 	})

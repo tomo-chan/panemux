@@ -93,9 +93,6 @@ process on that host invokes that host's agmsg scripts: the server for its own h
   only in unresolved intents, where retry requires them.
 - **agmsg owns** team membership, identities, durable message storage, delivery to agents, and script
   behavior. Joining and identity selection remain agmsg's official workflow.
-- **`internal/board` retains the own-send ledger only as the model-checking pilot**. The relay does
-  not consume it: `_system` rows are terminal for relaying, while relay notices are written directly
-  into the source host rather than relayed onward.
 
 | Resource | panemux host | SSH-reached host |
 |---|---:|---:|

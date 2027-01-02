@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: "Testing and formal verification"
-description: "Test granularity, injectable filesystem seams, API contract fixtures, browser fixture isolation, state-machine model checking, and relay verification contracts."
+description: "Test granularity, injectable filesystem seams, API contract fixtures, browser fixture isolation, formal verification status, and relay verification contracts."
 ---
 
 # Testing and formal verification
@@ -83,36 +83,14 @@ non-parallel tests** ([filesystem seams decision](../decisions/architecture.md#f
 
 ## State-machine model checking
 
-Model checking covers small, security-sensitive state machines where example tests can miss
-interleavings. The pilot model is `internal/board`'s `ownSendLedger` (`spec/agentboard/OwnSendLedger.tla`;
-[pilot decision](../decisions/agent-board.md#own-send-ledger-and-model-checking-pilot-2026-082026-09-prs-162-243-issue-168)):
+There are currently no TLA+ state-machine models in this repository. The own-send ledger pilot,
+its checked-in transition table, and the TLC exporter were removed together with the ledger
+implementation. The terminal delivery state-machine stage of the plan is expected to reintroduce
+a specification and its tooling from git history; until then there is no `make model-check` target
+and no model-to-code transition replay gate.
 
-| Property | Requirement |
-|---|---|
-| Conservation | Each recorded occurrence is held, consumed, forgotten, or expired exactly once. |
-| Consume never forges | A successful consume requires a live matching occurrence (protects `_system`). |
-| Record is immediately matchable | Recording an occurrence makes one subsequent consume succeed, including duplicates (multiset). |
-
-Verification uses two tiers ([D12](../decisions/quality-gateway.md#d12-a-model-checkers-output-is-checked-in-the-checker-itself-is-not-in-make-check)):
-
-- **Tier 1 (hermetic, in `make check`)**: `internal/board/ledger_conformance_test.go` traces the real
-  `ownSendLedger` directly against the committed transition table
-  `internal/board/testdata/ownsendledger-transitions.json`, requiring every modeled non-expiry
-  transition to be exercised. Do not write a second Go reference model.
-- **Tier 2 (`make model-check`, PR CI)**: Runs TLC over `spec/agentboard/OwnSendLedger.tla`, checks
-  invariants/properties/deadlock freedom, and verifies zero diff against the committed table.
-  The committed bound (`MaxEntries` = 4 per key) comes from `.cfg`, verified offline by
-  `make test-model-check` (`scripts/tla_transitions.py` against `scripts/testdata/model-check/`;
-  `python3` optional locally).
-
-Never hand-edit `internal/board/testdata/*-transitions.json`. After changing `.tla`/`.cfg`:
-
-```sh
-curl -fsSL -o /tmp/tla2tools.jar \
-  https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
-TLA_TOOLS_JAR=/tmp/tla2tools.jar make model-check        # check spec and diff table
-TLA_TOOLS_JAR=/tmp/tla2tools.jar make model-check-write  # regenerate table
-```
+The independent Alloy model in `docs/models/replay_state.als` remains active and is checked by the
+`alloy` job in `.github/workflows/model-check.yml`.
 
 ## Relay testing plan
 

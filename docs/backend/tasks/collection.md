@@ -340,7 +340,7 @@ reserved and not emitted):
 
 | Capability | Status / reason | Condition |
 |---|---|---|
-| any | `unknown` / `not_probed` | No full collection yet, or (`launch`/`resume`) no probe on current connection |
+| any | `unknown` / `not_probed` | No full collection yet, or (`launch`/`resume`) no probe answer for the host |
 | `launch`, `resume` | `available` | Probe found agent CLI |
 | `launch`, `resume` | `unavailable` / `cli_missing` | Probe found no CLI on exec or login-shell `PATH` (`collect` unaffected) |
 | `launch`, `resume` | `unknown` / `probe_failed` | Probe failed, timed out, or printed unexpected output |
@@ -360,16 +360,27 @@ agents return `400`):
 | `summary` | `available` | Otherwise (`summaries_enabled` is separate from the action) |
 
 - Cached `cli_missing` refuses launch/resume with `409` before execution (before recollection on
-  resume) using the launch script's fixed message and immediately triggers a fresh probe.
-  `not_probed`, `probe_failed`, or degraded collection never blocks launch.
+  resume) using the launch script's fixed message. The refusal drops that cached answer through
+  the host-level probe reset without dialing or probing; because the host is then `not_probed`,
+  a later attempt is optimistic, and the next full collection probes again. `not_probed`,
+  `probe_failed`, or degraded collection never blocks launch.
 - **CLI probe**: runs asynchronously after a successful full dashboard collection (one per host;
-  `GET /api/tasks` does not wait), `5 s` timeout, `5 min` TTL (immediate on new/reconnected
-  connection), looking up absolute executable paths on exec then login-shell `PATH`
-  ([Task agent probe](../../security/tasks.md#task-agent-probe)). Probe failures never affect
-  collection or connections; stale results after shutdown/reconnect/host removal are discarded.
+  `GET /api/tasks` does not wait), `5 s` timeout, `5 min` TTL, looking up absolute executable
+  paths on exec then login-shell `PATH`
+  ([Task agent probe](../../security/tasks.md#task-agent-probe)). The probe runs over the host's
+  current connection, but its answer belongs to the configured host whether it succeeded or
+  failed: automatically redialing or replacing that connection neither discards the answer nor
+  probes again within the TTL. One host-level reset clears the host's remembered answer and
+  advances its probe generation, so a probe started before the reset cannot write its result
+  when it finishes afterwards; if that old probe is still running, a probe of the new generation
+  may start beside it. The reset happens when `POST /api/tasks/hosts/{name}/reconnect` asks for
+  a reconnect, when the configuration writer forgets the host, when the host falls out of
+  observation, and when cached `cli_missing` refuses a launch or resume. It does not probe by
+  itself: the next full collection does. Probe failures never affect collection or connections.
   A changed answer is published as an `availability` frame on `/ws/events`
-  ([Availability](events.md#availability)); reconnecting or editing the host publishes the
-  invalidation at once rather than waiting for the next probe.
+  ([Availability](events.md#availability)); a reset publishes the answer's removal as
+  `not_probed` without waiting for that collection, and an unchanged answer is not published
+  again.
 - **Unknown formats**: counted per live session (deduplicated across multiple FDs for one rollout),
   covering unreadable Claude JSON, malformed agy or `codex/open`/`codex/rollouts` rows (live Codex
   with malformed open row becomes `unknown`, not `run`), unknown Claude `status` (omitted accepted as

@@ -55,6 +55,10 @@ func (l *serveLaunchLink) InvalidateObservation(host string) {
 	l.service.InvalidateObservation(host)
 }
 
+func (l *serveLaunchLink) ResetProbe(host string) {
+	l.service.ResetProbe(host)
+}
+
 func exitCode(err error) int {
 	if errors.Is(err, ErrAlreadyRunning) {
 		return AlreadyRunningExitCode
@@ -81,6 +85,7 @@ func newObservationService() (*app.Service, error) {
 		Observer:           observer,
 		ResumeLookup:       link,
 		Invalidator:        link,
+		ProbeResetter:      link,
 		ValidateRemotePath: session.ValidateRemotePath,
 	})
 	//coverage:exempt runs only if the integrated drivers disagree with the launch ports, which application tests forbid

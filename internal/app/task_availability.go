@@ -33,16 +33,17 @@ const (
 	ReasonSessionInfoMissing = domainagent.ReasonSessionInfoMissing
 )
 
-// startProbe and reprobe forward the collection-time probe triggers to the
-// observation adapter, which owns the probe cache.
+// startProbe forwards the collection-time probe trigger to the observation
+// adapter, which owns the probe cache. reprobe forwards an explicit
+// age-skipping probe trigger.
 func (s *Service) startProbe(name string) { s.observer.StartProbe(name) }
 func (s *Service) reprobe(name string)    { s.observer.Reprobe(name) }
 
 // Availability is what is known about using each agent on a host ("" is
 // the panemux host): collect from its last full collection — unknown /
 // probe_failed while that collection failed — launch and resume from the
-// probe of its current connection. The agents are in
-// registry order, each with collect, launch and resume as it declares them.
+// host's newest probe answer. The agents are in registry order, each with
+// collect, launch and resume as it declares them.
 func (s *Service) Availability(host string) []Availability {
 	probe := s.observer.CLIProbe(host)
 	s.mu.Lock()
@@ -73,10 +74,10 @@ func (s *Service) Availability(host string) []Availability {
 	return list
 }
 
-// cliMissing reports whether the probe of a host's current connection
-// answered that the agent's CLI is not there: launch and resume are
-// unavailable / cli_missing. A host not probed yet, or whose probe failed,
-// is not known to miss it.
+// cliMissing reports whether the host's newest probe answer says the
+// agent's CLI is not there: launch and resume are unavailable /
+// cli_missing. A host not probed yet, or whose probe failed, is not known
+// to miss it.
 func (s *Service) cliMissing(host string, id domainagent.ID) bool {
 	probe := s.observer.CLIProbe(host)
 	if !probe.Current || probe.Error != "" {

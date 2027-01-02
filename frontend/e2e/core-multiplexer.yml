@@ -1,7 +1,7 @@
 # Fixture for core-multiplexer.spec.ts.
 #
 # It gets its own panemux process (playwright.config.ts, port 4177) rather than
-# sharing the default one, for the reason agent-board.yml already has one: these
+# sharing the default one: these
 # tests MUTATE the layout — splitting, closing, resizing, adding and deleting
 # workspaces — and the suite runs serially against a long-lived server, so a
 # spec that changes the layout changes it for every spec that runs afterwards.

@@ -87,6 +87,7 @@ func taskServiceOptions(h *Handler) taskServiceTestOptions {
 type taskLaunchLinkService interface {
 	FindResumeTarget(context.Context, string, string, string, string) (ports.ResumeTarget, bool, error)
 	InvalidateObservation(string)
+	ResetProbe(string)
 }
 
 // taskLaunchLink is the test copy of the circular composition seam between
@@ -102,6 +103,10 @@ func (l *taskLaunchLink) FindResumeTarget(
 
 func (l *taskLaunchLink) InvalidateObservation(hostName string) {
 	l.service.InvalidateObservation(hostName)
+}
+
+func (l *taskLaunchLink) ResetProbe(hostName string) {
+	l.service.ResetProbe(hostName)
 }
 
 // composedTaskService assembles the application service the same way
@@ -145,6 +150,7 @@ func composedTaskServiceWithExecution(
 		Observer:           observer,
 		ResumeLookup:       link,
 		Invalidator:        link,
+		ProbeResetter:      link,
 		ValidateRemotePath: session.ValidateRemotePath,
 		Rand:               rand,
 	})

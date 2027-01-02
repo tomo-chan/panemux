@@ -91,7 +91,6 @@ same name beside it, and the index's own document map routes by section name.
 - Use-case scenario coverage map: [docs/scenarios.md](docs/scenarios.md)
 - Quality gates, coverage, mutation, red-check, and accessibility ceilings: [docs/engineering/quality-gates.md](docs/engineering/quality-gates.md)
 - Design history and rejected alternatives: [decision index](docs/decisions/index.md)
-- TLA+ specifications for `internal/board`'s state machines: [spec/agentboard/README.md](spec/agentboard/README.md)
 
 ## Editing Rules
 

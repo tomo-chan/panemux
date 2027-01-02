@@ -175,7 +175,10 @@ func hasFixtureLaunchDriver() bool {
 }
 
 func TestTaskLaunchLinkDelegatesToTheTaskService(t *testing.T) {
-	svc := composedTaskService(taskServiceTestOptions{}, nil, func(context.Context, string) ([]byte, error) {
+	reported := 0
+	svc := composedTaskService(taskServiceTestOptions{
+		AvailabilityObserved: func(string) { reported++ },
+	}, nil, func(context.Context, string) ([]byte, error) {
 		return nil, errors.New("collect failed")
 	}, nil)
 	t.Cleanup(svc.Close)
@@ -193,5 +196,11 @@ func TestTaskLaunchLinkDelegatesToTheTaskService(t *testing.T) {
 	link.InvalidateObservation("")
 	if got := svc.ObservationRevision(""); got != before+1 {
 		t.Fatalf("InvalidateObservation revision %d, want %d", got, before+1)
+	}
+
+	reported = 0
+	link.ResetProbe("")
+	if reported != 1 {
+		t.Fatalf("ResetProbe reports %d availability observations, want 1", reported)
 	}
 }

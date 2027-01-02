@@ -62,10 +62,9 @@ type Options struct {
 	// the task list shows: a summary run ending.
 	ListChanged func()
 	// AvailabilityObserved runs after anything that can change the
-	// availability REST would compute: every host collection — full or
-	// live, since a probe's currency can be lost outside collections — and
-	// every invalidation of a host's connection. The publisher suppresses
-	// an unchanged answer.
+	// availability REST would compute: every host collection (full or live),
+	// every invalidation of a host's connection, and every host-level probe
+	// reset. The publisher suppresses an unchanged answer.
 	AvailabilityObserved func(string)
 	Now                  func() time.Time
 	// Observe supplies optional host-agent observations; errors transparently use exec.
@@ -489,7 +488,8 @@ func (s *Service) runHostScript(ctx context.Context, name, script, what string) 
 }
 
 // Reconnect discards a host's connection and any remembered failure, so the
-// next collection dials it straight away. A dial still in flight is
+// next collection dials it straight away, and clears the host's remembered
+// probe answer so that collection probes it again. A dial still in flight is
 // discarded too: it was made with the details the reconnect is meant to
 // replace — the host was edited while it showed connecting — so its failure
 // is not remembered and its connection is closed when it arrives.
@@ -497,15 +497,18 @@ func (s *Service) Reconnect(name string) error {
 	if err := s.execution.Reconnect(name); err != nil {
 		return err //nolint:wrapcheck // preserve shared pool errors
 	}
+	s.observer.ClearProbe(name)
 	s.invalidateObservation(name)
 	s.availabilityObserved(name)
 	return nil
 }
 
-// ForgetHost invalidates pooled execution for a config writer, including a
-// removed host. It deliberately avoids calling the Hosts membership callback.
+// ForgetHost invalidates pooled execution and the host's probe answer for a
+// config writer, including a removed host. It deliberately avoids calling the
+// Hosts membership callback.
 func (s *Service) ForgetHost(name string) {
 	s.execution.Forget(name)
+	s.observer.ClearProbe(name)
 	s.invalidateObservation(name)
 	s.availabilityObserved(name)
 }
@@ -549,7 +552,9 @@ func (s *Service) forgetHostsExcept(names []string) {
 		}
 	}
 	s.mu.Unlock()
-	s.observer.RetainHosts(names)
+	for _, name := range s.observer.RetainHosts(names) {
+		s.availabilityObserved(name)
+	}
 	s.execution.Retain(names)
 }
 

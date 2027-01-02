@@ -413,8 +413,9 @@ func (h *Handler) addTaskLabels(rec ports.TaskRecord) error {
 
 // PostTaskHostReconnect drops a host's collection connection and any
 // remembered connection failure, so the next GET /api/tasks dials it again
-// without waiting out the retry delay. The only way it fails is a name that
-// is not an ssh_connections key (app.ErrUnknownHost).
+// without waiting out the retry delay, and clears the host's remembered CLI
+// probe answer so that collection probes it again. The only way it fails is
+// a name that is not an ssh_connections key (app.ErrUnknownHost).
 func (h *Handler) PostTaskHostReconnect(w http.ResponseWriter, r *http.Request) {
 	if refuseCrossSite(w, r) {
 		return

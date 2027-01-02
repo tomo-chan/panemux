@@ -30,6 +30,13 @@ func (observationTestLaunch) LaunchAgents() []string { return nil }
 func newObservationTestService(
 	runLocal func(context.Context, string) ([]byte, error), now func() time.Time,
 ) *app.Service {
+	return newObservationTestServiceWithAvailability(runLocal, now, nil)
+}
+
+func newObservationTestServiceWithAvailability(
+	runLocal func(context.Context, string) ([]byte, error), now func() time.Time,
+	availabilityObserved func(string),
+) *app.Service {
 	execution := hostexec.New(hostexec.Options{RunLocal: runLocal, Now: now})
 	observer := hostlink.New(hostlink.Options{
 		Registrations: agent.Registrations(),
@@ -37,11 +44,12 @@ func newObservationTestService(
 		Now:           now,
 	})
 	return app.New(app.Options{
-		Execution:     hostlink.NewHostExecution(execution),
-		Observer:      observer,
-		TaskLauncher:  observationTestLaunch{},
-		Registrations: agent.Registrations(),
-		Now:           now,
+		Execution:            hostlink.NewHostExecution(execution),
+		Observer:             observer,
+		TaskLauncher:         observationTestLaunch{},
+		Registrations:        agent.Registrations(),
+		Now:                  now,
+		AvailabilityObserved: availabilityObserved,
 	})
 }
 
@@ -58,10 +66,11 @@ func TestNewObservationServiceComposesTheServeShape(t *testing.T) {
 	t.Cleanup(service.Close)
 }
 
-func TestServeLaunchLinkForwardsResumeLookupAndInvalidation(t *testing.T) {
-	service := newObservationTestService(func(_ context.Context, script string) ([]byte, error) {
+func TestServeLaunchLinkForwardsResumeLookupInvalidationAndProbeReset(t *testing.T) {
+	reported := 0
+	service := newObservationTestServiceWithAvailability(func(_ context.Context, script string) ([]byte, error) {
 		return syntheticCollection(script), nil
-	}, nil)
+	}, nil, func(string) { reported++ })
 	t.Cleanup(service.Close)
 	link := &serveLaunchLink{service: service}
 
@@ -72,6 +81,10 @@ func TestServeLaunchLinkForwardsResumeLookupAndInvalidation(t *testing.T) {
 
 	link.InvalidateObservation("")
 	assert.Equal(t, uint64(1), service.ObservationRevision(""))
+
+	reported = 0
+	link.ResetProbe("")
+	assert.Equal(t, 1, reported)
 }
 
 func TestObserveApplicationAdaptsTheConcreteObservation(t *testing.T) {
