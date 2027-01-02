@@ -50,6 +50,7 @@ func (h *Handler) Mount(r chi.Router) {
 		r.Post("/sessions/{id}/preview", h.PostSessionPreview)
 		r.Get("/sessions/{id}/git-info", h.GetGitInfo)
 		r.Get("/display", h.GetDisplay)
+		r.Get("/diagnostics", h.GetDiagnostics)
 		r.Get("/ssh-connections", h.GetSSHConnections)
 		r.Get("/config/ssh-connections", h.GetConfigSSHConnections)
 		r.Post("/config/ssh-connections", h.PostConfigSSHConnection)

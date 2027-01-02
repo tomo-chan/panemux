@@ -97,6 +97,17 @@ reason when `unavailable`):
 - Resumes for the same `(host, session)` serialize within one panemux process (canceled callers
   abort waiting). Session ID and durable records (including `done`) remain unchanged.
 
+### State-check conflict diagnostics
+
+The API counts the state-check `409` refusals that already exist for launch, resume, and temporary
+attach in the process-lifetime diagnostics store. A cached missing-CLI refusal of launch or resume
+increments both that action and the separate `cli_missing` total. Validation failures, unreachable
+hosts, duplicate workspace names, the last-workspace deletion refusal, summaries being disabled, and
+other `409` responses are outside these counters. `POST /api/tasks/input-given` has no state-check
+`409` path, so it is not represented. Diagnostics retain only fixed action names and counts; the
+refusal text, task ID, session name, host error, and working directory are never recorded. The wire
+surface is [`GET /api/diagnostics`](../../api/tasks.md#get-apidiagnostics).
+
 ## Metadata and records
 
 ### Repository, branch, pull request, issues, and references

@@ -21,6 +21,7 @@ import (
 	"panemux/internal/portforward"
 	"panemux/internal/ports"
 	"panemux/internal/preview"
+	"panemux/internal/relay"
 	"panemux/internal/session"
 	"panemux/internal/sshconfig"
 )
@@ -29,6 +30,8 @@ import (
 //
 //nolint:govet // keeps test injection hooks and binary-path overrides on one handler value
 type Handler struct {
+	diagnostics        ports.Diagnostics
+	diagnosticsRelay   func() relay.DeliveryStatus
 	readDirFn          func(name string) ([]fs.DirEntry, error)
 	manager            *session.Manager
 	login              *loginCodes
@@ -92,10 +95,13 @@ const responseErrorKey = "error"
 // NewHandler creates a new API handler. The workspace-tools port is required:
 // Git metadata, editor launching, and local directory browsing all flow through it.
 func NewHandler(
-	cfg *config.Config, manager *session.Manager, tools ports.LocalWorkspaceTools,
+	cfg *config.Config, manager *session.Manager, tools ports.LocalWorkspaceTools, diagnostics ports.Diagnostics,
 ) *Handler {
 	if tools == nil {
 		panic("api.NewHandler: local workspace tools are required")
+	}
+	if diagnostics == nil {
+		panic("api.NewHandler: diagnostics are required")
 	}
 	h := &Handler{
 		cfg:                   cfg,
@@ -104,6 +110,7 @@ func NewHandler(
 		preferredCWDBySession: make(map[string][]preferredCWDState),
 		restartInFlight:       make(map[string]struct{}),
 		nowFn:                 time.Now,
+		diagnostics:           diagnostics,
 		localTools:            tools,
 		previews:              preview.NewRegistry(),
 		previewRelays:         preview.NewRelays(),

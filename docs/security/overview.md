@@ -18,6 +18,7 @@ host key handling, authentication, preview isolation, or `gosec`-sensitive code.
 | Shell paths, tmux targets/attaches, SSH paths/keys/`ProxyCommand`, host execution, `--open` | [process-and-ssh.md](process-and-ssh.md) |
 | Task collection, availability probe, pane working-directory resolution, launch/resume, Claude/Codex/Devin summaries, Codex permission hook | [tasks.md](tasks.md) |
 | Relay trust, host-agent writes/streams, relay state files, pinned agmsg install | [relay.md](relay.md) |
+| Diagnostics endpoint/CLI, memory-only counters, no content-bearing values | [diagnostics.md](diagnostics.md) |
 | Split preview (local/SSH, localhost, Mermaid, relays), pane URL-open, loopback forwarding, browser shim | [preview-and-urls.md](preview-and-urls.md) |
 
 ## General rules

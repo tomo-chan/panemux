@@ -81,7 +81,11 @@ func New(
 	wsHandler := ws.NewHandler(manager)
 	// One publisher serves REST readers and event subscribers. Messaging is
 	// composed separately and must not create task-observation demand.
-	taskEvents := events.New(apiHandler.TaskEventSource(), taskEventOptions)
+	eventOptions := taskEventOptions
+	recorder := apiHandler.DiagnosticsRecorder()
+	eventOptions.RecordCollection = recorder.RecordCollection
+	eventOptions.RecordPropagation = recorder.RecordPropagation
+	taskEvents := events.New(apiHandler.TaskEventSource(), eventOptions)
 	apiHandler.SetTaskObservation(taskEvents.Collect)
 	// Changes outside task observation reach every tab as touch frames, so
 	// no screen polls for them. See docs/backend/tasks/events.md.

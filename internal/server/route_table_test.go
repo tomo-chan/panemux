@@ -58,6 +58,7 @@ var expectedRoutes = []string{
 	"GET /*",
 	"GET /api/config/ssh-connections",
 	"GET /api/detect-shell",
+	"GET /api/diagnostics",
 	"GET /api/directories",
 	"GET /api/display",
 	"GET /api/hosts/agent",

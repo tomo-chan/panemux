@@ -57,6 +57,7 @@ const roundTrips: RoundTrip[] = [
     schema: schemas.WorkspacesResponseSchema,
   },
   { fixture: 'display', schemaName: 'DisplayConfigSchema', schema: schemas.DisplayConfigSchema },
+  { fixture: 'diagnostics', schemaName: 'DiagnosticsSnapshotSchema', schema: schemas.DiagnosticsSnapshotSchema },
   {
     fixture: 'detect-shell',
     schemaName: 'DetectShellResponseSchema',

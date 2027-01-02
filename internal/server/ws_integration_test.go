@@ -17,6 +17,7 @@ import (
 
 	"panemux/internal/cachedir"
 	"panemux/internal/homedir"
+	"panemux/internal/ports"
 	"panemux/internal/session"
 )
 
@@ -534,4 +535,42 @@ func TestWSIntegration_AllStreams_OriginGuard(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.srv.httpSrv.Handler.ServeHTTP(rec, req)
 	assert.Equal(t, 403, rec.Code)
+}
+
+func TestDiagnosticsNeverExposeTerminalContent(t *testing.T) {
+	e := newWSEnv(t)
+	const (
+		paneSentinel   = "pane-secret-8d4f"
+		inputSentinel  = "keystroke-secret-9c31"
+		outputSentinel = "pty-output-secret-71ad"
+	)
+	sess := e.addFakePane(t, paneSentinel)
+	conn, resp := e.dial(t, "/ws/terminal/"+paneSentinel)
+	require.NotNil(t, conn)
+	assert.Equal(t, http.StatusSwitchingProtocols, resp.StatusCode)
+	_ = readControl(t, conn)
+
+	require.NoError(t, conn.WriteMessage(websocket.BinaryMessage, []byte(inputSentinel)))
+	select {
+	case <-sess.in:
+	case <-time.After(wsReadTimeout):
+		t.Fatal("the pane never received the sentinel keystrokes")
+	}
+	sess.out <- []byte(outputSentinel)
+	msgType, data := readFrame(t, conn)
+	require.Equal(t, websocket.BinaryMessage, msgType)
+	require.Equal(t, outputSentinel, string(data))
+
+	response, err := e.get(t, "/api/diagnostics")
+	require.NoError(t, err)
+	defer response.Body.Close() //nolint:errcheck
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	for _, sentinel := range []string{paneSentinel, inputSentinel, outputSentinel} {
+		assert.NotContains(t, string(body), sentinel)
+	}
+
+	var snapshot ports.DiagnosticsSnapshot
+	require.NoError(t, json.Unmarshal(body, &snapshot))
 }

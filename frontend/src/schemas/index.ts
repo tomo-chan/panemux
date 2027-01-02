@@ -20,6 +20,44 @@ export const RelayConfigSchema = z.object({
 
 export type RelayConfig = z.infer<typeof RelayConfigSchema>
 
+const diagnosticLatencySeriesSchema = z.object({
+  count: z.number().int().nonnegative(),
+  sum_ms: z.number().int().nonnegative(),
+  max_ms: z.number().int().nonnegative(),
+  last_ms: z.number().int().nonnegative(),
+})
+
+const diagnosticHostSchema = z.object({
+  name: z.string(),
+  collection: diagnosticLatencySeriesSchema,
+  propagation: diagnosticLatencySeriesSchema,
+})
+
+const diagnosticTaskConflictsSchema = z.object({
+  launch: z.number().int().nonnegative(),
+  resume: z.number().int().nonnegative(),
+  attach: z.number().int().nonnegative(),
+  cli_missing: z.number().int().nonnegative(),
+})
+
+const diagnosticRelayDestinationSchema = z.object({
+  host: z.string(),
+  pending: z.number().int().nonnegative(),
+  oldest_pending_age_ms: z.number().int().nonnegative(),
+})
+
+// Diagnostics are counts, durations, fixed action names, and configured host
+// names only. No schema here may carry a message body, terminal bytes, a file
+// path, a URL, a session name, or error text.
+export const DiagnosticsSnapshotSchema = z.object({
+  started_at: z.string(),
+  hosts: z.array(diagnosticHostSchema),
+  task_conflicts: diagnosticTaskConflictsSchema,
+  relay: z.object({ destinations: z.array(diagnosticRelayDestinationSchema) }),
+})
+
+export type DiagnosticsSnapshot = z.infer<typeof DiagnosticsSnapshotSchema>
+
 // Every field the backend's config.PaneConfig carries must appear here.
 // Zod strips unknown keys, and the layout tree is read, parsed, and PUT back
 // wholesale on any edit — a split, a move, even a debounced resize — so a

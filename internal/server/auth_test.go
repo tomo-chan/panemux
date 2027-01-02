@@ -31,6 +31,7 @@ func TestAuthMiddleware_Matrix(t *testing.T) {
 		{"api wrong token", http.MethodGet, "/api/layout", "Bearer wrong", "", http.StatusUnauthorized},
 		{"api no Bearer prefix", http.MethodGet, "/api/layout", token, "", http.StatusUnauthorized},
 		{"api with token", http.MethodGet, "/api/layout", "Bearer " + token, "", http.StatusOK},
+		{"diagnostics needs token", http.MethodGet, "/api/diagnostics", "", "", http.StatusUnauthorized},
 		{"api root", http.MethodGet, "/api", "", "", http.StatusUnauthorized},
 		{"unregistered api path", http.MethodGet, "/api/nope", "", "", http.StatusUnauthorized},
 		{"former board route", http.MethodGet, "/api/board/status", "", "", http.StatusUnauthorized},

@@ -142,6 +142,16 @@ linters:
             - panemux/internal/hostexec
             - panemux/internal/hosttools
             - panemux/internal/relay
+        # The diagnostics store is a memory-only implementation of the neutral
+        # diagnostics port. It aggregates counts and durations and must not
+        # learn transports, adapters, configuration, or the API that reads it.
+        diagnostics:
+          files:
+            - "**/internal/diagnostics/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - panemux/internal/ports
         # The API is a transport entry. It may use the task application, the
         # domain and ports, plus the not-yet-separated HTTP-adjacent packages
         # it already owns composition for; adapters, the registry catalog, the

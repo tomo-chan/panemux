@@ -14,6 +14,7 @@ import (
 	"panemux/internal/agent"
 	"panemux/internal/app"
 	"panemux/internal/config"
+	"panemux/internal/diagnostics"
 	"panemux/internal/domain/events"
 	"panemux/internal/host"
 	"panemux/internal/hostexec"
@@ -23,7 +24,13 @@ import (
 
 func TestNewHandlerRequiresLocalWorkspaceTools(t *testing.T) {
 	require.PanicsWithValue(t, "api.NewHandler: local workspace tools are required", func() {
-		NewHandler(&config.Config{}, session.NewManager(), nil)
+		NewHandler(&config.Config{}, session.NewManager(), nil, nil)
+	})
+}
+
+func TestNewHandlerRequiresDiagnostics(t *testing.T) {
+	require.PanicsWithValue(t, "api.NewHandler: diagnostics are required", func() {
+		NewHandler(&config.Config{}, session.NewManager(), localtools.New(), nil)
 	})
 }
 
@@ -32,7 +39,7 @@ func TestNewHandlerRequiresLocalWorkspaceTools(t *testing.T) {
 // lives in internal/server; tests that substitute transport replace this
 // service with their own through SetTaskService.
 func newTestHandler(cfg *config.Config, manager *session.Manager) *Handler {
-	h := NewHandler(cfg, manager, localtools.New())
+	h := NewHandler(cfg, manager, localtools.New(), diagnostics.NewStore(time.Now()))
 	h.SetTaskService(composedTaskServiceWithExecution(taskServiceOptions(h), h.execution, nil))
 	h.SetTaskRecordStore(newTaskRecordStore(""))
 	return h

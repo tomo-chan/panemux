@@ -29,6 +29,7 @@ import (
 	"panemux/internal/config"
 	"panemux/internal/domain/events"
 	"panemux/internal/preview"
+	"panemux/internal/relay"
 	"panemux/internal/session"
 
 	"panemux/internal/api"
@@ -131,6 +132,23 @@ var contractFixtures = map[string]contractFixture{
 		e.cfg.Display = config.DisplayConfig{ShowHeader: true, ShowStatusBar: false}
 
 		rr := e.do(t, http.MethodGet, "/api/display", "")
+		require.Equal(t, http.StatusOK, rr.Code)
+		return rr.Body.Bytes(), nil
+	}},
+
+	"diagnostics": {capture: func(t *testing.T) ([]byte, map[string]string) {
+		e := newAPIEnv(t)
+		recorder := e.srv.api.DiagnosticsRecorder()
+		recorder.RecordCollection("", 40*time.Millisecond)
+		recorder.RecordPropagation("", 4*time.Millisecond)
+		recorder.RecordTaskConflict(ports.DiagnosticActionLaunch, true)
+		e.srv.api.SetDiagnosticsRelay(func() relay.DeliveryStatus {
+			return relay.DeliveryStatus{ByDestination: map[string]relay.DestinationDeliveryStatus{
+				"ssh:build-box": {Pending: 2, OldestPendingFor: 1500 * time.Millisecond},
+			}}
+		})
+
+		rr := e.do(t, http.MethodGet, "/api/diagnostics", "")
 		require.Equal(t, http.StatusOK, rr.Code)
 		return rr.Body.Bytes(), nil
 	}},

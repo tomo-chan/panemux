@@ -207,6 +207,48 @@ Marks a Codex permission-request wait as answered
   observation is invalidated; omitting `host` preserves legacy invalidation of every host.
 - `204`; `400` invalid body or empty `wait_signature`; `404` unknown host; `403` cross-site.
 
+## `GET /api/diagnostics`
+
+Returns the server's process-lifetime, memory-only operational diagnostics. There is no persistence
+or reset operation; restarting panemux starts the counters again. The route requires the token and
+applies the shared browser request guard like every other API route.
+
+```json
+{
+  "started_at": "2026-01-01T00:00:00Z",
+  "hosts": [
+    {
+      "name": "local",
+      "collection": { "count": 1, "sum_ms": 40, "max_ms": 40, "last_ms": 40 },
+      "propagation": { "count": 1, "sum_ms": 4, "max_ms": 4, "last_ms": 4 }
+    }
+  ],
+  "task_conflicts": { "launch": 1, "resume": 0, "attach": 0, "cli_missing": 1 },
+  "relay": { "destinations": [ { "host": "build-box", "pending": 2, "oldest_pending_age_ms": 1500 } ] }
+}
+```
+
+- `hosts` is sorted by name. `local` is the panemux host; every other name is a configured
+  `ssh_connections` key whose collection loop has reported at least one measurement. A host with no
+  completed measurement is omitted, and `hosts` is `[]` when no host has reported one.
+- `collection` and `propagation` latency series carry `count`, `sum_ms`, `max_ms`, and `last_ms`.
+  Collection is one completed host observation, successful or not. Propagation is the server-side
+  time from that observation's completion to each `/ws/events` frame published for it; it excludes
+  socket and browser delivery, and an observation that produces no frame contributes no propagation
+  sample.
+- `task_conflicts` counts only the state-check `409` refusals of `POST /api/tasks`,
+  `POST /api/tasks/resume`, and `POST /api/tasks/attach`. `cli_missing` additionally counts the
+  launch/resume refusals caused by a missing agent CLI, so it is a subset of those two actions rather
+  than a fourth action. Other `409` responses are not counted, and `input-given` is absent because it
+  has no state-check `409` response.
+- `relay.destinations` is sorted by destination host and carries only `pending` and
+  `oldest_pending_age_ms` from the relay Router's current retry backlog. The `ssh:` protocol prefix is
+  removed so the value is the configured host name; `local` remains `local`. The array is empty when
+  relay is disabled or there is no backlog.
+- The response carries counts, durations, fixed action names, and configured host names only. It
+  carries no terminal bytes, message body or ID, path, URL, session name, or error text; see
+  [Diagnostics security](../security/diagnostics.md).
+
 ## `GET` and `POST /api/tasks/codex-hook`, `POST /api/tasks/codex-hook/auto-update`
 
 Checks, installs/updates, or toggles auto-update for panemux's Codex permission hook

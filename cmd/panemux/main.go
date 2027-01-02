@@ -44,9 +44,12 @@ type cliOptions struct {
 
 //coverage:exempt process entry point; comment-only documentation path update
 func main() {
-	//coverage:exempt process entry point; runLoginURL is tested directly
+	//coverage:exempt process entry point; subcommand runners are tested directly
 	if len(os.Args) > 1 && os.Args[1] == loginURLSubcommand {
 		os.Exit(runLoginURL(os.Args[2:], defaultConfigLoader, http.DefaultClient, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == diagSubcommand {
+		os.Exit(runDiag(os.Args[2:], defaultConfigLoader, http.DefaultClient, os.Stdout, os.Stderr))
 	}
 
 	opts, err := parseOptions(os.Args[1:])
@@ -134,6 +137,7 @@ func buildServerServices(
 		handler.ReadRelayConfig,
 	)
 	handler.HostTools().StartAutoUpdates(hosttools.AgmsgTool)
+	handler.SetDiagnosticsRelay(relay.Status)
 
 	srv := server.New(cfg, manager, frontend.Assets, handler)
 	return srv, relay

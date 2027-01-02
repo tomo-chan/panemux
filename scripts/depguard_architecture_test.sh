@@ -43,6 +43,7 @@ write_base_tree() {
 		"$tree/internal/domain/agent" \
 		"$tree/internal/domain/events" \
 		"$tree/internal/ports" \
+		"$tree/internal/diagnostics" \
 		"$tree/internal/hostexec" \
 		"$tree/internal/hosttools" \
 		"$tree/internal/fileops" \
@@ -97,6 +98,12 @@ EOF
 package hostexec
 
 type Executor struct{}
+EOF
+
+	cat > "$tree/internal/diagnostics/diagnostics.go" <<'EOF'
+package diagnostics
+
+import _ "panemux/internal/ports"
 EOF
 
 	cat > "$tree/internal/agent/agent.go" <<'EOF'
@@ -276,6 +283,14 @@ add_app_violation() {
 package app
 
 import _ "panemux/internal/adapters/store"
+EOF
+}
+
+add_diagnostics_violation() {
+	cat > "$1/internal/diagnostics/violation.go" <<EOF
+package diagnostics
+
+import _ "$2"
 EOF
 }
 
@@ -540,6 +555,7 @@ check_case() {
 	domain) add_domain_violation "$tree" ;;
 	app) add_app_violation "$tree" ;;
 	api) add_api_violation "$tree" "$bad_import" ;;
+	diagnostics) add_diagnostics_violation "$tree" "$bad_import" ;;
 	hostagent) add_hostagent_violation "$tree" "$bad_import" ;;
 	adapter) add_adapter_violation "$tree" "$bad_import" ;;
 	agmsg) add_agmsg_violation "$tree" "$bad_import" ;;
@@ -731,6 +747,7 @@ check_case clean clean
 check_case domain-imports-ports domain panemux/internal/ports
 check_case app-imports-adapter app panemux/internal/adapters/store
 check_case api-imports-adapter api panemux/internal/adapters/store
+check_case diagnostics-imports-api diagnostics panemux/internal/api
 check_case agmsg-imports-ports agmsg panemux/internal/ports
 check_case agmsg-imports-api agmsg panemux/internal/api
 check_case api-imports-os-exec api os/exec

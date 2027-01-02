@@ -15,6 +15,7 @@ import (
 
 	"panemux/internal/app"
 	"panemux/internal/config"
+	"panemux/internal/ports"
 	"panemux/internal/session"
 )
 
@@ -166,6 +167,7 @@ func (h *Handler) PostTaskAttach(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if task.Location.Kind != app.LocationTmux || !task.Location.Attachable {
+		h.diagnostics.RecordTaskConflict(ports.DiagnosticActionAttach, false)
 		http.Error(w, "the task is not running in a tmux session a pane can attach to", http.StatusConflict)
 		return
 	}

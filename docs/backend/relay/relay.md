@@ -242,6 +242,9 @@ the source Publisher.
 
 `relay.DeliveryStatus` exposes only current retry backlog, grouped by destination host: the number of
 pending rows and the oldest pending row's age. Immediately terminal rows never appear there.
+[`GET /api/diagnostics`](../../api/tasks.md#get-apidiagnostics) reads this memory-only status and
+presents each destination as its configured host name (`ssh:` removed); it exposes the same counts
+and ages, never row IDs or bodies.
 
 ## State files
 

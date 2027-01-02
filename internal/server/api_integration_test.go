@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -465,6 +466,20 @@ var apiCases = map[string]apiCase{
 		rr := e.do(t, http.MethodGet, "/api/detect-shell", "")
 		assert.Equal(t, http.StatusOK, rr.Code)
 		assert.Contains(t, rr.Body.String(), `"shell":"/`)
+	}},
+
+	"GET /api/diagnostics": {run: func(t *testing.T, e *apiEnv) {
+		recorder := e.srv.api.DiagnosticsRecorder()
+		recorder.RecordCollection("", 40*time.Millisecond)
+		recorder.RecordPropagation("", 4*time.Millisecond)
+		recorder.RecordTaskConflict(ports.DiagnosticActionLaunch, true)
+
+		rr := e.do(t, http.MethodGet, "/api/diagnostics", "")
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.Contains(t, rr.Body.String(), `"collection":`)
+		assert.Contains(t, rr.Body.String(), `"propagation":`)
+		assert.Contains(t, rr.Body.String(), `"task_conflicts":`)
+		assert.Contains(t, rr.Body.String(), `"relay":`)
 	}},
 
 	"GET /api/directories": {run: func(t *testing.T, e *apiEnv) {
