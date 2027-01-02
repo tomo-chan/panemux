@@ -258,30 +258,31 @@ func TestObserverProbeReportsOnlyChangedAnswers(t *testing.T) {
 
 func TestObserverRetainHostsDropsOnlyRemoteProbeState(t *testing.T) {
 	runner := &probeRunner{}
-	observer, pool := newProbeObserver(t, runner, nil)
-	runner.setProbe(probeAnswerFor(observer.probeAgents), nil)
+	conn := &probeTestConn{}
+	pool := hostexec.New(hostexec.Options{
+		Hosts:    func() []string { return []string{"dev"} },
+		Dial:     func(string) (hostexec.Conn, error) { return conn, nil },
+		RunLocal: runner.run,
+	})
+	defer pool.Close()
+	observer := New(Options{Execution: pool, Registrations: agent.Registrations()})
+	defer observer.Close()
+	answer := probeAnswerFor(observer.probeAgents)
+	runner.setProbe(answer, nil)
+	conn.output = answer
+
 	observer.StartProbe("")
+	_, err := pool.Connect(context.Background(), "dev")
+	require.NoError(t, err)
+	observer.StartProbe("dev")
 	observer.probeRuns.Wait()
 	require.True(t, observer.CLIProbe("").Current)
+	require.True(t, observer.CLIProbe("dev").Current)
 
-	conn := &probeTestConn{output: probeAnswerFor(observer.probeAgents)}
-	remotePool := hostexec.New(hostexec.Options{
-		Hosts: func() []string { return []string{"dev"} },
-		Dial:  func(string) (hostexec.Conn, error) { return conn, nil },
-	})
-	defer remotePool.Close()
-	remoteObserver := New(Options{Execution: remotePool, Registrations: agent.Registrations()})
-	defer remoteObserver.Close()
-	_, err := remotePool.Connect(context.Background(), "dev")
-	require.NoError(t, err)
-	remoteObserver.StartProbe("dev")
-	remoteObserver.probeRuns.Wait()
-	require.True(t, remoteObserver.CLIProbe("dev").Current)
-
-	remoteObserver.RetainHosts(nil)
-	assert.False(t, remoteObserver.CLIProbe("dev").Current)
+	assert.Equal(t, []string{"dev"}, observer.RetainHosts(nil))
+	assert.False(t, observer.CLIProbe("dev").Current)
+	assert.Empty(t, observer.RetainHosts(nil), "a host already absent is not reset again")
 	assert.True(t, observer.CLIProbe("").Current, "the panemux host is not dropped")
-	_ = pool
 }
 
 // Removing a host from observation invalidates a probe that is already

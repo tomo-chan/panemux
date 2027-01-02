@@ -41,6 +41,7 @@ func composeTaskApplication(h *api.Handler) {
 		Observer:           observer,
 		ResumeLookup:       link,
 		Invalidator:        link,
+		ProbeResetter:      link,
 		ValidateRemotePath: session.ValidateRemotePath,
 	})
 	//coverage:exempt runs only if the integrated drivers disagree with the launch ports, which application tests forbid
@@ -66,9 +67,9 @@ func composeTaskApplication(h *api.Handler) {
 
 // taskLaunchLink is the circular composition seam between the task
 // application service and its launch use case: the launcher needs a fresh
-// collection and observation invalidation, while the service delegates the
-// use case to the launcher. The link is filled before the service can serve
-// a request.
+// collection, observation invalidation and probe reset publication, while the
+// service delegates the use case to the launcher. The link is filled before
+// the service can serve a request.
 type taskLaunchLink struct{ service *app.Service }
 
 func (l *taskLaunchLink) FindResumeTarget(
@@ -80,6 +81,10 @@ func (l *taskLaunchLink) FindResumeTarget(
 
 func (l *taskLaunchLink) InvalidateObservation(hostName string) {
 	l.service.InvalidateObservation(hostName)
+}
+
+func (l *taskLaunchLink) ResetProbe(hostName string) {
+	l.service.ResetProbe(hostName)
 }
 
 // newTaskRecordStore composes the record store with the registry's record

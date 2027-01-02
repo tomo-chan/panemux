@@ -378,7 +378,9 @@ agents return `400`):
   observation, and when cached `cli_missing` refuses a launch or resume. It does not probe by
   itself: the next full collection does. Probe failures never affect collection or connections.
   A changed answer is published as an `availability` frame on `/ws/events`
-  ([Availability](events.md#availability)); an unchanged answer is not published again.
+  ([Availability](events.md#availability)); a reset publishes the answer's removal as
+  `not_probed` without waiting for that collection, and an unchanged answer is not published
+  again.
 - **Unknown formats**: counted per live session (deduplicated across multiple FDs for one rollout),
   covering unreadable Claude JSON, malformed agy or `codex/open`/`codex/rollouts` rows (live Codex
   with malformed open row becomes `unknown`, not `run`), unknown Claude `status` (omitted accepted as

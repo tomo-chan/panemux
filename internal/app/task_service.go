@@ -62,9 +62,9 @@ type Options struct {
 	// the task list shows: a summary run ending.
 	ListChanged func()
 	// AvailabilityObserved runs after anything that can change the
-	// availability REST would compute: every host collection — full or
-	// live — and every invalidation of a host's connection. The publisher
-	// suppresses an unchanged answer.
+	// availability REST would compute: every host collection (full or live),
+	// every invalidation of a host's connection, and every host-level probe
+	// reset. The publisher suppresses an unchanged answer.
 	AvailabilityObserved func(string)
 	Now                  func() time.Time
 	// Observe supplies optional host-agent observations; errors transparently use exec.
@@ -552,7 +552,9 @@ func (s *Service) forgetHostsExcept(names []string) {
 		}
 	}
 	s.mu.Unlock()
-	s.observer.RetainHosts(names)
+	for _, name := range s.observer.RetainHosts(names) {
+		s.availabilityObserved(name)
+	}
 	s.execution.Retain(names)
 }
 

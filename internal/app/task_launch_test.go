@@ -121,7 +121,7 @@ func (o *fakeObserver) ClearProbe(host string) {
 	o.probe = ports.CLIProbeResult{}
 }
 func (o *fakeObserver) CLIProbe(string) ports.CLIProbeResult { return o.probe }
-func (o *fakeObserver) RetainHosts([]string)                 {}
+func (o *fakeObserver) RetainHosts([]string) []string        { return nil }
 func (o *fakeObserver) CancelProbes()                        {}
 func (o *fakeObserver) WaitForProbes()                       {}
 
@@ -163,6 +163,16 @@ type fakeInvalidator struct{ hosts []string }
 
 func (i *fakeInvalidator) InvalidateObservation(host string) { i.hosts = append(i.hosts, host) }
 
+type fakeProbeResetter struct {
+	observer *fakeObserver
+	hosts    []string
+}
+
+func (r *fakeProbeResetter) ResetProbe(host string) {
+	r.hosts = append(r.hosts, host)
+	r.observer.ClearProbe(host)
+}
+
 func testLauncherOptions(executor *fakeExecutor, lookup *fakeResumeLookup) TaskLauncherOptions {
 	if executor == nil {
 		executor = &fakeExecutor{out: []byte("::panemux-launch ok\n")}
@@ -170,16 +180,18 @@ func testLauncherOptions(executor *fakeExecutor, lookup *fakeResumeLookup) TaskL
 	if lookup == nil {
 		lookup = &fakeResumeLookup{found: true, target: ports.ResumeTarget{CWD: "/workspace/user/project"}}
 	}
+	observer := &fakeObserver{probe: ports.CLIProbeResult{
+		Current: true, Found: map[string]bool{testAgent: true, testOtherAgent: true},
+	}}
 	return TaskLauncherOptions{
-		Registrations: testRegistrations(),
-		DefaultAgent:  testAgent,
-		Catalog:       fakeCatalog{},
-		Executor:      executor,
-		Observer: &fakeObserver{probe: ports.CLIProbeResult{
-			Current: true, Found: map[string]bool{testAgent: true, testOtherAgent: true},
-		}},
+		Registrations:      testRegistrations(),
+		DefaultAgent:       testAgent,
+		Catalog:            fakeCatalog{},
+		Executor:           executor,
+		Observer:           observer,
 		ResumeLookup:       lookup,
 		Invalidator:        &fakeInvalidator{},
+		ProbeResetter:      &fakeProbeResetter{observer: observer},
 		ValidateRemotePath: validPath,
 		Rand:               bytes.NewReader(bytes.Repeat([]byte{0xab}, 32)),
 	}
@@ -308,6 +320,7 @@ func newLaunchTableLauncher(t *testing.T, tt launchTableCase) (*fakeExecutor, *f
 		Registrations: testRegistrations(), DefaultAgent: testAgent,
 		Catalog: fakeCatalog{}, Executor: executor, Observer: observer,
 		ResumeLookup: &fakeResumeLookup{}, Invalidator: &fakeInvalidator{},
+		ProbeResetter:      &fakeProbeResetter{observer: observer},
 		ValidateRemotePath: absolutePath, Rand: bytes.NewReader(bytes.Repeat([]byte{0xab}, 32)),
 	})
 	require.NoError(t, err)
@@ -487,6 +500,9 @@ func TestNewTaskLauncherValidation(t *testing.T) {
 		{name: "no invalidator", want: "no observation invalidator", mutate: func(o *TaskLauncherOptions) {
 			o.Invalidator = nil
 		}},
+		{name: "no probe resetter", want: "no probe resetter", mutate: func(o *TaskLauncherOptions) {
+			o.ProbeResetter = nil
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -665,6 +681,7 @@ func TestTaskLauncher_ResumeRefusesAMissingCLIBeforeLookup(t *testing.T) {
 	executor := &fakeExecutor{out: []byte("::panemux-launch ok\n")}
 	opts := testLauncherOptions(executor, lookup)
 	opts.Observer = observer
+	opts.ProbeResetter = &fakeProbeResetter{observer: observer}
 	launcher, err := NewTaskLauncher(opts)
 	require.NoError(t, err)
 
@@ -688,6 +705,7 @@ func TestTaskLauncher_LaunchAfterAMissingCLIRefusalIsOptimistic(t *testing.T) {
 	}}
 	opts := testLauncherOptions(executor, nil)
 	opts.Observer = observer
+	opts.ProbeResetter = &fakeProbeResetter{observer: observer}
 	launcher, err := NewTaskLauncher(opts)
 	require.NoError(t, err)
 	req := LaunchRequest{CWD: "/w", Prompt: "go"}

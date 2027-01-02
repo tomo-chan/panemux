@@ -34,16 +34,17 @@ type Launched struct {
 // crosses into it, runs it through the launch execution port, and reads only
 // the script's fixed answer.
 type TaskLauncher struct {
-	catalog      ports.HostCatalog
-	executor     ports.LaunchExecutor
-	observer     ports.HostObserver
-	resumeLookup ports.TaskResumeLookup
-	invalidator  ports.ObservationInvalidator
-	rand         io.Reader
-	composer     *LaunchComposer
-	resumeLocks  map[string]*resumeLock
-	defaultAgent string
-	mu           sync.Mutex
+	catalog       ports.HostCatalog
+	executor      ports.LaunchExecutor
+	observer      ports.HostObserver
+	resumeLookup  ports.TaskResumeLookup
+	invalidator   ports.ObservationInvalidator
+	probeResetter ports.ProbeResetter
+	rand          io.Reader
+	composer      *LaunchComposer
+	resumeLocks   map[string]*resumeLock
+	defaultAgent  string
+	mu            sync.Mutex
 }
 
 // resumeLock serializes the resumes of one (host, session). users counts
@@ -61,6 +62,7 @@ type TaskLauncherOptions struct {
 	Observer           ports.HostObserver
 	ResumeLookup       ports.TaskResumeLookup
 	Invalidator        ports.ObservationInvalidator
+	ProbeResetter      ports.ProbeResetter
 	Rand               io.Reader
 	ValidateRemotePath ports.RemotePathValidator
 	DefaultAgent       string
@@ -85,6 +87,8 @@ func NewTaskLauncher(opts TaskLauncherOptions) (*TaskLauncher, error) {
 		return nil, errors.New("no task resume lookup")
 	case opts.Invalidator == nil:
 		return nil, errors.New("no observation invalidator")
+	case opts.ProbeResetter == nil:
+		return nil, errors.New("no probe resetter")
 	}
 	randomness := opts.Rand
 	if randomness == nil {
@@ -93,7 +97,8 @@ func NewTaskLauncher(opts TaskLauncherOptions) (*TaskLauncher, error) {
 	return &TaskLauncher{
 		composer: composer, catalog: opts.Catalog, executor: opts.Executor,
 		observer: opts.Observer, resumeLookup: opts.ResumeLookup, invalidator: opts.Invalidator,
-		rand: randomness, defaultAgent: opts.DefaultAgent, resumeLocks: map[string]*resumeLock{},
+		probeResetter: opts.ProbeResetter,
+		rand:          randomness, defaultAgent: opts.DefaultAgent, resumeLocks: map[string]*resumeLock{},
 	}, nil
 }
 
@@ -216,7 +221,7 @@ func (l *TaskLauncher) refuseMissingCLI(host, agentID string) error {
 	if !probe.Current || probe.Error != "" || !asked || found {
 		return nil
 	}
-	l.observer.ClearProbe(host)
+	l.probeResetter.ResetProbe(host)
 	return l.composer.errorForCode("no-" + agentID)
 }
 

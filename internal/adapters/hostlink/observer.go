@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -294,19 +295,23 @@ func (o *Observer) currentConn(name string) hostexec.Conn {
 }
 
 // RetainHosts resets probe state for SSH hosts that fall out of names and
-// keeps a probe that finishes later from bringing a forgotten host back.
-func (o *Observer) RetainHosts(names []string) {
+// keeps a probe that finishes later from bringing a forgotten host back. It
+// returns the hosts whose probe state this call reset: a host already absent
+// from the previous membership is not reported again on every sync.
+func (o *Observer) RetainHosts(names []string) []string {
 	keep := make(map[string]bool, len(names))
 	for _, name := range names {
 		keep[name] = true
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	previouslyRetained := o.retained
+	retainedKnown := o.retainedKnown
 	o.retained = keep
 	o.retainedKnown = true
 	dropped := map[string]bool{}
 	drop := func(name string) {
-		if name != "" && !keep[name] {
+		if name != "" && !keep[name] && (!retainedKnown || previouslyRetained[name]) {
 			dropped[name] = true
 		}
 	}
@@ -319,9 +324,13 @@ func (o *Observer) RetainHosts(names []string) {
 	for name := range o.probeGenerations {
 		drop(name)
 	}
+	reset := make([]string, 0, len(dropped))
 	for name := range dropped {
 		o.resetProbeLocked(name)
+		reset = append(reset, name)
 	}
+	sort.Strings(reset)
+	return reset
 }
 
 // CancelProbes stops probes in flight without waiting for them. Their

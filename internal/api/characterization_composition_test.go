@@ -36,6 +36,10 @@ func (l *characterizedLaunchLink) InvalidateObservation(hostName string) {
 	l.service.InvalidateObservation(hostName)
 }
 
+func (l *characterizedLaunchLink) ResetProbe(hostName string) {
+	l.service.ResetProbe(hostName)
+}
+
 func composedTaskService(
 	opts characterizedTaskOptions,
 	dial func(string) (hostexec.Conn, error),
@@ -58,6 +62,7 @@ func composedTaskService(
 		Observer:           observer,
 		ResumeLookup:       link,
 		Invalidator:        link,
+		ProbeResetter:      link,
 		ValidateRemotePath: session.ValidateRemotePath,
 	})
 	if err != nil {

@@ -59,8 +59,9 @@ type HostObserver interface {
 	ClearProbe(string)
 	// CLIProbe returns the host's newest probe answer.
 	CLIProbe(string) CLIProbeResult
-	// RetainHosts resets probe state for SSH hosts that fall out of names.
-	RetainHosts([]string)
+	// RetainHosts resets probe state for SSH hosts that fall out of names and
+	// returns the hosts whose probe state this call reset.
+	RetainHosts([]string) []string
 	// CancelProbes stops probe work and returns without waiting for probes
 	// already started.
 	CancelProbes()

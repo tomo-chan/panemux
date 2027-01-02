@@ -39,6 +39,15 @@ func (s *Service) InvalidateObservation(name string) {
 	s.invalidateObservation(name)
 }
 
+// ResetProbe implements the launch application's probe reset port. Clearing
+// the answer changes what Availability computes, so the reset is reported
+// through the same availability publication path as collections and the
+// other probe-reset callers.
+func (s *Service) ResetProbe(name string) {
+	s.observer.ClearProbe(name)
+	s.availabilityObserved(name)
+}
+
 // agentRunsInTmuxSession reports whether any running task — claude, codex,
 // devin, or one whose state could not be read — was collected inside the
 // named tmux session. A resume adds itself to a session of its name only

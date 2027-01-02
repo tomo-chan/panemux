@@ -56,6 +56,7 @@ func composedTaskService(
 		Observer:           observer,
 		ResumeLookup:       link,
 		Invalidator:        link,
+		ProbeResetter:      link,
 		ValidateRemotePath: session.ValidateRemotePath,
 		Rand:               rand,
 	})

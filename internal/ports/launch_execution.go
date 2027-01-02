@@ -44,3 +44,9 @@ type TaskResumeLookup interface {
 type ObservationInvalidator interface {
 	InvalidateObservation(host string)
 }
+
+// ProbeResetter clears a host's probe answer through the application service,
+// so consumers of the service's availability are told about the reset.
+type ProbeResetter interface {
+	ResetProbe(host string)
+}

@@ -66,14 +66,15 @@ agent files publish as `unknown` or `run` without a wait ID.
 Agent availability is derived state rather than task observation: collect availability follows the
 last full collection, and launch/resume availability follows the host's newest probe answer. The
 answer belongs to the configured host rather than to one connection object, so automatic
-redialing or connection replacement does not invalidate it; the explicit host reconnect clears
-it, after which the host is `not_probed` until the next probe answers. The host's recomputation
-is handed to the event model after every host collection — full or lightweight,
+redialing or connection replacement does not invalidate it; a host-level probe reset —
+reconnect, host configuration invalidation or removal, or a cached `cli_missing` refusal —
+clears it, after which the host is `not_probed` until the next probe answers. The host's
+recomputation is handed to the event model after every host collection — full or lightweight,
 whoever asked for it (a dashboard read, an attach or resume lookup, the stream's own observation) —
-after every connection invalidation (reconnect, host edit, forget), and after every probe
-completion. The recomputation is the same computation `GET /api/tasks` serves, and the model runs
-it under the publisher's serialization — read at the point the model is updated, so a recompute
-paused anywhere cannot be applied after a newer one. The model
+after every connection invalidation (reconnect, host edit, forget), after every host-level probe
+reset, and after every probe completion. The recomputation is the same computation `GET /api/tasks`
+serves, and the model runs it under the publisher's serialization — read at the point the model is
+updated, so a recompute paused anywhere cannot be applied after a newer one. The model
 publishes an `availability` frame only when that complete answer differs, so the stream cannot
 drift from what `GET /api/tasks` would compute, a connection replacement does not republish an
 unchanged probe answer, and the model keeps the newest answer in later snapshots while observation
