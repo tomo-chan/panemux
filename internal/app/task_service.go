@@ -50,6 +50,9 @@ type Options struct {
 	Observer ports.HostObserver
 	// TaskLauncher runs the launch and resume use cases.
 	TaskLauncher LaunchUseCase
+	// Diagnostics receives the elapsed time of each logical full collection.
+	// It is optional; live attention collections are not reported through it.
+	Diagnostics ports.DiagnosticsRecorder
 	// Summarizers make a task's summary from its conversation excerpt, by
 	// the task's agent. An agent missing from it uses its summary adapter's
 	// own runner on the panemux host; no agent's summarizer stands in for
@@ -222,7 +225,12 @@ func (s *Service) Collect(ctx context.Context) Snapshot {
 	names := s.hostNames()
 	s.forgetHostsExcept(names)
 	s.forgetSummaryHostsExcept(names)
-	return s.collectHosts(ctx, names, s.collectHostAndProbe)
+	collect := func(ctx context.Context, name string) (HostResult, []Task) {
+		return s.measureFullCollection(name, func() (HostResult, []Task) {
+			return s.collectHostAndProbe(ctx, name)
+		})
+	}
+	return s.collectHosts(ctx, names, collect)
 }
 
 // CollectAttention is Collect for the input-wait notifications (issue
@@ -256,9 +264,25 @@ func (s *Service) CollectHostLive(ctx context.Context, name string) (HostResult,
 
 // CollectHostSnapshot supplies both full dashboard records and live observations.
 func (s *Service) CollectHostSnapshot(ctx context.Context, name string) (HostResult, []Task) {
-	result, list, ok := s.agentObservation(ctx, name, true)
-	if !ok {
-		result, list = s.collectHostAndProbe(ctx, name)
+	return s.measureFullCollection(name, func() (HostResult, []Task) {
+		result, list, ok := s.agentObservation(ctx, name, true)
+		if !ok {
+			result, list = s.collectHostAndProbe(ctx, name)
+		}
+		return result, list
+	})
+}
+
+// measureFullCollection times one logical full collection. collectHost is
+// deliberately unmeasured: its public callers wrap the whole operation here
+// so an agent-observation fallback is one sample, not one sample per transport.
+func (s *Service) measureFullCollection(
+	name string, collect func() (HostResult, []Task),
+) (HostResult, []Task) {
+	started := time.Now()
+	result, list := collect()
+	if s.opts.Diagnostics != nil {
+		s.opts.Diagnostics.RecordCollection(name, time.Since(started))
 	}
 	return result, list
 }

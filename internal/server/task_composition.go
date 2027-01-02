@@ -60,6 +60,7 @@ func composeTaskApplication(h *api.Handler) {
 		ListChanged:          h.TouchTasks,
 		AvailabilityObserved: h.PublishAvailability,
 		Observe:              h.ObserveHostAgent,
+		Diagnostics:          h.DiagnosticsRecorder(),
 		AfterCollection:      func(name string) { h.AfterHostCollection(host.Host(name)) },
 	})
 	link.service = service

@@ -228,14 +228,15 @@ applies the shared browser request guard like every other API route.
 }
 ```
 
-- `hosts` is sorted by name. `local` is the panemux host; every other name is a configured
-  `ssh_connections` key whose collection loop has reported at least one measurement. A host with no
-  completed measurement is omitted, and `hosts` is `[]` when no host has reported one.
+- `hosts` is sorted by name. `local` is the panemux host; a configured key literally named `local`
+  is represented as `ssh:local` so it remains distinct, and every other name is a configured
+  `ssh_connections` key. Only a host with at least one completed measurement appears; `hosts` is `[]`
+  when no host has reported one.
 - `collection` and `propagation` latency series carry `count`, `sum_ms`, `max_ms`, and `last_ms`.
-  Collection is one completed host observation, successful or not. Propagation is the server-side
-  time from that observation's completion to each `/ws/events` frame published for it; it excludes
-  socket and browser delivery, and an observation that produces no frame contributes no propagation
-  sample.
+  Collection is one completed logical full collection, successful or not; lightweight live attention
+  collections are excluded. Propagation is the server-side time from an observation's completion to
+  each `/ws/events` frame published for it; it excludes socket and browser delivery, and an observation
+  that produces no frame contributes no propagation sample.
 - `task_conflicts` counts only the state-check `409` refusals of `POST /api/tasks`,
   `POST /api/tasks/resume`, and `POST /api/tasks/attach`. `cli_missing` additionally counts the
   launch/resume refusals caused by a missing agent CLI, so it is a subset of those two actions rather
@@ -243,7 +244,8 @@ applies the shared browser request guard like every other API route.
   has no state-check `409` response.
 - `relay.destinations` is sorted by destination host and carries only `pending` and
   `oldest_pending_age_ms` from the relay Router's current retry backlog. The `ssh:` protocol prefix is
-  removed so the value is the configured host name; `local` remains `local`. The array is empty when
+  removed so the value is the configured host name, except that a configured key literally named
+  `local` remains `ssh:local`; the panemux host destination remains `local`. The array is empty when
   relay is disabled or there is no backlog.
 - The response carries counts, durations, fixed action names, and configured host names only. It
   carries no terminal bytes, message body or ID, path, URL, session name, or error text; see

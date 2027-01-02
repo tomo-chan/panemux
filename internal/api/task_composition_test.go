@@ -64,6 +64,7 @@ func (s localToolsTestStub) GitAvailable() error {
 // re-exporting application construction through a production package.
 type taskServiceTestOptions struct {
 	SummaryStore         ports.TaskSummaryStore
+	Diagnostics          ports.DiagnosticsRecorder
 	AfterCollection      func(host.Host)
 	Now                  func() time.Time
 	Hosts                func() []string
@@ -81,6 +82,7 @@ type taskServiceTestOptions struct {
 func taskServiceOptions(h *Handler) taskServiceTestOptions {
 	return taskServiceTestOptions{
 		Hosts:                h.taskHostNames,
+		Diagnostics:          h.DiagnosticsRecorder(),
 		SummaryStore:         store.NewSummaryStore(""),
 		AfterCollection:      func(target host.Host) { h.hostTools.AfterCollection(target) },
 		ListChanged:          func() { h.touched(events.TopicTasks) },
@@ -172,6 +174,7 @@ func composedTaskServiceWithExecution(
 		Execution:            hostlink.NewHostExecution(execution),
 		Observer:             observer,
 		TaskLauncher:         launcher,
+		Diagnostics:          opts.Diagnostics,
 		Registrations:        registrations,
 		Hosts:                opts.Hosts,
 		Now:                  opts.Now,

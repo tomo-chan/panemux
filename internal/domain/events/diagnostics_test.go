@@ -10,17 +10,12 @@ import (
 	"panemux/internal/domain/agent"
 )
 
-func TestPublisherReportsCollectionAndPropagationLatencies(t *testing.T) {
+func TestPublisherReportsPropagationLatencies(t *testing.T) {
 	src := newFakeSource()
-	collections := make(chan time.Duration, 2)
 	propagations := make(chan time.Duration, 4)
 	p := New(src, Options{
 		Interval: time.Hour,
 		Buffer:   8,
-		RecordCollection: func(host string, elapsed time.Duration) {
-			assert.Equal(t, "", host)
-			collections <- elapsed
-		},
 		RecordPropagation: func(host string, elapsed time.Duration) {
 			assert.Equal(t, "", host)
 			propagations <- elapsed
@@ -34,12 +29,6 @@ func TestPublisherReportsCollectionAndPropagationLatencies(t *testing.T) {
 	require.Equal(t, FrameHost, nextFrame(t, frames).Type)
 	require.Equal(t, FrameTask, nextFrame(t, frames).Type)
 
-	select {
-	case elapsed := <-collections:
-		assert.GreaterOrEqual(t, elapsed, time.Duration(0))
-	case <-time.After(time.Second):
-		t.Fatal("collection latency was not recorded")
-	}
 	for i := 0; i < 2; i++ {
 		select {
 		case elapsed := <-propagations:

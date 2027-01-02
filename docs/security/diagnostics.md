@@ -19,6 +19,8 @@ description: "Memory-only operational diagnostics counters and the prohibition o
 - Diagnostics may contain only counts, byte totals, durations, configured host names, fixed
   measurement-kind names, and fixed task-action names. The current response uses the subset of that
   vocabulary needed for collection/propagation latency, task-conflict counts, and relay backlog.
+  The panemux host is `local`; a configured connection key literally named `local` is represented as
+  `ssh:local` so the two identities remain distinct.
 - Diagnostics must never contain terminal bytes, message bodies or message IDs, file or working
   directory paths, URLs, session names, task IDs, prompts, error text, or free-form host output.
   A redacted or truncated form of those values is still content and is equally forbidden.

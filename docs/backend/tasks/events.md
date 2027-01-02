@@ -119,16 +119,16 @@ is stopped. A removed host's answer is dropped with it.
 
 ## Diagnostics measurement
 
-Composition may connect the publisher's optional diagnostics callbacks to the memory-only
-diagnostics port. When connected, `observeHost` records collection elapsed time once for every
-completed host collection call, including a failed collection and including a result later discarded
-because observation stopped or the host was invalidated while it ran. For an accepted collection it
-also records propagation elapsed time once per published frame, measured from collection completion
-until that frame is handed to subscriber fan-out. These are server-side shares only: host-side change
-detection, subscriber socket delivery, and browser processing are outside the measurement. An
-accepted collection producing no frames contributes no propagation sample. The callbacks receive only
-the configured host name and elapsed duration; task IDs, states, errors, and frame content never
-enter diagnostics. The wire surface is [`GET /api/diagnostics`](../../api/tasks.md#get-apidiagnostics).
+Composition may connect the publisher's optional propagation diagnostics callback to the memory-only
+diagnostics port. When connected, an accepted collection records propagation elapsed time once per
+published frame, measured from collection completion until that frame is handed to subscriber fan-out.
+This is a server-side share only: host-side change detection, subscriber socket delivery, and browser
+processing are outside the measurement. An accepted collection producing no frames contributes no
+propagation sample. The callback receives only the configured host name and elapsed duration; task IDs,
+states, errors, and frame content never enter diagnostics. Full-collection elapsed time is measured at
+the task application operation boundary described in
+[Task collection](collection.md#full-collection-diagnostics), not in this publisher. The wire surface is
+[`GET /api/diagnostics`](../../api/tasks.md#get-apidiagnostics).
 
 ## Touch frames
 

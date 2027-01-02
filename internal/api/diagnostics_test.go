@@ -53,6 +53,19 @@ func TestGetDiagnosticsResponseShape(t *testing.T) {
 		got.Relay.Destinations[1])
 }
 
+func TestRelayDiagnosticsKeepsSSHHostNamedLocalDistinct(t *testing.T) {
+	relayStatus := relay.DeliveryStatus{ByDestination: map[string]relay.DestinationDeliveryStatus{
+		"local":     {Pending: 1},
+		"ssh:local": {Pending: 2},
+	}}
+
+	got := relayDiagnostics(relayStatus)
+
+	require.Len(t, got.Destinations, 2)
+	assert.Equal(t, "local", got.Destinations[0].Host)
+	assert.Equal(t, "ssh:local", got.Destinations[1].Host)
+}
+
 func TestRelayDiagnosticsClampsNegativeAge(t *testing.T) {
 	relayStatus := relay.DeliveryStatus{ByDestination: map[string]relay.DestinationDeliveryStatus{
 		"ssh:builder": {Pending: 1, OldestPendingFor: -time.Millisecond},
@@ -106,4 +119,43 @@ func TestPostTaskAttachStateConflictIsCounted(t *testing.T) {
 	snapshot := e.h.diagnostics.Snapshot()
 	assert.Equal(t, uint64(1), snapshot.TaskConflicts.Attach)
 	assert.Zero(t, snapshot.TaskConflicts.CLIMissing)
+}
+
+func TestAttachFullCollectionIsMeasured(t *testing.T) {
+	e := newAttachEnv(t, attachLocal())
+
+	rec := e.post(t, "local:claude:in-tmux")
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+
+	snapshot := e.h.diagnostics.Snapshot()
+	require.Len(t, snapshot.Hosts, 1, "POST /api/tasks/attach performs a full host collection")
+	require.Equal(t, uint64(1), snapshot.Hosts[0].Collection.Count)
+}
+
+func TestLaunchExecutionErrorCodesAreNotStateCheckConflicts(t *testing.T) {
+	h, _ := newLaunchHandler(t, &launchHost{})
+	assert.False(t, stateCheckConflict(assert.AnError))
+	for _, code := range []string{
+		app.RefusedTmuxFailed,
+		app.RefusedPromptFile,
+		app.RefusedShellNoHandover,
+		app.RefusedUnsupported,
+	} {
+		rec := httptest.NewRecorder()
+		h.writeTaskLaunchError(rec, &app.LaunchError{Code: code}, ports.DiagnosticActionLaunch)
+		require.Equal(t, http.StatusConflict, rec.Code, code)
+	}
+
+	assert.Zero(t, h.diagnostics.Snapshot().TaskConflicts.Launch)
+}
+
+func TestLaunchExecutionFailureIsNotAStateCheckConflict(t *testing.T) {
+	host := &launchHost{answer: "::panemux-launch error tmux-failed\n"}
+	h, _ := newLaunchHandler(t, host)
+
+	rec := postJSON(t, h, "/api/tasks", `{"host":"","agent":"claude","cwd":"/w","prompt":"go"}`, nil)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+
+	assert.Zero(t, h.diagnostics.Snapshot().TaskConflicts.Launch,
+		"tmux-failed is an execution failure, not a state-check refusal")
 }

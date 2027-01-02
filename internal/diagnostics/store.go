@@ -2,7 +2,8 @@
 package diagnostics
 
 import (
-	"sort"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,15 +28,21 @@ func NewStore(startedAt time.Time) *Store {
 	return &Store{startedAt: startedAt, hosts: map[string]*hostCounters{}}
 }
 
-func hostName(name string) string {
+// responseHostName keeps the panemux host's empty storage identity distinct
+// from a configured SSH connection whose key is literally "local". The SSH
+// form uses the same ssh: prefix as task IDs; connection keys cannot contain
+// a colon, so the representation cannot collide with another configured key.
+func responseHostName(name string) string {
 	if name == "" {
 		return "local"
+	}
+	if name == "local" {
+		return "ssh:local"
 	}
 	return name
 }
 
 func (s *Store) hostLocked(name string) *hostCounters {
-	name = hostName(name)
 	entry := s.hosts[name]
 	if entry == nil {
 		entry = &hostCounters{}
@@ -102,7 +109,9 @@ func (s *Store) Snapshot() ports.DiagnosticsSnapshot {
 	for name := range s.hosts {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.SortFunc(names, func(a, b string) int {
+		return strings.Compare(responseHostName(a), responseHostName(b))
+	})
 	result := ports.DiagnosticsSnapshot{
 		StartedAt:     s.startedAt,
 		Hosts:         make([]ports.DiagnosticHost, 0, len(names)),
@@ -112,7 +121,7 @@ func (s *Store) Snapshot() ports.DiagnosticsSnapshot {
 	for _, name := range names {
 		entry := s.hosts[name]
 		result.Hosts = append(result.Hosts, ports.DiagnosticHost{
-			Name:        name,
+			Name:        responseHostName(name),
 			Collection:  entry.collection,
 			Propagation: entry.propagation,
 		})

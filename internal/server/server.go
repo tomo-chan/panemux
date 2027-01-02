@@ -83,7 +83,6 @@ func New(
 	// composed separately and must not create task-observation demand.
 	eventOptions := taskEventOptions
 	recorder := apiHandler.DiagnosticsRecorder()
-	eventOptions.RecordCollection = recorder.RecordCollection
 	eventOptions.RecordPropagation = recorder.RecordPropagation
 	taskEvents := events.New(apiHandler.TaskEventSource(), eventOptions)
 	apiHandler.SetTaskObservation(taskEvents.Collect)

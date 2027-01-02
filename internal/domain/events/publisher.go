@@ -34,9 +34,8 @@ type VersionedSource interface{ ObservationRevision(string) uint64 }
 
 // Options configures a Publisher. Every field has a default.
 type Options struct {
-	// RecordCollection and RecordPropagation are optional diagnostics callbacks.
-	// They receive elapsed times only; host is the configured host name.
-	RecordCollection  func(host string, elapsed time.Duration)
+	// RecordPropagation is an optional diagnostics callback. It receives an
+	// elapsed time only; host is the configured host name.
 	RecordPropagation func(host string, elapsed time.Duration)
 	// Interval is how long after one observation of a host finished the
 	// next begins, and how often the hosts are read.
@@ -285,12 +284,8 @@ func (p *Publisher) observeHost(name string) {
 		default:
 		}
 		p.mu.Unlock()
-		collectionStarted := time.Now()
 		result, observed := p.collectHost(name, full)
 		collectionFinished := time.Now()
-		if p.opts.RecordCollection != nil {
-			p.opts.RecordCollection(name, collectionFinished.Sub(collectionStarted))
-		}
 		p.mu.Lock()
 		if !p.continueLocked(name) {
 			p.mu.Unlock()

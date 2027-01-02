@@ -57,3 +57,18 @@ func TestStoreIgnoresInvalidActionAndClampsNegativeLatency(t *testing.T) {
 	assert.Equal(t, ports.DiagnosticLatencySeries{Count: 1}, snapshot.Hosts[0].Collection)
 	assert.Zero(t, snapshot.TaskConflicts.CLIMissing)
 }
+
+func TestStoreKeepsPanemuxHostAndSSHHostNamedLocalDistinct(t *testing.T) {
+	store := NewStore(time.Now())
+
+	store.RecordCollection("", 10*time.Millisecond)
+	store.RecordCollection("local", 20*time.Millisecond)
+
+	snapshot := store.Snapshot()
+	require.Len(t, snapshot.Hosts, 2,
+		"the empty panemux host and an ssh_connections key named local are different hosts")
+	assert.Equal(t, "local", snapshot.Hosts[0].Name)
+	assert.Equal(t, uint64(10), snapshot.Hosts[0].Collection.SumMS)
+	assert.Equal(t, "ssh:local", snapshot.Hosts[1].Name)
+	assert.Equal(t, uint64(20), snapshot.Hosts[1].Collection.SumMS)
+}

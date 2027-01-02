@@ -119,7 +119,7 @@ func newAttachEnv(t *testing.T, runLocal func(context.Context, string) ([]byte, 
 	e := &attachEnv{timers: &fakeAttachTimers{}, created: map[string]*mockSession{}}
 	h := newTestHandler(cfg, session.NewManager())
 	h.SetTaskService(composedTaskService(
-		taskServiceTestOptions{Hosts: h.taskHostNames},
+		taskServiceTestOptions{Hosts: h.taskHostNames, Diagnostics: h.DiagnosticsRecorder()},
 		func(string) (hostexec.Conn, error) { return nil, errors.New("i/o timeout") },
 		runLocal,
 		nil,

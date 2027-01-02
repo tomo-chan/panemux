@@ -101,7 +101,9 @@ reason when `unavailable`):
 
 The API counts the state-check `409` refusals that already exist for launch, resume, and temporary
 attach in the process-lifetime diagnostics store. A cached missing-CLI refusal of launch or resume
-increments both that action and the separate `cli_missing` total. Validation failures, unreachable
+increments both that action and the separate `cli_missing` total. Execution-setup failures such as a
+failed tmux creation, prompt-file write, shell handover, or unsupported launch form are not state-check
+conflicts even when their existing response status is `409`. Validation failures, unreachable
 hosts, duplicate workspace names, the last-workspace deletion refusal, summaries being disabled, and
 other `409` responses are outside these counters. `POST /api/tasks/input-given` has no state-check
 `409` path, so it is not represented. Diagnostics retain only fixed action names and counts; the

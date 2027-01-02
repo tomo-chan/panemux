@@ -63,5 +63,9 @@ func diagnosticMilliseconds(elapsed time.Duration) uint64 {
 // diagnosticsHostName presents relay protocol identities as the configured
 // host names used by every other diagnostics series.
 func diagnosticsHostName(name string) string {
-	return strings.TrimPrefix(name, "ssh:")
+	host := strings.TrimPrefix(name, "ssh:")
+	if name != "local" && host == "local" {
+		return "ssh:local"
+	}
+	return host
 }

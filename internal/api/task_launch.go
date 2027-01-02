@@ -158,10 +158,29 @@ func (h *Handler) writeTaskLaunchError(
 	case errors.Is(err, app.ErrNoStoppedTask), errors.As(err, &refused):
 		status = http.StatusConflict
 	}
-	if status == http.StatusConflict {
+	if status == http.StatusConflict && stateCheckConflict(err) {
 		h.diagnostics.RecordTaskConflict(action, missingCLIRefusal(err))
 	}
 	http.Error(w, err.Error(), status)
+}
+
+// stateCheckConflict reports the 409s produced before launch execution: the
+// task-state and host-prerequisite checks. Errors once execution setup has
+// begun (writing the prompt, starting tmux, or handing over to the shell) are
+// failures, not conflicts.
+func stateCheckConflict(err error) bool {
+	if errors.Is(err, app.ErrNoStoppedTask) {
+		return true
+	}
+	var refused *app.LaunchError
+	if !errors.As(err, &refused) {
+		return false
+	}
+	switch refused.Code {
+	case app.RefusedTmuxExists, app.RefusedNoTmux, app.RefusedNoCWD:
+		return true
+	}
+	return missingCLIRefusal(err)
 }
 
 // missingCLIRefusal reports the cached-probe refusal whose code is no-<agent>.
