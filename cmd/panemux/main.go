@@ -48,6 +48,7 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == loginURLSubcommand {
 		os.Exit(runLoginURL(os.Args[2:], defaultConfigLoader, http.DefaultClient, os.Stdout, os.Stderr))
 	}
+	//coverage:exempt process entry point; subcommand runners are tested directly
 	if len(os.Args) > 1 && os.Args[1] == diagSubcommand {
 		os.Exit(runDiag(os.Args[2:], defaultConfigLoader, http.DefaultClient, os.Stdout, os.Stderr))
 	}
