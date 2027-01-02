@@ -27,7 +27,9 @@ type Options struct {
 	Logf      func(format string, args ...any)
 	// ProbeChanged runs, outside the observer's locks, when a host's probe
 	// answer changes. The host is "" for the panemux host.
-	ProbeChanged  func(string)
+	ProbeChanged func(string)
+	// Diagnostics receives the collection script's synchronous host execution.
+	Diagnostics   ports.DiagnosticsRecorder
 	Registrations []ports.AgentRegistration
 	HostTimeout   time.Duration
 	ProbeTimeout  time.Duration
@@ -123,6 +125,11 @@ func (o *Observer) Collect(
 // execution pool. what names the script in errors.
 func (o *Observer) runHostScript(ctx context.Context, name, script, what string) ([]byte, error) {
 	out, err := o.execution.Run(ctx, host.Host(name), script)
+	if o.opts.Diagnostics != nil {
+		o.opts.Diagnostics.RecordTraffic(
+			name, ports.DiagnosticObservation, len(script)+len(out), ports.DiagnosticBlockedUnmeasured,
+		)
+	}
 	if err != nil {
 		var runErr *hostexec.RunError
 		if errors.As(err, &runErr) {

@@ -2,6 +2,34 @@
   "hosts": [
     {
       "collection": {
+        "count": 0,
+        "last_ms": 0,
+        "max_ms": 0,
+        "sum_ms": 0
+      },
+      "name": "build-box",
+      "propagation": {
+        "count": 0,
+        "last_ms": 0,
+        "max_ms": 0,
+        "sum_ms": 0
+      },
+      "traffic": {
+        "terminal_output": {
+          "blocked": {
+            "count": 1,
+            "last_ms": 150,
+            "max_ms": 150,
+            "sum_ms": 150
+          },
+          "bytes": 128,
+          "stalled_ms_total": 150,
+          "writes": 1
+        }
+      }
+    },
+    {
+      "collection": {
         "count": 1,
         "last_ms": 40,
         "max_ms": 40,
@@ -13,7 +41,8 @@
         "last_ms": 4,
         "max_ms": 4,
         "sum_ms": 4
-      }
+      },
+      "traffic": {}
     }
   ],
   "relay": {

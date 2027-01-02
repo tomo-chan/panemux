@@ -21,6 +21,7 @@ func TestGetDiagnosticsResponseShape(t *testing.T) {
 	h := newTestHandler(defaultTestConfig(), session.NewManager())
 	store := diagnostics.NewStore(time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC))
 	h.diagnostics = store
+	store.RecordTraffic("", ports.DiagnosticTerminalOutput, 128, 150*time.Millisecond)
 	store.RecordCollection("", 40*time.Millisecond)
 	store.RecordPropagation("", 4*time.Millisecond)
 	store.RecordTaskConflict(ports.DiagnosticActionLaunch, true)
@@ -41,6 +42,11 @@ func TestGetDiagnosticsResponseShape(t *testing.T) {
 	assert.Equal(t, time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC), got.StartedAt)
 	require.Len(t, got.Hosts, 1)
 	assert.Equal(t, "local", got.Hosts[0].Name)
+	traffic := got.Hosts[0].Traffic[ports.DiagnosticTerminalOutput]
+	assert.Equal(t, uint64(128), traffic.Bytes)
+	assert.Equal(t, uint64(1), traffic.Writes)
+	assert.Equal(t, uint64(150), traffic.Blocked.MaxMS)
+	assert.Equal(t, uint64(150), traffic.StalledMSTotal)
 	assert.Equal(t, uint64(1), got.Hosts[0].Collection.Count)
 	assert.Equal(t, uint64(1), got.Hosts[0].Propagation.Count)
 	assert.Equal(t, ports.DiagnosticTaskConflicts{Launch: 1, CLIMissing: 1}, got.TaskConflicts)

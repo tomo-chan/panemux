@@ -10,7 +10,10 @@ import (
 	"panemux/internal/ports"
 )
 
+const stalledAfter = 100 * time.Millisecond
+
 type hostCounters struct {
+	traffic     map[ports.DiagnosticTrafficKind]ports.DiagnosticTraffic
 	collection  ports.DiagnosticLatencySeries
 	propagation ports.DiagnosticLatencySeries
 }
@@ -42,10 +45,20 @@ func responseHostName(name string) string {
 	return name
 }
 
+func validKind(kind ports.DiagnosticTrafficKind) bool {
+	switch kind {
+	case ports.DiagnosticTerminalInput, ports.DiagnosticTerminalOutput,
+		ports.DiagnosticObservation, ports.DiagnosticMessage, ports.DiagnosticPreview:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Store) hostLocked(name string) *hostCounters {
 	entry := s.hosts[name]
 	if entry == nil {
-		entry = &hostCounters{}
+		entry = &hostCounters{traffic: map[ports.DiagnosticTrafficKind]ports.DiagnosticTraffic{}}
 		s.hosts[name] = entry
 	}
 	return entry
@@ -64,6 +77,35 @@ func addLatency(series *ports.DiagnosticLatencySeries, elapsed time.Duration) {
 		series.MaxMS = ms
 	}
 	series.LastMS = ms
+}
+
+// RecordTraffic records one synchronous transport operation. Writes counts
+// operations, including ones that later report an error; bytes is the byte
+// total the seam can account for. A negative blocked duration means the seam
+// cannot measure write blockage and contributes no latency sample.
+func (s *Store) RecordTraffic(
+	host string, kind ports.DiagnosticTrafficKind, bytes int, blocked time.Duration,
+) {
+	if !validKind(kind) {
+		return
+	}
+	//mutation:exempt[CONDITIONALS_BOUNDARY] equivalent — at zero the clamp assigns the value already held
+	if bytes < 0 {
+		bytes = 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.hostLocked(host)
+	traffic := entry.traffic[kind]
+	traffic.Bytes += uint64(bytes)
+	traffic.Writes++
+	if blocked >= 0 {
+		addLatency(&traffic.Blocked, blocked)
+		if blocked > stalledAfter {
+			traffic.StalledMSTotal += uint64(blocked / time.Millisecond)
+		}
+	}
+	entry.traffic[kind] = traffic
 }
 
 // RecordCollection records one complete host collection.
@@ -120,11 +162,16 @@ func (s *Store) Snapshot() ports.DiagnosticsSnapshot {
 	}
 	for _, name := range names {
 		entry := s.hosts[name]
-		result.Hosts = append(result.Hosts, ports.DiagnosticHost{
+		host := ports.DiagnosticHost{
 			Name:        responseHostName(name),
+			Traffic:     make(map[ports.DiagnosticTrafficKind]ports.DiagnosticTraffic, len(entry.traffic)),
 			Collection:  entry.collection,
 			Propagation: entry.propagation,
-		})
+		}
+		for kind, traffic := range entry.traffic {
+			host.Traffic[kind] = traffic
+		}
+		result.Hosts = append(result.Hosts, host)
 	}
 	return result
 }

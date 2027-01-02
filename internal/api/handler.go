@@ -114,7 +114,7 @@ func NewHandler(
 		localTools:            tools,
 		previews:              preview.NewRegistry(),
 		previewRelays:         preview.NewRelays(),
-		previewHosts:          newPreviewHosts(),
+		previewHosts:          newPreviewHosts(diagnostics),
 	}
 	now := func() time.Time { return h.nowFn() }
 	h.gitInfoCache = newSWRCache[string, gitInfoResponse](gitInfoCacheTTL, now)
@@ -133,7 +133,7 @@ func NewHandler(
 	h.taskGitSemaphore()
 	h.execution = hostexec.New(hostexec.Options{Hosts: h.taskHostNames, Dial: h.dialTaskHost})
 	agentTool := hostagent.NewTool(h.execution, hostagent.Source{})
-	h.hostAgent = hostagent.NewClient(agentTool, h.dialHostAgent)
+	h.hostAgent = hostagent.NewClient(agentTool, h.dialHostAgent, diagnostics)
 	h.hostTools = hosttools.New(hosttools.Options{
 		Hosts: h.taskHostNames,
 		Tools: map[hosttools.ID]hosttools.Tool{

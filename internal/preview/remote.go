@@ -13,6 +13,8 @@ import (
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+
+	"panemux/internal/ports"
 )
 
 // ErrRemote reports that the SSH host a preview is read from, or relayed
@@ -60,10 +62,11 @@ const (
 // and made again once it ends, stops answering, or loses its SFTP
 // subsystem. It is checked with a keepalive while it is open.
 type Remote struct {
-	connect func() (RemoteConn, error)
-	conn    RemoteConn
-	dialing *dialAttempt
-	name    string
+	connect     func() (RemoteConn, error)
+	conn        RemoteConn
+	dialing     *dialAttempt
+	diagnostics ports.DiagnosticsRecorder
+	name        string
 
 	keepaliveInterval time.Duration
 	keepaliveTimeout  time.Duration
@@ -81,10 +84,17 @@ type dialAttempt struct {
 	err  error
 }
 
-// NewRemote returns the host called name, reached with connect.
-func NewRemote(name string, connect func() (RemoteConn, error)) *Remote {
+// NewRemote returns the host called name, reached with connect. A
+// diagnostics recorder may be supplied by composition; tests that do not use
+// the transport seam may omit it.
+func NewRemote(name string, connect func() (RemoteConn, error), recorders ...ports.DiagnosticsRecorder) *Remote {
+	var diagnostics ports.DiagnosticsRecorder
+	if len(recorders) > 0 {
+		diagnostics = recorders[0]
+	}
 	return &Remote{
 		name:              name,
+		diagnostics:       diagnostics,
 		connect:           connect,
 		keepaliveInterval: defaultKeepaliveInterval,
 		keepaliveTimeout:  defaultKeepaliveTimeout,
@@ -766,5 +776,5 @@ func openRemote(e entry, rest string) (fileReader, fs.FileInfo, bool) {
 		_ = f.Close()
 		return nil, nil, false
 	}
-	return f, info, true
+	return measurePreviewFile(f, e.remote.Name(), e.remote.diagnostics), info, true
 }

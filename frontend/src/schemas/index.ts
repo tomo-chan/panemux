@@ -27,8 +27,24 @@ const diagnosticLatencySeriesSchema = z.object({
   last_ms: z.number().int().nonnegative(),
 })
 
+const diagnosticTrafficKindSchema = z.enum([
+  'terminal_input',
+  'terminal_output',
+  'observation',
+  'message',
+  'preview',
+])
+
+const diagnosticTrafficSchema = z.object({
+  bytes: z.number().int().nonnegative(),
+  writes: z.number().int().nonnegative(),
+  blocked: diagnosticLatencySeriesSchema,
+  stalled_ms_total: z.number().int().nonnegative(),
+})
+
 const diagnosticHostSchema = z.object({
   name: z.string(),
+  traffic: z.partialRecord(diagnosticTrafficKindSchema, diagnosticTrafficSchema),
   collection: diagnosticLatencySeriesSchema,
   propagation: diagnosticLatencySeriesSchema,
 })
@@ -46,8 +62,8 @@ const diagnosticRelayDestinationSchema = z.object({
   oldest_pending_age_ms: z.number().int().nonnegative(),
 })
 
-// Diagnostics are counts, durations, fixed action names, and configured host
-// names only. No schema here may carry a message body, terminal bytes, a file
+// Diagnostics are counts, byte totals, durations, fixed kind/action names,
+// and configured host names only. No schema here may carry a message body, terminal bytes, a file
 // path, a URL, a session name, or error text.
 export const DiagnosticsSnapshotSchema = z.object({
   started_at: z.string(),

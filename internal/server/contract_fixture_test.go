@@ -139,6 +139,7 @@ var contractFixtures = map[string]contractFixture{
 	"diagnostics": {capture: func(t *testing.T) ([]byte, map[string]string) {
 		e := newAPIEnv(t)
 		recorder := e.srv.api.DiagnosticsRecorder()
+		recorder.RecordTraffic("build-box", ports.DiagnosticTerminalOutput, 128, 150*time.Millisecond)
 		recorder.RecordCollection("", 40*time.Millisecond)
 		recorder.RecordPropagation("", 4*time.Millisecond)
 		recorder.RecordTaskConflict(ports.DiagnosticActionLaunch, true)

@@ -16,10 +16,12 @@ import (
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
+	"google.golang.org/protobuf/proto"
 
 	domainagent "panemux/internal/domain/agent"
 	"panemux/internal/host"
 	"panemux/internal/hostagent/hostagentpb"
+	"panemux/internal/ports"
 )
 
 var ErrSnapshotPending = errors.New("agent snapshot is not ready")
@@ -91,6 +93,8 @@ type stream struct {
 	err            error
 	changed        chan struct{}
 	latest         *Message
+	recorder       ports.DiagnosticsRecorder
+	host           string
 	subscriptionID string
 	sequence       uint64
 	latestSequence uint64
@@ -215,7 +219,9 @@ func (c *Client) connectionFor(ctx context.Context, h host.Host, path string) (*
 	return opened, nil
 }
 
-func newStream(handshakeCtx context.Context, conn *hostConnection, name string, full bool) (*stream, error) {
+func newStream(
+	handshakeCtx context.Context, conn *hostConnection, name string, full bool, recorders ...ports.DiagnosticsRecorder,
+) (*stream, error) {
 	streamCtx, cancel := context.WithCancel(conn.ctx)
 	id := fmt.Sprintf("observation-%s-%d", subscriptionRandomness(), subscriptionSequence.Add(1))
 	rpcStream, err := conn.rpc.Subscribe(streamCtx, &hostagentpb.SubscribeRequest{
@@ -240,8 +246,13 @@ func newStream(handshakeCtx context.Context, conn *hostConnection, name string, 
 		cancel()
 		return nil, fmt.Errorf("subscribe agent: %w", handshakeCtx.Err())
 	}
+	var recorder ports.DiagnosticsRecorder
+	if len(recorders) > 0 {
+		recorder = recorders[0]
+	}
 	result := &stream{
 		conn: conn, rpcStream: rpcStream, cancel: cancel, changed: make(chan struct{}), subscriptionID: id,
+		recorder: recorder, host: name,
 	}
 	go result.read()
 	return result, nil
@@ -250,6 +261,11 @@ func newStream(handshakeCtx context.Context, conn *hostConnection, name string, 
 func (s *stream) read() {
 	for {
 		snapshot, recvErr := s.rpcStream.Recv()
+		if recvErr == nil && s.recorder != nil {
+			s.recorder.RecordTraffic(
+				s.host, ports.DiagnosticObservation, proto.Size(snapshot), ports.DiagnosticBlockedUnmeasured,
+			)
+		}
 		s.mu.Lock()
 		if recvErr != nil {
 			s.err = fmt.Errorf("read agent: %w", recvErr)
@@ -369,16 +385,23 @@ type Client struct {
 	connections     map[host.Host]*hostConnection
 	cancel          context.CancelFunc
 	done            chan struct{}
+	diagnostics     ports.DiagnosticsRecorder
 	mu              sync.Mutex
 	connMu          sync.Mutex
 	closed          bool
 	currentProtocol int32
 }
 
-func NewClient(tool *Tool, dial func(context.Context, host.Host, string) (net.Conn, error)) *Client {
+func NewClient(
+	tool *Tool, dial func(context.Context, host.Host, string) (net.Conn, error),
+	recorders ...ports.DiagnosticsRecorder,
+) *Client {
 	ctx, cancel := context.WithCancel(context.Background())
 	client := &Client{tool: tool, currentProtocol: Protocol, dial: dial, lanes: map[clientKey]*clientLane{},
 		connections: map[host.Host]*hostConnection{}, cancel: cancel, done: make(chan struct{})}
+	if len(recorders) > 0 {
+		client.diagnostics = recorders[0]
+	}
 	tool.Changed = client.Forget
 	go client.expire(ctx)
 	return client
@@ -465,7 +488,7 @@ func (c *Client) observe(ctx context.Context, lane *clientLane, h host.Host, ful
 			return Message{}, err
 		}
 		streamCtx, cancelStream := context.WithTimeout(ctx, RPCTimeout)
-		lane.stream, err = newStream(streamCtx, conn, string(h), full)
+		lane.stream, err = newStream(streamCtx, conn, string(h), full, c.diagnostics)
 		cancelStream()
 		if err != nil {
 			conn.release()

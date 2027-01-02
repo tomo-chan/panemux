@@ -192,13 +192,15 @@ func proxyRelay(key relayKey, local net.Conn) {
 		return
 	}
 	defer func() { _ = remote.Close() }()
+	remote = measurePreviewConn(remote, key.remote.Name(), key.remote.diagnostics)
+	localMeasured := measurePreviewConn(local, key.remote.Name(), key.remote.diagnostics)
 	done := make(chan struct{}, 2)
 	go func() {
-		_, _ = io.Copy(remote, local)
+		_, _ = io.Copy(remote, localMeasured)
 		done <- struct{}{}
 	}()
 	go func() {
-		_, _ = io.Copy(local, remote)
+		_, _ = io.Copy(localMeasured, remote)
 		done <- struct{}{}
 	}()
 	<-done

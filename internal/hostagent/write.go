@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"panemux/internal/host"
 	"panemux/internal/hostagent/hostagentpb"
+	"panemux/internal/ports"
 	"panemux/internal/relay"
 )
 
@@ -78,8 +81,13 @@ func (c *Client) WriteMessage(ctx context.Context, h host.Host, write relay.Writ
 	}
 	defer conn.release()
 	writeCtx, cancelWrite := context.WithTimeout(ctx, writeRPCTimeout)
-	_, err = conn.rpc.WriteRelayMessage(writeCtx, relayWriteToProto(write))
+	request := relayWriteToProto(write)
+	started := time.Now()
+	_, err = conn.rpc.WriteRelayMessage(writeCtx, request)
 	cancelWrite()
+	if c.diagnostics != nil {
+		c.diagnostics.RecordTraffic(string(h), ports.DiagnosticMessage, proto.Size(request), time.Since(started))
+	}
 	return classifyWriteRPCError(err)
 }
 

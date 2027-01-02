@@ -86,6 +86,8 @@ tab.
 - **Liveness**: any arriving SSH traffic proves liveness. Idle connections are pinged after `15 s`;
   unanswered pings (`15 s`), stalled lookups (`15 s` with no incoming bytes), or a lost SFTP
   subsystem close and reconnect on the next request without prematurely killing slow active streams.
+- Remote file reads record `preview` traffic diagnostics for the configured SSH host. Diagnostics
+  count bytes and measured read operations at the SFTP file seam, never file names or content.
 
 ### Localhost URLs of an SSH host
 
@@ -104,6 +106,9 @@ tab.
   same-port forward; when disconnected, workspace panes open a tab with a same-port forward while
   task popups open a tab without forwarding. Use the strip's **Open** in a workspace pane when an
   OAuth callback requires the original port number.
+- Relayed preview copies in either direction record `preview` traffic diagnostics for the configured
+  SSH host. Diagnostics count relayed bytes and measured write operations only, never URLs or page
+  content. Local previews have no remote preview transport and invent no measurement.
 
 ### Rendering, Mermaid diagrams, and lifecycle
 

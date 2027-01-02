@@ -220,7 +220,15 @@ applies the shared browser request guard like every other API route.
     {
       "name": "local",
       "collection": { "count": 1, "sum_ms": 40, "max_ms": 40, "last_ms": 40 },
-      "propagation": { "count": 1, "sum_ms": 4, "max_ms": 4, "last_ms": 4 }
+      "propagation": { "count": 1, "sum_ms": 4, "max_ms": 4, "last_ms": 4 },
+      "traffic": {
+        "terminal_output": {
+          "bytes": 512,
+          "writes": 2,
+          "blocked": { "count": 2, "sum_ms": 250, "max_ms": 200, "last_ms": 200 },
+          "stalled_ms_total": 250
+        }
+      }
     }
   ],
   "task_conflicts": { "launch": 1, "resume": 0, "attach": 0, "cli_missing": 1 },
@@ -237,6 +245,16 @@ applies the shared browser request guard like every other API route.
   collections are excluded. Propagation is the server-side time from an observation's completion to
   each `/ws/events` frame published for it; it excludes socket and browser delivery, and an observation
   that produces no frame contributes no propagation sample.
+- `traffic` is keyed by the fixed measurement kinds `terminal_input`, `terminal_output`,
+  `observation`, `message`, and `preview`; a kind appears only after it has a measurement. Each
+  entry carries total accounted `bytes`, the number of measured writes or frames in `writes`, a
+  latency series in `blocked`, and `stalled_ms_total`, the sum of blocked durations above 100 ms.
+  At direct write/send seams, `blocked` is the time the caller was blocked in that write or send.
+  Receive-only frames and seams that cannot separate transport acceptance from execution account
+  bytes and frames without adding a `blocked` sample, so `blocked.count` can be lower than `writes`.
+  Write/send counts include failed attempts. Terminal input and output use the pane session's host;
+  terminal output is counted once when the session pump reads it from the host transport, not once
+  per browser viewer. Relay and preview measurements use the configured SSH host they cross.
 - `task_conflicts` counts only the state-check `409` refusals of `POST /api/tasks`,
   `POST /api/tasks/resume`, and `POST /api/tasks/attach`. `cli_missing` additionally counts the
   launch/resume refusals caused by a missing agent CLI, so it is a subset of those two actions rather

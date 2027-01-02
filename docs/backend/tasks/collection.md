@@ -181,6 +181,15 @@ attention collections are outside this series. The sample carries only the confi
 elapsed duration; task IDs, states, errors, and file content never enter diagnostics. The wire surface is
 [`GET /api/diagnostics`](../../api/tasks.md#get-apidiagnostics).
 
+Observation traffic diagnostics are separate from that logical-collection latency series. An SSH
+exec collection records one `observation` traffic sample around each fixed script execution, with
+`bytes` equal to the script bytes sent plus the output bytes returned. That seam cannot separate
+transport write acceptance from script execution, so it adds no blocked-write sample. A resident-agent
+collection records each snapshot frame actually received on its subscription, with `bytes` equal to
+the protobuf frame size; an unchanged or cached snapshot crosses no transport and accounts nothing.
+Agent-availability probes that do not run a collection script are outside this series. Diagnostics
+retain only totals and durations, never the script or observed content.
+
 Each collection runs one fixed `sh -s` script per host
 ([Task collection security](../../security/tasks.md#task-collection)) reading only agent-written
 files and own-user process tables. `internal/adapters/hostlink` composes the script from the

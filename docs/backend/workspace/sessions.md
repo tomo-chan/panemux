@@ -279,3 +279,11 @@ Output publication is bounded and independent of input. Hidden views pause deliv
 closing their socket or job; returning views resynchronize. Overflow invalidates the queued stream
 and requires replay. Multiple viewers share a generation's snapshot. Replay keeps browser input
 suppressed through the last terminal-write callback, and disconnected input is never retransmitted.
+
+Terminal traffic diagnostics measure this transport without reading terminal content. Browser input
+frames record `terminal_input` around the session write. Terminal output records `terminal_output`
+once where the session manager pump reads bytes from the PTY or SSH transport, whether or not a
+browser viewer is attached; WebSocket fan-out is local delivery and is not host traffic. Text
+control frames such as replay boundaries are not terminal output. The host key is the pane session's
+SSH connection, or `local` for the panemux host. Only byte totals, write/frame counts, and measurable
+write durations enter diagnostics; the output read seam contributes no blocked-write sample.
